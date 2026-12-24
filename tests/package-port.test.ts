@@ -355,3 +355,35 @@ it.skipIf(!hasGo)(
   },
   180000,
 );
+const fsSource = [
+  'import { writeFileSync, renameSync, existsSync } from "node:fs";',
+  "export function archive(n: number): boolean {",
+  "  const name = `note-${Math.trunc(Math.abs(n) || 0) % 3}.txt`;",
+  '  writeFileSync(name, "x");',
+  '  renameSync(name, name + ".done");',
+  '  return existsSync(name + ".done");',
+  "}",
+].join("\n");
+const fsGo = (body: string) =>
+  'package port\n\nimport (\n\t"fmt"\n\t"math"\n\t"os"\n)\n\nfunc Archive(n float64) bool {\n\tk := 0\n\tif !math.IsNaN(n) && !math.IsInf(n, 0) {\n\t\tk = int(math.Trunc(math.Abs(n))) % 3\n\t}\n\tname := fmt.Sprintf("note-%d.txt", k)\n\tos.WriteFile(name, []byte("x"), 0o644)\n' +
+  body + '\t_, err := os.Stat(name + ".done")\n\treturn err == nil\n}\n';
+
+it.skipIf(!hasGo)(
+  "reports a Go port that copies where the TypeScript original moves a file, and accepts the port that moves it",
+  () => {
+    const root = goPackage({
+      "package.json": '{"name":"pkgfs","type":"module","exports":"./src/index.ts"}',
+      "src/index.ts": fsSource,
+      "go-port/fs.go": fsGo('\tos.WriteFile(name+".done", []byte("x"), 0o644)\n'),
+      "go-port/fs_test.go": 'package port\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestArchive(t *testing.T) { d := t.TempDir(); old, _ := os.Getwd(); os.Chdir(d); defer os.Chdir(old); if !Archive(1) { t.Fatal("no file") } }\n',
+    });
+    const copy = verify(root);
+    expect(copy, JSON.stringify(copy).slice(0, 2000)).toMatchObject({ accepted: false });
+    expect(Number(copy.differences)).toBeGreaterThan(0);
+    expect(JSON.stringify(copy.examples)).toContain("note-1.txt");
+    put(root, "go-port/fs.go", fsGo('\tos.Rename(name, name+".done")\n'));
+    const move = verify(root);
+    expect(move, JSON.stringify(move).slice(0, 2000)).toMatchObject({ accepted: true, differences: 0 });
+  },
+  180000,
+);

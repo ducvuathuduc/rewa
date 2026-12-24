@@ -1,6 +1,7 @@
 import ts from "typescript";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -67,6 +68,57 @@ function clean(value: unknown, depth = 0): Data {
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [k, clean(v, depth + 1)]),
   );
+}
+
+/** Limits of the captured file effects of one call. */
+export const FILE_EFFECT_LIMITS = { entries: 200, fileBytes: 1024 * 1024 } as const;
+
+/**
+ * Files and directories a call left in its scratch directory, sorted by UTF-8
+ * path: {path, kind, size, sha256} for files, {path, kind} otherwise. The
+ * generated Go test captures the same list (compare_test.go.tmpl effects).
+ * Paths outside the scratch directory are not captured.
+ */
+export function fileEffects(root: string): Data[] {
+  const out: { path: string; entry: Data }[] = [];
+  const walk = (rel: string) => {
+    for (const d of readdirSync(join(root, rel), { withFileTypes: true })) {
+      const path = rel ? rel + "/" + d.name : d.name;
+      if (out.length >= FILE_EFFECT_LIMITS.entries) throw Error("Unsupported result: file effects exceed " + FILE_EFFECT_LIMITS.entries + " entries");
+      const info = lstatSync(join(root, path));
+      if (info.isDirectory()) {
+        if (path !== ".tmp") out.push({ path, entry: { path, kind: "dir" } });
+        walk(path);
+      } else if (info.isFile()) {
+        if (info.size > FILE_EFFECT_LIMITS.fileBytes) throw Error("Unsupported result: file effect larger than 1 MiB: " + path);
+        const sha256 = createHash("sha256").update(readFileSync(join(root, path))).digest("hex");
+        out.push({ path, entry: { path, kind: "file", size: info.size, sha256 } });
+      } else out.push({ path, entry: { path, kind: "other" } });
+    }
+  };
+  walk("");
+  return out.sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path))).map((x) => x.entry);
+}
+
+const TEMP_VARS = ["TMPDIR", "TMP", "TEMP"] as const;
+
+/** Runs a call with a fresh scratch directory as cwd and temp dir; returns its file effects. */
+async function inScratch<T>(scratch: string, run: () => Promise<T>): Promise<{ value: T; files: Data[] }> {
+  rmSync(scratch, { recursive: true, force: true });
+  mkdirSync(join(scratch, ".tmp"), { recursive: true });
+  const cwd = process.cwd();
+  const saved = TEMP_VARS.map((k) => [k, process.env[k]] as const);
+  process.chdir(scratch);
+  for (const k of TEMP_VARS) process.env[k] = join(scratch, ".tmp");
+  try {
+    return { value: await run(), files: [] };
+  } finally {
+    process.chdir(cwd);
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 }
 
 export interface Case {
@@ -172,21 +224,27 @@ export async function observe(
         const args = structuredClone(input.args);
         let output: unknown = value,
           error: string | undefined;
+        const scratch = join(dir, "fs-ts", String(rows.length));
         if (fn)
-          try {
-            output = await Reflect.apply(
-              value,
-              member ? root : undefined,
-              args,
-            );
-          } catch (e) {
-            error = e instanceof Error ? e.message : String(e);
-          }
+          await inScratch(scratch, async () => {
+            try {
+              output = await Reflect.apply(
+                value,
+                member ? root : undefined,
+                args,
+              );
+            } catch (e) {
+              error = e instanceof Error ? e.message : String(e);
+            }
+          });
         if (error === undefined) returned++;
-        const observation: Data =
+        const observation: Record<string, Data> =
           error === undefined
             ? { result: clean(output), after: clean(args) }
             : { error, after: clean(args) };
+        // File effects are part of the observation: a copy is not a move.
+        const files = fn ? fileEffects(scratch) : [];
+        if (files.length) observation.files = files;
         rows.push({
           api: binding.api,
           id: String(rows.length),

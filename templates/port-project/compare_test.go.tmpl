@@ -3,12 +3,17 @@ package observer
 
 import (
   "bytes"
+  "crypto/sha256"
+  "encoding/hex"
   "encoding/json"
   "fmt"
+  "io/fs"
   "math"
   "math/big"
   "os"
+  "path/filepath"
   "reflect"
+  "sort"
   "testing"
   target "__MODULE__"
 )
@@ -114,6 +119,63 @@ func sameJSON(a, b any) bool {
  return reflect.DeepEqual(a,b)
 }
 
+// effects lists what a call left in its scratch directory, the same way the
+// TypeScript recorder does (oracle.ts fileEffects): sorted by UTF-8 path.
+func effects(root string) ([]any, error) {
+ out:=[]map[string]any{}
+ err:=filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+  if err!=nil {return err}
+  if p==root {return nil}
+  rel,err:=filepath.Rel(root,p)
+  if err!=nil {return err}
+  rel=filepath.ToSlash(rel)
+  if len(out)>=200 {return fmt.Errorf("file effects exceed 200 entries")}
+  switch {
+  case d.Type()&fs.ModeSymlink!=0:
+   out=append(out,map[string]any{"path":rel,"kind":"other"})
+  case d.IsDir():
+   if rel!=".tmp" {out=append(out,map[string]any{"path":rel,"kind":"dir"})}
+  case d.Type().IsRegular():
+   data,err:=os.ReadFile(p)
+   if err!=nil {return err}
+   if len(data)>1024*1024 {return fmt.Errorf("file effect larger than 1 MiB: %s",rel)}
+   sum:=sha256.Sum256(data)
+   out=append(out,map[string]any{"path":rel,"kind":"file","size":len(data),"sha256":hex.EncodeToString(sum[:])})
+  default:
+   out=append(out,map[string]any{"path":rel,"kind":"other"})
+  }
+  return nil
+ })
+ sort.Slice(out,func(i,j int)bool{return out[i]["path"].(string)<out[j]["path"].(string)})
+ list:=make([]any,len(out))
+ for i:=range out {list[i]=out[i]}
+ return list,err
+}
+
+// inScratch runs a call with a fresh scratch directory as working and temp directory.
+func inScratch(scratch string, run func() (any, error)) (any, []any, error) {
+ if err:=os.RemoveAll(scratch); err!=nil {return nil,nil,err}
+ if err:=os.MkdirAll(filepath.Join(scratch,".tmp"),0o755); err!=nil {return nil,nil,err}
+ old,err:=os.Getwd()
+ if err!=nil {return nil,nil,err}
+ saved:=map[string]*string{}
+ for _,k:=range []string{"TMPDIR","TMP","TEMP"} {
+  if v,ok:=os.LookupEnv(k); ok {value:=v; saved[k]=&value} else {saved[k]=nil}
+  os.Setenv(k,filepath.Join(scratch,".tmp"))
+ }
+ if err:=os.Chdir(scratch); err!=nil {return nil,nil,err}
+ got,e:=func() (any, error) {
+  defer func() {
+   os.Chdir(old)
+   for k,v:=range saved {if v==nil {os.Unsetenv(k)} else {os.Setenv(k,*v)}}
+  }()
+  return run()
+ }()
+ files,err:=effects(scratch)
+ if err!=nil {return nil,nil,err}
+ return got,files,e
+}
+
 func TestGenerated(t *testing.T){
  data,err:=os.ReadFile("cases.json")
  if err!=nil{t.Fatal(err)}
@@ -125,8 +187,10 @@ func TestGenerated(t *testing.T){
  enc:=json.NewEncoder(f)
  failures:=map[string]int{}
  for _,s:=range cases{
-  got,e:=invoke(s)
-  if e!=nil {got=map[string]string{"adapterError":e.Error()}}
+  base,err:=os.Getwd()
+  if err!=nil{t.Fatal(err)}
+  got,files,e:=inScratch(filepath.Join(base,"fs-go",s.ID),func() (any, error) {return invoke(s)})
+  if e!=nil {got=map[string]string{"adapterError":e.Error()}} else if m,ok:=got.(map[string]any); ok && len(files)>0 {m["files"]=files}
   b,err:=json.Marshal(got)
   if err!=nil{t.Fatal(err)}
   var normalized any

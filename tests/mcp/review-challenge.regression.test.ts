@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 // The server and CLI start in a temporary project, so load tsx by absolute URL.
@@ -85,7 +86,7 @@ describe("review over MCP never narrows the reviewer's scope", () => {
     expect(await call({...replay.arguments,schedule:"short"})).toMatchObject({status:"invalid arguments"});
   }, 120000);
 
-  it.skipIf(spawnSync("rustc", ["--version"]).status !== 0)("exposes the float suite over MCP", async () => {
+  it.skipIf(!rustLinks())("exposes the float suite over MCP", async () => {
     const result = await call({suite:"float", target:"rust", candidate:"float", input:"nan", sessions:0, randomCalls:0});
     expect(result).toMatchObject({decision:"passed", extra:{expected:["nan","",""], actual:["nan","",""]}});
   }, 60000);
@@ -136,7 +137,7 @@ describe("review over MCP never narrows the reviewer's scope", () => {
 
   for (const target of ["rust", "python"]) {
     const exe = target === "rust" ? "rustc" : process.platform === "win32" ? "python" : "python3";
-    it.skipIf(spawnSync(exe, ["--version"]).status !== 0)("replays " + target + " with the same target and reviewer cases", async () => {
+    it.skipIf(spawnSync(exe, ["--version"]).status !== 0 || (exe !== "python" && exe !== "python3" && !rustLinks()))("replays " + target + " with the same target and reviewer cases", async () => {
       const args = { suite:"escape", target, candidate:target, challenge:"cases/private.json", sessions:1, randomCalls:8 };
       const r = await call(args);
       expect(r).toMatchObject({target, decision:"passed", reviewerCases:1});
@@ -146,7 +147,7 @@ describe("review over MCP never narrows the reviewer's scope", () => {
     });
   }
 
-  it.skipIf(spawnSync("cargo", ["-V"]).status !== 0)("reviews locked modules and binds CLI-equivalent inputs to MCP replay", async () => {
+  it.skipIf(!rustLinks())("reviews locked modules and binds CLI-equivalent inputs to MCP replay", async () => {
     const args = { suite:"integer", target:"cargo", candidate:"crate", sessions:2, input:"-9223372036854775808:-2", randomCalls:12 };
     const result = await call(args);
     expect(result).toMatchObject({status:"ok",decision:"passed",extra:{actual:["9223372036854775808","",""]}});

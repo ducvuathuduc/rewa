@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import * as cargo from "../../src/rewa/cargo.js";
 import { review } from "../../src/rewa/review.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const runsDir = mkdtempSync(join(tmpdir(), "rewa integer "));
 const base = { suite:"integer" as const, runsDir, sessions:2, randomCalls:4, input:"9007199254740993:0" };
@@ -23,7 +24,7 @@ it("enforces signed i64 pairs without coercion for both input forms", () => {
 
 for (const target of ["cargo","rust","python"] as const) {
   const tool = target === "cargo" ? "cargo" : target === "rust" ? "rustc" : process.platform === "win32" ? "python" : "python3";
-  it.skipIf(spawnSync(tool, ["--version"]).status !== 0)(target + " catches precision loss and verifies exact integer results", () => {
+  it.skipIf(spawnSync(tool, ["--version"]).status !== 0 || (target !== "python" && !rustLinks()))(target + " catches precision loss and verifies exact integer results", () => {
     const candidate = "review/integer/" + target;
     const bad = review({...base,target,candidate:candidate + "/bad"});
     expect(bad, JSON.stringify(bad.failure)).toMatchObject({exitCode:1, regressionCheck:"fails on this candidate",failure:{kind:"behavioral-mismatch"}});
@@ -34,7 +35,7 @@ for (const target of ["cargo","rust","python"] as const) {
   },120000);
 }
 
-it.skipIf(spawnSync("cargo", ["-V"]).status !== 0)("catches truncation at signed 32-bit boundaries with default probes", () => {
+it.skipIf(!rustLinks())("catches truncation at signed 32-bit boundaries with default probes", () => {
   const candidate = join(runsDir, "truncates-to-i32");
   cpSync("review/integer/cargo/good", candidate, {recursive: true});
   writeFileSync(join(candidate, "src", "lib.rs"), `
@@ -51,7 +52,7 @@ pub fn calculate(value: &str) -> String {
   expect(r.witness).toMatchObject({ value: "2147483648:0", expected: ["2147483648", "", ""], actual: ["-2147483648", "", ""] });
 }, 60000);
 
-it.skipIf(spawnSync("cargo", ["-V"]).status !== 0)("binds nested source and lockfile bytes without building in the candidate", () => {
+it.skipIf(!rustLinks())("binds nested source and lockfile bytes without building in the candidate", () => {
   const candidate = join(runsDir,"library");
   cpSync("review/integer/cargo/good",candidate,{recursive:true});
   const before = readdirSync(candidate,{recursive:true});
@@ -67,7 +68,7 @@ it.skipIf(spawnSync("cargo", ["-V"]).status !== 0)("binds nested source and lock
   }
 },120000);
 
-it.skipIf(spawnSync("cargo", ["-V"]).status !== 0)("preserves the observed mismatch if only the reproducer fails to build", () => {
+it.skipIf(!rustLinks())("preserves the observed mismatch if only the reproducer fails to build", () => {
   const original = cargo.buildCargo;
   const stub = vi.spyOn(cargo, "buildCargo").mockImplementationOnce((...args) => ({
     ...original(...args),

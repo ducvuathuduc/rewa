@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const runsDir = mkdtempSync(join(tmpdir(), "rewa-float-"));
 afterAll(() => rmSync(runsDir, {recursive: true, force: true}));
 const suite = "float" as const;
-const rust = spawnSync("rustc", ["--version"]).status === 0;
-const cargo = spawnSync("cargo", ["--version"]).status === 0;
+const rust = rustLinks();
+const cargo = rustLinks();
 
 it.skipIf(!rust)("preserves negative zero and NaN and verifies the receipt", () => {
   const candidate = "review/float/rust/good";

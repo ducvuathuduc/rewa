@@ -11,6 +11,7 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { shellLine } from "../../src/toolkit-cli/commands/review.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
@@ -47,7 +48,7 @@ function copy(name: string, from = "review/escape/good") {
   return dir;
 }
 
-it.skipIf(spawnSync("rustc", ["--version"]).status !== 0)("exposes the float suite in the public CLI", () => {
+it.skipIf(!rustLinks())("exposes the float suite in the public CLI", () => {
   const result = cli(work, "--suite", "float", "--target", "rust", "--example", "bad", "--sessions", "0",
     "--random-calls", "0", "--input=-0", "--runs-dir", join(work, "float-runs"));
   expect(result).toMatchObject({status:1, json:{suite:"float", witness:{value:"-0"},

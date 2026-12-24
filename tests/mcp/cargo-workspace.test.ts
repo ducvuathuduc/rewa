@@ -7,11 +7,12 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const root = resolve(__dirname, "..", "..");
 const tsx = pathToFileURL(createRequire(join(root, "package.json")).resolve("tsx")).href;
 const env = { ...process.env, RUSTUP_AUTO_INSTALL: "0" } as Record<string, string>;
-const cargoAvailable = ["cargo", "rustc"].every(tool => spawnSync(tool, ["--version"], { env }).status === 0);
+const cargoAvailable = ["cargo", "rustc"].every(tool => spawnSync(tool, ["--version"], { env }).status === 0) && rustLinks();
 const work = mkdtempSync(join(tmpdir(), "rewa mcp workspace "));
 const workspace = join(work, "workspace");
 const runsDir = join(work, "runs");

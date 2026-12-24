@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const runsDir = mkdtempSync(join(tmpdir(), "REWA Unicode "));
 afterAll(() => rmSync(runsDir, { recursive: true, force: true, maxRetries: 3 }));
@@ -40,7 +41,7 @@ it("matches the exact code points and entities expected from Lodash", () => {
 });
 
 for (const [target, tool, candidate] of targets) {
-  it.skipIf(spawnSync(tool, [target === "go" ? "version" : "--version"]).status !== 0)(
+  it.skipIf(spawnSync(tool, [target === "go" ? "version" : "--version"]).status !== 0 || ((target === "rust" || target === "cargo") && !rustLinks()))(
     target + " keeps Unicode intact in both individual calls and repeated sessions",
     () => {
       const result = review({ ...options, target, candidate, challenge, input });
@@ -60,7 +61,7 @@ for (const [target, tool, candidate] of targets) {
   );
 }
 
-it.skipIf(spawnSync("rustc", ["--version"]).status !== 0)(
+it.skipIf(!rustLinks())(
   "catches a broken UTF-16 round trip in the Vietnamese and emoji sequence probe",
   () => {
     const candidate = mkdtempSync(join(runsDir, "rust-lost-surrogates-"));
@@ -85,7 +86,7 @@ pub fn escape(value: &str) -> String {
   }, 60000,
 );
 
-it.skipIf(spawnSync("cargo", ["--version"]).status !== 0)(
+it.skipIf(!rustLinks())(
   "catches dropped variation selectors through both the default schedule and an explicit challenge",
   () => {
     const cargo = { ...options, target: "cargo" as const, candidate: "review/escape/cargo/bad" };

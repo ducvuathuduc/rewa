@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildCargo, snapshotCargo } from "../../src/rewa/cargo.js";
 import { snapshotCargoVendor, validateCargoVendor } from "../../src/rewa/cargo-deps.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const source = "registry+https://github.com/rust-lang/crates.io-index";
 const checksum = "ab".repeat(32);
@@ -119,7 +120,7 @@ describe("vendored Cargo inputs", () => {
 });
 
 const installed = ["cargo", "rustc"].every(tool =>
-  spawnSync(tool, ["--version"], { env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" } }).status === 0);
+  spawnSync(tool, ["--version"], { env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" } }).status === 0) && rustLinks();
 
 it.skipIf(!installed)("builds and runs through the native Cargo runner using the vendored library", () => {
   write(join(crate, "Cargo.toml"), '[package]\nname = "fixture-candidate"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nfixture-helper = "=1.2.3"\n');

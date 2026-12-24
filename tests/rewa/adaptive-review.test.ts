@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
-const hasRust = spawnSync("rustc", ["--version"]).status === 0;
+const hasRust = rustLinks();
 it.skipIf(!hasRust)("runs a full schedule when a Rust thread-local changes later calls", () => {
   const dir = mkdtempSync(join(tmpdir(), "rewa-rust-state-"));
   try {

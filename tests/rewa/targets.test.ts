@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const runsDir = mkdtempSync(join(tmpdir(), "REWA targets "));
 afterAll(() => rmSync(runsDir, { recursive: true, force: true, maxRetries: 3 }));
@@ -21,7 +22,7 @@ for (const target of ["rust", "python"] as const) {
     expect(review({...options, suite:"date", candidate:"review/date/good"})).toMatchObject({exitCode:2});
     expect(review({...options, candidate:"review/escape/good"})).toMatchObject({exitCode:2});
   });
-  it.skipIf(spawnSync(cmd, ["--version"]).status !== 0)(target + " verifies the actual candidate and emits a standalone reproduction", () => {
+  it.skipIf(spawnSync(cmd, ["--version"]).status !== 0 || (rust && !rustLinks()))(target + " verifies the actual candidate and emits a standalone reproduction", () => {
     const r = review({...options, candidate:bad});
     expect(r, JSON.stringify(r.failure)).toMatchObject({target, exitCode:1, failures:0, reviewerSequences:1, regressionCheck:"fails on this candidate"});
     expect(review({...options, candidate:bad, verify:r.receipt})).toMatchObject({verified:true,exitCode:1});

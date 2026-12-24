@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildCargo, cargoVersion, formatCargoRegression, snapshotCargo } from "../../src/rewa/cargo.js";
 import { review } from "../../src/rewa/review.js";
+import { rustLinks } from "../helpers/toolchains.js";
 
 const manifest = '[package]\nname = "demo-port"\nversion = "0.1.0"\nedition = "2021"\n';
 const lockfile = 'version = 3\n\n[[package]]\nname = "demo-port"\nversion = "0.1.0"\n';
@@ -177,7 +178,7 @@ describe("Cargo snapshot", () => {
 });
 
 const installed = ["cargo", "rustc"].every(tool =>
-  spawnSync(tool, ["--version"], { env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" } }).status === 0);
+  spawnSync(tool, ["--version"], { env: { ...process.env, RUSTUP_AUTO_INSTALL: "0" } }).status === 0) && rustLinks();
 
 describe.skipIf(!installed)("offline Cargo compilation", () => {
   it("returns source locations and diagnostic codes for the selected Cargo package", () => {

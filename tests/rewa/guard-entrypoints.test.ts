@@ -88,7 +88,11 @@ it.skipIf(!hasGo)("CLI and MCP reject a repair that lowers the failure count but
     const out = JSON.parse(b.stdout);
     expect(out).toMatchObject({accepted: false, retention: "case", broken: {count: expect.any(Number)}});
     expect(out.score.table).toBeLessThan(JSON.parse(a.stdout).score.table);
-    expect(Buffer.byteLength(b.stdout)).toBeLessThan(1024 + store.length * 4);
+    // Fixed bounds for a store path of up to 80 characters; the response names the store in two paths.
+    const longer = (path: string) => Math.max(0, path.length - 80) * 2;
+    console.log(`guard reject CLI stdout ${Buffer.byteLength(b.stdout)} bytes, store ${store.length} chars`);
+    expect(Buffer.byteLength(b.stdout)).toBeLessThanOrEqual(1024 + longer(store));
+    expect(out.best).toEqual({digest: expect.stringMatching(/^[a-f0-9]{64}$/), path: expect.any(String)});
     const detail = JSON.parse(readFileSync(out.broken.detail, "utf8"));
     expect(detail.broken.length).toBe(out.broken.count);
     expect(JSON.stringify(detail.broken)).toContain("`");
@@ -102,9 +106,11 @@ it.skipIf(!hasGo)("CLI and MCP reject a repair that lowers the failure count but
     expect((await call("a")).structuredContent).toMatchObject({status: "ok", accepted: true});
     const rejected = await call("b");
     expect(rejected.structuredContent).toMatchObject({status: "ok", accepted: false, broken: {count: out.broken.count}});
-    // Each MCP block (structuredContent and its text copy) stays under 2.5 KB plus the store paths it names.
-    const text = (rejected.content as {text: string}[])[0].text;
-    for (const block of [JSON.stringify(rejected.structuredContent), text]) expect(Buffer.byteLength(block)).toBeLessThan(2560 + runs.length * 3);
+    // The whole tool result (structuredContent plus its text copy) stays within 2.5 KB.
+    const mcpStore = join(runs, "repair-guard", "mcp");
+    const whole = Buffer.byteLength(JSON.stringify(rejected));
+    console.log(`guard reject MCP result ${whole} bytes, store ${mcpStore.length} chars`);
+    expect(whole).toBeLessThanOrEqual(2560 + longer(mcpStore) * 2);
   } finally {
     await client?.close();
     rmSync(work, {recursive: true, force: true, maxRetries: 3});

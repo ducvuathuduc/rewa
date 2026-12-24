@@ -255,8 +255,8 @@ export function acceptCandidate(options: GuardOptions, evaluate = reviewScore) {
     if (current && ((current.schema !== "rewa.guard/1" && current.schema !== "rewa.guard/2") || !/^[a-f0-9]{64}$/.test(current.best.digest)))
       throw Error("Invalid Repair Guard state.");
     const best = current && {...current.best, path: join(objects, current.best.digest)};
-    // Responses stay small: the failing-case digest lives in best.json only.
-    const shown = best && (({failing: _failing, ...rest}) => rest)(best);
+    // Rejections stay small: the best's score, receipts and failing-case digest live in best.json.
+    const shown = best && {digest: best.digest, path: best.path};
     if (best && snapshotDigest(snapshot(best.path)) !== best.digest) throw Error("Stored best candidate failed digest verification.");
     const reject = (reason: string, violations: GuardViolation[] = [], score?: GuardScore, broken?: BrokenCases) =>
       ({accepted: false as const, reason, retention, violations, best: shown, score, ...(broken ? {broken} : {})});

@@ -19,7 +19,37 @@ export function rustToolchain(): ToolchainReq {
     adapter: "target", name: "rustc", versionQuery: { command: "rustc", args: ["--version"] },
     installHint: "Put a local Rust toolchain with rustc and a working native linker on PATH.",
     envVars: [...buildVars, "RUSTUP_AUTO_INSTALL"],
+    probe: rustLinkProbe,
   };
+}
+
+let linkProbe: Promise<string | undefined> | undefined;
+
+/**
+ * Compiles and links `fn main(){}` once per process. rustc answers
+ * `--version` on machines without a native linker, and a port built there
+ * would otherwise fail as a candidate build error.
+ */
+export function rustLinkProbe(): Promise<string | undefined> {
+  linkProbe ??= (async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rewa-rust-probe-"));
+    try {
+      writeFileSync(join(dir, "probe.rs"), "fn main() {}\n");
+      const exe = join(dir, process.platform === "win32" ? "probe.exe" : "probe");
+      const run = await runChild({ command: "rustc", cwd: dir, args: ["--edition=2021", "probe.rs", "-o", exe] }, {
+        stdin: "", timeoutMs: 90_000,
+        env: childEnv({ toolchainVars: buildVars, vars: { RUSTUP_AUTO_INSTALL: "0" }, keyValues: currentKeyValues() }),
+      });
+      if (run.kind === "spawn error") return run.message;
+      if (run.kind !== "exited") return `rustc ${run.kind}`;
+      if (run.code === 0 && existsSync(exe)) return undefined;
+      const tail = run.stderr.trim().split(/\r?\n/).filter(l => /linker|link\.exe|cc|error/i.test(l)).slice(0, 2).join(" ");
+      return `rustc cannot link a program (${tail.slice(0, 300) || "exit " + run.code}); install the MSVC C++ build tools or select a GNU toolchain`;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  })();
+  return linkProbe;
 }
 
 export const rustTypes: Readonly<Partial<Record<CanonicalTag, string>>> = {

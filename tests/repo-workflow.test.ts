@@ -76,6 +76,20 @@ it("uses the public name of an overloaded default, excludes type exports and inc
   }
 });
 
+it("refuses package scope for pairs other than typescript->go instead of returning the Go plan", async () => {
+  const mcp = createTwinportMcp({ approved: false, runsDir: join(dirname(root), "runs"), cwd: root, keyValues: [], log: () => {} });
+  try {
+    for (const pair of ["typescript->rust", "javascript->typescript"]) {
+      const result = await mcp.handleCall("plan", { repoRoot: ".", pair, scope: "package" });
+      const body = JSON.stringify(result.structuredContent);
+      expect(body).toContain("support typescript->go only");
+      expect(body).not.toContain("go-port");
+    }
+  } finally {
+    await mcp.close();
+  }
+});
+
 it("rejects missing APIs, missing CLI calls, extra rows and changed outputs", () => {
   const plan = packagePlan(root);
   const left = join(root, "left.jsonl"),

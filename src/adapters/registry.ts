@@ -325,7 +325,17 @@ export function createRegistry(pairs: readonly AdapterPair[]): Registry {
       const p = get(name);
       const timeoutMs = opts.timeoutMs ?? VERSION_QUERY_TIMEOUT_MS;
       const env = opts.env ?? process.env;
-      const outcomes = await Promise.all(p.toolchains.map((tc) => runVersionQuery(tc, timeoutMs, env)));
+      const outcomes = await Promise.all(p.toolchains.map(async (tc) => {
+        const o = await runVersionQuery(tc, timeoutMs, env);
+        if (o.status !== "ok" || tc.probe === undefined) return o;
+        let failure: string | undefined;
+        try {
+          failure = await tc.probe();
+        } catch (e) {
+          failure = e instanceof Error ? e.message : String(e);
+        }
+        return failure === undefined ? o : { ...o, status: "exit code" as const, detail: `toolchain probe failed: ${failure}` };
+      }));
       const results: ToolchainResult[] = p.toolchains.map((tc, i) => {
         const o = outcomes[i];
         return {

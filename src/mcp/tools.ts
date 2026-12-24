@@ -624,7 +624,9 @@ const plan: Handler<"plan"> = async (call, args) => {
   if (!isDir(repoRoot)) missing.push({ field: "repoRoot", message: `source checkout not found: ${repoRoot}` });
   if (missing.length > 0 || pair === undefined) throw notFound(missing);
   if (args.scope === "package") {
-    if (pair.sourceLang !== "typescript") throw invalid([{ field: "scope", message: "Package inventory requires a TypeScript source." }]);
+    if (pair.pair !== "typescript->go") {
+      throw invalid([{ field: "scope", message: `Package inventory and verification support typescript->go only; use scope "units" for ${pair.pair}.` }]);
+    }
     return { status: "ok", pair: pair.pair, repoRoot, ...packagePlan(repoRoot, path => call.read(path)) };
   }
   const source = pair.source();

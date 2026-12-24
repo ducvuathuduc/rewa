@@ -3,8 +3,8 @@
 // that need it fail with that message and are never skipped.
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach } from "vitest";
 
@@ -76,6 +76,31 @@ export function findGo(): string {
   }
   if (go instanceof Error) throw go;
   return go;
+}
+
+let rustLink: boolean | undefined;
+
+/**
+ * True when rustc can compile and link `fn main(){}` here. rustc without a
+ * native linker (MSVC link.exe) still answers `--version`; on such machines
+ * the Rust build tests are replaced by the test that the gate reports a
+ * missing toolchain (src/adapters/lang/rust.ts rustLinkProbe).
+ */
+export function rustLinks(): boolean {
+  if (rustLink === undefined) {
+    const dir = mkdtempSync(join(tmpdir(), "rewa-rust-links-"));
+    try {
+      writeFileSync(join(dir, "probe.rs"), "fn main() {}\n");
+      const exe = join(dir, process.platform === "win32" ? "probe.exe" : "probe");
+      const res = spawnSync("rustc", ["--edition=2021", "probe.rs", "-o", exe], {
+        cwd: dir, encoding: "utf8", windowsHide: true, timeout: 90_000,
+      });
+      rustLink = res.status === 0 && existsSync(exe);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  return rustLink;
 }
 
 /**

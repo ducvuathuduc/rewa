@@ -7,6 +7,9 @@ import { run } from "../../src/toolkit-cli.js";
 import { parseTrace, printTrace } from "../../src/engine/trace-codec.js";
 import { MockLLMClient } from "../../src/analyst/llm.js";
 import { PORT_LLM_SERVICE, PORT_SIE_SERVICE } from "../../src/toolkit-cli/commands/port.js";
+import { rustLinks } from "../helpers/toolchains.js";
+
+const links = rustLinks();
 
 const root = mkdtempSync(join(tmpdir(), "rewa-rust-test-"));
 const runsDir = join(root, "runs");
@@ -54,7 +57,7 @@ describe("TypeScript -> Rust, offline", () => {
   const correct = join(fixtures, "ts-rust", "correct");
   const mutant = join(fixtures, "ts-rust", "mutant");
 
-  it("compiles, replays and gates the port command's Rust artifact with an offline completion", async () => {
+  it.runIf(links)("compiles, replays and gates the port command's Rust artifact with an offline completion", async () => {
     const code = readFileSync(join(correct, "port.rs"), "utf8");
     const llm = new MockLLMClient(() => ({
       text: "```rust\n" + code + "```\n", usage: { inputTokens: 0, outputTokens: 0 },
@@ -75,7 +78,7 @@ describe("TypeScript -> Rust, offline", () => {
     expect(log).toContain("port files: port.rs");
   });
 
-  it("records real TS calls via CLI, replays the same trace and gates Rust via CLI and MCP", async () => {
+  it.runIf(links)("records real TS calls via CLI, replays the same trace and gates Rust via CLI and MCP", async () => {
     const flags = ["--pair", pair, "--repo", repoRoot];
     const plan = await cli("plan", ...flags, "--json");
     expect(plan.code, plan.err).toBe(0);
@@ -124,6 +127,19 @@ describe("TypeScript -> Rust, offline", () => {
     expect(timeout.reason).toContain("source timeout");
   });
 
+  it.runIf(!links)("reports a rustc that cannot link as a missing toolchain, not a failed candidate build", async () => {
+    const response = await mcp.handleCall("record", { pair, repoRoot, unit, configPath });
+    const text = JSON.stringify(response.structuredContent);
+    expect(text).toContain('missing toolchain \\"rustc\\"');
+    expect(text).toContain("cannot link");
+    expect(text).not.toContain('"failingCheck":"build"');
+    const result = await cli("gate", "--repo", repoRoot, "--pair", pair, "--unit", unit,
+      "--port-dir", correct, "--approve", "--config", configPath);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("cannot link");
+    expect(result.out + result.err).not.toContain("failed (build)");
+  });
+
   it("marks unsupported declarations in plan and refuses them before a gate can pass", async () => {
     const repo = join(root, "dates");
     mkdirSync(repo);
@@ -133,10 +149,10 @@ describe("TypeScript -> Rust, offline", () => {
     const result = await cli("gate", "--repo", repo, "--pair", pair, "--unit", "date.ts#epoch",
       "--port-dir", correct, "--approve", "--config", configPath);
     expect(result.code).toBe(1);
-    expect(result.err).toContain("unsupported Rust type: datetime");
+    expect(result.err).toContain(links ? "unsupported Rust type: datetime" : "cannot link");
   });
 
-  it("rejects compile errors, panics, missing outcomes and missing symbols", async () => {
+  it.runIf(links)("rejects compile errors, panics, missing outcomes and missing symbols", async () => {
     const base = { pair, repoRoot, unit, configPath };
     const { tracePath } = await call("record", base);
     for (const [name, code, failingCheck, diagnostic] of [
@@ -153,7 +169,7 @@ describe("TypeScript -> Rust, offline", () => {
     }
   });
 
-  it("checks an actual string and list port, excludes unrelated files and detects stdout drift", async () => {
+  it.runIf(links)("checks an actual string and list port, excludes unrelated files and detects stdout drift", async () => {
     const repo = join(root, "labels");
     mkdirSync(repo);
     writeFileSync(join(repo, "labels.ts"),
@@ -175,7 +191,7 @@ describe("TypeScript -> Rust, offline", () => {
   });
 });
 
-it("Python -> Rust preserves floor division, including a mapped zero divisor, and rejects truncation", async () => {
+it.runIf(links)("Python -> Rust preserves floor division, including a mapped zero divisor, and rejects truncation", async () => {
   const pair = "python->rust";
   const repoRoot = join(fixtures, "py-go", "source");
   const unit = "pricing/buckets.py#bucket";

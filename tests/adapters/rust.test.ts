@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { rustLinks } from "../helpers/toolchains.js";
 import { createRustTarget } from "../../src/adapters/lang/rust.js";
 import { decodeRustResult, encodeRustArg } from "../../src/adapters/lang/rust-wire.js";
 import { bool, bytes, float, int, list, str } from "../../src/engine/canonical.js";
@@ -26,7 +27,7 @@ function signature(types: CanonicalType[], returns: CanonicalType): UnitSignatur
   return { unit: { file: "f.ts", symbol: "check" }, params: types.map((type, i) => ({ name: "p" + i, type })), returns };
 }
 
-it("keeps stdout separate, round-trips borrowed Unicode, nested arrays, NULs, bytes and flags", async () => {
+it.runIf(rustLinks())("keeps stdout separate, round-trips borrowed Unicode, nested arrays, NULs, bytes and flags", async () => {
   const dir = port('pub fn check(s: &str, v: &[Vec<String>], b: &[u8], enabled: bool) -> Vec<Vec<String>> {' +
     'assert!(enabled && b == [0, 255]); println!("ok"); let mut result = v.to_vec(); result.push(vec![s.to_owned()]); result }');
   const nested: CanonicalType = { t: "list", of: { t: "list", of: { t: "str" } } };
@@ -41,7 +42,7 @@ it("keeps stdout separate, round-trips borrowed Unicode, nested arrays, NULs, by
   });
 });
 
-it("preserves -0 and subnormals, refuses stale executables on failed rebuild", async () => {
+it.runIf(rustLinks())("preserves -0 and subnormals, refuses stale executables on failed rebuild", async () => {
   const dir = port("pub fn check(a: Vec<f64>) -> Vec<f64> { a }");
   const floats: CanonicalType = { t: "list", of: { t: "float" } };
   const sig = signature([floats], floats);

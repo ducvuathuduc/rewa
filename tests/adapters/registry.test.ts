@@ -115,6 +115,20 @@ describe("unknown Language_Pair (Requirement 2.5)", () => {
 });
 
 describe("toolchain check (Requirement 2.4)", () => {
+  it("a failing toolchain probe is a missing toolchain, not a candidate build failure", async () => {
+    const dir = tmpDir();
+    const linker: ToolchainReq = { ...nodeTool("target", "rustc", 'console.log("rustc 1.0")'), probe: async () => "cannot link" };
+    const fx = fixturePair(plantedProject(), { toolchains: [nodeTool("source", "fixc", 'console.log("fixc 1")'), linker] });
+    const reg = createRegistry([fx]);
+    const { audit } = auditIn(dir);
+    const err = await reg.checkToolchains(FIXTURE_PAIR, { audit }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ToolchainMissingError);
+    const failures = (err as ToolchainMissingError).failures;
+    expect(failures.map((f) => [f.toolchain, f.detail])).toEqual([["rustc", "toolchain probe failed: cannot link"]]);
+    const ok = createRegistry([fixturePair(plantedProject(), { toolchains: [{ ...linker, probe: async () => undefined }] })]);
+    await expect(ok.checkToolchains(FIXTURE_PAIR, { audit })).resolves.toHaveLength(1);
+  });
+
   it("records each version in the Audit_Log and passes only declared variables to the query", async () => {
     const dir = tmpDir();
     const script = 'console.log(JSON.stringify({home: process.env.FIXTGT_HOME ?? null, key: process.env.OPENAI_API_KEY ?? null}))';

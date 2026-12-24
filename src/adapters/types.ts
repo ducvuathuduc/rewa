@@ -129,6 +129,14 @@ export interface ToolchainReq {
   installHint: string;
   /** Names of parent variables the toolchain needs; passed to its child processes (Requirement 6.9). */
   envVars: string[];
+  /**
+   * Optional functional probe run after a successful version query, for
+   * toolchains whose version answers while the toolchain still cannot build
+   * (rustc without a native linker). Resolves to a failure message, or
+   * undefined when the toolchain works. A failure is a missing toolchain,
+   * never a candidate build failure.
+   */
+  probe?: () => Promise<string | undefined>;
 }
 
 /** One registered Language_Pair (glossary "Adapter_Pair"). */

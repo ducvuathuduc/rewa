@@ -62,3 +62,51 @@ it.skipIf(!hasGo)("scores trusted Go candidates through CLI and MCP and retains 
     rmSync(work, {recursive: true, force: true, maxRetries: 3});
   }
 }, 60000);
+
+const escapeGo = (replacements: string) =>
+  'package port\n\nimport "strings"\n\nvar htmlEscapes = strings.NewReplacer(\n\t"&", "&amp;",\n\t"<", "&lt;",\n\t">", "&gt;",\n\t`"`, "&quot;",\n' +
+  replacements + ')\n\nfunc Escape(value string) string {\n\treturn htmlEscapes.Replace(value)\n}\n';
+
+it.skipIf(!hasGo)("CLI and MCP reject a repair that lowers the failure count but breaks a passing case (bug 2)", async () => {
+  const work = mkdtempSync(join(tmpdir(), "rewa-guard-retention-"));
+  const cwd = join(work, "project"), runs = join(work, "runs");
+  // A escapes ' as &#x27; (wrong); B fixes it but also escapes the backtick, breaking a case A passed.
+  for (const [name, extra] of [["a", '\t"\'", "&#x27;",\n'], ["b", '\t"\'", "&#39;",\n\t"`", "&#96;",\n']] as const) {
+    mkdirSync(join(cwd, name), {recursive: true});
+    writeFileSync(join(cwd, name, "escape.go"), escapeGo(extra));
+  }
+  const store = join(runs, "repair-guard", "cli");
+  const invoke = (name: string) => spawnSync(process.execPath,
+    ["--import", "tsx", join(root, "src/rewa-cli.ts"), "guard", "accept", join(cwd, name), "--suite", "escape", "--store", store],
+    {cwd: root, env, encoding: "utf8", timeout: 120000, windowsHide: true});
+  let client: Client | undefined;
+  try {
+    const a = invoke("a");
+    expect(a.status, a.stderr + a.stdout).toBe(0);
+    const b = invoke("b");
+    expect(b.status, b.stderr + b.stdout).toBe(1);
+    const out = JSON.parse(b.stdout);
+    expect(out).toMatchObject({accepted: false, retention: "case", broken: {count: expect.any(Number)}});
+    expect(out.score.table).toBeLessThan(JSON.parse(a.stdout).score.table);
+    expect(Buffer.byteLength(b.stdout)).toBeLessThan(1024 + store.length * 4);
+    const detail = JSON.parse(readFileSync(out.broken.detail, "utf8"));
+    expect(detail.broken.length).toBe(out.broken.count);
+    expect(JSON.stringify(detail.broken)).toContain("`");
+
+    client = new Client({name: "guard-retention", version: "1.0.0"});
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: ["--import", tsx, join(root, "src/mcp/rewa-mcp.ts"), "--runs-dir", runs, "--approve"],
+      cwd, env, stderr: "pipe",
+    }));
+    const call = (candidate: string) => client!.callTool({name: "guard", arguments: {candidate, suite: "escape", pool: "mcp"}});
+    expect((await call("a")).structuredContent).toMatchObject({status: "ok", accepted: true});
+    const rejected = await call("b");
+    expect(rejected.structuredContent).toMatchObject({status: "ok", accepted: false, broken: {count: out.broken.count}});
+    // Each MCP block (structuredContent and its text copy) stays under 2.5 KB plus the store paths it names.
+    const text = (rejected.content as {text: string}[])[0].text;
+    for (const block of [JSON.stringify(rejected.structuredContent), text]) expect(Buffer.byteLength(block)).toBeLessThan(2560 + runs.length * 3);
+  } finally {
+    await client?.close();
+    rmSync(work, {recursive: true, force: true, maxRetries: 3});
+  }
+}, 300000);

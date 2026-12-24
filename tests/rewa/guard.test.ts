@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { acceptCandidate, compareGuardScores, inspectGuardSource } from "../../src/rewa/guard.js";
+import { canonicalDigest } from "../../src/rewa/canonical.js";
 
 const work: string[] = [];
 afterEach(() => work.splice(0).forEach(path => rmSync(path, {recursive: true, force: true})));
@@ -80,5 +81,74 @@ describe("Repair Guard", () => {
     rmSync(test);
     const rejected = acceptCandidate(options, evaluate);
     expect(rejected).toMatchObject({accepted: false, best: {digest: first.best!.digest}, violations: [{kind: "protected-file"}]});
+  });
+});
+
+describe("Repair Guard per-case retention (bug 2)", () => {
+  function setup() {
+    const root = mkdtempSync(join(tmpdir(), "rewa-guard-retain-"));
+    work.push(root);
+    const candidate = join(root, "candidate");
+    mkdirSync(candidate);
+    writeFileSync(join(candidate, "port.go"), 'package port\nfunc Port() string { return "a" }\n');
+    return {root, candidate, store: join(root, "store")};
+  }
+  const scored = (failing: string[], table = failing.length) => () => ({
+    score: {...score, table}, binding: "fixed", failing,
+    samples: Object.fromEntries(failing.map(k => [k, "sample of " + k])),
+  });
+  const edit = (candidate: string, n: number) => writeFileSync(join(candidate, "port.go"), `package port\nfunc Port() string { return "${n}" }\n`);
+
+  it("rejects a candidate that lowers the total but breaks a previously passing case", () => {
+    const {candidate, store} = setup();
+    expect(acceptCandidate({candidate, store, suite: "escape"}, scored(["t:a", "t:b", "t:c"]))).toMatchObject({accepted: true, retention: "case"});
+    edit(candidate, 2);
+    const result = acceptCandidate({candidate, store, suite: "escape"}, scored(["t:d"]));
+    expect(result).toMatchObject({accepted: false, reason: "Candidate broke 1 previously passing case(s).",
+      broken: {count: 1, sample: [{key: "t:d", sample: "sample of t:d"}]}});
+    const detail = JSON.parse(readFileSync((result as {broken: {detail: string}}).broken.detail, "utf8"));
+    expect(detail.broken).toEqual([{key: "t:d", sample: "sample of t:d"}]);
+    expect(JSON.stringify(result).length).toBeLessThan(1024);
+  });
+
+  it("accepts a strict improvement", () => {
+    const {candidate, store} = setup();
+    acceptCandidate({candidate, store, suite: "escape"}, scored(["t:a", "s:short:1:0"]));
+    edit(candidate, 2);
+    expect(acceptCandidate({candidate, store, suite: "escape"}, scored(["s:short:1:0"]))).toMatchObject({accepted: true});
+    edit(candidate, 3);
+    expect(acceptCandidate({candidate, store, suite: "escape"}, scored(["t:a"]))).toMatchObject({accepted: false, broken: {count: 1}});
+  });
+
+  it("count retention keeps the old behavior and is fixed per store", () => {
+    const {candidate, store} = setup();
+    acceptCandidate({candidate, store, suite: "escape", retention: "count"}, scored(["t:a", "t:b", "t:c"]));
+    edit(candidate, 2);
+    expect(acceptCandidate({candidate, store, suite: "escape", retention: "count"}, scored(["t:d"]))).toMatchObject({accepted: true, retention: "count"});
+    edit(candidate, 3);
+    expect(acceptCandidate({candidate, store, suite: "escape"}, scored([]))).toMatchObject({accepted: false, reason: expect.stringContaining("configuration")});
+  });
+
+  it("migrates a v1 store by rescoring the stored best", () => {
+    const {candidate, store} = setup();
+    acceptCandidate({candidate, store, suite: "escape"}, scored(["t:a"]));
+    const statePath = join(store, "best.json");
+    const state = JSON.parse(readFileSync(statePath, "utf8"));
+    // A beta.2 store: schema 1, no retention in the policy, no case list.
+    delete state.best.failing;
+    delete state.retention;
+    state.schema = "rewa.guard/1";
+    state.policy = canonicalDigest({suite: "escape", target: "go", member: null, heldOut: null, protect: null});
+    writeFileSync(statePath, JSON.stringify(state));
+    const seen: string[] = [];
+    const evaluate = (next: string[]) => (_o: unknown, dir: string) => {
+      seen.push(dir.endsWith("best") ? "best" : "candidate");
+      return scored(dir.endsWith("best") ? ["t:a"] : next)();
+    };
+    edit(candidate, 2);
+    expect(acceptCandidate({candidate, store, suite: "escape"}, evaluate(["t:b"]))).toMatchObject({accepted: false, broken: {count: 1, sample: [{key: "t:b"}]}});
+    expect(seen).toEqual(["candidate", "best"]);
+    expect(acceptCandidate({candidate, store, suite: "escape"}, evaluate([]))).toMatchObject({accepted: true});
+    expect(JSON.parse(readFileSync(statePath, "utf8"))).toMatchObject({schema: "rewa.guard/2", retention: "case", best: {failing: {count: 0}}});
   });
 });

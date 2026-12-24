@@ -55,6 +55,12 @@ export interface ReviewOptions {
   onCargoRead?: (path: string) => void;
   /** Local consumers may inspect oracle outputs after the review verifies the pinned assets. */
   onOracleTable?: (values: readonly string[]) => void;
+  /**
+   * Stable keys of every failing case (table `t:<hash>`, fresh sessions
+   * `s:<kind>:<session>:<index>`, warm stream `w:<index>`) with a short sample
+   * per key. Repair Guard uses them for per-case retention.
+   */
+  onFailingCases?: (keys: readonly string[], samples: Readonly<Record<string, string>>) => void;
   suite: Suite; candidate: string; input?: string; challenge?: string; verify?: string; runsDir: string;
   /** Request the full schedule even when static analysis finds no state. */
   schedule?: "full";
@@ -552,6 +558,16 @@ function run(o: ReviewOptions, cwd: string) {
     warm.forEach((_, i) => {
       if (!same(got[i], warmExpected[i])) misses.push({ session: -1, kind: "warm", index: i, calls: warm, want: warmExpected[i], got: got[i] });
     });
+  }
+
+  if (o.onFailingCases) {
+    const samples: Record<string, string> = {};
+    for (const d of differences) samples["t:" + sha256Hex(d.op + "\0" + d.value).slice(0, 16)] = (d.op + " " + JSON.stringify(d.value)).slice(0, 60);
+    for (const m of misses) {
+      const key = m.kind === "warm" ? "w:" + m.index : "s:" + m.kind + ":" + m.session + ":" + m.index;
+      samples[key] ??= (m.kind + " " + JSON.stringify(m.calls[m.index])).slice(0, 60);
+    }
+    o.onFailingCases(Object.keys(samples).sort(), samples);
   }
 
   // Witnesses. Reduce the shortest table difference, or else the earliest

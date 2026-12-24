@@ -122,11 +122,19 @@ function withGoModule(dir: string, files: Files, onRead?: (path: string) => void
   }
 }
 
+/**
+ * "case" (default): a candidate must keep every case the best candidate passes
+ * and must not raise any failure counter. "count": only the counters, the
+ * behavior before 0.2.0-beta.3. The mode is part of the store policy.
+ */
+export type GuardRetention = "case" | "count";
+
 export interface GuardOptions extends Pick<ReviewOptions, "suite" | "target" | "member"> {
   candidate: string;
   store: string;
   heldOut?: string;
   protect?: string;
+  retention?: GuardRetention;
   onRead?: (path: string) => void;
 }
 
@@ -136,6 +144,9 @@ interface Evaluation {
   receipt?: string;
   heldOutReceipt?: string;
   outputs?: readonly string[];
+  /** Stable keys of the failing cases (review onFailingCases; held-out keys prefixed "h"). */
+  failing?: readonly string[];
+  samples?: Readonly<Record<string, string>>;
 }
 
 interface Best {
@@ -143,23 +154,43 @@ interface Best {
   score: GuardScore;
   receipt?: string;
   heldOutReceipt?: string;
+  /** Count and digest of the failing-case list in cases/<digest>.json. */
+  failing?: { count: number; sha256: string };
 }
 
 interface State {
-  schema: "rewa.guard/1";
+  schema: "rewa.guard/1" | "rewa.guard/2";
   policy: string;
   binding: string;
   protectedFiles: Record<string, string>;
+  retention?: GuardRetention;
   best: Best;
 }
+
+/** At most three broken cases with short samples; the full list is written to `detail`. */
+export interface BrokenCases {
+  count: number;
+  sample: { key: string; sample: string }[];
+  detail: string;
+}
+
+const failingDigest = (keys: readonly string[]) => canonicalDigest([...keys].sort());
 
 function reviewScore(options: GuardOptions, candidate: string, runsDir: string): Evaluation {
   const {suite, target, member, heldOut} = options;
   let outputs: readonly string[] = [];
+  const failing: string[] = [];
+  const samples: Record<string, string> = {};
+  const collect = (prefix: string) => (keys: readonly string[], found: Readonly<Record<string, string>>) => {
+    for (const key of keys) {
+      failing.push(prefix + key);
+      samples[prefix + key] = found[key] ?? "";
+    }
+  };
   // Candidate syntax can change between attempts. Compare identical call schedules.
   const publicRun = review({
     suite, target, member, runsDir, candidate, schedule: "full", shrinkRuns: 0,
-    onOracleTable: values => { outputs = values; },
+    onOracleTable: values => { outputs = values; }, onFailingCases: collect(""),
   });
   const requireReceipt = (r: ReturnType<typeof review>) => {
     if (!r.receipt || (r.decision !== "passed" && r.decision !== "failed"))
@@ -173,11 +204,11 @@ function reviewScore(options: GuardOptions, candidate: string, runsDir: string):
     const {candidate: _candidate, ...fields} = JSON.parse(readFileSync(file, "utf8")).binding;
     return fields;
   };
-  const privateRun = heldOut === undefined ? undefined : review({suite, target, member, runsDir, candidate, challenge: heldOut, schedule: "full", shrinkRuns: 0});
+  const privateRun = heldOut === undefined ? undefined : review({suite, target, member, runsDir, candidate, challenge: heldOut, schedule: "full", shrinkRuns: 0, onFailingCases: collect("h")});
   const heldOutReceipt = privateRun && requireReceipt(privateRun);
   return {
     binding: canonicalDigest([binding(receipt), heldOutReceipt ? binding(heldOutReceipt) : null]),
-    outputs, receipt, heldOutReceipt,
+    outputs, receipt, heldOutReceipt, failing: failing.sort(), samples,
     score: {
       build: true, table: Number(publicRun.failures), sequence: Number(publicRun.sequenceFailures),
       heldOut: privateRun ? Number(privateRun.failures) + Number(privateRun.sequenceFailures) : null,
@@ -194,6 +225,8 @@ export function acceptCandidate(options: GuardOptions, evaluate = reviewScore) {
   const heldOut = options.heldOut === undefined ? undefined : resolve(options.heldOut);
   const protect = options.protect === undefined ? undefined : resolve(options.protect);
   const target = options.target ?? "go";
+  const retention: GuardRetention = options.retention ?? "case";
+  if (retention !== "case" && retention !== "count") throw Error("Choose retention case or count.");
   const currentFiles = () => {
     const files = snapshot(candidate, read);
     return target === "go" ? withGoModule(candidate, files, read) : files;
@@ -219,18 +252,24 @@ export function acceptCandidate(options: GuardOptions, evaluate = reviewScore) {
     const statePath = join(store, "best.json");
     const objects = join(store, "objects");
     const current = existsSync(statePath) ? JSON.parse(ordinaryFile(statePath).toString("utf8")) as State : undefined;
-    if (current && (current.schema !== "rewa.guard/1" || !/^[a-f0-9]{64}$/.test(current.best.digest)))
+    if (current && ((current.schema !== "rewa.guard/1" && current.schema !== "rewa.guard/2") || !/^[a-f0-9]{64}$/.test(current.best.digest)))
       throw Error("Invalid Repair Guard state.");
     const best = current && {...current.best, path: join(objects, current.best.digest)};
+    // Responses stay small: the failing-case digest lives in best.json only.
+    const shown = best && (({failing: _failing, ...rest}) => rest)(best);
     if (best && snapshotDigest(snapshot(best.path)) !== best.digest) throw Error("Stored best candidate failed digest verification.");
-    const reject = (reason: string, violations: GuardViolation[] = [], score?: GuardScore) =>
-      ({accepted: false as const, reason, violations, best, score});
+    const reject = (reason: string, violations: GuardViolation[] = [], score?: GuardScore, broken?: BrokenCases) =>
+      ({accepted: false as const, reason, retention, violations, best: shown, score, ...(broken ? {broken} : {})});
 
-    const policyDigest = () => canonicalDigest({
+    // Stores written before per-case retention (rewa.guard/1) have no retention in their policy.
+    const legacy = current?.schema === "rewa.guard/1";
+    const policyFields = (withRetention: boolean) => ({
       suite: options.suite, target, member: options.member ?? null,
       heldOut: heldOut ? [heldOut, sha256Hex(ordinaryFile(heldOut, read))] : null,
       protect: protect ? [protect, sha256Hex(ordinaryFile(protect, read))] : null,
+      ...(withRetention ? {retention} : {}),
     });
+    const policyDigest = () => canonicalDigest(policyFields(!legacy));
     let policy: string;
     try { policy = policyDigest(); }
     catch (error) {
@@ -275,6 +314,46 @@ export function acceptCandidate(options: GuardOptions, evaluate = reviewScore) {
     const regressions = best ? compareGuardScores(scored.score, best.score) : [];
     if (regressions.length)
       return reject("Candidate regressed in " + regressions.join(", ") + ".", [], scored.score);
+    const failing = [...(scored.failing ?? [])].sort();
+    if (best && retention === "case") {
+      // The failing cases of the stored best: from its case list, or by scoring
+      // the stored snapshot once when the store predates per-case retention.
+      let previous: readonly string[];
+      if (best.failing) {
+        const list = JSON.parse(ordinaryFile(join(store, "cases", best.digest + ".json")).toString("utf8")) as {failing: string[]};
+        if (!Array.isArray(list.failing) || failingDigest(list.failing) !== best.failing.sha256)
+          throw Error("Stored failing-case list failed digest verification.");
+        previous = list.failing;
+      } else {
+        let rescored: Evaluation;
+        const stagedBest = join(stage, "best");
+        for (const [file, bytes] of snapshot(best.path)) {
+          mkdirSync(dirname(join(stagedBest, file)), {recursive: true});
+          writeFileSync(join(stagedBest, file), bytes, {flag: "wx"});
+        }
+        try { rescored = evaluate({...options, heldOut}, stagedBest, join(store, "reviews")); }
+        catch (error) { return reject("Rescore the stored best in a new store: " + (error as Error).message, [], scored.score); }
+        if (!rescored.score.build || rescored.binding !== current!.binding)
+          return reject("Rescore the stored best in a new store: its review no longer matches.", [], scored.score);
+        previous = rescored.failing ?? [];
+      }
+      const before = new Set(previous);
+      const broken = failing.filter(key => !before.has(key));
+      if (broken.length) {
+        const detail = join(store, "rejected", digest + ".json");
+        mkdirSync(dirname(detail), {recursive: true});
+        writeFileSync(detail, JSON.stringify({candidate: digest, best: best.digest,
+          broken: broken.map(key => ({key, sample: scored.samples?.[key] ?? ""}))}, null, 2) + "\n");
+        return reject(`Candidate broke ${broken.length} previously passing case(s).`, [], scored.score, {
+          count: broken.length, detail,
+          // Three keys with distinct samples; sequence keys often repeat one input.
+          // Table cases first: they name one input each.
+          sample: [...broken].sort((x, y) => Number(!x.startsWith("t:")) - Number(!y.startsWith("t:")))
+            .filter((key, i, keys) => keys.findIndex(k => scored.samples?.[k] === scored.samples?.[key]) === i)
+            .slice(0, 3).map(key => ({key, sample: (scored.samples?.[key] ?? "").slice(0, 80)})),
+        });
+      }
+    }
 
     mkdirSync(objects, {recursive: true});
     const path = join(objects, digest);
@@ -283,13 +362,19 @@ export function acceptCandidate(options: GuardOptions, evaluate = reviewScore) {
     } else {
       renameSync(stagedCandidate, path);
     }
-    const next = {digest, score: scored.score, receipt: scored.receipt, heldOutReceipt: scored.heldOutReceipt};
-    const state: State = {schema: "rewa.guard/1", policy, binding: scored.binding, protectedFiles, best: next};
+    const cases = join(store, "cases", digest + ".json");
+    mkdirSync(dirname(cases), {recursive: true});
+    writeFileSync(cases, JSON.stringify({failing, samples: Object.fromEntries(failing.map(key => [key, scored.samples?.[key] ?? ""]))}, null, 2) + "\n");
+    const next: Best = {digest, score: scored.score, receipt: scored.receipt, heldOutReceipt: scored.heldOutReceipt,
+      failing: {count: failing.length, sha256: failingDigest(failing)}};
+    // Writing the new state upgrades a legacy store; its policy then includes retention.
+    const nextPolicy = legacy ? canonicalDigest(policyFields(true)) : policy;
+    const state: State = {schema: "rewa.guard/2", policy: nextPolicy, binding: scored.binding, protectedFiles, retention, best: next};
     const pending = join(stage, "best.json");
     writeFileSync(pending, JSON.stringify(state, null, 2) + "\n", {flag: "wx"});
     renameSync(pending, statePath);
-    return {accepted: true as const, reason: best ? "Candidate did not regress." : "Candidate established the baseline.",
-      best: {...next, path}, violations: [], score: scored.score};
+    return {accepted: true as const, reason: best ? (retention === "case" ? "Candidate kept every passing case and did not regress." : "Candidate did not regress.") : "Candidate established the baseline.",
+      retention, best: {digest, score: scored.score, receipt: scored.receipt, heldOutReceipt: scored.heldOutReceipt, path}, violations: [], score: scored.score};
   } finally {
     if (stage) rmSync(stage, {force: true, recursive: true, maxRetries: 3});
     rmdirSync(lock);

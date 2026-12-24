@@ -176,6 +176,7 @@ export const TOOL_SCHEMAS = {
       heldOut: str("Protected reviewer challenge file inside the server working directory.").optional(),
       protect: str("Additional owner-controlled file to protect.").optional(),
       pool: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/).optional(),
+      retention: z.enum(["case", "count"]).optional().describe("case (default): reject a candidate that fails any case the best candidate passes. count: compare failure counts only. Part of the store policy."),
     },
   },
   project: {
@@ -839,7 +840,7 @@ const guardTool: Handler<"guard"> = async (call, args) => {
   const heldOut = args.heldOut === undefined ? undefined : reviewPath(call, "heldOut", args.heldOut, base);
   const protect = args.protect === undefined ? undefined : reviewPath(call, "protect", args.protect, base);
   const result = acceptCandidate({
-    suite: args.suite ?? "date", candidate, store, target: args.target, member: args.member, heldOut, protect,
+    suite: args.suite ?? "date", candidate, store, target: args.target, member: args.member, heldOut, protect, retention: args.retention,
     onRead: path => {
       call.read(path);
       // Inputs come back from reviewPath as real paths, so a working directory reached through an alias or a link contains them by its real path only.

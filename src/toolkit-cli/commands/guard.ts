@@ -17,6 +17,7 @@ export const guardCommand: CommandSpec = {
     {name: "protect", kind: "file", value: "<file>", description: "Additional owner-controlled file to pin in the store."},
     {name: "store", kind: "path", value: "<dir>", description: "Dedicated store for this candidate lineage. Defaults to repair-guard under the runs directory."},
     {name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the default repair-guard store."},
+    {name: "retention", kind: "string", value: "<mode>", description: "case (default): reject a candidate that fails any case the best passes. count: compare failure counts only. Fixed per store."},
   ],
   examples: ["guard accept review/date/good --store ../date-guard"],
   async run(flags, ctx) {
@@ -25,6 +26,9 @@ export const guardCommand: CommandSpec = {
       throw new CliStop(2, "Choose --suite date, escape, integer or float.", true);
     if (target !== "go" && target !== "rust" && target !== "python" && target !== "cargo")
       throw new CliStop(2, "Choose --target go, rust, python or cargo.", true);
+    const retention = flags.retention ?? "case";
+    if (retention !== "case" && retention !== "count")
+      throw new CliStop(2, "Choose --retention case or count.", true);
     try {
       const result = acceptCandidate({
         suite, target, candidate: String(flags.candidate),
@@ -32,6 +36,7 @@ export const guardCommand: CommandSpec = {
         member: flags.member as string | undefined,
         heldOut: flags["held-out"] as string | undefined,
         protect: flags.protect as string | undefined,
+        retention,
       });
       ctx.io.out(JSON.stringify(result) + "\n");
       return result.accepted ? 0 : 1;

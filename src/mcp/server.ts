@@ -140,7 +140,8 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
         keyValues,
       );
       return {
-        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        // Compact text: the same JSON as structuredContent without indentation, so each result costs fewer tokens.
+        content: [{ type: "text", text: JSON.stringify(result) }],
         structuredContent: result,
         ...(result.status === "ok" ? {} : { isError: true }),
       };

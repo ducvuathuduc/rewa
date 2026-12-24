@@ -18,7 +18,7 @@ export const setupMark = [
   "██  ▀▀ ▀▀",
 ].join("\n");
 
-export const firstTask = "Use REWA to port [file] to [language] and check that it behaves the same.";
+export const firstTask = "Use REWA to port this repository to [language]. Write the library and CLI in a separate folder and test both against the original.";
 
 export function terminalPrompt(): SetupPrompt | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY) return;

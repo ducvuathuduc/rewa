@@ -51,13 +51,17 @@ export function currentKeyValues(root: string = PROJECT_ROOT): string[] {
 
 /** Path to the Go toolchain. GO_BIN (env, else the local .env, loaded here so
  *  callers need not load it) wins when non-blank; otherwise the per-user
- *  install under ~/.local/go/bin (go.exe on Windows) when present; else "go". */
+ *  install under ~/.local/go/bin, a Windows MSI install, then PATH. */
 export function goBin(): string {
   loadDotEnv();
   const configured = (process.env.GO_BIN ?? "").trim();
   if (configured !== "") return configured;
   const local = join(homedir(), ".local", "go", "bin", process.platform === "win32" ? "go.exe" : "go");
   if (existsSync(local)) return local;
+  if (process.platform === "win32" && process.env.ProgramFiles) {
+    const system = join(process.env.ProgramFiles, "Go", "bin", "go.exe");
+    if (existsSync(system)) return system;
+  }
   return "go";
 }
 

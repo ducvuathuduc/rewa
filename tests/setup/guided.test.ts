@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { setupCommand } from "../../src/setup/commands.js";
 import { REWA } from "../../src/product.js";
 import { run } from "../../src/toolkit-cli.js";
+import { snapshot } from "../../src/port-project/analyze.js";
 
 const roots: string[] = [];
 
@@ -79,4 +80,27 @@ test("setup with redirected input prints script guidance and does not consume a 
   expect(result.stdout).toContain("rewa setup --agent codex");
   expect(result.stdout).not.toContain("Apply these changes?");
   expect(existsSync(join(box.home, ".cursor"))).toBe(false);
+});
+
+test("Claude project checks require opt-in, bind to unchanged source and can be disabled", async () => {
+  const box = fixture();
+  writeFileSync(join(box.cwd, "package.json"), JSON.stringify({name:"arbitrary",main:"calc.ts"}));
+  writeFileSync(join(box.cwd, "calc.ts"), "export const square = (n:number) => n*n;");
+  const config = join(box.home, ".claude.json");
+  const skill = join(box.home, ".claude", "skills", "rewa-port", "SKILL.md");
+  const args = () => JSON.parse(readFileSync(config, "utf8")).mcpServers.rewa.args;
+  const choose = async (value: string) => {
+    box.input.mockResolvedValueOnce("claude-code").mockResolvedValueOnce(value).mockResolvedValueOnce("yes");
+    expect(await box.cli()).toBe(0);
+  };
+  await choose("no");
+  expect(args()).not.toContain("--go-project");
+  await choose("yes");
+  expect(args().slice(-3)).toEqual(["--go-project", expect.any(String),snapshot(box.cwd).digest]);
+  expect(args()).not.toContain("--approve");
+  expect(readFileSync(skill,"utf8")).toContain("mcp__rewa__generate_go_tests");
+  expect(readFileSync(skill,"utf8")).not.toContain("verify_uuid_go");
+  await choose("no");
+  expect(args()).not.toContain("--go-project");
+  expect(readFileSync(skill,"utf8")).not.toContain("mcp__rewa__verify_go_port");
 });

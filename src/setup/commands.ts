@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { snapshot } from "../port-project/analyze.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,9 +18,15 @@ function context(ctx: CommandContext): SetupContext {
 }
 
 const skillFile = fileURLToPath(new URL("../../plugins/rewa-port/SKILL.md", import.meta.url));
-function skill(ctx: SetupContext) {
+function skill(ctx: SetupContext, project = false) {
   const launch = rewaLaunch(ctx.env);
-  return readFileSync(skillFile, "utf8").trimEnd()
+  let body = readFileSync(skillFile, "utf8").trimEnd();
+  if (project) {
+    const profile = readFileSync(new URL("../../templates/skills/project-go.md", import.meta.url), "utf8");
+    body = body.replace("name: rewa-port", "name: rewa-port\nallowed-tools: mcp__rewa__plan mcp__rewa__generate_go_tests mcp__rewa__verify_go_port")
+      .replace("# Rewrite with REWA", () => "# Rewrite with REWA\n\n" + profile);
+  }
+  return body
     + "\n\nIf the rewa command is unavailable, use this executable and arguments as the command prefix. Append the REWA subcommand and its arguments.\n\n"
     + JSON.stringify([launch.command, ...launch.args]) + "\n";
 }
@@ -30,17 +37,18 @@ function instructions(ctx: SetupContext) {
     + "\n<!-- REWA setup end -->\n";
 }
 
-function targetsFor(agent: AgentAdapter, ctx: SetupContext): Target[] {
+function targetsFor(agent: AgentAdapter, ctx: SetupContext, digest?: string): Target[] {
   const file = resolve(agent.file(ctx));
   const id = agent.id;
   const scope = agent.scope === "project" ? { projectRoot: ctx.cwd } : {};
   if (agent.format === "instructions") return [{ id, file, ...scope, kind: "text", text: instructions(ctx) }];
   const path = [...(agent.keyPath ?? agent.key?.split(".") ?? []), "rewa"];
   const launch = mcpLaunch(ctx.env);
+  if (digest) launch.args.push("--go-project", realpathSync(ctx.cwd),digest);
   const value = agent.server?.(launch) ?? launch;
   const targets: Target[] = [{ id, file, ...scope, kind: "config", path, value, format: agent.format }];
   if (agent.skill) targets.push({
-    id, file: resolve(agent.skill(ctx)), kind: "text", text: skill(ctx), standalone: true,
+    id, file: resolve(agent.skill(ctx)), kind: "text", text: skill(ctx, !!digest), standalone: true,
   });
   return targets;
 }
@@ -58,7 +66,14 @@ async function guidedSetup(ctx: CommandContext): Promise<number> {
       ctx.io.err("Setup cancelled.\n");
       return 0;
     }
-    const targets = selected.flatMap(agent => targetsFor(agent, setupCtx));
+    let digest:string|undefined;
+    if (selected.some(agent => agent.id === "claude-code") && existsSync(join(setupCtx.cwd,"package.json"))) {
+      ctx.io.err("Claude Code can generate tests by executing this TypeScript package and run generated Go code. This is not an OS sandbox. Only enable it for a trusted project. No general shell or MCP write approval is granted.\n");
+      const answer = await prompt.question("Enable automatic Go verification for " + setupCtx.cwd + "? [y/N] ");
+      if (answer === undefined) return 0;
+      if (/^(y|yes)$/i.test(answer.trim())) digest=snapshot(setupCtx.cwd).digest;
+    }
+    const targets = selected.flatMap(agent => targetsFor(agent, setupCtx, agent.id === "claude-code"?digest:undefined));
     const options = { context: setupCtx, uninstall: false, agent: "all", targets };
     const preview = setup({ ...options, dryRun: true });
     if (preview.failed) {
@@ -87,7 +102,9 @@ async function guidedSetup(ctx: CommandContext): Promise<number> {
       ctx.io.out("Open " + names + ". REWA is already set up.\n");
     }
     if (selected.some(agent => agent.id === "aider")) ctx.io.out("Start Aider with aider --read AGENTS.md.\n");
-    ctx.io.out("\nTry asking your agent:\n" + firstTask + "\n");
+    ctx.io.out("\nTry asking your agent:\n" + (digest
+      ? "Use REWA to port this TypeScript package to Go. Generate tests, verify the port and fix the differences."
+      : firstTask) + "\n");
     return 0;
   } finally {
     prompt.close();

@@ -1,0 +1,240 @@
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  mkdirSync,
+  rmSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { it, expect, afterEach } from "vitest";
+import { packagePlan, snapshot } from "../src/port-project/analyze.js";
+import { projectTool, runPort } from "../src/port-project/run.js";
+import { mine } from "../src/port-project/cases.js";
+
+const dirs: string[] = [];
+it("infers calls to imported functions passed to unnamed table helpers", () => {
+  const inputs = mine(
+    new Map([
+      [
+        "tests/example.ts",
+        [
+          'import { trim as subject } from "../index";',
+          'verify(subject,{" abc ": "ignored"});',
+          'compare("group",subject,[["X",2,"ignored"]]);',
+          'const records = [{v: 3, other: "skip"}, {v: false}];',
+          "for(const r of records) subject(r.v);",
+        ].join("\n"),
+      ],
+    ]),
+  );
+  expect(inputs.calls.get("trim")).toEqual([[" abc "], ["X", 2], [3], [false]]);
+});
+const temp = () => {
+  const dir = mkdtempSync(join(tmpdir(), "new-package-"));
+  dirs.push(dir);
+  return dir;
+};
+function put(root: string, file: string, value: string) {
+  const dest = join(root, file);
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, value);
+}
+function pkg() {
+  const root = temp();
+  put(
+    root,
+    "package.json",
+    JSON.stringify({
+      name: "temporary",
+      exports: { ".": "./build/public.js", "./stats": "./build/stats.js" },
+      bin: { hello: "./build/cli.js" },
+    }),
+  );
+  put(
+    root,
+    "src/public.ts",
+    'export * from "./core"; export { value as BASE } from "./data.js"; export type Hidden = number;',
+  );
+  put(root, "src/data.ts", "export const value = 8;");
+  put(root, "src/core.ts", "export function repeat(x:string){return x+x}");
+  put(
+    root,
+    "src/stats.ts",
+    "export function product(a:number,b:number){return a*b}",
+  );
+  put(root, "src/cli.ts", 'console.log(process.argv[2] ?? "hello");');
+  put(
+    root,
+    "test/spec.ts",
+    'import { repeat } from "../src/public"; repeat("Đà Nẵng");',
+  );
+  return root;
+}
+afterEach(() => {
+  for (const d of dirs.splice(0))
+    rmSync(d, { recursive: true, force: true, maxRetries: 3 });
+});
+
+it("resolves public barrels, aliases, non-index entry, CLI and a subpath without executing code", () => {
+  const root = pkg(),
+    plan = packagePlan(root);
+  expect(plan.exports).toEqual(["repeat", "BASE", "./stats#product"]);
+  expect(plan.commands).toEqual({ hello: "src/cli.ts" });
+  expect(plan.unresolved).toEqual([]);
+  const trust = { root, digest: snapshot(root).digest };
+  expect(
+    projectTool(root, trust, "generate_go_tests", { root: ".." }).result.status,
+  ).toBe("invalid arguments");
+  expect(projectTool(temp(), trust, "verify_go_port", {}).result.status).toBe(
+    "denied",
+  );
+  put(root, "src/core.ts", 'throw Error("must not run");');
+  expect(
+    projectTool(root, trust, "generate_go_tests", {}).result,
+  ).toMatchObject({
+    accepted: false,
+    step: "inventory",
+    reason: expect.stringMatching(/changed/),
+  });
+});
+it("rejects nondeterministic originals and missing entry points", () => {
+  const root = pkg();
+  put(
+    root,
+    "src/core.ts",
+    "export function repeat(x:string){return Math.random()+x}",
+  );
+  const result = runPort(root, false);
+  dirs.push(String(result.evidence));
+  expect(result).toMatchObject({
+    accepted: false,
+    step: "source",
+    reason: expect.stringContaining("inconsistent"),
+  });
+  put(root, "package.json", '{"exports":{"./missing":"./dist/missing.js"}}');
+  expect(packagePlan(root).unresolved).toContain("./missing");
+});
+
+it("varies options from source types and keeps novel caller inputs separate", () => {
+  const root = temp();
+  put(root, "package.json", '{"main":"./lib/main.js"}');
+  put(
+    root,
+    "src/main.ts",
+    [
+      "interface Settings { limit: number; trim?: boolean }",
+      "export default function cut(value:string, opts: Settings = {limit:1}){",
+      " return (opts.trim?value.trim():value).slice(0,opts.limit) }",
+    ].join("\n"),
+  );
+  const result = runPort(root, false, 42, undefined, [
+    { api: "default", args: [" xyz ", { trim: true, limit: 2 }] },
+  ]);
+  dirs.push(String(result.evidence));
+  expect(result).toMatchObject({ generated: true, supplied: 1 });
+  const rows = JSON.parse(
+    readFileSync(join(String(result.evidence), "cases.json"), "utf8"),
+  );
+  expect(rows.at(-1)).toMatchObject({
+    origin: "supplied",
+    value: { result: "xy" },
+  });
+  expect(
+    rows.some(
+      (row: any) => row.origin !== "supplied" && row.args[1]?.trim === true,
+    ),
+  ).toBe(true);
+  expect(rows.some((row: any) => row.args[1]?.limit === 0)).toBe(true);
+});
+
+it("preserves numeric edge cases and test arguments when an export also has a default alias", () => {
+  const root = temp();
+  put(root, "package.json", '{"main":"index.js"}');
+  put(
+    root,
+    "index.ts",
+    "export function reciprocal(n:number){return 1/n} export default reciprocal;",
+  );
+  put(
+    root,
+    "test/data.ts",
+    'import {reciprocal} from "../index"; reciprocal(81);',
+  );
+  const report = runPort(root, false);
+  dirs.push(String(report.evidence));
+  expect(report).toMatchObject({ generated: true, publicEntries: 2 });
+  const cases = JSON.parse(
+    readFileSync(join(String(report.evidence), "cases.json"), "utf8"),
+  );
+  for (const api of ["default", "reciprocal"]) {
+    expect(cases).toContainEqual(
+      expect.objectContaining({ api, args: [81], origin: "test-literal" }),
+    );
+    expect(cases).toContainEqual(
+      expect.objectContaining({
+        api,
+        args: [0],
+        value: { result: { $number: "Infinity" }, after: [0] },
+      }),
+    );
+  }
+});
+it.skipIf(spawnSync("go", ["version"]).status !== 0)(
+  "generates runnable tests before a candidate exists and catches a wrong result and a CLI-only regression",
+  () => {
+    const root = pkg();
+    const test = (verify = true) => {
+      const r = runPort(root, verify, 17);
+      dirs.push(String(r.evidence));
+      return r;
+    };
+    const initial = test(false);
+    expect(initial).toMatchObject({
+      generated: true,
+      literalCalls: 1,
+      publicEntries: 4,
+    });
+    expect(
+      readFileSync(join(String(initial.evidence), "cases.json"), "utf8"),
+    ).toContain("Đà Nẵng");
+    const trust = snapshot(root).digest;
+    put(root, "go-port/go.mod", "module example.org/port\ngo 1.23\n");
+    const correct =
+      "package port\nconst BASE=8\nfunc Repeat(x string)string{return x+x}\nfunc Product(a,b float64)float64{return a*b}\n";
+    put(root, "go-port/core.go", correct);
+    put(
+      root,
+      "go-port/core_test.go",
+      'package port\nimport "testing"\nfunc TestRepeat(t *testing.T){if Repeat("")!=""{t.Fatal()}}\n',
+    );
+    put(
+      root,
+      "go-port/cmd/hello/main.go",
+      'package main\nimport ("fmt";"os")\nfunc main(){if len(os.Args)>1{fmt.Println(os.Args[1])}else{fmt.Println("hello")}}\n',
+    );
+    expect(snapshot(root).digest).toEqual(trust);
+    const good = test();
+    expect(good, JSON.stringify(good)).toMatchObject({
+      accepted: true,
+      differences: 0,
+    });
+    put(root, "go-port/core.go", correct.replace("return x+x", "return x"));
+    expect(test()).toMatchObject({
+      accepted: false,
+      examples: expect.arrayContaining([
+        expect.objectContaining({ api: "repeat" }),
+      ]),
+    });
+    put(root, "go-port/core.go", correct);
+    put(root, "go-port/cmd/hello/main.go", "package main\nfunc main(){}\n");
+    expect(test()).toMatchObject({
+      accepted: false,
+      examples: expect.arrayContaining([
+        expect.objectContaining({ api: "cli:hello" }),
+      ]),
+    });
+  },
+  180000,
+);

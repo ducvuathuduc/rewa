@@ -72,7 +72,12 @@ export interface SourceAdapter {
 
 /** Builds and runs the ported Unit in the target language. */
 export interface TargetAdapter {
-  build(portDir: string): Promise<BuildResult>;
+  /** Standalone targets identify the files in scope for stub checks and patches. */
+  portFiles?(portDir: string): string[];
+  /** Require an observable source outcome for every entry before replay. */
+  readonly requiresCompleteTrace?: boolean;
+  /** Typed harnesses need the source signature before compiling the entry point. */
+  build(portDir: string, signature?: UnitSignature): Promise<BuildResult>;
   /** Same contract as `SourceAdapter.runCase`, run against the built port in `portDir`. */
   runCase(portDir: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult>;
   /** Releases temporary build directories and caches; the adapter is not used afterwards. */

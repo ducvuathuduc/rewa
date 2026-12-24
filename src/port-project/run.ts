@@ -1,0 +1,620 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  lstatSync,
+  realpathSync,
+} from "node:fs";
+import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import { snapshot, analyze } from "./analyze.js";
+import { httpPlan } from "./http-plan.js";
+import { withLocalPaths } from "../setup/launch.js";
+import type { Case, Extra } from "./oracle.js";
+import type { ToolOutcome } from "../mcp/tools.js";
+
+export const projectTools = ["generate_go_tests", "verify_go_port"] as const;
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+
+function environment() {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (
+      /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMFILES|GOCACHE|GO_BIN|LANG|LC_ALL)$/i.test(
+        key,
+      )
+    )
+      env[key] = value;
+  }
+  return {
+    ...withLocalPaths({ home: homedir(), env }),
+    GOWORK: "off",
+    GOTOOLCHAIN: "local",
+    GOPROXY: "off",
+    GOENV: "off",
+    CGO_ENABLED: "0",
+    TZ: "UTC",
+  };
+}
+
+function call(
+  command: string,
+  args: string[],
+  cwd: string,
+  log: string,
+  timeout = 90000,
+) {
+  const r = spawnSync(command, args, {
+    cwd,
+    env: environment(),
+    encoding: "utf8",
+    timeout,
+    windowsHide: true,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  const output = (r.stdout ?? "") + (r.stderr ?? "");
+  writeFileSync(log, output);
+  if (r.status !== 0) {
+    const useful = output
+      .split(/\r?\n/)
+      .map((line) => {
+        if (!args.includes("-json")) return line;
+        try {
+          const event = JSON.parse(line);
+          return String(event.Output ?? "").trim();
+        } catch {
+          return line;
+        }
+      })
+      .filter((s) =>
+        /FAIL|Error|panic|\.go:\d+|\.js:\d+|mismatch|undefined|cannot find/i.test(
+          s,
+        ),
+      );
+    throw Error(
+      (r.error?.message ?? "") +
+        ((useful.length ? useful.join("\n") : output).slice(0, 5800) ||
+          "No process result"),
+    );
+  }
+  return output;
+}
+
+function copyGo(root: string, out: string) {
+  const hashes: Record<string, string> = {};
+  let total = 0;
+  function visit(rel: string) {
+    const dir = join(root, rel);
+    if (!lstatSync(dir).isDirectory())
+      throw Error("Expected go-port to be a real directory");
+    mkdirSync(join(out, rel), { recursive: true });
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink())
+        throw Error("Linked Go file or directory refused");
+      if (entry.name.startsWith(".") || entry.name === "vendor") continue;
+      const file = join(rel, entry.name);
+      if (entry.isDirectory()) {
+        visit(file);
+        continue;
+      }
+      if (!(
+        /\.(?:go|html|tmpl|css|txt|json)$/.test(entry.name) || file === "go.mod"
+      ))
+        continue;
+      const path = join(root, file);
+      const info = lstatSync(path);
+      if (
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        (total += info.size) > 16 * 2 ** 20
+      )
+        throw Error("Invalid or excessive Go input");
+      const data = readFileSync(path, "utf8");
+      hashes[file] = hash(data);
+      writeFileSync(join(out, file), data);
+    }
+  }
+  visit("");
+  if (!hashes["go.mod"]) throw Error("Create go-port/go.mod first");
+  return hashes;
+}
+
+const lines = (rows: unknown[]) =>
+  rows.map((v) => JSON.stringify(v)).join("\n") + "\n";
+
+function buildCandidate(
+  root: string,
+  dir: string,
+  target: string,
+  step: (at: string) => void,
+) {
+  step("candidate");
+  const go = process.env.GO_BIN || "go";
+  const hashes = copyGo(join(root, "go-port"), target);
+  const mod = readFileSync(join(target, "go.mod"), "utf8");
+  const module = /^module\s+([A-Za-z0-9._/-]+)\s*$/m.exec(mod)?.[1];
+  if (!module || /^\s*(replace|toolchain|require|tool)\b/m.test(mod))
+    throw Error(
+      "Use a local standard-library Go module without external directives",
+    );
+
+  writeFileSync(join(dir, "candidate.json"), JSON.stringify(hashes, null, 2));
+  step("native tests");
+  const testlog = call(
+    go,
+    ["test", "-json", "-count=1", "./..."],
+    target,
+    join(dir, "native.log"),
+  );
+  const events = testlog
+    .trim()
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+  const nativePassed = events.filter(
+    (e) => e.Action === "pass" && e.Test,
+  ).length;
+  const nativeSkipped = events.filter(
+    (e) => e.Action === "skip" && e.Test,
+  ).length;
+  if (!nativePassed) throw Error("Write and run native Go tests in go-port/");
+  if (nativeSkipped) throw Error("Native Go tests skipped: " + nativeSkipped);
+  step("go vet");
+  call(go, ["vet", "./..."], target, join(dir, "vet.log"));
+  return { go, hashes, module, nativePassed, nativeSkipped };
+}
+
+export function runPort(
+  root: string,
+  verify: boolean,
+  seed = 1,
+  pinned?: string,
+  extra: Extra[] = [],
+) {
+  const dir = mkdtempSync(join(tmpdir(), "rewa-go-tests-"));
+  const finish = (body: Record<string, unknown>) => {
+    const result = { ...body, evidence: dir };
+    writeFileSync(join(dir, "report.json"), JSON.stringify(result, null, 2));
+    return result as Record<string, unknown>;
+  };
+  let step = "inventory";
+  try {
+    const { files, digest } = snapshot(root);
+    if (pinned && pinned !== digest)
+      throw Error(
+        "The original source changed since setup. Review changes and rerun setup.",
+      );
+    const plan = analyze(files);
+    if (plan.unresolved.length)
+      throw Error("Unresolved exports: " + plan.unresolved.join(", "));
+    if (plan.runtime === "http") {
+      step = "service discovery";
+      const service = httpPlan(files, plan, seed, extra);
+      const scenarios = [
+        ...service.cli.map((argv) => ({ argv })),
+        ...service.requests,
+        ...(service.fixture
+          ? [
+              { disk: service.fixture },
+              ...service.restart.map((path) => ({
+                method: "GET",
+                path,
+                origin: "restart",
+              })),
+            ]
+          : []),
+      ];
+      writeFileSync(
+        join(dir, "cases.json"),
+        JSON.stringify(scenarios, null, 2),
+      );
+      function measure(label: string, target?: string) {
+        const wd = join(dir, label);
+        mkdirSync(wd);
+        writeFileSync(
+          join(wd, "session.json"),
+          JSON.stringify({ root, plan: service, files: [...files], target }),
+        );
+        call(
+          process.execPath,
+          [
+            fileURLToPath(
+              new URL(
+                "../../dist/port-project/http-worker.js",
+                import.meta.url,
+              ),
+            ),
+          ],
+          wd,
+          join(wd, "worker.log"),
+          150000,
+        );
+        const observations = JSON.parse(
+          readFileSync(join(wd, "responses.json"), "utf8"),
+        ) as { result: unknown[]; loaded: string[] };
+        if (observations.result.length !== scenarios.length)
+          throw Error("Incomplete HTTP replay");
+        writeFileSync(
+          join(dir, label + ".jsonl"),
+          lines(
+            observations.result.map((value, i) => ({
+              api: "cli:" + service.bin,
+              id: String(i),
+              value,
+            })),
+          ),
+        );
+        return observations;
+      }
+      step = "original service";
+      const source = measure("source");
+      if (!isDeepStrictEqual(source, measure("repeat")))
+        throw Error("Inconsistent source service across two fresh runs");
+      const checks = {
+        sourceDigest: digest,
+        seed,
+        mode: "http",
+        bin: service.bin,
+        entry: service.entry,
+        args: service.args,
+        cli: service.cli,
+        tests: scenarios.length,
+        requests: service.requests.length,
+        restart: service.restart.length,
+        routes: service.routes,
+        dependencies: service.dependencies,
+        loaded: source.loaded,
+        fixture: service.fixture,
+      };
+      if (snapshot(root).digest !== digest)
+        throw Error("Source changed during capture");
+      if (!verify)
+        return finish({
+          ...checks,
+          generated: true,
+          observed: scenarios
+            .flatMap((c, i) => {
+              const value = source.result[i] as { status?: number };
+              if (
+                "argv" in c ||
+                "disk" in c ||
+                ("method" in c &&
+                  (c.method === "HEAD" ||
+                    c.method === "OPTIONS" ||
+                    c.path === "/" ||
+                    c.origin === "static"))
+              )
+                return [
+                  {
+                    request: c,
+                    expected: JSON.stringify(value).slice(0, 1100),
+                  },
+                ];
+              return [];
+            })
+            .slice(0, 12),
+          next:
+            "Implement the complete application and CLI in go-port/cmd/" +
+            service.bin +
+            ". Write Go tests. Bind to loopback using the requested port. Preserve CLI text, HTTP status, JSON, CORS, content type, HTML visible text and links, persistence and restart. Call verify_go_port.",
+        });
+      const target = join(dir, "candidate");
+      const { go, hashes, nativePassed, nativeSkipped } = buildCandidate(
+        root,
+        dir,
+        target,
+        (at) => (step = at),
+      );
+      step = "command build";
+      const binary = join(
+        dir,
+        "service" + (process.platform === "win32" ? ".exe" : ""),
+      );
+      call(
+        go,
+        ["build", "-o", binary, "./cmd/" + service.bin],
+        target,
+        join(dir, "build.log"),
+      );
+      step = "Go service";
+      const actual = measure("target", binary);
+      const failures = scenarios.flatMap((request, id) =>
+        isDeepStrictEqual(source.result[id], actual.result[id])
+          ? []
+          : [{ id, request, want: source.result[id], got: actual.result[id] }],
+      );
+      writeFileSync(
+        join(dir, "differences.json"),
+        JSON.stringify(failures, null, 2),
+      );
+      if (
+        snapshot(root).digest !== digest ||
+        !isDeepStrictEqual(
+          hashes,
+          copyGo(join(root, "go-port"), join(dir, "recheck")),
+        )
+      )
+        throw Error("Source or candidate changed during replay");
+      const brief = (v: unknown) => JSON.stringify(v).slice(0, 900);
+      return finish({
+        ...checks,
+        nativePassed,
+        nativeSkipped,
+        accepted: !failures.length,
+        replayed: actual.result.length,
+        differences: failures.length,
+        examples: failures
+          .slice(0, 6)
+          .map(({ id, request, want, got }) => ({
+            id,
+            request,
+            want: brief(want),
+            got: brief(got),
+          })),
+      });
+    }
+    step = "source";
+    if (
+      !Array.isArray(extra) ||
+      extra.some(
+        (r) =>
+          !r ||
+          typeof r.api !== "string" ||
+          !Array.isArray(r.args) ||
+          Object.keys(r).length !== 2,
+      )
+    )
+      throw Error("Invalid extra inputs: use {api,args} rows");
+    writeFileSync(
+      join(dir, "sources.json"),
+      JSON.stringify({ files: [...files], seed, extra }),
+    );
+    const observe = () => {
+      call(
+        process.execPath,
+        [
+          fileURLToPath(
+            new URL("../../dist/port-project/oracle.js", import.meta.url),
+          ),
+        ],
+        dir,
+        join(dir, "source.log"),
+        20000,
+      );
+      return readFileSync(join(dir, "oracle.json"), "utf8");
+    };
+    const original = observe();
+    if (original !== observe())
+      throw Error(
+        "The TypeScript package returned inconsistent values on repeated inputs. Pin time or randomness before comparing.",
+      );
+    const { rows, contracts } = JSON.parse(original) as {
+      rows: Case[];
+      contracts: unknown[];
+    };
+    if (
+      !rows.length ||
+      plan.exports.some((api) => !rows.some((row) => row.api === api))
+    )
+      throw Error("Missing observations for a public export");
+    const tests = JSON.stringify(rows.filter((r) => r.origin !== "cli"));
+    writeFileSync(
+      join(dir, "cli-cases.json"),
+      JSON.stringify(rows.filter((r) => r.origin === "cli")),
+    );
+    const expected = rows.map(({ api, id, value }) => ({ api, id, value }));
+    writeFileSync(join(dir, "cases.json"), tests);
+    writeFileSync(join(dir, "source.jsonl"), lines(expected));
+    const imports = plan.bindings
+      .map((b) => JSON.stringify(b.api) + ": target." + b.target + ",")
+      .join("\n");
+    const template = readFileSync(
+      new URL(
+        "../../templates/port-project/compare_test.go.tmpl",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const target = join(dir, "candidate");
+    const writeSuite = (module: string) => {
+      writeFileSync(
+        join(dir, "generated_test.go"),
+        template
+          .replace("__MODULE__", module)
+          .replace("__BINDINGS__", () => imports),
+      );
+      const major = /\/v([2-9]|[1-9]\d+)$/.exec(module)?.[1] ?? "0";
+      writeFileSync(
+        join(dir, "go.mod"),
+        "module rewa.local/observer\n\ngo 1.23\nrequire " +
+          module +
+          " v" +
+          major +
+          ".0.0\nreplace " +
+          module +
+          " => ./candidate\n",
+      );
+    };
+    writeSuite("example.org/port");
+    const summary = {
+      sourceDigest: digest,
+      seed,
+      tests: rows.length,
+      publicEntries: plan.exports.length + plan.bins.length,
+      supplied: extra.length,
+      literalCalls: rows.filter((r) => r.origin === "test-literal").length,
+      entries: plan.entries,
+    };
+    if (!verify)
+      return finish({
+        ...summary,
+        generated: true,
+        contracts,
+        next: "Write the implementation and native tests in go-port/ now. Your exported Go names must match go. Then call verify_go_port.",
+      });
+    const { go, hashes, module, nativePassed, nativeSkipped } = buildCandidate(
+      root,
+      dir,
+      target,
+      (at) => (step = at),
+    );
+    writeSuite(module);
+    step = "generated tests";
+    let failed = "";
+    try {
+      call(go, ["test", "-count=1", "."], dir, join(dir, "generated.log"));
+    } catch (e) {
+      failed = (e as Error).message;
+    }
+    let actual: { api: string; id: string; value: unknown }[];
+    try {
+      actual = readFileSync(join(dir, "observed.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    } catch {
+      throw Error(failed || "No complete observations from Go");
+    }
+    for (const bin of plan.bins) {
+      step = "cli:" + bin;
+      const binary = join(
+        dir,
+        "bin-" + bin + (process.platform === "win32" ? ".exe" : ""),
+      );
+      call(
+        go,
+        ["build", "-o", binary, "./cmd/" + bin],
+        target,
+        join(dir, bin + "-build.log"),
+      );
+      for (const c of rows.filter((row) => row.api === step)) {
+        const child = spawnSync(binary, c.args as string[], {
+          cwd: dir,
+          env: environment(),
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 3000,
+          input: "",
+        });
+        if (child.status === null)
+          throw Error("Could not run " + step + ": " + child.error?.message);
+        actual.push({
+          api: c.api,
+          id: c.id,
+          value: {
+            exit: child.status,
+            stdout: child.stdout,
+            stderr: child.stderr,
+          },
+        });
+      }
+    }
+    writeFileSync(join(dir, "target.jsonl"), lines(actual));
+    const mismatches = rows.flatMap((r, i) =>
+      isDeepStrictEqual(expected[i], actual[i])
+        ? []
+        : [
+            {
+              api: r.api,
+              member: r.member,
+              id: r.id,
+              args: r.args,
+              want: r.value,
+              got: actual[i]?.value,
+            },
+          ],
+    );
+    const seen = new Set<string>();
+    const examples = mismatches
+      .filter((r) => {
+        if (seen.has(r.api)) return false;
+        seen.add(r.api);
+        return true;
+      })
+      .slice(0, 10);
+    for (const r of mismatches)
+      if (examples.length < 6 && !examples.includes(r)) examples.push(r);
+    const accepted =
+      !failed && !mismatches.length && actual.length === rows.length;
+    if (
+      readFileSync(join(dir, "cases.json"), "utf8") !== tests ||
+      snapshot(root).digest !== digest
+    )
+      throw Error("Source or generated cases changed during replay");
+    if (
+      !isDeepStrictEqual(
+        hashes,
+        copyGo(join(root, "go-port"), join(dir, "recheck")),
+      )
+    )
+      throw Error("Candidate changed during replay");
+    return finish({
+      ...summary,
+      accepted,
+      nativePassed,
+      nativeSkipped,
+      replayed: actual.length,
+      differences: mismatches.length,
+      examples,
+      ...(!accepted && {
+        reason: failed.slice(0, 900) || "Unexpected observation count",
+      }),
+    });
+  } catch (e) {
+    return finish({
+      accepted: false,
+      step,
+      reason: (e as Error).message.slice(0, 6200),
+    });
+  }
+}
+
+export function projectTool(
+  cwd: string,
+  trust: { root: string; digest: string },
+  name: string,
+  args: unknown,
+): ToolOutcome {
+  const invalid: ToolOutcome = {
+    result: { tool: name, status: "denied", accepted: false },
+    actions: [],
+    ignoredApprovalFields: [],
+  };
+  if (
+    args !== undefined &&
+    (!args ||
+      typeof args !== "object" ||
+      Array.isArray(args) ||
+      Object.keys(args).length)
+  ) {
+    invalid.result.status = "invalid arguments";
+    return invalid;
+  }
+  if (realpathSync(cwd) !== trust.root || !projectTools.some((k) => k === name))
+    return invalid;
+  const report = runPort(cwd, name === "verify_go_port", 1, trust.digest);
+  const ok = report.accepted === true || report.generated === true;
+  return {
+    result: { tool: name, status: ok ? "ok" : "error", ...report },
+    ignoredApprovalFields: [],
+    actions: [
+      {
+        action: name + " in trusted checkout",
+        kind: "exec",
+        decision: "allowed",
+        ruleId: "setup-go-project",
+      },
+    ],
+  };
+}

@@ -227,8 +227,19 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
     return { status: "trace error", exitCode: 1, unit, message: `${unit}: Trace_File was recorded for ${meta.unit}` };
   }
 
+  if (opts.adapter.requiresCompleteTrace) {
+    // Matching two hung processes would otherwise count as a mapped error.
+    const timedOut = entries.some(e => isRecorded(e) && e.obs.kind === "throw" && e.obs.error.kind === "timeout");
+    if (meta.counts.unrecordable > 0 || timedOut) {
+      const issue = timedOut ? "a source timeout" : `${meta.counts.unrecordable} unrecordable case(s)`;
+      const reason = `target requires a complete trace, found ${issue}`;
+      audit({ verdict: "trace error", reason });
+      return { status: "trace error", exitCode: 1, unit, message: `${unit}: ${reason}` };
+    }
+  }
+
   // 3. Build first (Requirement 5.9).
-  const build = await opts.adapter.build(opts.portDir);
+  const build = await opts.adapter.build(opts.portDir, opts.signature);
   if (build.exitCode !== 0) {
     const buildTail = lastLines(build.output);
     audit({ verdict: "build failed", buildExitCode: build.exitCode, digest: meta.digest });

@@ -51,6 +51,12 @@ Bộ nhớ đệm trả về chuỗi gốc ở lần gọi thứ hai. [Bài ki�
 
 > Trong repo REWA, sao chép review/date/bad sang thư mục port mới. Chạy bộ kiểm tra date. Chỉ sửa hàm định dạng Go, chạy lại và xác minh kết quả. Cho tôi xem phần code đã đổi.
 
+**Chuyển một package TypeScript sang Go**
+
+> Dùng REWA chuyển toàn bộ repo này từ TypeScript sang Go, gồm thư viện và CLI. Viết code trong go-port/, giữ nguyên bản gốc và kiểm thử hai phiên bản từ đầu đến cuối.
+
+[Quy trình tự động](docs/package-go.md) sinh test từ TypeScript gốc và so sánh bản Go do Claude Code viết. Với ứng dụng HTTP được hỗ trợ, REWA chạy các dependency đã cài và so sánh hai máy chủ. Chỉ bật trong thư mục tin cậy.
+
 **Chuyển một hàm sang Rust**
 
 > Dùng REWA chuyển hàm xử lý HTML sang Rust. Thử cả emoji và hai lần gọi liên tiếp với cùng đầu vào. Nếu có sai khác, giữ lại bài kiểm thử.

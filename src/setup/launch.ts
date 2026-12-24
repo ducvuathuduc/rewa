@@ -49,6 +49,10 @@ export function rewaLaunch(env: NodeJS.ProcessEnv): Launch {
 
 export function withLocalPaths(ctx: { home: string; env: NodeJS.ProcessEnv }): NodeJS.ProcessEnv {
   const folders = [join(ctx.home, ".local", "go", "bin"), join(ctx.home, ".cargo", "bin")].filter(existsSync);
+  if (process.platform === "win32" && ctx.env.ProgramFiles) {
+    const system = join(ctx.env.ProgramFiles, "Go", "bin");
+    if (existsSync(join(system, "go.exe"))) folders.push(system);
+  }
   if (!folders.length) return ctx.env;
   const inherited = Object.entries(ctx.env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
   const env = Object.fromEntries(Object.entries(ctx.env).filter(([key]) => key.toLowerCase() !== "path"));

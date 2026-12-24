@@ -1,0 +1,90 @@
+// One trusted standalone port and one call per process. Stdout belongs to the port.
+mod port;
+use std::io::{self, Read};
+use std::fmt::Write;
+
+trait Wire: Sized {
+    fn read(lines: &mut std::str::Lines<'_>) -> Self;
+    fn write(&self, out: &mut String);
+}
+
+macro_rules! scalar {
+    ($ty:ty) => {
+        impl Wire for $ty {
+            fn read(lines: &mut std::str::Lines<'_>) -> Self {
+                lines.next().unwrap().parse().unwrap()
+            }
+            fn write(&self, out: &mut String) {
+                writeln!(out, "{}", self).unwrap();
+            }
+        }
+    };
+}
+scalar!(bool);
+scalar!(i64);
+scalar!(u8);
+
+impl Wire for f64 {
+    fn read(lines: &mut std::str::Lines<'_>) -> Self {
+        Self::from_bits(u64::from_str_radix(lines.next().unwrap(), 16).unwrap())
+    }
+    fn write(&self, out: &mut String) {
+        writeln!(out, "{:016x}", self.to_bits()).unwrap();
+    }
+}
+
+impl Wire for String {
+    fn read(lines: &mut std::str::Lines<'_>) -> Self {
+        let s = lines.next().unwrap();
+        String::from_utf8((0..s.len()).step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i+2], 16).unwrap()).collect()).unwrap()
+    }
+    fn write(&self, out: &mut String) {
+        for b in self.bytes() { write!(out, "{b:02x}").unwrap(); }
+        out.push('\n');
+    }
+}
+
+impl<T: Wire> Wire for Vec<T> {
+    fn read(lines: &mut std::str::Lines<'_>) -> Self {
+        let count: usize = lines.next().unwrap().parse().unwrap();
+        (0..count).map(|_| T::read(lines)).collect()
+    }
+    fn write(&self, out: &mut String) {
+        writeln!(out, "{}", self.len()).unwrap();
+        for item in self { item.write(out); }
+    }
+}
+
+// A declared domain error is distinct from a panic or other process failure.
+type DomainError = (&'static str, String);
+trait Outcome<T> {
+    fn outcome(self) -> Result<T, DomainError>;
+}
+impl<T> Outcome<T> for T {
+    fn outcome(self) -> Result<T, DomainError> { Ok(self) }
+}
+impl<T> Outcome<T> for Result<T, DomainError> {
+    fn outcome(self) -> Result<T, DomainError> { self }
+}
+
+fn main() {
+    let mut input = String::new();
+    io::stdin().read_to_string(&mut input).unwrap();
+    let mut lines = input.lines();
+    {{CALL}}
+    assert!(lines.next().is_none());
+    let mut out = String::new();
+    match result {
+        Ok(value) => {
+            out.push_str("ok\n");
+            value.write(&mut out);
+        }
+        Err((kind, message)) => {
+            out.push_str("err\n");
+            kind.to_owned().write(&mut out);
+            message.write(&mut out);
+        }
+    }
+    std::fs::write(std::env::args_os().nth(1).unwrap(), out).unwrap();
+}

@@ -28,6 +28,9 @@ import { currentKeyValues } from "../config.js";
 import { PRODUCT } from "../product.js";
 import { redactValue } from "../redact.js";
 import { SessionLog } from "./session-log.js";
+import { uuidEnabled, uuidTool, verifyUuid } from "./uuid-go.js";
+import { projectTool, projectTools } from "../port-project/run.js";
+import {realpathSync} from "node:fs";
 import { TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type ToolOutcome, runTool } from "./tools.js";
 
 /** Default parent of the session and engine run directories: outside any source checkout, so a sandbox never overlaps one. */
@@ -42,6 +45,9 @@ export function mcpServerName(entry: string | undefined = process.argv[1]): stri
 }
 
 export interface ServerOptions {
+  project?: {root:string,digest:string};
+  /** Optional user opt-in for running the fixed UUID checks, independent of unit writes. */
+  uuidRoot?: string;
   /** `--approve` given at process start: the only source of write approval (Requirement 13.9). */
   approved: boolean;
   runsDir?: string;
@@ -92,10 +98,28 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
     server.registerTool(name, { description: t.description, inputSchema: t.shape }, async () => handleCall(name, {}));
   }
 
+  const uuidRoot = uuidEnabled(ctx.cwd, opts.uuidRoot) ? opts.uuidRoot : undefined;
+  if (uuidRoot) {
+    server.registerTool(uuidTool, {
+      description: "Build and test the Go library and CLI you wrote in go-port/ against the original uuidjs/uuid TypeScript package. No arguments. Repair any failure and rerun. Check accepted, exitCode and log.",
+      inputSchema: {},
+    }, async () => handleCall(uuidTool, {}));
+  }
+  const project=opts.project && realpathSync(ctx.cwd)===opts.project.root ? opts.project:undefined;
+  if(project)for(const name of projectTools){
+    server.registerTool(name,{
+      description:name==="generate_go_tests"?"Record the TypeScript exports of this trusted package and generate Go tests. Returns the Go binding names and argument shapes to implement. No arguments.":"Run generated independent caller comparisons, native Go tests and vet for go-port/. No arguments. Check accepted and fix failures.",
+      inputSchema:{},
+    },async()=>handleCall(name,{}));
+  }
   let queue: Promise<unknown> = Promise.resolve();
   const handleCall = (name: string, args: unknown): Promise<CallToolResult> => {
     const run = async (): Promise<CallToolResult> => {
-      const outcome: ToolOutcome = await runTool(ctx, name, args);
+      const outcome: ToolOutcome = project && projectTools.some(k=>k===name)
+        ? projectTool(ctx.cwd,project,name,args)
+        : name === uuidTool && uuidRoot
+        ? verifyUuid(ctx.cwd, uuidRoot, args)
+        : await runTool(ctx, name, args);
       const r = outcome.result;
       const errors = Array.isArray(r.errors) ? (r.errors as { field: string }[]) : [];
       // Audit_Log entry first, response second (Requirement 13.4).

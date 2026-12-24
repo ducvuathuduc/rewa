@@ -43,6 +43,7 @@
     "LICENSE",
     "review/**",
     "examples/review-history.md",
+    "examples/uuid-go/**",
     "try.mjs",
     "skills/**",
     "examples/recovered/**",
@@ -56,6 +57,7 @@
     "bench/upstream-compare/results.json",
     "bench/upstream-compare/rust-hh/**",
     "docs/project.md",
+    "docs/package-go.md",
     "docs/architecture.md",
     "docs/roadmap.md",
     "docs/benchmark-plan.md",
@@ -128,5 +130,5 @@
     "benchmark:paired": "node bench/paired/replay.mjs"
   },
   "type": "module",
-  "version": "0.2.0-beta.2"
+  "version": "0.2.0-beta.3"
 }

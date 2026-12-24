@@ -320,9 +320,30 @@ const TYPESCRIPT_TARGET: PortTarget = {
   },
 };
 
+const RUST_TARGET: PortTarget = {
+  fences: ["rust", "rs"],
+  build(input) {
+    return {
+      system: [
+        "Return one fenced ```rust block containing the complete standalone port.rs module. Rust 2021, standard library only.",
+        `Use a top-level pub fn ${input.symbol} or its snake_case spelling with the Type_Map parameter and result types.`,
+        "For domain errors use Result<T, (&'static str, String)> with the mapped kind and message. A panic fails replay.",
+        COMMON_RULES,
+      ].join(" "),
+      user: sharedSections(input, input.sourceLang).join("\n"),
+    };
+  },
+  files(completion) {
+    const code = firstFence(completion, RUST_TARGET.fences);
+    if (!code?.trim()) throw new PortOutputError("expected a nonempty Rust block");
+    return { "port.rs": code };
+  },
+};
+
 const PORT_TARGETS: Readonly<Record<string, PortTarget>> = {
   go: GO_TARGET,
   typescript: TYPESCRIPT_TARGET,
+  rust: RUST_TARGET,
 };
 
 /** Target languages that have a porting prompt. */

@@ -37,7 +37,7 @@ describe("benchmark measurement inputs", () => {
     const signature = { unit: task, params: [] } as unknown as UnitSignature;
     expect(spec.tests).toHaveLength(2);
     expect(await runPortedSourceTests(spec, "port", signature, { build, runCase })).toBe(1);
-    expect(build).toHaveBeenCalledWith("port");
+    expect(build).toHaveBeenCalledWith("port", signature);
     expect(runCase).toHaveBeenCalledTimes(3);
   });
 

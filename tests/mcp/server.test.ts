@@ -143,6 +143,8 @@ describe("MCP_Server tool calls", () => {
       ["python->go", "P0"],
       ["javascript->typescript", "P0"],
       ["python->typescript", "P0"],
+      ["typescript->rust", "P1"],
+      ["python->rust", "P1"],
     ]);
   });
 

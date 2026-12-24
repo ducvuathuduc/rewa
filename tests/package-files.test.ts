@@ -52,12 +52,20 @@ describe("npm package contents", () => {
       "dist/toolkit-cli.js",
       "dist/mcp/main.js",
       "dist/mcp/rewa-mcp.js",
+      "dist/port-project/analyze.js",
+      "dist/port-project/oracle.js",
+      "dist/port-project/run.js",
+      "templates/skills/project-go.md",
+      "templates/port-project/compare_test.go.tmpl",
+      "docs/package-go.md",
       "dist/rewa/project.js",
       "dist/toolkit-cli/commands/project.js",
       "dist/cli.js",
       "harness/node/runner.mjs",
       "harness/python/twinport_scan.py",
       "harness/go/go.mod",
+      "harness/rust/runner.rs.tmpl",
+      "dist/adapters/lang/rust.js",
       "try.mjs",
       "skills/rewa-review/SKILL.md",
       "dist/rewa/review.js",
@@ -92,6 +100,7 @@ describe("npm package contents", () => {
     const forbidden = /^(tests|docs|site|\.kiro|bench|src|scripts|demo|vendor|dist-scripts|node_modules)\/|^\.env|\.test\.js$|\.map$/;
     // The README links to a few top-level documents; they ship, the rest of docs/ and bench/ does not.
     const linked = new Set([...comparison, "docs/agents.md", "docs/upgrade.md", "docs/parity-with-upstream.md", "bench/upstream-compare/README.md", "bench/upstream-compare/results.json", "docs/README.md", "docs/project.md", "docs/architecture.md", "docs/roadmap.md", "docs/benchmark-plan.md", "docs/legacy/migration-agent.md", "bench/fixed-candidates/README.md"]);
+    linked.add("docs/package-go.md");
     expect(files.filter((f) => forbidden.test(f) && !linked.has(f))).toEqual([]);
     expect(files.filter((f) => f.startsWith("bench/paired/") || f.includes("/target/") || f.includes("/.cache/") || f.startsWith("runs/"))).toEqual([]);
   });

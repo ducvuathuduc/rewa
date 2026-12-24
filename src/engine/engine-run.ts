@@ -305,7 +305,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   const portAbs = isAbsolute(portDir) ? portDir : resolve(portDir);
   const notes: string[] = [];
   // Set from the options, or by the port step (`beforeReplay`).
-  let portFiles = opts.portFiles;
+  let portFiles = opts.portFiles ?? opts.target.portFiles?.(portAbs);
   let before = opts.before;
 
   const evidence = opts.fixture === undefined ? undefined : fixtureEvidence(opts.fixture.text);
@@ -494,7 +494,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
         // No Trace_File (Requirement 3.10). Build and Stub_Gate still run so
         // the first failing check is named in the gate's order.
         unrecordable = rec.unrecordable.map(reported);
-        const build = await opts.target.build(portDir);
+        const build = await opts.target.build(portDir, signature);
         const hits = stubHits();
         const gate = decideVerdict({ buildExitCode: build.exitCode, stubHits: hits, replayed: 0, divergences: 0, nondeterminism: 0, traceError: "no recordable cases" });
         return finish(gate.verdict, gate, {
@@ -546,7 +546,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   if (replayRes.status === "trace error") {
     notes.push(replayRes.message);
     traceText = undefined;
-    const build = await opts.target.build(portDir);
+    const build = await opts.target.build(portDir, signature);
     const gate = decideVerdict({ ...gateBase, buildExitCode: build.exitCode, replayed: 0, divergences: 0, nondeterminism: 0, traceError: replayRes.message });
     return finish(gate.verdict, gate, {
       plan,

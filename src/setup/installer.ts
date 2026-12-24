@@ -145,6 +145,16 @@ function parseRecord(contents: string): RecordFile {
 type Result = { lines: string[]; failed: boolean };
 type Options = { context: SetupContext; dryRun: boolean; uninstall: boolean; agent: string; targets: Target[] };
 
+// Only replace the same managed slot. Never adopt a foreign entry or loose
+// instruction block merely because it lives in the same file.
+function sameSlot(a: Target, b: Target) {
+  if (a.id !== b.id || a.file !== b.file || a.projectRoot !== b.projectRoot) return false;
+  if (a.kind === "config" && b.kind === "config") {
+    return a.format === b.format && isDeepStrictEqual(a.path, b.path);
+  }
+  return a.kind === "text" && b.kind === "text" && a.standalone && b.standalone;
+}
+
 function install(options: Options, state: string): Result {
   const result: Result = { lines: [], failed: false };
   for (const target of options.targets) {
@@ -154,22 +164,33 @@ function install(options: Options, state: string): Result {
       const metadata = read(metadataFile);
       const existing = read(target.file);
       const prior = metadata === undefined ? undefined : parseRecord(metadata);
-      if (prior) {
-        if (!isDeepStrictEqual(prior.target, target)) throw new Error("setup already owns a different entry at this path; uninstall it first");
+      let base = existing;
+      const upgrading = prior && !isDeepStrictEqual(prior.target, target);
+      if (prior && upgrading) {
+        if (!sameSlot(prior.target, target) || existing === undefined || !matches(prior.target, existing)) {
+          throw new Error("managed entry was edited");
+        }
+        base = removeEntry(prior, existing);
+      } else if (prior) {
         if (existing !== undefined && matches(target, existing)) {
           result.lines.push("  " + target.id + " unchanged " + target.file);
           continue;
         }
         if (hash(existing) !== prior.before) throw new Error("managed configuration was edited");
       }
-      const updated = update(target, existing);
+      const updated = update(target, base);
       result.lines.push("--- " + target.file, "+++ " + target.file, "+ " + describe(target));
       if (!options.dryRun) {
-        if (!prior) {
-          const next: RecordFile = { version: 1, target, before: hash(existing), after: digest(updated), undo: insertSpan(existing ?? "", updated) };
+        if (!prior || upgrading) {
+          const next: RecordFile = { version: 1, target, before: hash(base), after: digest(updated), undo: insertSpan(base ?? "", updated) };
           atomicWrite(metadataFile, JSON.stringify(next) + "\n", metadata);
         }
-        atomicWrite(target.file, updated, existing);
+        try {
+          atomicWrite(target.file, updated, existing);
+        } catch (err) {
+          if (upgrading && metadata !== undefined) atomicWrite(metadataFile, metadata, read(metadataFile));
+          throw err;
+        }
       }
     } catch {
       // Some parsers include the source line and possible credentials in errors.
@@ -231,7 +252,13 @@ export function setup(options: Options): Result {
     if (code(error) === "EEXIST") throw new Error("another REWA setup may be running; check " + lock);
     throw error;
   }
-  try { return action(); }
+  try {
+    if (!options.uninstall && options.targets.length > 1) {
+      const preview = install({ ...options, dryRun: true }, state);
+      if (preview.failed) return {failed:true, lines:preview.lines.filter(line => line.startsWith("!"))};
+    }
+    return action();
+  }
   finally {
     rmdirSync(lock);
     // Only remove empty REWA setup state. Leave any other user files alone.

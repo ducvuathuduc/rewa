@@ -79,7 +79,7 @@ const PIN_SEAMS = ["Now", "Rand", "Locale"] as const;
 
 export const GO_INSTALL_HINT =
   "Install Go 1.23 or newer from https://go.dev/dl/ and set GO_BIN to the go executable " +
-  "(lookup order: GO_BIN, then ~/.local/go/bin/go, then go on PATH).";
+  "(lookup order: GO_BIN, ~/.local/go/bin, Windows Program Files/Go/bin, PATH).";
 
 /** The Go toolchain the target adapter needs, queried with `go version` (Requirements 2.3, 2.4). */
 export function goToolchain(bin: string = goBin()): ToolchainReq {

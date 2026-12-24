@@ -40,6 +40,13 @@ test("setup dry run writes nothing and doctor reports the current Node", () => {
   const ctx = sandbox();
   expect(run(ctx, ["setup", "--agent", "all", "--dry-run"])).toContain("+");
   expect(existsSync(join(ctx.home, ".rewa"))).toBe(false);
+  // Keep the Go version probe from starting a telemetry process in the
+  // disposable Windows profile. Its open directory handle prevents cleanup.
+  if (process.platform === "win32") {
+    const dir = join(ctx.env.APPDATA, "go", "telemetry");
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(join(dir, "mode"), "off\n");
+  }
   expect(run(ctx, ["doctor"], [0, 3])).toContain(process.version);
 });
 

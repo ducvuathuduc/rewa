@@ -26,6 +26,8 @@ const NAME = mcpServerName();
 
 export interface McpArgs {
   approved: boolean;
+  uuidRoot?: string;
+  project?: {root:string,digest:string};
   runsDir: string;
   help: boolean;
 }
@@ -33,6 +35,8 @@ export interface McpArgs {
 export function usage(): string {
   return `Usage: ${NAME} [--approve] [--runs-dir <dir>] [--help]\n\n`
     + "  --approve         Enable record, replay, fuzz, gate and review for this server process.\n"
+    + "  --uuid-go-root <dir>  Allow the fixed UUID verification in this trusted checkout only.\n"
+    + "  --go-project <dir> <digest>  Enable package test generation and verification in a trusted checkout.\n"
     + "  --runs-dir <dir>  Directory for session logs, engine runs and review receipts.\n"
     + "  --help            Show this help.\n";
 }
@@ -43,6 +47,16 @@ export function parseMcpArgs(argv: readonly string[], cwd: string = process.cwd(
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--approve") out.approved = true;
+    else if (a === "--go-project") {
+      const root=argv[++i],digest=argv[++i];
+      if(!root||root.startsWith("--")||out.project||!/^[0-9a-f]{64}$/.test(digest??""))throw Error("Expected one project root and source digest");
+      out.project={root:resolve(cwd,root),digest};
+    }
+    else if (a === "--uuid-go-root") {
+      const path = argv[++i];
+      if (!path || path.startsWith("--") || out.uuidRoot) throw new Error("Specify one trusted UUID directory");
+      out.uuidRoot = resolve(cwd, path);
+    }
     else if (a === "--help" || a === "-h") out.help = true;
     else if (a === "--runs-dir") {
       const v = argv[i + 1];
@@ -70,7 +84,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write(usage());
     return 0;
   }
-  const mcp = await startStdioServer({ approved: args.approved, runsDir: args.runsDir, version: packageVersion() });
+  const mcp = await startStdioServer({ approved: args.approved, project:args.project, uuidRoot: args.uuidRoot, runsDir: args.runsDir, version: packageVersion() });
   process.stderr.write(`${NAME}: listening on stdio; session Audit_Log ${mcp.session.filePath}; write approval ${args.approved ? "on (--approve)" : "off"}\n`);
   let closing = false;
   const shutdown = (): void => {

@@ -105,9 +105,10 @@ async function port(llm: MockLLMClient, extra: { sie?: PortSie; unit?: typeof UN
 }
 
 describe("porting prompts (src/analyst/prompts.ts)", () => {
-  it("has a prompt for the go and typescript targets and none for others", () => {
+  it("provides porting prompts for supported targets only", () => {
     expect(portTargetFor("go").fences).toContain("go");
     expect(portTargetFor("typescript").fences).toContain("ts");
+    expect(portTargetFor("rust").fences).toContain("rust");
     expect(() => portTargetFor("cobol")).toThrow(/no porting prompt for target language "cobol"; supported: go, typescript/);
   });
 

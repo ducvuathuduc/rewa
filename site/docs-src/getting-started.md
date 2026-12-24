@@ -27,10 +27,24 @@ Copy review/date/bad to a new directory named port. Stop if port already exists.
 
 Claude Code changed `Invalid date` to `Invalid time value`. The repaired Go port matched all 153 table rows and 36,739 ordered calls. The GIF shows selected tool events from a live terminal recording with pauses shortened.
 
+### Port a TypeScript package to Go
+
+Run setup, choose Claude Code and restart it in a trusted package. Have Go available for native tests.
+
+```text
+Use REWA to port this entire TypeScript repository to Go. Write the library, CLI and tests in go-port/. Keep the original intact and test both versions end to end.
+```
+
+The development build resolves package entry points, follows local exports and captures original return values and errors. Claude Code implements the public API in Go. The verifier generates Go tests, checks the candidate and reports remaining differences. Use it for trusted, self-contained packages with JSON-compatible interfaces.
+
+In the published beta.2 release, automatic verification is specific to the pinned UUID example. In the development build choose automatic verification during Claude Code setup to use generate_go_tests and verify_go_port. The opt-in is bound to the selected checkout and source digest. Both workflows execute code without an OS sandbox.
+
+Run `npx rewa-agents repo` to inspect the inventory. Capture both consumers separately as JSONL with one row per case, such as `{"api":"parse","id":"empty","value":{"error":"Invalid UUID"}}`. For a command use `cli:<bin>` as the API. Compare with `npx rewa-agents repo --expected source.jsonl --actual target.jsonl`. The comparison flags missing entries, differing values and extra cases. It checks supplied observations. It cannot establish who produced them or whether they cover every input.
+
 ### Port your own function
 
 ```text
-Find the public callers of [function] in [file]. Check which REWA workflow fits [target language]. Record the original behavior first. Write the port in a separate folder. Compare empty inputs, Unicode and repeated calls. Keep the smallest failing test and show me what you verified.
+Find the public callers of [function] in [file]. Write the [target language] port in a separate folder. Compare empty inputs, Unicode and repeated calls against the original. If recording is blocked, continue with independent caller tests and identify the missing check. Keep the smallest failing test and show me what you verified.
 ```
 
 ### Keep an earlier repair

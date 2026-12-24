@@ -35,6 +35,7 @@ import { P0_PAIR_NAMES } from "../adapters/index.js";
 import { ToolchainMissingError, UnknownPairError } from "../adapters/registry.js";
 import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/types.js";
 import { AuditLog } from "../audit.js";
+import { packagePlan } from "../toolkit-cli/repo.js";
 import { type EngineRunResult, runEngine, unitFileStem } from "../engine/engine-run.js";
 import { fixtureEvidence } from "../engine/fixture-file.js";
 import { Fuzzer } from "../engine/fuzzer.js";
@@ -71,20 +72,21 @@ export const TOOL_SCHEMAS = {
     },
   },
   plan: {
-    description: "List the Units of a source checkout for a Language_Pair, with their signatures.",
+    description: "For a TypeScript package use scope=package to inventory its exports, subpaths and bins. When available call generate_go_tests, implement the package, and call verify_go_port. Default scope lists individual units.",
     shape: {
       repoRoot: str("Source checkout root."),
       pair: pairField(),
+      scope: z.enum(["units", "package"]).optional(),
     },
   },
   record: {
-    description: "Record what the source Unit returns, throws and prints into a Trace_File (gated write).",
+    description: "Optional unit check. Requires server startup --approve. A blocked recording never prevents writing the port and running native tests separately.",
     shape: {
       pair: pairField(),
       unit: unitField(),
       configPath: str("Run configuration JSON file (Pinned_Environment, caseBudget, fuzzSeed, floatTolerance, messageMatching)."),
       repoRoot: repoRootOpt(),
-      fixturePath: str("Fixture file of Real_Inputs for the Unit.").optional(),
+      fixturePath: str('UTF-8 JSONL, one case per line, e.g. {"args":[{"t":"str","v":"abc"}]}').optional(),
     },
   },
   replay: {
@@ -111,7 +113,7 @@ export const TOOL_SCHEMAS = {
     },
   },
   gate: {
-    description: "Run the Parity_Gate for a port against a Trace_File; returns the verdict, the failing check and the Parity_Report path (gated write).",
+    description: "Run the Parity_Gate for a port against a Trace_File (gated write). Only accepted=true means parity. Check failingCheck, buildTail and reportPath on failure.",
     shape: {
       pair: pairField(),
       unit: unitField(),
@@ -291,6 +293,9 @@ const blocked = (decision: GuardDecision, action: string): Stop =>
     ruleId: decision.ruleId,
     action,
     reason: decision.reason,
+    ...(decision.decision === "needs-approval" ? {
+      next: "No per-call approval exists. Keep the server settings unchanged. Continue authoring the requested port and independent tests. For an authorized single check use the CLI with --approve on that command only.",
+    } : {}),
   });
 
 const notFound = (errors: FieldError[]): Stop => new Stop({ status: "not found", errors });
@@ -547,6 +552,8 @@ function engineResult(r: EngineRunResult): ToolBody {
     status: "ok",
     unit: r.unit,
     verdict: r.verdict,
+    accepted: r.verdict === "parity",
+    ...(r.report.buildTail === undefined ? {} : { buildTail: r.report.buildTail }),
     ...(r.failingCheck === undefined ? {} : { failingCheck: r.failingCheck }),
     divergenceCount: r.report.divergenceCount,
     reportPath: r.files.reportJson,
@@ -616,6 +623,10 @@ const plan: Handler<"plan"> = async (call, args) => {
   }
   if (!isDir(repoRoot)) missing.push({ field: "repoRoot", message: `source checkout not found: ${repoRoot}` });
   if (missing.length > 0 || pair === undefined) throw notFound(missing);
+  if (args.scope === "package") {
+    if (pair.sourceLang !== "typescript") throw invalid([{ field: "scope", message: "Package inventory requires a TypeScript source." }]);
+    return { status: "ok", pair: pair.pair, repoRoot, ...packagePlan(repoRoot, path => call.read(path)) };
+  }
   const source = pair.source();
   try {
     const refs = await source.discoverUnits(repoRoot);

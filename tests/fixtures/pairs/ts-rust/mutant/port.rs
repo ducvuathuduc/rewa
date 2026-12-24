@@ -1,0 +1,3 @@
+pub fn to_fahrenheit(celsius: f64) -> f64 {
+    celsius * 9.0 / 5.0 + 31.0
+}

@@ -48,7 +48,11 @@ Choose your agent, confirm the files to update and restart the agent. [Installat
 
 ## Use with your agent
 
-Start with one caller. Tell the agent what it must preserve and what you want back.
+**Port a TypeScript package**
+
+> Use REWA to port this repository to Go. Implement the library and CLI in go-port/, keep the source intact and test both versions end to end.
+
+The [package workflow](docs/package-go.md) generates tests from the original TypeScript. Claude Code implements the Go port. For trusted HTTP services, REWA can run the original with installed dependencies and compare it with the generated executable. Check the supported layouts and limits before running local code.
 
 **Try the demo with your agent**
 

@@ -16,6 +16,8 @@ import { join } from "node:path";
 import { ToolchainMissingError, UnknownPairError } from "../adapters/registry.js";
 import type { AdapterPair } from "../adapters/types.js";
 import type { DefaultRegistry } from "../adapters/index.js";
+import { currentKeyValues } from "../config.js";
+import { redact } from "../redact.js";
 import { type EngineRunResult, unitFileStem } from "../engine/engine-run.js";
 import { ConfigError, createSecretTest } from "../engine/pinned-env.js";
 import { type RunConfig, resolveRunConfig, unitId } from "../engine/run-config.js";
@@ -190,6 +192,7 @@ export function printEngineResult(ctx: CommandContext, command: string, r: Engin
     `unit: ${r.unit}`,
     `verdict: ${r.verdict}${r.failingCheck === undefined ? "" : ` (${r.failingCheck})`}`,
     `reason: ${r.report.reason}`,
+    ...(r.report.buildTail ? [`build diagnostics:\n${redact(r.report.buildTail, currentKeyValues())}`] : []),
     `divergences: ${r.report.divergenceCount}`,
     `report: ${r.files.reportJson}`,
     `report (markdown): ${r.files.reportMarkdown}`,

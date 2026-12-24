@@ -7,11 +7,11 @@ import type { AdapterPair, SourceAdapter, TargetAdapter } from "../../src/adapte
 import { fixturePair } from "../helpers/fixture-adapters.js";
 
 describe("default registry (task 13.1)", () => {
-  it("lists exactly the four P0 Language_Pairs", () => {
+  it("preserves the four benchmark P0 pairs and appends the experimental targets", () => {
     const reg = createDefaultRegistry();
-    expect(reg.names()).toEqual(["typescript->go", "python->go", "javascript->typescript", "python->typescript"]);
-    expect(reg.names()).toEqual([...P0_PAIR_NAMES]);
-    expect(reg.names()).toEqual([...P0_PAIRS]);
+    expect(P0_PAIR_NAMES).toEqual(["typescript->go", "python->go", "javascript->typescript", "python->typescript"]);
+    expect(P0_PAIR_NAMES).toEqual([...P0_PAIRS]);
+    expect(reg.names()).toEqual([...P0_PAIR_NAMES, "typescript->rust", "python->rust"]);
   });
 
   it("gives every pair a full Type_Map, timeout -> timeout, toolchains with install hints, and printable tables", () => {

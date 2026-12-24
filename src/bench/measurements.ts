@@ -77,7 +77,7 @@ const TEST_ENV: CaseEnv = { instant: DEFAULT_INSTANT, zone: DEFAULT_ZONE, locale
 export async function runPortedSourceTests(
   suite: SourceTestSuite, portDir: string, signature: UnitSignature, target: Pick<TargetAdapter, "build" | "runCase">,
 ): Promise<number> {
-  const build = await target.build(portDir);
+  const build = await target.build(portDir, signature);
   if (build.exitCode !== 0) throw new Error("source-test adapter could not rebuild the scored port");
   let passed = 0;
   for (const test of suite.tests) {

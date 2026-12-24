@@ -177,13 +177,19 @@ export function analyze(files: Sources) {
     if (path === ".")
       hints.push(...conditions([pkg.source, pkg.module, pkg.main, pkg.types]));
     const stem = path === "." ? "index" : path.slice(2);
-    const choices = hints.flatMap((s) => [
-      s,
-      s.replace(/^(\.\/)?(dist|lib|build|out)\//, "src/"),
-    ]);
-    choices.push("src/" + stem, stem);
+    // A declared entry is the public API. Map it to its TypeScript source
+    // (dist|lib|build|out -> src, or src/<basename>), but never fall back to
+    // the conventional barrel: that would check a different API.
+    const choices = hints.length
+      ? hints.flatMap((s) => [
+          s,
+          s.replace(/^(\.\/)?(dist|lib|build|out)\//, "src/"),
+          "src/" + posix.basename(s).replace(/\.(?:d\.)?[cm]?[jt]sx?$/, ""),
+        ])
+      : ["src/" + stem, stem];
     const result = choices.map((c) => resolveFile(files, c)).find(Boolean);
-    if (!result) unresolved.push(path);
+    if (!result)
+      unresolved.push(hints.length ? `${path} (declared ${hints[0]})` : path);
     else entries[path] = result;
   }
   const commandOnly =
@@ -193,8 +199,11 @@ export function analyze(files: Sources) {
     !pkg.module &&
     !pkg.source &&
     !entries["."];
-  if (commandOnly) unresolved.splice(unresolved.indexOf("."), 1);
-  if (!Object.keys(entries).length && !subkeys.length && !commandOnly)
+  if (commandOnly) {
+    const at = unresolved.findIndex((u) => u === "." || u.startsWith(". (declared "));
+    if (at >= 0) unresolved.splice(at, 1);
+  }
+  if (!Object.keys(entries).length && !subkeys.length && !commandOnly && !unresolved.some((u) => u.includes(" (declared ")))
     throw Error("No TypeScript package entry found");
   const bindings: Binding[] = [];
   const targets = new Set<string>();
@@ -228,6 +237,9 @@ export function analyze(files: Sources) {
     const types = new Set<string>();
     for (const n of sf.statements) {
       const mods = ts.canHaveModifiers(n) ? ts.getModifiers(n) : undefined;
+      // `declare` statements and overload signatures have no runtime value.
+      if (mods?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
+      if (ts.isFunctionDeclaration(n) && !n.body) continue;
       const exposed = mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
       function add(name: string, params?: Param[]) {
         const v = { file, params };

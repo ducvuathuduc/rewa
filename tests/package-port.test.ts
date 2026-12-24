@@ -12,6 +12,7 @@ import { it, expect, afterEach } from "vitest";
 import { packagePlan, snapshot } from "../src/port-project/analyze.js";
 import { projectTool, runPort } from "../src/port-project/run.js";
 import { mine } from "../src/port-project/cases.js";
+import { createTwinportMcp } from "../src/mcp/server.js";
 
 const dirs: string[] = [];
 it("infers calls to imported functions passed to unnamed table helpers", () => {
@@ -114,7 +115,7 @@ it("rejects nondeterministic originals and missing entry points", () => {
     reason: expect.stringContaining("inconsistent"),
   });
   put(root, "package.json", '{"exports":{"./missing":"./dist/missing.js"}}');
-  expect(packagePlan(root).unresolved).toContain("./missing");
+  expect(packagePlan(root).unresolved).toContain("./missing (declared ./dist/missing.js)");
 });
 
 it("varies options from source types and keeps novel caller inputs separate", () => {
@@ -270,3 +271,69 @@ it.skipIf(!hasGo)(
   },
   180000,
 );
+function layout(files: Record<string, string>) {
+  const root = temp();
+  for (const [file, text] of Object.entries(files)) put(root, file, text);
+  return root;
+}
+
+it("never falls back to src/index.ts when package.json declares an entry that does not resolve", async () => {
+  const root = layout({
+    "package.json": '{"name":"mainpkg","main":"./build/entry.js","types":"./build/entry.d.ts"}',
+    "build/entry.ts": "export function fromMain(x: number): number { return x - 1; }",
+    "src/index.ts": "export function wrongEntry(): number { return 0; }",
+  });
+  const plan = packagePlan(root);
+  expect(plan.exports).not.toContain("wrongEntry");
+  expect(plan.unresolved).toEqual([". (declared ./build/entry.js)"]);
+  const mcp = createTwinportMcp({ approved: false, runsDir: join(root, "..", "runs-main"), cwd: root, keyValues: [], log: () => {} });
+  try {
+    const result = await mcp.handleCall("plan", { repoRoot: ".", pair: "typescript->go", scope: "package" });
+    expect(result.structuredContent).toMatchObject({ unresolved: [". (declared ./build/entry.js)"] });
+    expect(JSON.stringify(result.structuredContent)).not.toContain("wrongEntry");
+  } finally {
+    await mcp.close();
+  }
+});
+
+it("uses package.json exports conditions and subpaths, not src/index.ts", () => {
+  const root = layout({
+    "package.json": '{"name":"exp","exports":{".":{"types":"./lib/api.d.ts","import":"./lib/api.js"},"./extra":"./lib/extra.js"}}',
+    "lib/api.ts": "export function publicA(x: number): number { return x + 1; }\nexport function publicB(s: string): string { return s.trim(); }",
+    "lib/extra.ts": "export function extraC(x: number): number { return x * 2; }",
+    "src/index.ts": "export function internalOnly(): number { return 42; }",
+  });
+  const plan = packagePlan(root);
+  expect(plan.exports).toEqual(["publicA", "publicB", "./extra#extraC"]);
+  expect(plan.entries).toEqual({ ".": "lib/api.ts", "./extra": "lib/extra.ts" });
+  expect(plan.unresolved).toEqual([]);
+});
+
+it("excludes declare declarations and overload signatures: 5 runtime exports, not 8", async () => {
+  const root = layout({
+    "package.json": '{"name":"decl","exports":"./src/index.ts"}',
+    "src/index.ts": [
+      "export function a(x: number): number { return x; }",
+      "export function b(x: number): number;",
+      "export function b(x: number): number { return x + 1; }",
+      "export const c = (x: number): number => x * 2;",
+      "export class D { v = 1; }",
+      "export enum E { One = 1 }",
+      "export declare function ghostFn(x: number): number;",
+      "export declare const ghostConst: number;",
+      "export declare class GhostClass {}",
+      "export declare enum GhostEnum { A }",
+      "export declare namespace GhostNs { const x: number; }",
+    ].join("\n"),
+  });
+  const plan = packagePlan(root);
+  expect(plan.exports).toEqual(["a", "b", "c", "D", "E"]);
+  expect(plan.unresolved).toEqual([]);
+  const mcp = createTwinportMcp({ approved: false, runsDir: join(root, "..", "runs-decl"), cwd: root, keyValues: [], log: () => {} });
+  try {
+    const result = await mcp.handleCall("plan", { repoRoot: ".", pair: "typescript->go", scope: "package" });
+    expect(result.structuredContent).toMatchObject({ exports: ["a", "b", "c", "D", "E"], unresolved: [] });
+  } finally {
+    await mcp.close();
+  }
+});

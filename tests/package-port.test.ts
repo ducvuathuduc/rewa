@@ -271,6 +271,24 @@ it.skipIf(!hasGo)(
   },
   180000,
 );
+it.skipIf(!hasGo)(
+  "refuses a sparse array result instead of matching a Go port that returns nil for the hole (bug 3)",
+  () => {
+    const root = goPackage({
+      "package.json": '{"name":"holes","type":"module","exports":"./src/index.ts"}',
+      "src/index.ts": "export function holes(): unknown[] { return [, 1]; }",
+      "go-port/holes.go": "package port\n\nfunc Holes() []any { return []any{nil, 1} }\n",
+      "go-port/holes_test.go": 'package port\n\nimport "testing"\n\nfunc TestHoles(t *testing.T) { if len(Holes()) != 2 { t.Fatal("len") } }\n',
+    });
+    const trust = { root, digest: snapshot(root).digest };
+    for (const tool of ["generate_go_tests", "verify_go_port"]) {
+      const result = projectTool(root, trust, tool, {}).result;
+      expect(result, JSON.stringify(result).slice(0, 2000)).not.toMatchObject({ accepted: true });
+      expect(JSON.stringify(result)).toContain("Unsupported result: sparse array");
+    }
+  },
+  180000,
+);
 function layout(files: Record<string, string>) {
   const root = temp();
   for (const [file, text] of Object.entries(files)) put(root, file, text);

@@ -113,6 +113,7 @@ for (const side of ["a", "b"]) {
     git(["checkout", "--quiet", "--detach", head], dir);
     sh(npm, ["ci", "--prefer-offline", "--no-audit", "--no-fund", "--ignore-scripts"], { cwd: dir });
     sh(npm, ["run", "build"], { cwd: dir });
+    mkdirSync(join(work, "packs-" + side));
     const out = sh(npm, ["pack", "--json", "--ignore-scripts", "--pack-destination", join(work, "packs-" + side)], { cwd: dir, allowFail: false, env: { ...process.env } });
     const name = JSON.parse(out.stdout.slice(out.stdout.indexOf("[")))[0].filename;
     const file = join(work, "packs-" + side, name);

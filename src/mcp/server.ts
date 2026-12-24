@@ -116,7 +116,7 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   const handleCall = (name: string, args: unknown): Promise<CallToolResult> => {
     const run = async (): Promise<CallToolResult> => {
       const outcome: ToolOutcome = project && projectTools.some(k=>k===name)
-        ? projectTool(ctx.cwd,project,name,args)
+        ? projectTool(ctx.cwd,project,name,args,ctx.runsDir)
         : name === uuidTool && uuidRoot
         ? verifyUuid(ctx.cwd, uuidRoot, args)
         : await runTool(ctx, name, args);

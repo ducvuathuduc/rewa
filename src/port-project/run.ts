@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createRequire } from "node:module";
 import { isDeepStrictEqual } from "node:util";
 import { snapshot, analyze } from "./analyze.js";
 import { httpPlan } from "./http-plan.js";
@@ -21,6 +22,18 @@ import type { Case, Extra } from "./oracle.js";
 import type { ToolOutcome } from "../mcp/tools.js";
 
 export const projectTools = ["generate_go_tests", "verify_go_port"] as const;
+
+/**
+ * argv of a port-project worker next to this module: the built .js file, or
+ * the .ts source under tsx when REWA runs from source (tests), so a run never
+ * depends on a stale dist build.
+ */
+function worker(name: "oracle" | "http-worker"): string[] {
+  const fromSource = import.meta.url.endsWith(".ts");
+  const file = fileURLToPath(new URL("./" + name + (fromSource ? ".ts" : ".js"), import.meta.url));
+  // Workers run in a temporary directory, so tsx is resolved from this package.
+  return fromSource ? ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, file] : [file];
+}
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
 function environment() {
@@ -182,8 +195,12 @@ export function runPort(
   seed = 1,
   pinned?: string,
   extra: Extra[] = [],
+  evidenceRoot?: string,
 ) {
-  const dir = mkdtempSync(join(tmpdir(), "rewa-go-tests-"));
+  // Evidence stays with the caller's runs directory (CLI --runs-dir, MCP runsDir); the report names it.
+  const base = evidenceRoot ?? tmpdir();
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, "rewa-go-tests-"));
   const finish = (body: Record<string, unknown>) => {
     const result = { ...body, evidence: dir };
     writeFileSync(join(dir, "report.json"), JSON.stringify(result, null, 2));
@@ -229,14 +246,7 @@ export function runPort(
         );
         call(
           process.execPath,
-          [
-            fileURLToPath(
-              new URL(
-                "../../dist/port-project/http-worker.js",
-                import.meta.url,
-              ),
-            ),
-          ],
+          worker("http-worker"),
           wd,
           join(wd, "worker.log"),
           150000,
@@ -385,11 +395,7 @@ export function runPort(
     const observe = () => {
       call(
         process.execPath,
-        [
-          fileURLToPath(
-            new URL("../../dist/port-project/oracle.js", import.meta.url),
-          ),
-        ],
+        worker("oracle"),
         dir,
         join(dir, "source.log"),
         20000,
@@ -592,6 +598,7 @@ export function projectTool(
   trust: { root: string; digest: string },
   name: string,
   args: unknown,
+  runsDir?: string,
 ): ToolOutcome {
   const invalid: ToolOutcome = {
     result: { tool: name, status: "denied", accepted: false },
@@ -610,7 +617,7 @@ export function projectTool(
   }
   if (realpathSync(cwd) !== trust.root || !projectTools.some((k) => k === name))
     return invalid;
-  const report = runPort(cwd, name === "verify_go_port", 1, trust.digest);
+  const report = runPort(cwd, name === "verify_go_port", 1, trust.digest, [], runsDir);
   const ok = report.accepted === true || report.generated === true;
   return {
     result: { tool: name, status: ok ? "ok" : "error", ...report },

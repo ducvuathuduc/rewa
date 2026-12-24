@@ -173,6 +173,7 @@ export const repoCommand: CommandSpec = {
           Number(flags.seed ?? 1),
           undefined,
           extra,
+          ctx.runsDir,
         );
         ctx.io.out(JSON.stringify(report, null, 2) + "\n");
         return report.accepted || report.generated ? 0 : 1;

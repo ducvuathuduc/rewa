@@ -387,3 +387,115 @@ it.skipIf(!hasGo)(
   },
   180000,
 );
+it("writes evidence under the runs directory, not the system temp directory", () => {
+  const root = layout({
+    "package.json": '{"name":"ev","exports":"./src/index.ts"}',
+    "src/index.ts": "export function one(): number { return 1; }",
+  });
+  const runs = join(temp(), "runs");
+  const report = runPort(root, false, 1, undefined, [], runs);
+  expect(report, JSON.stringify(report)).toMatchObject({ generated: true });
+  expect(String(report.evidence).startsWith(runs)).toBe(true);
+});
+const serviceTs = [
+  'import { createServer } from "node:http";',
+  "const args = process.argv.slice(2);",
+  'if (args.includes("--help")) { console.log("usage: svc [--help] [--version]"); process.exit(0); }',
+  'if (args.includes("--version")) { console.log("svc 1.0.0"); process.exit(0); }',
+  'const unknown = args.find((a) => a.startsWith("--"));',
+  'if (unknown) { console.error("unknown option " + unknown); process.exit(2); }',
+  'if (args.length) { console.error("file not found: " + args[0]); process.exit(1); }',
+  "type Handler = () => [number, unknown];",
+  "const table = new Map<string, Handler>();",
+  'const router = { get(path: string, h: Handler) { table.set("GET " + path, h); } };',
+  'router.get("/health", () => [200, { ok: true }]);',
+  'router.get("/items/count", () => [200, { count: 2 ** 53, label: "Hà Nội" }]);',
+  "const server = createServer((req, res) => {",
+  '  const h = table.get(req.method + " " + (req.url ?? ""));',
+  '  const [status, body] = h ? h() : [404, { error: "not found" }];',
+  '  res.writeHead(status, { "content-type": "application/json" });',
+  "  res.end(JSON.stringify(body));",
+  "});",
+  'server.listen(Number(process.env.PORT ?? 3000), "127.0.0.1");',
+].join("\n");
+const serviceGo = (count: string, health: string) => `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+)
+
+func route(method, path string) (int, any) {
+	switch method + " " + path {
+	case "GET /health":
+		return ${health}, map[string]any{"ok": true}
+	case "GET /items/count":
+		return 200, map[string]any{"count": int64(${count}), "label": "Hà Nội"}
+	}
+	return 404, map[string]any{"error": "not found"}
+}
+
+func main() {
+	args := os.Args[1:]
+	for _, a := range args {
+		if a == "--help" {
+			fmt.Println("usage: svc [--help] [--version]")
+			os.Exit(0)
+		}
+	}
+	for _, a := range args {
+		if a == "--version" {
+			fmt.Println("svc 1.0.0")
+			os.Exit(0)
+		}
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "--") {
+			fmt.Fprintln(os.Stderr, "unknown option "+a)
+			os.Exit(2)
+		}
+	}
+	if len(args) > 0 {
+		fmt.Fprintln(os.Stderr, "file not found: "+args[0])
+		os.Exit(1)
+	}
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "3000"
+	}
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		status, body := route(r.Method, r.URL.RequestURI())
+		w.Header().Set("content-type", "application/json")
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(body)
+	})
+	http.ListenAndServe("127.0.0.1:"+port, nil)
+}
+`;
+
+it.skipIf(!hasGo)(
+  "service workflow: generates HTTP cases from routes and catches a Go service that changes a JSON number and a status code",
+  () => {
+    const root = goPackage({
+      "package.json": '{"name":"svc","version":"1.0.0","type":"module","bin":{"svc":"./dist/server.js"}}',
+      "src/server.ts": serviceTs,
+      "go-port/cmd/svc/main.go": serviceGo("9007199254740992", "200"),
+      "go-port/cmd/svc/main_test.go": 'package main\n\nimport "testing"\n\nfunc TestMissing(t *testing.T) { if s, _ := route("GET", "/nope"); s != 404 { t.Fatal(s) } }\n',
+    });
+    expect(packagePlan(root)).toMatchObject({ runtime: "http", bins: ["svc"], routes: ["GET /health", "GET /items/count"] });
+    const generated = runPort(root, false, 1);
+    dirs.push(String(generated.evidence));
+    expect(generated, JSON.stringify(generated).slice(0, 2000)).toMatchObject({ generated: true, mode: "http", requests: 3 });
+    const good = verify(root);
+    expect(good, JSON.stringify(good).slice(0, 3000)).toMatchObject({ accepted: true, differences: 0 });
+    put(root, "go-port/cmd/svc/main.go", serviceGo("9007199254740993", "201"));
+    const bad = verify(root);
+    expect(bad, JSON.stringify(bad).slice(0, 3000)).toMatchObject({ accepted: false, differences: 2 });
+    expect(JSON.stringify(bad.examples)).toContain("9007199254740993");
+    expect(JSON.stringify(bad.examples)).toContain("201");
+  },
+  240000,
+);

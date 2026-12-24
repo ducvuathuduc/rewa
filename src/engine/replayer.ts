@@ -38,12 +38,12 @@
 
 import type { CaseEnv, TargetAdapter } from "../adapters/types.js";
 import type { AuditLog } from "../audit.js";
-import type { Canonical } from "./canonical.js";
+import { type Canonical, hasHoles, hasUndefinedElement } from "./canonical.js";
 import { type CaseComparison, type DifferOptions, compareCases } from "./differ.js";
 import { combinations } from "./pinned-env.js";
 import { type NondeterminismSignal, observationDiff } from "./recorder.js";
 import { unitId } from "./run-config.js";
-import { type TraceError, type TraceMeta, parseTrace, traceDigest } from "./trace-codec.js";
+import { TRACE_FORMAT_VERSION, type TraceError, type TraceMeta, parseTrace, traceDigest } from "./trace-codec.js";
 import type { CaseOrigin, Divergence, Observation, ObservationView, TraceEntry, UnitSignature } from "./types.js";
 
 /** Audit_Log `engine` field of every Replayer event. */
@@ -187,6 +187,12 @@ function caseText(args: readonly Canonical[]): string {
 
 type RecordedEntry = Extract<TraceEntry, { obs: Observation }>;
 
+/** Reasons a recorded entry is not replayed; the Parity_Gate never reports parity while any remains. */
+export const UNCOMPARED_REASONS: readonly string[] = [
+  "trace format 1 cannot tell an array hole from undefined; record the source again",
+  "the target language has no array holes; this case cannot be compared",
+];
+
 function isRecorded(e: TraceEntry): e is RecordedEntry {
   return "obs" in e;
 }
@@ -272,6 +278,18 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
   for (const e of entries) {
     if (!isRecorded(e)) {
       notReplayed.push({ origin: e.origin, args: e.args, zone: e.zone, locale: e.locale, reason: e.unrecordable.reason });
+      continue;
+    }
+    const observed = [...e.args, ...(e.obs.kind === "return" ? [e.obs.value] : []), ...e.obs.mutated.map((m) => m.value)];
+    // Format 1 Node traces wrote an array hole as undefined, so neither reading is safe.
+    if (meta.v === TRACE_FORMAT_VERSION && meta.toolchain.name === "node" && observed.some(hasUndefinedElement)) {
+      notReplayed.push({ origin: e.origin, args: e.args, zone: e.zone, locale: e.locale,
+        reason: UNCOMPARED_REASONS[0] });
+      continue;
+    }
+    if (!opts.adapter.supportsArrayHoles && observed.some(hasHoles)) {
+      notReplayed.push({ origin: e.origin, args: e.args, zone: e.zone, locale: e.locale,
+        reason: UNCOMPARED_REASONS[1] });
       continue;
     }
     const env: CaseEnv = { instant: meta.env.instant, zone: e.zone, locale: e.locale, seed: meta.env.seed, vars: { ...meta.env.vars } };

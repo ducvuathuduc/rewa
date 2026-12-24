@@ -55,7 +55,7 @@ import { buildParityReport, parityReportJson, parityReportSummary, renderParityR
 import { combinations } from "./pinned-env.js";
 import { record } from "./recorder.js";
 import { type Scanner, fromRun, fromScan, mustRefuse, refuse } from "./refuse.js";
-import { type ReplayResult, lastLines, replay } from "./replayer.js";
+import { type ReplayResult, UNCOMPARED_REASONS, lastLines, replay } from "./replayer.js";
 import { type RunConfig, numericPolicy, unitId } from "./run-config.js";
 import { GuardBlockedError, type Sandbox } from "./sandbox.js";
 import { shrinkAndRecord } from "./shrinker.js";
@@ -601,12 +601,14 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
 
   // ---- 6. gate --------------------------------------------------------------
   const targetSignals = replayRes.nondeterminism.map((n) => fromRun(n, opts.unit.file, "target"));
+  const skipped = replayRes.notReplayed.filter((n) => UNCOMPARED_REASONS.includes(n.reason));
   const gate = decideVerdict({
     ...gateBase,
     buildExitCode: replayRes.buildExitCode,
     replayed: replayRes.counts.replayed,
     divergences: divergences.length,
     nondeterminism: targetSignals.length,
+    ...(skipped.length > 0 ? { uncompared: { count: skipped.length, reason: skipped[0].reason } } : {}),
   });
   return finish(gate.verdict, gate, { plan, replayRes, divergences, nondeterminism: targetSignals, stubHits: hits, buildExitCode: replayRes.buildExitCode });
 }

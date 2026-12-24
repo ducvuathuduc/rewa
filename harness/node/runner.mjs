@@ -110,8 +110,16 @@ function decode(c, depth = 1) {
       return c.v;
     case "bytes":
       return new Uint8Array(Buffer.from(c.v, "base64"));
-    case "list":
-      return c.v.map((m) => decode(m, depth + 1));
+    case "list": {
+      if (!Array.isArray(c.holes) || c.holes.length === 0) return c.v.map((m) => decode(m, depth + 1));
+      // A sparse array: holes stay holes, so `i in a` and Object.keys see what the source saw.
+      const holes = new Set(c.holes);
+      const a = new Array(c.v.length);
+      c.v.forEach((m, i) => {
+        if (!holes.has(i)) a[i] = decode(m, depth + 1);
+      });
+      return a;
+    }
     case "set":
       return new Set(c.v.map((m) => decode(m, depth + 1)));
     case "map":
@@ -157,7 +165,12 @@ function encode(v, depth = 1) {
       throw new HarnessError(`a ${typeof v} has no Canonical_Value form`);
   }
   if (v instanceof Uint8Array) return { t: "bytes", v: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64") };
-  if (Array.isArray(v)) return { t: "list", v: Array.from(v, (m) => encode(m, depth + 1)) };
+  if (Array.isArray(v)) {
+    const holes = [];
+    for (let i = 0; i < v.length; i++) if (!(i in v)) holes.push(i);
+    const list = { t: "list", v: Array.from(v, (m) => encode(m, depth + 1)) };
+    return holes.length ? { ...list, holes } : list;
+  }
   if (v instanceof Set) return { t: "set", v: [...v].map((m) => encode(m, depth + 1)) };
   if (v instanceof Map) return { t: "map", v: [...v].map(([k, x]) => [encode(k, depth + 1), encode(x, depth + 1)]) };
   if (v instanceof Date) {

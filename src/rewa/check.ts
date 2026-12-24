@@ -432,8 +432,11 @@ export async function runCheck(o: CheckOptions): Promise<CheckOutcome> {
     // Reconcile: every replayed in-domain case is passed, failed or open.
     const excludedReplayed = excluded - excludedUnrecordable;
     const cases = report.counts.replayed - excludedReplayed;
-    // On replay, every entry in notReplayed is already counted as unrecordable.
-    const unrec = report.counts.unrecordable - excludedUnrecordable;
+    // On replay, every trace entry without an observation is in notReplayed and
+    // counted as unrecordable. Recorded entries the replayer could not compare
+    // (an ambiguous format 1 hole, a target without holes) count as unrecordable too.
+    const skippedRecorded = Math.max(0, report.counts.notReplayed - report.counts.unrecordable);
+    const unrec = report.counts.unrecordable - excludedUnrecordable + skippedRecorded;
     if (cases < 0 || cases - fails - open < 0) {
       throw new Error(`${ob.id}: case counts do not reconcile (replayed ${report.counts.replayed}, excluded ${excludedReplayed}, failed ${fails}, open ${open})`);
     }

@@ -51,7 +51,13 @@ function clean(value: unknown, depth = 0): Data {
     if (!Number.isFinite(value)) return { $number: String(value) };
     return value;
   }
-  if (Array.isArray(value)) return value.map((x) => clean(x, depth + 1));
+  if (Array.isArray(value)) {
+    // JSON and Go slices have no holes: a hole would silently become null.
+    for (let i = 0; i < value.length; i++) {
+      if (!(i in value)) throw Error("Unsupported result: sparse array (index " + i + " is a hole)");
+    }
+    return value.map((x) => clean(x, depth + 1));
+  }
   if (value instanceof Uint8Array) return [...value];
   if (
     typeof value !== "object" ||

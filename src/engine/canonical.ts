@@ -24,7 +24,8 @@ export type Canonical =
   | { t: "str"; v: string }
   /** Base64 of the bytes. */
   | { t: "bytes"; v: string }
-  | { t: "list"; v: Canonical[] }
+  /** `holes`: sorted indices of array holes (JavaScript sparse arrays); the element there is undefined. */
+  | { t: "list"; v: Canonical[]; holes?: number[] }
   | { t: "map"; v: [Canonical, Canonical][] }
   | { t: "set"; v: Canonical[] }
   /** Milliseconds since the Unix epoch as an integer string, plus an optional IANA zone. */
@@ -219,7 +220,7 @@ export function compareCanonical(a: Canonical, b: Canonical): number {
       return cmp(intValue(a.v.ms), intValue(y.ms)) || compareZone(a.v.zone, y.zone);
     }
     case "list":
-      return lexicographic(a.v, (b as typeof a).v, compareCanonical);
+      return lexicographic(a.v, (b as typeof a).v, compareCanonical) || compareHoles(a, b as typeof a);
     case "set":
       return lexicographic(sortedMembers(a.v), sortedMembers((b as typeof a).v), compareCanonical);
     case "map":
@@ -236,6 +237,46 @@ export function compareCanonical(a: Canonical, b: Canonical): number {
  * of order. Float tolerances are not applied here (that is the Differ's
  * Numeric_Policy, Requirement 8.5).
  */
+type ListValue = Extract<Canonical, { t: "list" }>;
+
+/** Orders lists that differ only in which undefined elements are holes. */
+function compareHoles(a: ListValue, b: ListValue): number {
+  return lexicographic(a.holes ?? [], b.holes ?? [], (x: number, y: number) => cmp(x, y));
+}
+
+/** True when two lists have holes at the same indices (no holes equals an empty list of holes). */
+export function sameHoles(a: ListValue, b: ListValue): boolean {
+  return compareHoles(a, b) === 0;
+}
+
+/** True when the value or any nested value is a list with holes. */
+export function hasHoles(c: Canonical): boolean {
+  switch (c.t) {
+    case "list":
+      return (c.holes?.length ?? 0) > 0 || c.v.some(hasHoles);
+    case "set":
+      return c.v.some(hasHoles);
+    case "map":
+      return c.v.some(([k, v]) => hasHoles(k) || hasHoles(v));
+    default:
+      return false;
+  }
+}
+
+/** True when a list holds an undefined element directly (ambiguous with a hole in trace format 1). */
+export function hasUndefinedElement(c: Canonical): boolean {
+  switch (c.t) {
+    case "list":
+      return c.v.some((m) => m.t === "undefined" || hasUndefinedElement(m));
+    case "set":
+      return c.v.some(hasUndefinedElement);
+    case "map":
+      return c.v.some(([k, v]) => hasUndefinedElement(k) || hasUndefinedElement(v));
+    default:
+      return false;
+  }
+}
+
 export function canonicalEquals(a: Canonical, b: Canonical): boolean {
   return compareCanonical(a, b) === 0;
 }
@@ -305,7 +346,7 @@ export function compareSize(a: Canonical, b: Canonical): number {
       return cmp(absBig(mx), absBig(my)) || cmp(mx < 0n ? 1 : 0, my < 0n ? 1 : 0) || compareZone(a.v.zone, y.zone);
     }
     case "list":
-      return cmp(a.v.length, (b as typeof a).v.length) || lexicographic(a.v, (b as typeof a).v, compareSize);
+      return cmp(a.v.length, (b as typeof a).v.length) || lexicographic(a.v, (b as typeof a).v, compareSize) || compareHoles(a, b as typeof a);
     case "set": {
       const y = (b as typeof a).v;
       return cmp(a.v.length, y.length) || lexicographic(sortedMembers(a.v), sortedMembers(y), compareSize);

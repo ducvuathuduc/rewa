@@ -43,6 +43,11 @@ export interface GateInput {
   nondeterminism: number;
   /** Why no Case could be replayed when the Trace_File was unusable (not tampered). */
   traceError?: string;
+  /**
+   * Recorded Cases the replayer could not compare (a format 1 trace that lost
+   * array holes, a target without holes). Parity over the rest is not parity.
+   */
+  uncompared?: { count: number; reason: string };
 }
 
 export interface GateDecision {
@@ -83,6 +88,9 @@ export function decideVerdict(input: GateInput): GateDecision {
     if (input.divergences > 0) parts.push(`${input.divergences} Divergence${input.divergences === 1 ? "" : "s"}`);
     if (input.nondeterminism > 0) parts.push(`${input.nondeterminism} target Nondeterminism_Signal${input.nondeterminism === 1 ? "" : "s"}`);
     return failed("divergence", parts.join(" and "));
+  }
+  if (input.uncompared !== undefined && input.uncompared.count > 0) {
+    return failed("no cases", `${input.uncompared.count} recorded Case${input.uncompared.count === 1 ? "" : "s"} could not be compared: ${input.uncompared.reason}`);
   }
   return { verdict: "parity", reason: `${input.replayed} Case run${input.replayed === 1 ? "" : "s"} replayed with zero Divergences`, exitCode: 0 };
 }

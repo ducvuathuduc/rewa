@@ -647,7 +647,10 @@ export function retag(value: Canonical, type: CanonicalType): Canonical {
   }
   const member = memberWithTag(type, value.t);
   if (member === undefined) return value;
-  if (value.t === "list" && member.t === "list") return { t: "list", v: value.v.map((m) => retag(m, member.of)) };
+  if (value.t === "list" && member.t === "list") {
+    const v = value.v.map((m) => retag(m, member.of));
+    return value.holes === undefined ? { t: "list", v } : { t: "list", v, holes: value.holes };
+  }
   if (value.t === "set" && member.t === "set") return { t: "set", v: value.v.map((m) => retag(m, member.of)) };
   if (value.t === "map" && member.t === "map") return { t: "map", v: value.v.map(([k, x]) => [retag(k, member.key), retag(x, member.value)]) };
   return value;
@@ -1426,6 +1429,7 @@ export function portFileFor(portDir: string, unit: UnitRef): string | undefined 
 }
 
 export class NodeTargetAdapter implements TargetAdapter {
+  readonly supportsArrayHoles = true;
   private readonly cache: EmitCache;
   private sigs = new SignatureCache();
 

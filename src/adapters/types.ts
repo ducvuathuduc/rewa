@@ -76,6 +76,8 @@ export interface TargetAdapter {
   portFiles?(portDir: string): string[];
   /** Require an observable source outcome for every entry before replay. */
   readonly requiresCompleteTrace?: boolean;
+  /** The target language has sparse arrays (holes); other targets cannot compare a source value with holes. */
+  readonly supportsArrayHoles?: boolean;
   /** Typed harnesses need the source signature before compiling the entry point. */
   build(portDir: string, signature?: UnitSignature): Promise<BuildResult>;
   /** Same contract as `SourceAdapter.runCase`, run against the built port in `portDir`. */

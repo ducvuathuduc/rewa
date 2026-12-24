@@ -41,7 +41,7 @@ import { type FixtureFileError, fixtureEvidence, parseFixtureFile } from "./fixt
 import { combinations } from "./pinned-env.js";
 import { unitId } from "./run-config.js";
 import { GuardBlockedError, type Sandbox } from "./sandbox.js";
-import { type Toolchain, type TraceCounts, TraceCodecError, countEntries, parseTrace, printTrace, traceDigest } from "./trace-codec.js";
+import { type Toolchain, type TraceCounts, TraceCodecError, countEntries, parseTrace, printTrace, traceDigest, TRACE_FORMAT_HOLES } from "./trace-codec.js";
 import type { Case, CaseOrigin, MutatedArg, ObservationView, PinnedEnv, TraceEntry, UnitRef, UnitSignature } from "./types.js";
 
 /** Audit_Log `engine` field of every Recorder event. */
@@ -321,7 +321,8 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
     text = printTrace(
       { commit: opts.commit, unit: id, env: opts.env, seed: opts.seed, toolchain: opts.toolchain },
       entries,
-      { keyValues: opts.keyValues ?? currentKeyValues() },
+      // Every harness marks array holes, so an undefined element is a real undefined.
+      { keyValues: opts.keyValues ?? currentKeyValues(), arrayHoles: true },
     );
   } catch (e) {
     if (!(e instanceof TraceCodecError)) throw e;
@@ -437,7 +438,8 @@ export async function appendCases(opts: AppendOptions): Promise<AppendResult> {
     text = printTrace(
       { commit: meta.commit, unit: meta.unit, env: meta.env, seed: meta.seed, toolchain: meta.toolchain },
       entries,
-      { keyValues: opts.keyValues ?? currentKeyValues() },
+      // Appending to a format 1 trace keeps it format 1: its old entries may have lost holes.
+      { keyValues: opts.keyValues ?? currentKeyValues(), arrayHoles: meta.v === TRACE_FORMAT_HOLES },
     );
   } catch (e) {
     if (!(e instanceof TraceCodecError)) throw e;

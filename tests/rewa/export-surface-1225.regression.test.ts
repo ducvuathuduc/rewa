@@ -10,6 +10,10 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTwinportMcp } from "../../src/mcp/server.js";
+import { readFileSync } from "node:fs";
+import type { Canonical } from "../../src/engine/canonical.js";
+import { parseTrace, printTrace } from "../../src/engine/trace-codec.js";
+import type { TraceEntry } from "../../src/engine/types.js";
 
 const ROOT = join(__dirname, "..", "..");
 const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
@@ -61,11 +65,14 @@ beforeAll(() => {
     "package.json": '{"name":"jssrc","version":"1.0.0","type":"module"}',
     "src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
     "src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+    "src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
   });
   put(root, {
     "ts-alias/src/alias.ts": "function inc(x: number): number {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
     "ts-exported/src/api.ts": "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
     "ts-unexported/src/api.ts": "function add(a: number, b: number): number {\n  return a + b;\n}\nexport const unused = 0;\n",
+    "ts-holes-undefined/src/arr.ts": "export function holes(n: number): Array<number | undefined> {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a: Array<number | undefined> = [];\n  for (let i = 0; i < k; i++) a.push(i === 1 ? 1 : undefined);\n  return a;\n}\n",
+    "ts-holes/src/arr.ts": "export function holes(n: number): Array<number | undefined> {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a: Array<number | undefined> = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
     "ts-renamed/src/api.ts": "function add(a: number, b: number): number {\n  return a + b;\n}\nexport { add as sum };\n",
   });
   const git = (...a: string[]) => spawnSync("git", ["-c", "user.name=rewa", "-c", "user.email=rewa@example.test", "-c", "core.autocrlf=false", ...a], { cwd: repo, encoding: "utf8" });
@@ -115,6 +122,46 @@ describe("public API surface (bug 7)", () => {
       expect(String(gate.structuredContent?.buildTail)).toContain("does not export");
       const good = await mcp.handleCall("gate", { pair, unit, tracePath: trace, portDir: join(root, "ts-exported"), repoRoot: repo });
       expect(good.structuredContent).toMatchObject({ verdict: "parity", accepted: true });
+    } finally {
+      await mcp.close();
+    }
+  }, 300_000);
+});
+
+/** What a recorder before format 2 wrote: every hole as an explicit undefined, format 1. */
+function legacyTrace(text: string): string {
+  const parsed = parseTrace(text);
+  if (!parsed.ok) throw new Error(parsed.error.message);
+  const strip = (c: Canonical): Canonical => (c.t === "list" ? { t: "list", v: c.v.map(strip) } : c);
+  const entries = parsed.entries.map((e): TraceEntry => ("obs" in e && e.obs.kind === "return" ? { ...e, obs: { ...e.obs, value: strip(e.obs.value) } } : e));
+  const { v: _v, counts: _c, digest: _d, ...header } = parsed.meta;
+  const printed = printTrace(header, entries, { keyValues: [] });
+  return printed.replace('{"v":2,', '{"v":1,');
+}
+
+describe("sparse array holes (bug 3)", () => {
+  it("fails a TypeScript candidate that fills holes with undefined (CLI check and MCP gate); an old v1 trace is incomplete", async () => {
+    const unit = "src/arr.js#holes";
+    const trace = record(unit);
+    const text = readFileSync(trace, "utf8");
+    expect(text.startsWith('{"v":2,')).toBe(true);
+    expect(text).toMatch(/"holes":\[0[,\]]/);
+    const bad = check(unit, trace, "ts-holes-undefined");
+    expect(bad, JSON.stringify(bad).slice(0, 1500)).toMatchObject({ code: 1, status: "failed" });
+    expect(check(unit, trace, "ts-holes")).toMatchObject({ code: 0, status: "passed" });
+    const old = join(root, "legacy-holes.trace");
+    writeFileSync(old, legacyTrace(text));
+    const legacy = check(unit, old, "ts-holes");
+    expect(legacy, JSON.stringify(legacy).slice(0, 1500)).toMatchObject({ code: 3, status: "incomplete" });
+    const mcp = createTwinportMcp({ approved: true, cwd: root, runsDir: join(root, "mcp-runs"), keyValues: [], log: () => {} });
+    try {
+      const gate = await mcp.handleCall("gate", { pair, unit, tracePath: trace, portDir: join(root, "ts-holes-undefined"), repoRoot: repo });
+      expect(gate.structuredContent, JSON.stringify(gate.structuredContent)).toMatchObject({ accepted: false, failingCheck: "divergence" });
+      const good = await mcp.handleCall("gate", { pair, unit, tracePath: trace, portDir: join(root, "ts-holes"), repoRoot: repo });
+      expect(good.structuredContent).toMatchObject({ verdict: "parity", accepted: true });
+      const stale = await mcp.handleCall("gate", { pair, unit, tracePath: old, portDir: join(root, "ts-holes"), repoRoot: repo });
+      expect(stale.structuredContent, JSON.stringify(stale.structuredContent)).toMatchObject({ accepted: false, failingCheck: "no cases" });
+      expect(String(stale.structuredContent?.reason)).toContain("cannot tell an array hole from undefined");
     } finally {
       await mcp.close();
     }

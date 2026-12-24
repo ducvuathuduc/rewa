@@ -32,7 +32,7 @@
 // transitive, so sorted pairing alone could miss it).
 
 import { UNSUPPORTED, type TypeMapRow } from "../adapters/types.js";
-import { type Canonical, canonicalEquals, compareCanonical, parseFloatText } from "./canonical.js";
+import { type Canonical, canonicalEquals, compareCanonical, parseFloatText, sameHoles } from "./canonical.js";
 
 export interface FloatToleranceSpec {
   kind: "absolute" | "relative";
@@ -245,7 +245,9 @@ export function diffValues(s: Canonical, t: Canonical, policy: NumericPolicy, pa
       const n = Math.min(s.v.length, tv.length);
       for (let i = 0; i < n && acc?.kind !== "overflow"; i++) acc = worse(acc, diffValues(s.v[i], tv[i], policy, `${path}[${i}]`));
       for (let i = n; i < s.v.length && acc?.kind !== "overflow"; i++) acc = worse(acc, findOverflow(s.v[i], policy, `${path}[${i}]`));
-      return s.v.length === tv.length ? acc : worse(acc, { kind: "value", path, source: s, target: t });
+      if (s.v.length !== tv.length) return worse(acc, { kind: "value", path, source: s, target: t });
+      // An array hole and an explicit undefined element are different values.
+      return sameHoles(s, t as typeof s) ? acc : worse(acc, { kind: "value", path, source: s, target: t });
     }
     case "set":
       return bagDiff(s, t, s.v, (t as typeof s).v, policy, path);

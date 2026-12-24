@@ -262,7 +262,7 @@ describe("parse errors (Requirement 4.3)", () => {
 
   it("unsupported format version", () => {
     const meta = JSON.parse(good.split("\n")[0]);
-    expectError(withLine(good, 1, JSON.stringify({ ...meta, v: 2 })), "unsupported format version", 1);
+    expectError(withLine(good, 1, JSON.stringify({ ...meta, v: 3 })), "unsupported format version", 1);
   });
 
   it("unknown value type", () => {
@@ -420,4 +420,28 @@ describe("Secret_Scan Trace_File fixtures (Requirement 32.9)", () => {
       if (r.ok) expect(r.entries).toHaveLength(3);
     });
   }
+});
+
+describe("array holes (bug 3)", () => {
+  it("round-trips list holes in format 2 and rejects holes in format 1", () => {
+    const sparse: Canonical = { t: "list", v: [undef, int(1), undef], holes: [0, 2] };
+    const explicit = list([undef, int(1), undef]);
+    expect(canonicalEquals(sparse, explicit)).toBe(false);
+    expect(canonicalEquals(sparse, { t: "list", v: [undef, int(1), undef], holes: [0] })).toBe(false);
+    const text = print([ret([int(3)], sparse)]);
+    expect(text.startsWith('{"v":2,')).toBe(true);
+    const parsed = parseTrace(text);
+    if (!parsed.ok) throw new Error(parsed.error.message);
+    const e = parsed.entries[0];
+    expect("obs" in e && e.obs.kind === "return" && e.obs.value).toEqual(sparse);
+    expect(printTrace(HEADER, [ret([int(3)], explicit)], { keyValues: [], arrayHoles: true }).startsWith('{"v":2,')).toBe(true);
+    // Reprinting a format 1 trace without arrayHoles keeps format 1, so lost holes stay detectable.
+    expect(print([ret([int(3)], explicit)]).startsWith('{"v":1,')).toBe(true);
+    expect(print([ret([int(3)], list([int(1)]))]).startsWith('{"v":1,')).toBe(true);
+    const v1 = text.replace('{"v":2,', '{"v":1,');
+    expectError(v1, "unparseable entry", 2);
+    for (const holes of [[3], [1], [2, 0], [0, 0]]) {
+      expect(() => encodeCanonical({ t: "list", v: [undef, int(1), undef], holes } as Canonical), JSON.stringify(holes)).toThrow(TraceCodecError);
+    }
+  });
 });

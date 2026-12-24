@@ -316,3 +316,33 @@ describe("replay: correct port", () => {
     expect(verdicts().at(-1)?.detail).toMatchObject({ verdict: "replayed clean", divergences: 0, nondeterminism: [] });
   });
 });
+
+describe("array holes (bug 3)", () => {
+  const holeList: Canonical = { t: "list", v: [{ t: "undefined" }, int(1)], holes: [0] };
+  const undefList: Canonical = { t: "list", v: [{ t: "undefined" }, int(1)] };
+  const nodeTrace = (value: Canonical): string =>
+    printTrace(
+      { commit: "a".repeat(40), unit: "src/math.fx#checked", env: ENV, seed: 42, toolchain: { name: "node", version: "v22" } },
+      [{ origin: "real", zone: "UTC", locale: "vi-VN", args: [int(1), int(2)], obs: ret(value, "sum\n") }],
+      { keyValues: [], arrayHoles: true },
+    );
+
+  it("marks v1 node traces with undefined list elements as not replayed", async () => {
+    const v2 = nodeTrace(undefList);
+    expect(v2.startsWith('{"v":2,')).toBe(true);
+    const v1 = v2.replace('{"v":2,', '{"v":1,');
+    const r = await replay(opts("checked", v1, new FixtureLog()));
+    expect(r.status).toBe("replayed");
+    if (r.status !== "replayed") return;
+    expect(r.comparisons).toHaveLength(0);
+    expect(r.notReplayed.map((n) => n.reason)).toEqual(["trace format 1 cannot tell an array hole from undefined; record the source again"]);
+  });
+
+  it("does not replay holes against a target without array holes", async () => {
+    const r = await replay(opts("checked", nodeTrace(holeList), new FixtureLog()));
+    expect(r.status).toBe("replayed");
+    if (r.status !== "replayed") return;
+    expect(r.comparisons).toHaveLength(0);
+    expect(r.notReplayed.map((n) => n.reason)).toEqual(["the target language has no array holes; this case cannot be compared"]);
+  });
+});

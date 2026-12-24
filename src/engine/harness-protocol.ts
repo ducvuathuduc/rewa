@@ -82,7 +82,7 @@ export const canonicalSchema: z.ZodType<Canonical, z.ZodTypeDef, unknown> = z.la
     z.object({ t: z.literal("float"), v: floatPayload }).strict(),
     z.object({ t: z.literal("str"), v: z.string() }).strict(),
     z.object({ t: z.literal("bytes"), v: bytesPayload }).strict(),
-    z.object({ t: z.literal("list"), v: z.array(canonicalSchema) }).strict(),
+    z.object({ t: z.literal("list"), v: z.array(canonicalSchema), holes: z.array(z.number().int().nonnegative()).optional() }).strict(),
     z.object({ t: z.literal("map"), v: z.array(z.tuple([canonicalSchema, canonicalSchema])) }).strict(),
     z.object({ t: z.literal("set"), v: z.array(canonicalSchema) }).strict(),
     z

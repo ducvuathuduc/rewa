@@ -58,7 +58,7 @@ export function eraseNumericTags(c: Canonical): Canonical {
       return { t: "int", v: BigInt(x).toString() };
     }
     case "list":
-      return { t: "list", v: c.v.map(eraseNumericTags) };
+      return c.holes === undefined ? { t: "list", v: c.v.map(eraseNumericTags) } : { t: "list", v: c.v.map(eraseNumericTags), holes: c.holes };
     case "set":
       return { t: "set", v: c.v.map(eraseNumericTags) };
     case "map":

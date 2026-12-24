@@ -29,10 +29,19 @@
 
 import { createHash } from "node:crypto";
 import { redact } from "../redact.js";
-import { CANONICAL_TAGS, compareCanonical, floatText, parseFloatText, type Canonical, type CanonicalTag } from "./canonical.js";
+import { CANONICAL_TAGS, compareCanonical, floatText, hasHoles, hasUndefinedElement, parseFloatText, type Canonical, type CanonicalTag } from "./canonical.js";
 import type { CaseOrigin, MutatedArg, Observation, ObservedError, PinnedEnv, TraceEntry } from "./types.js";
 
 export const TRACE_FORMAT_VERSION = 1 as const;
+
+/**
+ * Format 2 adds list holes (`{"t":"list","v":[...],"holes":[i,...]}`) for
+ * JavaScript sparse arrays. A trace is printed as format 2 only when a list has
+ * a hole or an explicit undefined element; everything else stays format 1, byte
+ * for byte. A format 1 trace cannot tell a hole from undefined.
+ */
+export const TRACE_FORMAT_HOLES = 2 as const;
+export type TraceFormatVersion = typeof TRACE_FORMAT_VERSION | typeof TRACE_FORMAT_HOLES;
 
 /** Limits of Requirement 4.8. */
 export const TRACE_LIMITS = {
@@ -89,7 +98,7 @@ export interface TraceHeader {
 
 /** The parsed metadata line. */
 export interface TraceMeta extends TraceHeader {
-  v: typeof TRACE_FORMAT_VERSION;
+  v: TraceFormatVersion;
   counts: TraceCounts;
   digest: string;
 }
@@ -110,6 +119,13 @@ export type TraceParseResult =
 export interface PrintOptions {
   /** Key values to replace with "[redacted]" (for example `currentKeyValues()` from src/config.ts). */
   keyValues: readonly string[];
+  /**
+   * The values come from a recorder that marks array holes, so an undefined
+   * list element is a real undefined. Such traces print as format 2. Without
+   * it a format 1 trace is reprinted as format 1, so a trace that lost its
+   * holes stays detectable.
+   */
+  arrayHoles?: boolean;
 }
 
 /** Thrown by the printer when it refuses to encode (invalid value or a Requirement 4.8 limit). */
@@ -196,7 +212,7 @@ const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=
  * normal form: fixed key order, normalised int/float/bytes payloads, map entries
  * and set members sorted by `compareCanonical`. Throws `Fail`.
  */
-function normalizeValue(x: unknown, depth: number): Canonical {
+function normalizeValue(x: unknown, depth: number, holes = true): Canonical {
   if (depth > TRACE_LIMITS.depth) throw limitFail("depth");
   if (!isObj(x) || typeof x.t !== "string") throw bad(`value is not a tagged object: ${show(x)}`);
   const t = x.t;
@@ -206,7 +222,7 @@ function normalizeValue(x: unknown, depth: number): Canonical {
     if (!keysOk(x, ["t"])) throw bad(`${tag} value takes no payload`);
     return { t: tag };
   }
-  if (!keysOk(x, ["t", "v"])) throw bad(`${tag} value needs exactly the keys t and v`);
+  if (!keysOk(x, ["t", "v"], tag === "list" ? ["holes"] : [])) throw bad(`${tag} value needs exactly the keys t and v`);
   const v = x.v;
   switch (tag) {
     case "bool":
@@ -237,12 +253,25 @@ function normalizeValue(x: unknown, depth: number): Canonical {
       if (typeof v.zone !== "string") throw bad(`invalid datetime zone ${show(v.zone)}`);
       return { t: tag, v: { ms, zone: v.zone } };
     }
-    case "list":
+    case "list": {
       if (!Array.isArray(v)) throw bad("list payload is not an array");
-      return { t: tag, v: v.map((m) => normalizeValue(m, depth + 1)) };
+      const items = v.map((m) => normalizeValue(m, depth + 1, holes));
+      if (!Object.prototype.hasOwnProperty.call(x, "holes")) return { t: tag, v: items };
+      if (!holes) throw bad("list holes need trace format 2");
+      const h = x.holes;
+      if (!Array.isArray(h)) throw bad("list holes is not an array");
+      for (let i = 0; i < h.length; i++) {
+        const at = h[i];
+        if (!isSafeInt(at) || at < 0 || at >= items.length || (i > 0 && at <= (h[i - 1] as number))) {
+          throw bad(`invalid list hole index ${show(at)}`);
+        }
+        if (items[at].t !== "undefined") throw bad(`list hole ${at} holds a value`);
+      }
+      return h.length === 0 ? { t: tag, v: items } : { t: tag, v: items, holes: [...(h as number[])] };
+    }
     case "set": {
       if (!Array.isArray(v)) throw bad("set payload is not an array");
-      const members = v.map((m) => normalizeValue(m, depth + 1)).sort(compareCanonical);
+      const members = v.map((m) => normalizeValue(m, depth + 1, holes)).sort(compareCanonical);
       for (let i = 1; i < members.length; i++) {
         if (compareCanonical(members[i - 1], members[i]) === 0) {
           throw new Fail("duplicate map key or set member", "duplicate set member");
@@ -254,7 +283,7 @@ function normalizeValue(x: unknown, depth: number): Canonical {
       if (!Array.isArray(v)) throw bad("map payload is not an array");
       const entries = v.map((e): [Canonical, Canonical] => {
         if (!Array.isArray(e) || e.length !== 2) throw bad("map entry is not a [key, value] pair");
-        return [normalizeValue(e[0], depth + 1), normalizeValue(e[1], depth + 1)];
+        return [normalizeValue(e[0], depth + 1, holes), normalizeValue(e[1], depth + 1, holes)];
       });
       entries.sort((a, b) => compareCanonical(a[0], b[0]) || compareCanonical(a[1], b[1]));
       for (let i = 1; i < entries.length; i++) {
@@ -274,22 +303,22 @@ function normalizeValue(x: unknown, depth: number): Canonical {
 type Redactor = (s: string) => string;
 const keep: Redactor = (s) => s;
 
-function normalizeMutated(x: unknown): MutatedArg[] {
+function normalizeMutated(x: unknown, holes: boolean): MutatedArg[] {
   if (!Array.isArray(x)) throw bad("mutated is not an array");
   return x.map((m) => {
     if (!isObj(m) || !keysOk(m, ["position", "name", "value"])) throw bad("mutated item needs position, name and value");
     if (!isSafeInt(m.position) || m.position < 0) throw bad(`invalid mutated position ${show(m.position)}`);
     if (typeof m.name !== "string") throw bad("mutated name is not a string");
-    return { position: m.position, name: m.name, value: normalizeValue(m.value, 1) };
+    return { position: m.position, name: m.name, value: normalizeValue(m.value, 1, holes) };
   });
 }
 
-function normalizeObservation(x: unknown, r: Redactor): Observation {
+function normalizeObservation(x: unknown, r: Redactor, holes: boolean): Observation {
   if (!isObj(x)) throw bad("obs is not an object");
   if (typeof x.stdout !== "string") throw bad("obs.stdout is not a string");
   if (x.kind === "return") {
     if (!keysOk(x, ["kind", "value", "stdout", "mutated"])) throw bad("return obs needs kind, value, stdout and mutated");
-    return { kind: "return", value: normalizeValue(x.value, 1), stdout: r(x.stdout), mutated: normalizeMutated(x.mutated) };
+    return { kind: "return", value: normalizeValue(x.value, 1, holes), stdout: r(x.stdout), mutated: normalizeMutated(x.mutated, holes) };
   }
   if (x.kind === "throw") {
     if (!keysOk(x, ["kind", "error", "stdout", "mutated"])) throw bad("throw obs needs kind, error, stdout and mutated");
@@ -304,12 +333,12 @@ function normalizeObservation(x: unknown, r: Redactor): Observation {
       ...(hasMapped ? { mappedKind: e.mappedKind as string } : {}),
       message: r(e.message),
     };
-    return { kind: "throw", error, stdout: r(x.stdout), mutated: normalizeMutated(x.mutated) };
+    return { kind: "throw", error, stdout: r(x.stdout), mutated: normalizeMutated(x.mutated, holes) };
   }
   throw bad(`unknown obs kind ${show(x.kind)}`);
 }
 
-function normalizeEntry(x: unknown, r: Redactor): TraceEntry {
+function normalizeEntry(x: unknown, r: Redactor, holes = true): TraceEntry {
   if (!isObj(x)) throw bad("entry is not an object");
   const isObs = Object.prototype.hasOwnProperty.call(x, "obs");
   const outcome = isObs ? "obs" : "unrecordable";
@@ -328,9 +357,9 @@ function normalizeEntry(x: unknown, r: Redactor): TraceEntry {
     ...(hasSeed ? { seed: x.seed as number } : {}),
     zone: x.zone,
     locale: x.locale,
-    args: x.args.map((a) => normalizeValue(a, 1)),
+    args: x.args.map((a) => normalizeValue(a, 1, holes)),
   };
-  if (isObs) return { ...head, obs: normalizeObservation(x.obs, r) };
+  if (isObs) return { ...head, obs: normalizeObservation(x.obs, r, holes) };
   const u = x.unrecordable;
   if (!isObj(u) || !keysOk(u, ["reason"]) || typeof u.reason !== "string") throw bad("unrecordable needs a string reason");
   return { ...head, unrecordable: { reason: r(u.reason) } };
@@ -391,8 +420,8 @@ function normalizeEnv(x: unknown, r: Redactor): PinnedEnv {
 function normalizeMeta(x: unknown, r: Redactor): TraceMeta {
   if (!isObj(x)) throw metaFail("line 1 is not a JSON object");
   if (!isSafeInt(x.v)) throw metaFail("no format version");
-  if (x.v !== TRACE_FORMAT_VERSION) {
-    throw new Fail("unsupported format version", `unsupported format version ${x.v} (supported: ${TRACE_FORMAT_VERSION})`);
+  if (x.v !== TRACE_FORMAT_VERSION && x.v !== TRACE_FORMAT_HOLES) {
+    throw new Fail("unsupported format version", `unsupported format version ${x.v} (supported: ${TRACE_FORMAT_VERSION}, ${TRACE_FORMAT_HOLES})`);
   }
   if (!keysOk(x, ["v", "commit", "unit", "env", "seed", "toolchain", "counts", "digest"])) {
     throw metaFail("needs exactly v, commit, unit, env, seed, toolchain, counts and digest");
@@ -410,7 +439,7 @@ function normalizeMeta(x: unknown, r: Redactor): TraceMeta {
   }
   if (typeof x.digest !== "string" || !DIGEST_RE.test(x.digest)) throw metaFail("digest is not a lowercase SHA-256 hex string");
   return {
-    v: TRACE_FORMAT_VERSION,
+    v: x.v,
     commit: x.commit,
     unit: x.unit,
     env: normalizeEnv(x.env, r),
@@ -510,11 +539,14 @@ export function printTrace(header: TraceHeader, entries: readonly TraceEntry[], 
       throw toCodecError(e, i);
     }
   }
+  // Format 2 only when format 1 could not tell a hole from undefined.
+  const values = normalized.flatMap((e) => [...e.args, ...("obs" in e ? [...(e.obs.kind === "return" ? [e.obs.value] : []), ...e.obs.mutated.map((m) => m.value)] : [])]);
+  const ambiguous = values.some((c) => hasHoles(c) || (opts.arrayHoles === true && hasUndefinedElement(c)));
   let metaLine: string;
   try {
     const meta = normalizeMeta(
       {
-        v: TRACE_FORMAT_VERSION,
+        v: ambiguous ? TRACE_FORMAT_HOLES : TRACE_FORMAT_VERSION,
         commit: header.commit,
         unit: header.unit,
         env: header.env,
@@ -628,7 +660,7 @@ export function parseTrace(input: string | Uint8Array): TraceParseResult {
       return failure(lineNo, bad("entry is not JSON"));
     }
     try {
-      entries.push(normalizeEntry(json, keep));
+      entries.push(normalizeEntry(json, keep, meta!.v === TRACE_FORMAT_HOLES));
     } catch (e) {
       if (e instanceof Fail) return failure(lineNo, e);
       throw e;

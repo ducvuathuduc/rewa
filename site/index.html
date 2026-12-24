@@ -58,7 +58,7 @@
       <ul>
         <li><strong>Find the call that matters.</strong> Run the same inputs in fresh processes and in sequence. A cache bug can hide until the second call.</li>
         <li><strong>Keep a test.</strong> REWA reduces the failing sequence and writes a regression test you can run in the target language.</li>
-        <li><strong>Keep a working repair.</strong> When a new attempt loses a working case, Repair Guard keeps the earlier copy.</li>
+        <li><strong>Keep a working repair.</strong> Repair Guard rejects an attempt that fails any case the stored copy passes, even when its total failures drop, and keeps the earlier copy.</li>
         <li><strong>Trace a runtime change.</strong> Run the original on both Node versions before comparing the rewrite.</li>
       </ul>
       <h2 id="installation">Installation</h2>

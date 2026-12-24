@@ -33,7 +33,13 @@ The reported directory contains generated_test.go, cases.json, source.jsonl, a c
 
 The library workflow targets self-contained TypeScript packages whose public entries resolve to TypeScript source. It understands common package.json exports, entry aliases, local star re-exports and bins. It transpiles source using TypeScript and loads the result in Node. It checks JSON-compatible functions and values. It samples CLI calls with fixed arguments. It does not install project dependencies or run arbitrary package scripts.
 
+Numbers are compared by exact decimal value on both sides (the generated Go test decodes JSON with UseNumber), so an int64 2^53+1 does not match a TypeScript 2^53. A sparse array result is refused, because JSON and Go slices have no holes. Each call runs with a fresh scratch directory as its working and temp directory; the files and directories it leaves there (path, size, SHA-256) are part of the observation, so a port that copies where the original moves a file fails. Writes to absolute paths outside that directory are not captured. Each check is per public entry: function-level parity reported by `rewa check` is not package parity, and a Go port that drops a public export fails to compile the generated caller.
+
 Class instances, remote services, user interfaces, monorepo orchestration, path plugins, dynamic exports, native extensions, non-JSON inputs, callbacks and unpinned time or randomness may require additional contracts. The Go verifier expects a self-contained module and copies Go source, go.mod and supported text assets. An unsupported or untested entry should be reviewed manually. Passing a finite set of examples cannot prove equivalence for all inputs.
+
+## Source provenance
+
+npm 0.2.0-beta.2 was built from a working tree that was never committed; its inline package planner exists only in that tarball. 0.2.0-beta.3 is built from tracked source: the planner is src/port-project/analyze.ts. For the same packages it differs from beta.2 in two ways, pinned by tests/release/beta2-planner-delta.test.ts. It plans the entries declared in package.json exports instead of src/index.ts, and it skips `declare` statements, so a file with 5 runtime exports lists 5 names instead of 9. Alias and default exports are unchanged. Before a release, `npm run release-check` refuses a dirty tree, packs two fresh clones and compares their SHA-256, checks that every packed dist file has tracked source, then installs the tarball and runs the demo and the regression scenarios.
 
 ## Local HTTP applications
 

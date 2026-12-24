@@ -24,7 +24,7 @@ Check the proposed file paths. Confirm with `y` to add REWA, then restart the se
 
 ## Agent access
 
-In Claude Code, look for the `rewa-port` skill and the REWA `plan` tool. Setup leaves MCP write approval off. Claude can still write the requested library, CLI and tests using its own editor permissions. For a trusted project, an individually approved CLI command can record one unit. The MCP server only accepts `--approve` at startup. Never pass it as a tool argument. Use `verify` from the CLI.
+In Claude Code, look for the `rewa-port` skill and the REWA `plan` tool. Setup leaves MCP write approval off. Claude can still write the requested library, CLI and tests using its own editor permissions. For a trusted project, an individually approved CLI command can record one unit. The MCP server takes write approval only as a startup option. Never pass approval as a tool argument. Use `verify` from the CLI.
 
 Run setup again to refresh a managed Claude Code skill and server. If you edited a managed entry, setup leaves it in place. A project-level server in `.mcp.json` can point to a different build, so check which REWA server the client loaded.
 

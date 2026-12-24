@@ -19,7 +19,7 @@ npx rewa-agents review --suite escape --candidate ./port
 
 ## Rust and Cargo
 
-Start with a standalone Rust file or a locked Cargo library. Select the package you want to check in a workspace. REWA reports compiler locations and errors to the agent.
+Start with a standalone Rust file or a locked Cargo library. Select the package you want to check in a workspace. REWA reports compiler locations and errors to the agent. rustc needs a working native linker (on Windows the MSVC C++ build tools); without one REWA reports a missing toolchain instead of blaming the candidate. Types without a Rust mapping are refused at plan and record time.
 
 ```bash
 npx rewa-agents review --suite integer --target cargo --example good

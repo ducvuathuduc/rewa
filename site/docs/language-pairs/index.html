@@ -61,7 +61,7 @@
 <p>If <code>port/escape.go</code> defines <code>func Escape(value string) string</code> in package <code>port</code>, run</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npx rewa-agents review --suite escape --candidate ./port</code></pre></div>
 <h2 id="rust-and-cargo">Rust and Cargo</h2>
-<p>Start with a standalone Rust file or a locked Cargo library. Select the package you want to check in a workspace. REWA reports compiler locations and errors to the agent.</p>
+<p>Start with a standalone Rust file or a locked Cargo library. Select the package you want to check in a workspace. REWA reports compiler locations and errors to the agent. rustc needs a working native linker (on Windows the MSVC C++ build tools); without one REWA reports a missing toolchain instead of blaming the candidate. Types without a Rust mapping are refused at plan and record time.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-bash">npx rewa-agents review --suite integer --target cargo --example good</code></pre></div>
 <p>This example computes <code>a*b + a</code> for signed integers. The fixture includes values beyond the 32-bit boundary.</p>
 <h3 id="floating-point">Floating point</h3>

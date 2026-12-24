@@ -43,9 +43,11 @@ npx rewa-agents guard accept ./port --suite escape --store ./repairs
 
 The result includes the retained path and score. Check the receipt for a passing result before merging.
 
+A new attempt is kept only when it fails no case that the stored copy passes and no failure count rises. A repair that fixes two cases but breaks a third is rejected with `broken.count`, up to three short samples and `broken.detail`, a file under the store with every broken case. Pass `--retention count` (MCP `retention: "count"`) to compare failure counts only, as releases before 0.2.0-beta.3 did. The mode belongs to the store, so use a new store to switch. A store written by beta.2 is migrated on first use by scoring its stored copy once.
+
 ## Project
 
-Run several contracts from one manifest. Pin its digest before reviewing changes. Each passing result gets an independent replay.
+Run several contracts from one manifest. Pin its digest before reviewing changes. Each passing result gets an independent replay. Add `--preflight` to list what blocks the run (missing or empty oracles, uncovered entries, missing candidates or source checkouts) without running any code; it exits 0 when ready and 3 when blocked.
 
 ```bash
 npx rewa-agents project --help

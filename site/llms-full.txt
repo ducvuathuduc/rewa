@@ -32,11 +32,11 @@ Run setup, choose Claude Code and restart it in a trusted package. Have Go avail
 Use REWA to port this entire TypeScript repository to Go. Write the library, CLI and tests in go-port/. Keep the original intact and test both versions end to end.
 ```
 
-The development build resolves package entry points, follows local exports and captures original return values and errors. Claude Code implements the public API in Go. The verifier generates Go tests, checks the candidate and reports remaining differences. Use it for trusted, self-contained packages with JSON-compatible interfaces.
+REWA resolves the package entry points declared in package.json (exports, main, module, types), follows local exports and captures original return values, errors and the files each call leaves in its working directory. A declared entry that does not resolve to TypeScript source is reported as unresolved; it never falls back to src/index.ts. Claude Code implements the public API in Go. The verifier generates Go tests, checks the candidate and reports remaining differences. Use it for trusted, self-contained packages with JSON-compatible interfaces.
 
-In the published beta.2 release, automatic verification is specific to the pinned UUID example. In the development build choose automatic verification during Claude Code setup to use generate_go_tests and verify_go_port. The opt-in is bound to the selected checkout and source digest. Both workflows execute code without an OS sandbox.
+From 0.2.0-beta.3, choose automatic verification during Claude Code setup to use generate_go_tests and verify_go_port (beta.2 offered it only for the pinned UUID example). The opt-in is bound to the selected checkout and source digest. Package scope supports typescript->go only. Both workflows execute code without an OS sandbox.
 
-Run `npx rewa-agents repo` to inspect the inventory. Capture both consumers separately as JSONL with one row per case, such as `{"api":"parse","id":"empty","value":{"error":"Invalid UUID"}}`. For a command use `cli:<bin>` as the API. Compare with `npx rewa-agents repo --expected source.jsonl --actual target.jsonl`. The comparison flags missing entries, differing values and extra cases. It checks supplied observations. It cannot establish who produced them or whether they cover every input.
+Run `npx rewa-agents repo` to inspect the inventory. Capture both consumers separately as JSONL with one row per case, such as `{"api":"parse","id":"empty","value":{"error":"Invalid UUID"}}`. For a command use `cli:<bin>` as the API. Compare with `npx rewa-agents repo --expected source.jsonl --actual target.jsonl`. The comparison flags missing entries, differing values and extra cases. Numbers are compared by their exact decimal value, so 9007199254740992 and 9007199254740993 differ; a source value that no JavaScript number can hold is refused. It exits 0 on a match, 1 on a difference and 3 when a row is refused or an entry is not covered. It checks supplied observations. It cannot establish who produced them or whether they cover every input.
 
 ### Port your own function
 
@@ -139,7 +139,7 @@ Check the proposed file paths. Confirm with `y` to add REWA, then restart the se
 
 ## Agent access
 
-In Claude Code, look for the `rewa-port` skill and the REWA `plan` tool. Setup leaves MCP write approval off. Claude can still write the requested library, CLI and tests using its own editor permissions. For a trusted project, an individually approved CLI command can record one unit. The MCP server only accepts `--approve` at startup. Never pass it as a tool argument. Use `verify` from the CLI.
+In Claude Code, look for the `rewa-port` skill and the REWA `plan` tool. Setup leaves MCP write approval off. Claude can still write the requested library, CLI and tests using its own editor permissions. For a trusted project, an individually approved CLI command can record one unit. The MCP server takes write approval only as a startup option. Never pass approval as a tool argument. Use `verify` from the CLI.
 
 Run setup again to refresh a managed Claude Code skill and server. If you edited a managed entry, setup leaves it in place. A project-level server in `.mcp.json` can point to a different build, so check which REWA server the client loaded.
 
@@ -222,7 +222,7 @@ npx rewa-agents review --suite escape --candidate ./port
 
 ## Rust and Cargo
 
-Start with a standalone Rust file or a locked Cargo library. Select the package you want to check in a workspace. REWA reports compiler locations and errors to the agent.
+Start with a standalone Rust file or a locked Cargo library. Select the package you want to check in a workspace. REWA reports compiler locations and errors to the agent. rustc needs a working native linker (on Windows the MSVC C++ build tools); without one REWA reports a missing toolchain instead of blaming the candidate. Types without a Rust mapping are refused at plan and record time.
 
 ```bash
 npx rewa-agents review --suite integer --target cargo --example good
@@ -308,9 +308,11 @@ npx rewa-agents guard accept ./port --suite escape --store ./repairs
 
 The result includes the retained path and score. Check the receipt for a passing result before merging.
 
+A new attempt is kept only when it fails no case that the stored copy passes and no failure count rises. A repair that fixes two cases but breaks a third is rejected with `broken.count`, up to three short samples and `broken.detail`, a file under the store with every broken case. Pass `--retention count` (MCP `retention: "count"`) to compare failure counts only, as releases before 0.2.0-beta.3 did. The mode belongs to the store, so use a new store to switch. A store written by beta.2 is migrated on first use by scoring its stored copy once.
+
 ## Project
 
-Run several contracts from one manifest. Pin its digest before reviewing changes. Each passing result gets an independent replay.
+Run several contracts from one manifest. Pin its digest before reviewing changes. Each passing result gets an independent replay. Add `--preflight` to list what blocks the run (missing or empty oracles, uncovered entries, missing candidates or source checkouts) without running any code; it exits 0 when ready and 3 when blocked.
 
 ```bash
 npx rewa-agents project --help

@@ -238,3 +238,35 @@ it.skipIf(spawnSync("go", ["version"]).status !== 0)(
   },
   180000,
 );
+
+const hasGo = spawnSync("go", ["version"]).status === 0;
+function goPackage(files: Record<string, string>) {
+  const root = temp();
+  for (const [file, text] of Object.entries(files)) put(root, file, text);
+  put(root, "go-port/go.mod", "module example.org/port\n\ngo 1.23\n");
+  return root;
+}
+function verify(root: string) {
+  const r = runPort(root, true, 1);
+  dirs.push(String(r.evidence));
+  return r;
+}
+
+it.skipIf(!hasGo)(
+  "rejects a Go int64 2^53+1 for a TypeScript 2^53 through verify_go_port",
+  () => {
+    const root = goPackage({
+      "package.json": '{"name":"big","type":"module","exports":"./src/index.ts"}',
+      "src/index.ts": "export function maxPlusOne(): number { return 2 ** 53; }",
+      "go-port/big.go": "package port\n\nfunc MaxPlusOne() int64 { return 9007199254740993 }\n",
+      "go-port/big_test.go": 'package port\n\nimport "testing"\n\nfunc TestMaxPlusOne(t *testing.T) { if MaxPlusOne() == 0 { t.Fatal("zero") } }\n',
+    });
+    const trust = { root, digest: snapshot(root).digest };
+    const bad = projectTool(root, trust, "verify_go_port", {}).result;
+    expect(bad, JSON.stringify(bad)).toMatchObject({ accepted: false, differences: 1 });
+    expect(readFileSync(join(String(bad.evidence), "target.jsonl"), "utf8")).toContain("9007199254740993");
+    put(root, "go-port/big.go", "package port\n\nfunc MaxPlusOne() int64 { return 9007199254740992 }\n");
+    expect(verify(root)).toMatchObject({ accepted: true, differences: 0 });
+  },
+  180000,
+);

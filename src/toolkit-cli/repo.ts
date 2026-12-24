@@ -1,17 +1,18 @@
 import { readFileSync, statSync } from "node:fs";
-import { isDeepStrictEqual } from "node:util";
 import type { CommandSpec } from "./command.js";
 import { CliStop } from "./shared.js";
 import { packagePlan } from "../port-project/analyze.js";
 import { runPort } from "../port-project/run.js";
+import { parseExact, sameExact, unrepresentable } from "../rewa/exact-json.js";
 export { packagePlan };
 type Inventory = ReturnType<typeof packagePlan>;
 
 function observations(file: string) {
-  const data = new Map<string, unknown>();
+  const data = new Map<string, Record<string, unknown>>();
   for (const [i, line] of readFileSync(file, "utf8").split(/\r?\n/).entries()) {
     if (!line.trim()) continue;
-    const row = JSON.parse(line);
+    // Numbers keep their exact source token; binary64 rounding would equate 2^53 and 2^53+1.
+    const row = parseExact(line) as Record<string, unknown> | null;
     if (
       !row ||
       typeof row.api !== "string" ||
@@ -57,19 +58,28 @@ export function comparePackage(
   const uncovered = new Set(required);
   const supplementary = new Set<string>();
   const differences: string[] = [];
+  const refused: string[] = [];
   for (const [key, value] of left) {
     const [api] = JSON.parse(key);
     // Sequence and internal state probes are compared just as strictly.
     // They can never satisfy a missing public entry.
     if (!required.has(api)) supplementary.add(api);
+    // A source value no JavaScript number can hold did not come from the
+    // original, so neither side can be checked against it.
+    const token = unrepresentable(value);
+    if (token !== undefined) {
+      refused.push(key + ": source value " + token.slice(0, 40) + " is not representable as a JavaScript number");
+      continue;
+    }
     if (right.has(key)) uncovered.delete(api);
-    if (!isDeepStrictEqual(value, right.get(key))) differences.push(key);
+    if (!right.has(key) || !sameExact(value, right.get(key))) differences.push(key);
   }
   for (const key of right.keys()) if (!left.has(key)) differences.push(key);
   const matched =
     required.size > 0 &&
     !plan.unresolved.length &&
     !uncovered.size &&
+    !refused.length &&
     !differences.length;
   return {
     matched,
@@ -78,6 +88,7 @@ export function comparePackage(
     supplementary: [...supplementary],
     uncovered: [...uncovered],
     unresolved: plan.unresolved,
+    refused,
     differences,
   };
 }
@@ -149,7 +160,12 @@ export const repoCommand: CommandSpec = {
             ? readFileSync(flags["extra-inputs"], "utf8")
                 .split(/\r?\n/)
                 .filter((s) => s.trim())
-                .map((line) => JSON.parse(line))
+                .map((line) => {
+                  const bad = unrepresentable(parseExact(line));
+                  if (bad !== undefined)
+                    throw Error("Extra input " + bad.slice(0, 40) + " is not representable as a JavaScript number");
+                  return JSON.parse(line);
+                })
             : [];
         const report = runPort(
           root,
@@ -175,7 +191,8 @@ export const repoCommand: CommandSpec = {
         throw new Error("Supply both --expected and --actual");
       const result = comparePackage(plan, flags.expected, flags.actual);
       ctx.io.out(JSON.stringify(result, null, 2) + "\n");
-      return result.matched ? 0 : 1;
+      // 0 matched, 1 a difference, 3 incomplete (refused, uncovered or unresolved).
+      return result.matched ? 0 : result.differences.length ? 1 : 3;
     } catch (e) {
       throw new CliStop(2, (e as Error).message, true);
     }

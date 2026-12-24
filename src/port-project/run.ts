@@ -16,6 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { snapshot, analyze } from "./analyze.js";
 import { httpPlan } from "./http-plan.js";
 import { withLocalPaths } from "../setup/launch.js";
+import { parseExact, sameExact } from "../rewa/exact-json.js";
 import type { Case, Extra } from "./oracle.js";
 import type { ToolOutcome } from "../mcp/tools.js";
 
@@ -240,7 +241,8 @@ export function runPort(
           join(wd, "worker.log"),
           150000,
         );
-        const observations = JSON.parse(
+        // Exact numbers: a JSON body with 2^53+1 must not equal one with 2^53.
+        const observations = parseExact(
           readFileSync(join(wd, "responses.json"), "utf8"),
         ) as { result: unknown[]; loaded: string[] };
         if (observations.result.length !== scenarios.length)
@@ -259,7 +261,7 @@ export function runPort(
       }
       step = "original service";
       const source = measure("source");
-      if (!isDeepStrictEqual(source, measure("repeat")))
+      if (!sameExact(source, measure("repeat")))
         throw Error("Inconsistent source service across two fresh runs");
       const checks = {
         sourceDigest: digest,
@@ -330,7 +332,7 @@ export function runPort(
       step = "Go service";
       const actual = measure("target", binary);
       const failures = scenarios.flatMap((request, id) =>
-        isDeepStrictEqual(source.result[id], actual.result[id])
+        sameExact(source.result[id], actual.result[id])
           ? []
           : [{ id, request, want: source.result[id], got: actual.result[id] }],
       );
@@ -414,6 +416,8 @@ export function runPort(
       JSON.stringify(rows.filter((r) => r.origin === "cli")),
     );
     const expected = rows.map(({ api, id, value }) => ({ api, id, value }));
+    // The same rows with every number kept as its exact token, for comparison.
+    const exactRows = (parseExact(original) as { rows: Case[] }).rows;
     writeFileSync(join(dir, "cases.json"), tests);
     writeFileSync(join(dir, "source.jsonl"), lines(expected));
     const imports = plan.bindings
@@ -482,7 +486,7 @@ export function runPort(
       actual = readFileSync(join(dir, "observed.jsonl"), "utf8")
         .trim()
         .split("\n")
-        .map((line) => JSON.parse(line));
+        .map((line) => parseExact(line) as { api: string; id: string; value: unknown });
     } catch {
       throw Error(failed || "No complete observations from Go");
     }
@@ -522,7 +526,10 @@ export function runPort(
     }
     writeFileSync(join(dir, "target.jsonl"), lines(actual));
     const mismatches = rows.flatMap((r, i) =>
-      isDeepStrictEqual(expected[i], actual[i])
+      sameExact(
+        { api: exactRows[i].api, id: exactRows[i].id, value: exactRows[i].value },
+        actual[i],
+      )
         ? []
         : [
             {

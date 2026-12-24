@@ -7,6 +7,7 @@ import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Scenario, HttpCase } from "./http-plan.js";
 import type { Sources } from "./analyze.js";
+import { parseExact } from "../rewa/exact-json.js";
 
 async function freePort() {
   const server = createServer();
@@ -170,7 +171,7 @@ export async function replay(
         if (text.length > 1024 * 1024) throw Error("Response exceeds 1 MiB");
         const body =
           text && type?.includes("json")
-            ? JSON.parse(text)
+            ? (parseExact(text) as any)
             : text && type === "text/html"
               ? html(text)
               : text;

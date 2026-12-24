@@ -7,9 +7,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createTwinportMcp } from "../src/mcp/server.js";
 import { packagePlan, comparePackage } from "../src/toolkit-cli/repo.js";
+
+const ROOT = join(__dirname, "..");
+const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
+const CLI = join(ROOT, "src", "rewa-cli.ts");
 
 let root: string;
 beforeEach(() => {
@@ -88,6 +95,39 @@ it("refuses package scope for pairs other than typescript->go instead of returni
   } finally {
     await mcp.close();
   }
+});
+
+it("never matches observations whose numbers differ and refuses source values JavaScript cannot hold", () => {
+  writeFileSync(join(root, "src", "index.ts"), [
+    "export function big(): number { return 2 ** 53; }",
+    "export function one(): number { return 1; }",
+    "export function tiny(): number { return 0; }",
+  ].join("\n"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "num", exports: "./src/index.ts" }));
+  const row = (api: string, value: string) => `{"api":"${api}","id":"1","value":${value}}`;
+  const file = (name: string, rows: string[]) => {
+    writeFileSync(join(root, name), rows.join("\n") + "\n");
+    return join(root, name);
+  };
+  const expected = file("expected.jsonl", [row("big", "9007199254740992"), row("one", "1"), row("tiny", "0")]);
+  const actual = file("actual.jsonl", [row("big", "9007199254740993"), row("one", "1.0000000000000001"), row("tiny", "1e-400")]);
+  const plan = packagePlan(root);
+  const diff = comparePackage(plan, expected, actual);
+  expect(diff).toMatchObject({ matched: false, refused: [] });
+  expect(diff.differences).toHaveLength(3);
+  const unrepresentable = file("expected-unrep.jsonl", [row("big", "9007199254740993"), row("one", "1"), row("tiny", "0")]);
+  const same = file("actual-unrep.jsonl", [row("big", "9007199254740993"), row("one", "1"), row("tiny", "0")]);
+  expect(comparePackage(plan, unrepresentable, same)).toMatchObject({
+    matched: false, differences: [], refused: [expect.stringContaining("big")],
+  });
+  const cli = (exp: string, act: string) => spawnSync(process.execPath,
+    ["--import", TSX, CLI, "repo", "--repo", root, "--expected", exp, "--actual", act], { encoding: "utf8" });
+  const differs = cli(expected, actual);
+  expect(differs.status, differs.stderr).toBe(1);
+  expect(JSON.parse(differs.stdout)).toMatchObject({ matched: false });
+  const refused = cli(unrepresentable, same);
+  expect(refused.status, refused.stderr).toBe(3);
+  expect(refused.stdout).toContain("not representable as a JavaScript number");
 });
 
 it("rejects missing APIs, missing CLI calls, extra rows and changed outputs", () => {

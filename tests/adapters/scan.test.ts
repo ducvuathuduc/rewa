@@ -343,3 +343,31 @@ describe("python scanner child environment", () => {
     for (const name of PYTHON_ENV_VARS) expect(env[name]).toBe(`value-of-${name}`);
   });
 });
+
+describe("Node scanner: aliased and re-exported units", () => {
+  it("finds aliased, re-exported and default-identifier units and scans the aliased function body (bug 6)", () => {
+    const repo = mkdtempSync(join(tmpdir(), "scan-alias-"));
+    try {
+      writeTree(repo, {
+        "src/impl.js": "export function inc(x) { return x + 1; }\nexport function roll() { return crypto.randomUUID(); }\n",
+        "src/alias.js": [
+          'export { inc as plusOne } from "./impl.js";',
+          'export { roll as dice } from "./impl.js";',
+          "function twice(x) { return x * 2; }",
+          "function shaky() { return Number(process.hrtime.bigint()); }",
+          "export { twice as double, shaky as wobble };",
+          "export default shaky;",
+        ].join("\n"),
+      });
+      for (const symbol of ["plusOne", "double"]) {
+        expect(scanNodeUnit(repo, { file: "src/alias.js", symbol }), symbol).toEqual([]);
+      }
+      expect(scanNodeUnit(repo, { file: "src/alias.js", symbol: "dice" }).map((s) => s.kind)).toContain("random");
+      expect(scanNodeUnit(repo, { file: "src/alias.js", symbol: "wobble" }).map((s) => s.kind)).toContain("clock");
+      expect(scanNodeUnit(repo, { file: "src/alias.js", symbol: "default" }).map((s) => s.kind)).toContain("clock");
+      expect(() => scanNodeUnit(repo, { file: "src/alias.js", symbol: "missing" })).toThrow("unit symbol not found");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});

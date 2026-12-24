@@ -82,7 +82,8 @@ export interface ObligationResult {
 export interface CheckResult {
   schema: typeof CHECK_SCHEMA;
   status: Status;
-  scope: { obligations: string[]; complete: boolean };
+  /** level "function": each Obligation checks one function; package exports and imports are checked by `rewa repo`. */
+  scope: { obligations: string[]; complete: boolean; level: "function" };
   contract: { id: string; version: number; file: string; sha256: string };
   source: { repo: string; commit: string; files: Record<string, string> };
   candidate: { dir: string; sha256: string; files: number };
@@ -498,7 +499,7 @@ export async function runCheck(o: CheckOptions): Promise<CheckOutcome> {
   const result: CheckResult = {
     schema: CHECK_SCHEMA,
     status,
-    scope: { obligations: scope.map((x) => x.id), complete: scope.length === contract.obligations.length },
+    scope: { obligations: scope.map((x) => x.id), complete: scope.length === contract.obligations.length, level: "function" },
     contract: { id: contract.id, version: contract.version, file: contractArg, sha256: o.contractDigest },
     source: { repo: contract.source.repo, commit: contract.source.commit, files: sourceFiles },
     candidate: { dir: candArg, sha256: cand.sha256, files: cand.files },

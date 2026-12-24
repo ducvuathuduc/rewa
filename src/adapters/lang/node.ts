@@ -1371,7 +1371,10 @@ export class NodeSourceAdapter implements SourceAdapter {
 
   async readSignature(repoRoot: string, unit: UnitRef, evidence?: readonly Case[]): Promise<UnitSignature> {
     const root = resolve(repoRoot);
-    return this.sigs.read(absUnitFile(root, unit.file), unit, { repoRoot: root, ...(evidence === undefined ? {} : { evidence }) });
+    const abs = absUnitFile(root, unit.file);
+    const sig = this.sigs.read(abs, unit, { repoRoot: root, ...(evidence === undefined ? {} : { evidence }) });
+    const access = this.sigs.access(abs, unit.symbol)?.kind;
+    return access === undefined ? sig : { ...sig, access };
   }
 
   async harvestRealInputs(repoRoot: string, signature: UnitSignature): Promise<HarvestResult> {
@@ -1430,7 +1433,34 @@ export class NodeTargetAdapter implements TargetAdapter {
     this.cache = new EmitCache(opts.workDir);
   }
 
-  async build(portDir: string): Promise<BuildResult> {
+  async build(portDir: string, signature?: UnitSignature): Promise<BuildResult> {
+    const built = await this.compile(portDir);
+    if (built.exitCode !== 0 || signature === undefined) return built;
+    const surface = this.publicSurface(resolve(portDir), signature);
+    return surface === undefined ? built : { exitCode: 1, output: `${built.output}${surface}\n` };
+  }
+
+  /**
+   * Public API gate: the candidate must offer the Unit the way the source does.
+   * A port that keeps the function but drops or renames its export passes every
+   * replayed case through the hidden-function shim, yet breaks each consumer
+   * that imports it. Returns the failure message, or undefined.
+   */
+  private publicSurface(dir: string, signature: UnitSignature): string | undefined {
+    const want = signature.access;
+    if (want === undefined || want === "hidden") return undefined;
+    const file = portFileFor(dir, signature.unit);
+    if (file === undefined) return undefined;
+    const got = this.sigs.access(file, signature.unit.symbol)?.kind;
+    const kind = (k: string | undefined) => (k === "module" ? "default" : k);
+    if (got !== undefined && got !== "hidden" && kind(got) === kind(want)) return undefined;
+    const rel = relative(dir, file).split(sep).join("/");
+    const how = want === "named" ? `as the named export "${signature.unit.symbol}"` : "as its default export";
+    return `public API: ${rel} does not export ${signature.unit.symbol} ${how} the way the source does` +
+      ` (candidate: ${got === undefined ? "not found" : got === "hidden" ? "not exported" : got}); consumers that import it would fail`;
+  }
+
+  private async compile(portDir: string): Promise<BuildResult> {
     const dir = resolve(portDir);
     // A new build invalidates the transpile tree of an earlier one.
     this.cache.drop(dir);

@@ -211,7 +211,25 @@ export function scanNodeUnit(repoRoot: string, unit: UnitRef, opts: NodeScanOpti
   };
   const relFile = (sf: ts.SourceFile): string => sf.fileName.replace(/\\/g, "/").slice(rootPrefix.length);
 
-  const start = findUnitDeclaration(entrySf, unit.symbol);
+  let start = findUnitDeclaration(entrySf, unit.symbol);
+  // `export { local as name }`, `export { x as name } from "./m"` and
+  // `export default identifier` name a declaration elsewhere: resolve the
+  // export through the checker so the scan reads the function body.
+  const tsc = compiler();
+  if (!unit.symbol.includes(".") && (start === undefined || (tsc.isExportAssignment(start) && tsc.isIdentifier(start.expression)))) {
+    const moduleSym = checker.getSymbolAtLocation(entrySf);
+    let sym = moduleSym && checker.getExportsOfModule(moduleSym).find((s) => s.getName() === unit.symbol);
+    if (sym !== undefined && (sym.flags & tsc.SymbolFlags.Alias) !== 0) sym = checker.getAliasedSymbol(sym);
+    const decl = sym?.declarations?.find((d) =>
+      (tsc.isFunctionDeclaration(d) && d.body !== undefined) || tsc.isClassDeclaration(d) ||
+      (tsc.isVariableDeclaration(d) && d.initializer !== undefined) || tsc.isExportAssignment(d));
+    if (decl !== undefined) {
+      if (!inRepo(decl.getSourceFile())) {
+        throw new ScanError(`unit ${unit.symbol} in ${unit.file} is re-exported from outside the repository: ${decl.getSourceFile().fileName}`);
+      }
+      start = decl;
+    }
+  }
   if (start === undefined) throw new ScanError(`unit symbol not found: ${unit.symbol} in ${unit.file}`);
 
   const signals: NondeterminismSignal[] = [];

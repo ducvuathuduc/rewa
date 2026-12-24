@@ -337,3 +337,21 @@ it("excludes declare declarations and overload signatures: 5 runtime exports, no
     await mcp.close();
   }
 });
+it.skipIf(!hasGo)(
+  "verify_go_port fails when the Go port drops a public export",
+  () => {
+    const root = goPackage({
+      "package.json": '{"name":"two","type":"module","exports":"./src/index.ts"}',
+      "src/index.ts": "export function add(a: number, b: number): number { return a + b; }\nexport function sub(a: number, b: number): number { return a - b; }",
+      "go-port/two.go": "package port\n\nfunc Add(a, b float64) float64 { return a + b }\n\nfunc sub(a, b float64) float64 { return a - b }\n",
+      "go-port/two_test.go": 'package port\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) { if Add(1, 2) != 3 || sub(3, 1) != 2 { t.Fatal() } }\n',
+    });
+    const bad = verify(root);
+    expect(bad, JSON.stringify(bad)).toMatchObject({ accepted: false });
+    expect(String(bad.reason)).toMatch(/Sub|undefined/);
+    put(root, "go-port/two.go", "package port\n\nfunc Add(a, b float64) float64 { return a + b }\n\nfunc Sub(a, b float64) float64 { return a - b }\n");
+    put(root, "go-port/two_test.go", 'package port\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) { if Add(1, 2) != 3 || Sub(3, 1) != 2 { t.Fatal() } }\n');
+    expect(verify(root)).toMatchObject({ accepted: true, differences: 0 });
+  },
+  180000,
+);

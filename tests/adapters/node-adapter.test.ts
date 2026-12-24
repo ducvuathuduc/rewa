@@ -164,7 +164,7 @@ describe("TypeScript source", () => {
   it("reads signatures with the compiler API", async () => {
     const a = new NodeSourceAdapter();
     expect(await a.readSignature(tsRoot, { file: "src/math.ts", symbol: "add" })).toEqual(
-      sigOf("src/math.ts", "add", [["a", { t: "float" }], ["b", { t: "float" }]], { t: "float" }),
+      { ...sigOf("src/math.ts", "add", [["a", { t: "float" }], ["b", { t: "float" }]], { t: "float" }), access: "named" },
     );
     expect((await a.readSignature(tsRoot, { file: "src/math.ts", symbol: "half" })).returns).toEqual({ t: "int" });
     const greet = await a.readSignature(tsRoot, { file: "src/math.ts", symbol: "greet" });
@@ -246,7 +246,7 @@ describe("JavaScript source with JSDoc", () => {
         { file: "lib/calc.js", symbol: "sum" },
       ]);
       const sum = await a.readSignature(jsRoot, { file: "lib/calc.js", symbol: "sum" });
-      expect(sum).toEqual(sigOf("lib/calc.js", "sum", [["xs", { t: "list", of: { t: "float" } }]], { t: "float" }));
+      expect(sum).toEqual({ ...sigOf("lib/calc.js", "sum", [["xs", { t: "list", of: { t: "float" } }]], { t: "float" }), access: "named" });
       const counts = await a.readSignature(jsRoot, { file: "lib/calc.js", symbol: "counts" });
       expect(counts.returns).toEqual({ t: "map", key: { t: "str" }, value: { t: "float" } });
       await expect(a.readSignature(jsRoot, { file: "lib/calc.js", symbol: "noDoc" })).rejects.toThrow(/JSDoc/);

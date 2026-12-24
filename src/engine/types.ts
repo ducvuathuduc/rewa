@@ -34,6 +34,13 @@ export interface UnitSignature {
   unit: UnitRef;
   params: ParamSignature[];
   returns: CanonicalType;
+  /**
+   * How consumers reach the Unit in the source file (Node sources only): a
+   * named export, the default export, the CommonJS module value, or a
+   * top-level function the file does not export. A target build fails when
+   * the candidate no longer offers the same public access.
+   */
+  access?: "named" | "default" | "module" | "hidden";
   /** Trailing optional parameters never passed: they have no Canonical_Value form. */
   omitted?: string[];
   /** Parameters typed `any`/`unknown` whose Canonical type was inferred from Real_Input values. */

@@ -51,7 +51,7 @@ export function renderSummary(r: CheckResult, pair: string): string {
   const lines: string[] = [
     statusLine(r, pair),
     `candidate ${r.candidate.dir}  sha256 ${shortSha(r.candidate.sha256)}`,
-    `required: ${n("passed")} passed, ${n("failed")} failed, ${n("incomplete")} incomplete`,
+    `required: ${n("passed")} passed, ${n("failed")} failed, ${n("incomplete")} incomplete (function-level; package exports are checked by rewa repo)`,
   ];
   const open = r.obligations.filter((o) => o.status !== "passed");
   const w = r.witnesses[0];

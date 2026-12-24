@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { preflightProject } from "../../src/rewa/preflight.js";
+import { parseTrace, printTrace } from "../../src/engine/trace-codec.js";
+import { createTwinportMcp } from "../../src/mcp/server.js";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { loadContract } from "../../src/rewa/contract.js";
@@ -10,6 +16,8 @@ const path = "examples/date-fns-isvalid/rewa.contract.json";
 const { contract, digest } = loadContract(path);
 const pin: Pin = { contract: path, digest, candidate: "ports/good", entries: [contract.obligations[0].entry] };
 const doc = (contracts: Pin[]) => Buffer.from(JSON.stringify({ schema: "rewa.project/1", contracts }));
+const TSX = pathToFileURL(createRequire(resolve("package.json")).resolve("tsx")).href;
+const CLI = resolve("src", "rewa-cli.ts");
 
 describe("owner's project boundary", () => {
   it("writes a discoverable report outside the workspace without running unpinned contracts", async () => {
@@ -58,4 +66,64 @@ describe("owner's project boundary", () => {
     expect(projectDecision(["passed","invalid"])).toBe("invalid");
     expect(projectDecision(["passed","passed"])).toBe("passed");
   });
+});
+
+describe("project preflight (bug 11)", () => {
+  it("preflight blocks a manifest with an uncovered entry, a null oracle and an empty trace without running the candidate", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rewa-preflight-"));
+    try {
+      const raw = JSON.parse(readFileSync(path, "utf8"));
+      mkdirSync(join(root, "examples", "date-fns-isvalid"), { recursive: true });
+      for (const o of raw.obligations) if (o.oracle) copyFileSync(o.oracle.path, join(root, o.oracle.path));
+      writeFileSync(join(root, "c1.json"), readFileSync(path));
+      const first = parseTrace(readFileSync(raw.obligations[0].oracle.path));
+      if (!first.ok) throw new Error(first.error.message);
+      const { v: _v, counts: _c, digest: _d, ...header } = first.meta;
+      const empty = printTrace(header, [], { keyValues: [] });
+      writeFileSync(join(root, "empty.trace"), empty);
+      raw.obligations[0].oracle = { kind: "trace", path: "empty.trace", sha256: sha256Hex(Buffer.from(empty)) };
+      writeFileSync(join(root, "c2.json"), JSON.stringify(raw, null, 2));
+      mkdirSync(join(root, "cand"));
+      writeFileSync(join(root, "cand", "index.ts"), "throw new Error('must not run');\n");
+      const entry = contract.obligations[0].entry;
+      const pins: Pin[] = [
+        { contract: "c1.json", digest, candidate: "cand", entries: [entry, "src/other.ts#other"] },
+        { contract: "c2.json", digest: loadContract(join(root, "c2.json")).digest, candidate: "missing-dir", entries: [entry] },
+      ];
+      const bytes = doc(pins);
+      const manifest = join(root, "project.json");
+      writeFileSync(manifest, bytes);
+      const sha256 = sha256Hex(bytes);
+      const p = preflightProject({ root, manifest, sha256 });
+      expect(p.ready).toBe(false);
+      const codes = p.blockers.map((b) => `${b.contract} ${b.code} ${b.obligation ?? b.entry ?? ""}`);
+      expect(codes).toEqual(expect.arrayContaining([
+        "c1.json uncovered-entry src/other.ts#other",
+        "c1.json missing-oracle FORMAT-THROW-001",
+        "c1.json source-checkout ",
+        "c2.json oracle-no-cases ISVALID-RANGE-001",
+        "c2.json candidate-missing ",
+      ]));
+      expect(codes.some((c) => c.includes("oracle-file") || c.includes("oracle-sha"))).toBe(false);
+
+      const cli = spawnSync(process.execPath, ["--import", TSX, CLI, "project", "--manifest", manifest, "--sha256", sha256.toUpperCase(), "--preflight", "--json"],
+        { cwd: root, encoding: "utf8" });
+      expect(cli.status, cli.stderr).toBe(3);
+      expect(JSON.parse(cli.stdout)).toMatchObject({ schema: "rewa.preflight/1", ready: false, blockers: p.blockers });
+      const mcp = createTwinportMcp({ approved: false, cwd: root, runsDir: join(root, "runs"), keyValues: [], log: () => {} });
+      try {
+        const r = await mcp.handleCall("project", { manifest: "project.json", sha256, preflight: true });
+        expect(r.structuredContent).toMatchObject({ status: "ok", ready: false, blockers: p.blockers });
+      } finally {
+        await mcp.close();
+      }
+      // A full run keeps its decisions and reports the same preflight.
+      const full = await reviewProject({ root, runsDir: join(root, "full"), runId: "run", manifest, sha256,
+        registry: () => { throw new Error("unexpected registry"); }, cliArgv: ["rewa"] });
+      expect(full.preflight).toEqual(p);
+      expect(full.contracts.map((c) => c.decision)).toEqual(["incomplete", "incomplete"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

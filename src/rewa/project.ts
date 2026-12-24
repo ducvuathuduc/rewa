@@ -8,6 +8,7 @@ import { candidateDigest, fileSha256 } from "./digest.js";
 import { type CheckOptions, type CheckResult, runCheck } from "./check.js";
 import { type Decision, runVerify } from "./verify.js";
 import { EXIT, rollUp } from "./status.js";
+import { preflightProject } from "./preflight.js";
 
 const text = z.string().trim().min(1);
 const manifest = z.object({
@@ -81,6 +82,8 @@ type Options = Pick<CheckOptions, "root" | "runsDir" | "runId" | "registry" | "c
 export async function reviewProject(o: Options) {
   const root = realpathSync(o.root);
   const pins = projectPin(readFileSync(o.manifest), o.sha256);
+  // Reported with the run; the decisions below stay as they were.
+  const preflight = preflightProject({ root, manifest: o.manifest, sha256: o.sha256 });
   const dir = join(o.runsDir, o.runId);
   if (existsSync(dir)) throw new Error("Choose a fresh project run directory");
   mkdirSync(dir, { recursive: true });
@@ -145,7 +148,7 @@ export async function reviewProject(o: Options) {
   const decision = projectDecision(reviews.map(r => r.decision));
   const output = join(dir, "project.json");
   const result = { schema: "rewa.review/1", sha256: o.sha256.toLowerCase(), decision, exitCode: EXIT[decision],
-    report: relative(root, output).split(sep).join("/"), contracts: reviews };
+    report: relative(root, output).split(sep).join("/"), contracts: reviews, preflight };
   writeFileSync(output, JSON.stringify(result, null, 2) + "\n");
   return result;
 }

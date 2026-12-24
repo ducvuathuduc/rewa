@@ -52,6 +52,7 @@ import { review } from "../rewa/review.js";
 import { acceptCandidate } from "../rewa/guard.js";
 import { handoff } from "../rewa/handoff.js";
 import { reviewProject } from "../rewa/project.js";
+import { preflightProject } from "../rewa/preflight.js";
 import type { GuardAction, GuardDecision } from "../types.js";
 import type { ProposedAction, ToolStatus } from "./session-log.js";
 
@@ -184,6 +185,7 @@ export const TOOL_SCHEMAS = {
     shape: {
       manifest: str("Manifest file inside the server's working directory. Paths in it resolve from that directory."),
       sha256: z.string().regex(/^[0-9a-fA-F]{64}$/, "Use the 64 hexadecimal characters of the SHA-256").describe("Trusted SHA-256 of the exact manifest bytes, from the owner, never computed from the candidate's checkout."),
+      preflight: z.boolean().optional().describe("Only check contracts, oracles, entries, candidates and source checkouts, without running code or writing evidence. Read ready and blockers."),
     },
   },
 } as const satisfies Record<string, { description: string; shape: z.ZodRawShape }>;
@@ -856,6 +858,15 @@ const guardTool: Handler<"guard"> = async (call, args) => {
 
 const projectTool: Handler<"project"> = async (call, args) => {
   const { approved, cwd, runsDir } = call.ctx;
+  if (args.preflight === true) {
+    // Read-only: no code runs and nothing is written, so no approval is needed.
+    const manifest = reviewPath(call, "manifest", args.manifest, resolve(cwd));
+    try {
+      return { status: "ok", schema: "rewa.preflight/1", ...preflightProject({ root: cwd, manifest, sha256: args.sha256 }) };
+    } catch (e) {
+      return { status: "ok", decision: "usage", exitCode: 2, reason: e instanceof Error ? e.message : String(e) };
+    }
+  }
   const output = resolve(runsDir);
   const guard = new Guard({ sourceDir: cwd, sandboxDir: output, allowedHosts: [], approved, dryRun: false });
   call.propose(guard, { kind: "write", path: output });

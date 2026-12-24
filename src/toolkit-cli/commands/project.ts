@@ -1,6 +1,7 @@
 import type { CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
 import { reviewProject } from "../../rewa/project.js";
+import { preflightProject } from "../../rewa/preflight.js";
 import { rewaRunId, rewaRunsDir } from "./check.js";
 
 export const projectCommand: CommandSpec = {
@@ -12,11 +13,22 @@ export const projectCommand: CommandSpec = {
     { name: "sha256", kind: "string", value: "<digest>", description: "Trusted SHA-256 of the exact manifest bytes.", required: true, example: "--sha256 <digest>" },
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent for check and verification evidence.", example: "--runs-dir runs" },
     { name: "json", kind: "boolean", description: "Print one rewa.review/1 JSON document." },
+    { name: "preflight", kind: "boolean", description: "Check contracts, oracles, entries, candidates and source checkouts without running any code. Exit 0 ready, 3 blocked." },
   ],
-  examples: ["project --manifest project.json --sha256 <digest>"],
+  examples: ["project --manifest project.json --sha256 <digest> --preflight", "project --manifest project.json --sha256 <digest>"],
   async run(flags, ctx) {
     const { io } = ctx;
     try {
+      if (flags.preflight) {
+        const p = preflightProject({ root: ctx.cwd, manifest: flags.manifest as string, sha256: flags.sha256 as string });
+        if (flags.json) io.out(JSON.stringify({ schema: "rewa.preflight/1", ...p }, null, 2) + "\n");
+        else {
+          io.out("REWA  /  PREFLIGHT  /  " + (p.ready ? "READY" : p.blockers.length + (p.blockers.length === 1 ? " blocker" : " blockers")) + "\n");
+          for (const b of p.blockers)
+            io.out("  " + b.code + "  " + b.contract + (b.obligation ? " " + b.obligation : "") + (b.entry ? " " + b.entry : "") + "\n    " + b.detail + "\n");
+        }
+        return p.ready ? 0 : 3;
+      }
       const r = await reviewProject({
         root: ctx.cwd, manifest: flags.manifest as string, sha256: flags.sha256 as string,
         runsDir: rewaRunsDir(flags, ctx), runId: rewaRunId(ctx, "project"),

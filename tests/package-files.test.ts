@@ -4,7 +4,7 @@
  * `npm pack --dry-run --json` lists exactly what `npm publish` would upload.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -103,5 +103,16 @@ describe("npm package contents", () => {
     linked.add("docs/package-go.md");
     expect(files.filter((f) => forbidden.test(f) && !linked.has(f))).toEqual([]);
     expect(files.filter((f) => f.startsWith("bench/paired/") || f.includes("/target/") || f.includes("/.cache/") || f.startsWith("runs/"))).toEqual([]);
+  });
+});
+
+describe("release provenance (bug 8)", () => {
+  it("every packed dist file comes from tracked source and no packed text file contains CR", () => {
+    const tracked = new Set(spawnSync("git", ["ls-files", "src"], { cwd: REPO, encoding: "utf8" }).stdout.split(/\r?\n/).filter(Boolean));
+    const orphans = files.filter((f) => /^dist\/.+\.js$/.test(f) && !tracked.has(f.replace(/^dist\//, "src/").replace(/\.js$/, ".ts")));
+    expect(orphans).toEqual([]);
+    const text = /\.(?:[cm]?js|ts|md|json|tmpl|go|py|rs|toml|txt)$/i;
+    const withCr = files.filter((f) => text.test(f) && !/^(?:review|examples)\//.test(f) && readFileSync(join(REPO, f)).includes(13));
+    expect(withCr).toEqual([]);
   });
 });

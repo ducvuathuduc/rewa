@@ -1,3 +1,17 @@
+# Packed and compiled files keep LF on every checkout, so `npm pack` gives the same
+# tarball on Windows (core.autocrlf=true) and elsewhere. Later -text rules still win.
+src/** text eol=lf
+harness/** text eol=lf
+schemas/** text eol=lf
+skills/** text eol=lf
+scripts/** text eol=lf
+*.md text eol=lf
+package.json text eol=lf
+tsconfig*.json text eol=lf
+try.mjs text eol=lf
+LICENSE text eol=lf
+bench/upstream-compare/results.json text eol=lf
+
 # Git hooks run under sh; CRLF would break them on checkout with core.autocrlf=true.
 .githooks/* text eol=lf
 

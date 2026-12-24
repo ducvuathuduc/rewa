@@ -1,4 +1,5 @@
-import ts from "typescript";
+import type * as ts from "typescript";
+import { compiler } from "../compiler.js";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -104,6 +105,7 @@ function parameters(
   fn: ts.SignatureDeclaration,
   source: ts.SourceFile,
 ): Param[] {
+  const ts = compiler();
   return fn.parameters.map((p) => {
     const name = p.name.getText(source);
     const props = new Set<string>();
@@ -159,6 +161,7 @@ function parameters(
 }
 
 export function analyze(files: Sources) {
+  const ts = compiler();
   const pkg = JSON.parse(files.get("package.json") ?? "{}");
   if (!pkg || typeof pkg !== "object" || Array.isArray(pkg))
     throw Error("Invalid package.json");

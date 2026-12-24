@@ -1,9 +1,11 @@
-import ts from "typescript";
+import type * as ts from "typescript";
+import { compiler } from "../compiler.js";
 import type { Binding, Param, Sources } from "./analyze.js";
 export type Data =
   string | number | boolean | null | Data[] | { [name: string]: Data };
 export type Probe = { args: Data[]; origin: string };
 function literal(n: ts.Expression, vars: Map<string, Data>): Data | undefined {
+  const ts = compiler();
   if (ts.isStringLiteralLike(n)) return n.text;
   if (ts.isNumericLiteral(n)) return Number(n.text);
   if (
@@ -49,6 +51,7 @@ function literal(n: ts.Expression, vars: Map<string, Data>): Data | undefined {
 
 // Harvest arguments without evaluating test code, assertions or configuration.
 export function mine(files: Sources) {
+  const ts = compiler();
   const calls = new Map<string, Data[][]>(),
     strings = new Set<string>();
   for (const [name, text] of files) {

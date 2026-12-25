@@ -196,4 +196,25 @@ describe("integers past 2^53 (retag must not round)", () => {
     expect(r.status, (r.stderr ?? "") + (r.stdout ?? "").slice(0, 1500)).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ status: "passed" });
   }, 300_000);
+});describe("verify after the source changed (W27)", () => {
+  it("keeps decision invalid and names the receipt stale when the source changed since the check", () => {
+    const unit = "src/api.js#add";
+    const trace = record(unit);
+    const c = check(unit, trace, "ts-exported");
+    expect(c).toMatchObject({ code: 0, status: "passed" });
+    const receipt = join(root, c.receipt as string);
+    const contract = join(root, (c.contract as { file: string }).file);
+    const file = join(repo, "src", "api.js");
+    const before = readFileSync(file, "utf8");
+    writeFileSync(file, before.replace("return a + b;", "return b + a;"));
+    try {
+      const r = cli("verify", "--receipt", receipt, "--contract", contract, "--candidate", join(root, "ts-exported"), "--runs-dir", join(root, "verify-runs"), "--json");
+      expect(r.status, r.out.slice(0, 1500)).toBe(4);
+      const body = JSON.parse(r.out) as { decision: string; reason: string };
+      expect(body.decision).toBe("invalid");
+      expect(body.reason).toContain("the Receipt is stale");
+    } finally {
+      writeFileSync(file, before);
+    }
+  }, 300_000);
 });

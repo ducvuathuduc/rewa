@@ -181,7 +181,9 @@ export async function runVerify(o: VerifyOptions): Promise<VerifyResult> {
   }
   if (invalid.length > 0) {
     log(`invalid: ${invalid.map((i) => i.field).join(", ")}`);
-    return done("invalid", `${invalid.length} recomputed field(s) differ from the Receipt`);
+    // Same decision; a receipt whose source moved on is named stale, so the reader knows to check again.
+    const stale = invalid.some((i) => i.field === "source checkout HEAD" || i.field.startsWith("source.files["));
+    return done("invalid", `${invalid.length} recomputed field(s) differ from the Receipt${stale ? "; the Receipt is stale: the source changed since the check, so record and check again" : ""}`);
   }
 
   // 3 to 5. Status the Receipt states, and required coverage.

@@ -1,0 +1,84 @@
+# Changelog
+
+## 0.2.0-beta.3 (unreleased)
+
+Built from tracked source. 0.2.0-beta.2 on npm was packed from a working tree that was never committed, so its package planner existed only in the tarball (bug 8 below).
+
+### Fixed: false PASS and wrong-scope bugs found in 0.2.0-beta.2
+
+| Bug | What was wrong | Commits |
+| --- | --- | --- |
+| 1 | `rewa repo` treated 9007199254740992 and 9007199254740993 as equal, so a port with wrong large integers passed. Package observations now compare exact JSON numbers, and a source value JavaScript cannot hold exactly is refused (incomplete). | `0c1b1e2` fix: compare package observations with exact JSON numbers and refuse unrepresentable source values (bug 1) |
+| 2 | A Repair Guard repair could fix two cases, break a third and still be kept. The Guard now keeps every previously passing case by default, and its rejections stay within fixed size bounds. | `606cb0a` fix: Repair Guard keeps every previously passing case by default (bug 2); `cc53b6c` fix: keep Repair Guard rejections within fixed size bounds (bug 2, review F1) |
+| 3 | Sparse array holes and `undefined` compared equal. They are now distinct, and a trace that lost them is refused. | `5a61ffe` fix: keep sparse array holes distinct from undefined and refuse traces that lost them (bug 3); `ee3a541` test: pin the package-oracle refusal of sparse array results (bug 3, review F2) |
+| 4 | The package planner planned `src/index.ts` instead of the entries declared in `package.json` `exports`. | `f87d5a2` fix: plan the declared package entry and skip declare statements (bugs 4, 5) |
+| 5 | `declare` statements were listed as runtime exports, so a file with 5 runtime exports listed more names. | `f87d5a2` (same commit) |
+| 6 | Aliased and default exports could not be recorded. | `a98aa48` fix: record aliased exports and fail candidates that drop the public export (bugs 6, 7) |
+| 7 | A candidate that stopped exporting the checked function could pass. | `a98aa48` (same commit) |
+| 8 | npm beta.2 and the GitHub source differed. Packing is now reproducible from a clean checkout, and the release check compares two fresh clones and every packed `dist` file with tracked source. | `39940cd` build: reproducible, checkout-independent packing and a release provenance check (bug 8); `1a3b7af` fix: create the pack destination in the release check |
+| 9 | Non-Go package scope was accepted, and a rustc that cannot link counted as present. Both are now refused or reported as a missing toolchain. | `bd7839e` fix: refuse non-Go package scope and treat an unlinkable rustc as a missing toolchain (bug 9) |
+| 10 | The TypeScript to Go package workflow ignored file effects, so a port that copies where the original moves a file passed. | `4351984` fix: compare file effects in the TypeScript->Go package workflow (bug 10) |
+| 11 | `rewa project` started running code before it knew that an oracle, a case or an entry was missing. `--preflight` now lists every blocker without running code. | `5ecec6e` feat: project preflight blocks missing oracles, cases and entries before any code runs (bug 11) |
+| 12 | The docs claimed more than beta.3 checks. | `a97673d` docs: describe what beta.3 actually checks (bug 12) |
+
+Also: `3f3566d` fix: load the TypeScript compiler lazily in the package planner; `94a197a` fix: finish the imported package workflow (worker spawn, evidence location, HTTP test); `6c64c7c` test: run Rust and Cargo build tests only where rustc can link.
+
+### Engine
+
+- Float payloads that are not a binary64 value (`1.0000000000000001`, `1e-400`, `1e400`) are a protocol error, so the case is incomplete instead of rounded. `537a159` fix(engine): refuse float wire text that is not a binary64 value
+- Retagging an int as a float keeps an int that a float cannot hold exactly, so 2^53+1 no longer passes against 2^53. `2232b19` fix(adapters): keep an int that a float cannot hold exactly when retagging
+- Audit chains are verified against the exact bytes of each line. `111a773` fix(audit): verify the audit chain against the exact bytes of each line
+- A Repair Guard store lock left by an exited process is taken over. `9a7cd42` fix(guard): take over a Repair Guard store lock left by an exited process
+- UTF-16 contract, manifest and reviewer input files get exit 2 with a hint to save them as UTF-8. `4ab1005` fix(rewa): name UTF-16 contract, manifest and reviewer input files
+- `parseExact` refuses JSON nested deeper than 1000 levels. `1c51530` fix(rewa): refuse JSON nested deeper than 1000 levels in parseExact
+- `rewa check --repo .` works from inside the source checkout. `c8ee980` fix(check): accept --repo . from inside the source checkout
+
+### MCP server
+
+- 19 tools, each with a title, annotations and an output schema, and server instructions with the gate loop. `aa7e106` feat(mcp): tool titles, annotations, output schema and gate-loop instructions
+- `check`, `verify` and `evidence_show` on the CLI code. `83c1f31` feat(mcp): check, verify and evidence_show tools on the CLI code
+- `doctor`, `selftest` and `app_replay`. `77a23bb` feat(mcp): add doctor, selftest and app_replay tools
+- Results capped at 24 KiB with `truncated` and `next`. `0b0a760` feat(mcp): cap every tool result at 24 KiB
+- Code-running tools run in a child process per call (`--max-parallel`), with cancellation and progress. `3e27cc0` feat(mcp): run code-running tools in a child process per call
+- `server/discover` answers with the SDK's protocol revisions. `3109765` feat(mcp): answer server/discover with the SDK's protocol revisions
+
+### New commands and outputs
+
+- `rewa app record | replay | verify`: whole-program checks of exit code, stdout, stderr and file effects. `fb66250` feat: rewa app record/replay/verify with exit code, output and file effects
+- `rewa selftest`. `61a81c4` feat: rewa selftest plants wrong and correct candidates and reports which were caught
+- `--junit` and `--sarif` on check, project, review and app replay, and a composite `action.yml`. `54948b5` feat: --junit and --sarif on check, project, review and app replay, plus a composite action.yml
+- `rewa coverage`. `e3fe1c0` feat: rewa coverage lists comparison constants without a recorded case at c-1, c or c+1
+- `check --known-failures` with an owner-pinned SHA-256; the status stays failed. `2277be5` feat: check --known-failures with an owner-pinned SHA-256 lists known failing cases and keeps the Status failed
+- `rewa doctor --task <task>` and `--json` (exit 5 when a toolchain is missing). `0e35d8a` feat(doctor): add --task and --json and export doctorReport
+- Experimental Rattle target, not verified on a real Rattle toolchain. `b882925` feat: add experimental rattle target (unverified on a real Rattle toolchain)
+
+### Agents, plugins and hooks
+
+- Plugins renamed to `rewa`; every plugin starts the server with `npx -y rewa-agents@<version> mcp` and no API key. `a6875aa` feat(plugins): rename the plugin surface to rewa and launch MCP with npx
+- Four gate Skills replace the per-pair Skills. `793d53c` feat(skills): replace the pair x task skills with four gate skills; `431fbe3` docs(agents): describe the check/verify gate loop in the subagent templates
+- Hooks: no Stop-hook loops, no temp-folder leaks, no absolute paths, and setup merges into existing hook lists. `9300baa` fix(hooks): stop Stop-hook loops, temp-dir leaks and absolute paths; merge into existing hooks
+- Go and Cargo are found in the usual install folders on every OS. `ff16ae2` feat(setup): resolve Go and Cargo from the usual install directories on every OS
+- MCP Registry `server.json`, `gemini-extension.json` and `mcpName`. `573fa5c` feat(dist): add MCP Registry server.json, gemini-extension.json and mcpName
+- `5506acf` test(setup): dry-run every tier-1 agent and require the rewa server key
+
+### Release, CI and benchmark
+
+- `hygiene-check`; tracked root working notes removed. `47b9967` chore: add hygiene-check and drop tracked root working notes
+- CI runs the repo checks; a tag-driven npm release workflow with provenance is added but has not run. `f1c55b5` ci: run repo checks in CI and add the tag-driven npm release workflow
+- typescript and zod pinned exactly. `6f530c7` build: pin typescript 5.9.3 and zod 3.25.76 exactly; test tarball budget and local paths
+- The release check installs under a path with a space and non-ASCII characters. `114083e` chore: release-check installs under a path with a space and non-ASCII, runs the bin shim and a size budget
+- CI tests fail instead of skipping when Go or Python is missing. `7ee6553` chore: require toolchains in CI tests and list the final MCP tools in the skills
+- Offline gate-accuracy benchmark (`npm run benchmark:gate`) with committed results and a CI regression gate. On 67 labeled items: 59 expected decisions, 2 of 42 wrong candidates passed (documented limits), 0 of 22 correct candidates failed, 6 Rust items incomplete without a linker. `5737f6f` feat(bench): add the offline gate-accuracy benchmark (npm run benchmark:gate); `7f9a2c3` chore(bench): commit the measured gate-accuracy results and gate CI on them
+
+### Open decisions
+
+These stay as implemented and are open for the maintainer:
+
+1. **Package planner.** The tracked planner `src/port-project/analyze.ts` replaces the inline planner that existed only in the npm beta.2 tarball. It is a later revision, not the exact beta.2 source. For the same packages it plans the declared `exports` entries and skips `declare` statements (`tests/release/beta2-planner-delta.test.ts`).
+2. **Repair Guard retention.** Per-case retention is the default. `--retention count` (MCP `retention: "count"`) compares failure counts only, as before. The mode is part of the store policy, so switching needs a new store.
+
+### Not in this release
+
+- The model arm of the benchmark (an agent with and without REWA, same model and budget, hidden holdout) was not run. See `docs/benchmark-plan.md`.
+- `rewa mutate` and `rewa drift` were planned and not started.
+- The release workflow, the plugin installs through the Claude Code marketplace, Codex, Cursor, `npx skills add` and Gemini CLI, and the plugin hooks inside those clients were not run end to end.

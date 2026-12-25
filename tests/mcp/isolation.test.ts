@@ -101,7 +101,9 @@ describe("process isolation over stdio", () => {
     await until(() => (!alive(worker) && !alive(grandchild) ? true : undefined), 3_000, "the call's processes to stop");
     expect(Date.now() - t1).toBeLessThan(3_000);
     await until(() => (/worker pid \d+ stopped \(cancelled\)/.test(s.stderr()) ? true : undefined), 3_000, "the cancelled log line");
-    const [audit] = sessionAudits();
+    // The server logs "stopped (cancelled)" before it appends the call's entry, and the session
+    // Audit_Log file only exists after its first append: wait for the file, then for the entry.
+    const audit = await until(() => sessionAudits()[0], 3_000, "the session Audit_Log");
     const entry = await until(() => AuditLog.readAll(audit).find((e) => e.type === "tool_call" && e.detail.tool === "test_slow"), 3_000, "the cancelled entry");
     expect(entry.detail.status).toBe("cancelled");
     expect(AuditLog.verifyChain(audit).ok).toBe(true);

@@ -156,4 +156,10 @@ export interface AdapterPair {
   toolchains: ToolchainReq[];
   /** Nondeterminism_Signal scan of a source Unit and its callees (Requirement 6.5), when the source language has one. */
   scanner?: Scanner;
+  /**
+   * Set on a pair REWA has not verified end to end on its real toolchain. The
+   * text is shown by `pairs` and `list_pairs`, which never report such a pair
+   * as verified.
+   */
+  experimental?: string;
 }

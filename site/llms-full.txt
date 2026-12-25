@@ -242,6 +242,18 @@ npx rewa-agents review --suite float --target rust --example good
 
 Check a port with emoji and accented text such as `Hải Phòng`. A JavaScript string index counts UTF-16 code units. A Rust string offset uses UTF-8 bytes.
 
+## Rattle (experimental)
+
+`typescript->rattle` and `python->rattle` are experimental and unverified on a real Rattle toolchain. REWA has not built or run a port with [Rattle](https://github.com/anthropics/rattle), Anthropic's research-preview systems language. The port is the same standalone `port.rs` as the Rust pairs, built by Rattle in its Rust dialect with `rattle build --unproved`, so no proof verdict is checked.
+
+Rattle runs only on x86-64 Linux and has no binary release. Bootstrap a checkout (32 GiB of memory), build its standard library with Bazel and set `REWA_RATTLE_HOME` to its `rattle/` folder. Without it, record, replay, fuzz, gate and port stop with a missing `rattle` toolchain and never report parity.
+
+In the Rust dialect a panic, overflow, division by zero or bad index aborts the process with SIGILL, integer casts truncate, float-to-integer casts saturate and `HashMap::new()` has a fixed seed. Replay always runs on the Rattle binary. Rattle is not a `review` target.
+
+```bash
+npx rewa-agents pairs --pair "typescript->rattle"
+```
+
 ## Python
 
 Use the escape suite with a standalone `port.py`. For arithmetic, the integer suite compares exact results on signed input pairs.

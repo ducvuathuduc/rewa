@@ -145,6 +145,8 @@ describe("MCP_Server tool calls", () => {
       ["python->typescript", "P0"],
       ["typescript->rust", "P1"],
       ["python->rust", "P1"],
+      ["typescript->rattle", "P1"],
+      ["python->rattle", "P1"],
     ]);
   });
 

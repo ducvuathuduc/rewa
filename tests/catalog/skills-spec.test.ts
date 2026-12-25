@@ -105,8 +105,9 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
     }
   });
 
-  it("links one reference page per registered pair from the gate Skill", () => {
-    const pairs = defaultPairs().map((p) => p.pair);
+  it("links one reference page per registered non-experimental pair from the gate Skill", () => {
+    // Experimental pairs (Rattle) are unverified on a real toolchain and get no gate reference page.
+    const pairs = defaultPairs().filter((p) => p.experimental === undefined).map((p) => p.pair);
     expect(pairs.length).toBeGreaterThan(0);
     for (const dir of SKILL_DIRS) {
       const gate = read(dir, "rewa-gate");

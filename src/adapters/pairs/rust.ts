@@ -9,9 +9,9 @@ import { TS_GO_TYPE_MAP } from "./ts-go.js";
 export const TS_RUST_PAIR = "typescript->rust";
 export const PY_RUST_PAIR = "python->rust";
 
-const errors = (...kinds: string[]) => [...kinds, "timeout"].map(source => ({ source, target: source }));
+export const errors = (...kinds: string[]) => [...kinds, "timeout"].map(source => ({ source, target: source }));
 
-function rustMap(rows: readonly TypeMapRow[]): TypeMapRow[] {
+export function rustMap(rows: readonly TypeMapRow[]): TypeMapRow[] {
   return rows.map(({ canonical, source }) => ({
     canonical, source,
     target: rustTypes[canonical] ?? "unsupported",
@@ -20,7 +20,7 @@ function rustMap(rows: readonly TypeMapRow[]): TypeMapRow[] {
 }
 
 // Reject incompatible declarations in plan and record, even when sampled values all look compatible.
-function checked(source: SourceAdapter): SourceAdapter {
+export function checked(source: SourceAdapter): SourceAdapter {
   return {
     discoverUnits: root => source.discoverUnits(root),
     async readSignature(...args) {

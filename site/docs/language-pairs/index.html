@@ -50,6 +50,7 @@
 <li class="toc-h2"><a href="#rust-and-cargo">Rust and Cargo</a></li>
 <li class="toc-h3"><a href="#floating-point">Floating point</a></li>
 <li class="toc-h3"><a href="#unicode">Unicode</a></li>
+<li class="toc-h2"><a href="#rattle-experimental">Rattle (experimental)</a></li>
 <li class="toc-h2"><a href="#python">Python</a></li>
 <li class="toc-h2"><a href="#typescript">TypeScript</a></li>
 <li class="toc-h2"><a href="#runtime-upgrades">Runtime upgrades</a></li>
@@ -69,13 +70,18 @@
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">npx rewa-agents review --suite float --target rust --example good</code></pre></div>
 <h3 id="unicode">Unicode</h3>
 <p>Check a port with emoji and accented text such as <code>Hải Phòng</code>. A JavaScript string index counts UTF-16 code units. A Rust string offset uses UTF-8 bytes.</p>
+<h2 id="rattle-experimental">Rattle (experimental)</h2>
+<p><code>typescript-&gt;rattle</code> and <code>python-&gt;rattle</code> are experimental and unverified on a real Rattle toolchain. REWA has not built or run a port with <a href="https://github.com/anthropics/rattle">Rattle</a>, Anthropic's research-preview systems language. The port is the same standalone <code>port.rs</code> as the Rust pairs, built by Rattle in its Rust dialect with <code>rattle build --unproved</code>, so no proof verdict is checked.</p>
+<p>Rattle runs only on x86-64 Linux and has no binary release. Bootstrap a checkout (32 GiB of memory), build its standard library with Bazel and set <code>REWA_RATTLE_HOME</code> to its <code>rattle/</code> folder. Without it, record, replay, fuzz, gate and port stop with a missing <code>rattle</code> toolchain and never report parity.</p>
+<p>In the Rust dialect a panic, overflow, division by zero or bad index aborts the process with SIGILL, integer casts truncate, float-to-integer casts saturate and <code>HashMap::new()</code> has a fixed seed. Replay always runs on the Rattle binary. Rattle is not a <code>review</code> target.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">npx rewa-agents pairs --pair &quot;typescript-&gt;rattle&quot;</code></pre></div>
 <h2 id="python">Python</h2>
 <p>Use the escape suite with a standalone <code>port.py</code>. For arithmetic, the integer suite compares exact results on signed input pairs.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">npx rewa-agents review --suite escape --target python --example good</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">npx rewa-agents review --suite escape --target python --example good</code></pre></div>
 <h2 id="typescript">TypeScript</h2>
 <p>Record JavaScript or Python functions before moving them to TypeScript. Replay the trace after each edit. Use the same input set to compare candidate implementations.</p>
 <p>List the language pairs registered for the recording workflow.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">npx rewa-agents pairs</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">npx rewa-agents pairs</code></pre></div>
 <h2 id="runtime-upgrades">Runtime upgrades</h2>
 <p>Keep the code fixed first. Run the original with the old and new Node executables, then run the candidate on the new one. <a href="../parity-engine/#upgrade">See the upgrade workflow</a>.</p>
     </div>
@@ -103,6 +109,7 @@
                 <li class="toc-h2"><a href="#rust-and-cargo">Rust and Cargo</a></li>
                 <li class="toc-h3"><a href="#floating-point">Floating point</a></li>
                 <li class="toc-h3"><a href="#unicode">Unicode</a></li>
+                <li class="toc-h2"><a href="#rattle-experimental">Rattle (experimental)</a></li>
                 <li class="toc-h2"><a href="#python">Python</a></li>
                 <li class="toc-h2"><a href="#typescript">TypeScript</a></li>
                 <li class="toc-h2"><a href="#runtime-upgrades">Runtime upgrades</a></li>
@@ -144,6 +151,7 @@
 <li class="toc-h2"><a href="#rust-and-cargo">Rust and Cargo</a></li>
 <li class="toc-h3"><a href="#floating-point">Floating point</a></li>
 <li class="toc-h3"><a href="#unicode">Unicode</a></li>
+<li class="toc-h2"><a href="#rattle-experimental">Rattle (experimental)</a></li>
 <li class="toc-h2"><a href="#python">Python</a></li>
 <li class="toc-h2"><a href="#typescript">TypeScript</a></li>
 <li class="toc-h2"><a href="#runtime-upgrades">Runtime upgrades</a></li>
@@ -176,6 +184,7 @@
                 <li class="toc-h2"><a href="#rust-and-cargo">Rust and Cargo</a></li>
                 <li class="toc-h3"><a href="#floating-point">Floating point</a></li>
                 <li class="toc-h3"><a href="#unicode">Unicode</a></li>
+                <li class="toc-h2"><a href="#rattle-experimental">Rattle (experimental)</a></li>
                 <li class="toc-h2"><a href="#python">Python</a></li>
                 <li class="toc-h2"><a href="#typescript">TypeScript</a></li>
                 <li class="toc-h2"><a href="#runtime-upgrades">Runtime upgrades</a></li>

@@ -26,8 +26,8 @@ const ALLOWED_WRITES: Record<string, Record<string, string[]>> = {
 };
 
 describe("workflows", () => {
-  it("includes ci, pages and release", () => {
-    expect(files.sort()).toEqual(["ci.yml", "pages.yml", "release.yml"]);
+  it("includes ci, pages, rattle and release", () => {
+    expect(files.sort()).toEqual(["ci.yml", "pages.yml", "rattle.yml", "release.yml"]);
   });
 
   it.each(files)("%s pins every action to a 40-hex commit SHA", (f) => {

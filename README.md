@@ -104,6 +104,8 @@ For a ready-to-run example, try `npx rewa-agents demo` with Go installed. It che
 | Check a whole command-line program: exit code, stdout, stderr and file effects | `rewa app record`, `rewa app replay`, `rewa app verify` |
 | Review Go, Rust, Cargo and Python implementations of the bundled suites | `rewa review` · [Language guides](https://rewriteanything.tech/docs/language-pairs/) |
 | Keep a repair from breaking a case that already passed | `rewa guard accept` |
+| Measure how strong the recorded cases are: plant small changes in a passing candidate and list the ones the gate still passes | `rewa mutate` |
+| See which recorded answers of an app changed in the source or the candidate since recording | `rewa app drift` |
 | See that REWA catches planted wrong candidates on this machine | `rewa selftest` |
 | Check which toolchains a task needs | `rewa doctor --task review-go` (also `review-rust`, `review-python`, `project`, `hooks`) |
 | Compare a Node.js upgrade with a code change | [Runtime upgrades](docs/upgrade.md) |

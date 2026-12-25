@@ -63,7 +63,11 @@ npx rewa-agents app replay --config rewa.app.json
 npx rewa-agents app verify --receipt runs/app-ID/receipt.json
 ```
 
-`app record` runs the source twice per case and exits 3 when the two runs differ; add `timestamps`, `uuids` or `crlf` to `normalize` when the difference is expected. `app replay` builds the candidate once, runs every recorded case in a fresh folder and exits 0, 1 or 3. `app verify` recomputes the receipt's digests (exit 4 when one changed) and replays a pass again.
+`app record` runs the source twice per case and exits 3 when the two runs differ; add `timestamps`, `uuids` or `crlf` to `normalize` when the difference is expected. `app replay` builds the candidate once, runs every recorded case in a fresh folder and exits 0, 1 or 3. `app verify` recomputes the receipt's digests (exit 4 when one changed; the reason says stale when the source moved on) and replays a pass again. `app drift --config rewa.app.json` runs the source and the candidate on every recorded case, also on a stale record, and lists each case whose answer changed: source changed, candidate still old, both differ, or a candidate regression. It exits 0 without drift and 1 with drift.
+
+## Mutation testing
+
+`npx rewa-agents mutate --candidate port --suite escape` (or `--contract <file>` for `check`) copies a candidate that passes, plants one small change at a time (a flipped comparison, `+` for `-`, an integer one higher, `true` for `false`, `&&` for `||`) and runs the same gate on each copy. A change the gate still passes survived: no recorded case tells it apart. Add a case for each survivor, or confirm the change is equivalent. It exits 0 when every mutant was killed, 1 when one survived and 3 when the run was incomplete. Your files are never changed.
 
 ## Self test and toolchains
 

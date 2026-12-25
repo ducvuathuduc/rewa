@@ -41,6 +41,8 @@ Upstream: [erkamyaman/rust-anything](https://github.com/erkamyaman/rust-anything
 | `src/rewa/junit.ts` | `src/gate_junit.rs` | Shape of the CI gate report |
 | `src/rewa/boundaries.ts` | `src/boundaries.rs` | Proposing cases at comparison boundaries |
 | `src/rewa/known-failures.ts` | `src/known_failures.rs` | Pinned list of known failing cases |
+| `src/rewa/mutate.ts` | `src/mutation.rs` | Mutation testing of a passing port against the recording |
+| `src/rewa/app/drift.ts` | `src/drift.rs` | Replaying the original and the port against the recording to find drift |
 
 ## Go Anything
 
@@ -83,6 +85,8 @@ Upstream: [boracomet/go-anything](https://github.com/boracomet/go-anything) at `
 | `src/rewa/app/run.ts` | `internal/app/run.go` | Resolving command words that name files of the configuration folder, and sandbox path redaction |
 | `src/rewa/app/normalize.ts` | `internal/app/normalize.go` | Timestamp and UUID normalizer patterns |
 | `src/rewa/selftest.ts` | `internal/selftest/selftest.go`, `internal/selftest/plants.go` | Planted-candidate self test |
+| `src/rewa/mutate.ts` | `internal/mutate/mutate.go` | Single-site mutants of a copy, seeded selection, killed / survived / invalid / inconclusive, a per-mutant time limit as a multiple of the unchanged run |
+| `src/rewa/app/drift.ts` | `internal/drift/drift.go` | The drift verdicts (source changed, candidate still old, both differ, candidate regression) |
 
 ## Design references
 

@@ -50,6 +50,8 @@ Also: `3f3566d` fix: load the TypeScript compiler lazily in the package planner;
 - `rewa coverage`. `e3fe1c0` feat: rewa coverage lists comparison constants without a recorded case at c-1, c or c+1
 - `check --known-failures` with an owner-pinned SHA-256; the status stays failed. `2277be5` feat: check --known-failures with an owner-pinned SHA-256 lists known failing cases and keeps the Status failed
 - `rewa doctor --task <task>` and `--json` (exit 5 when a toolchain is missing). `0e35d8a` feat(doctor): add --task and --json and export doctorReport
+- `rewa mutate`: plants small changes in a copy of a passing candidate and lists the ones the gate still passes. `bb32225` feat: rewa mutate plants small changes in a copy of a passing candidate and lists the survivors (W20)
+- `rewa app drift`: lists the recorded cases whose answers changed in the source or the candidate; `app verify` and `verify` name a receipt whose source changed as stale (decision still invalid). `ddedc64` feat: rewa app drift lists recorded cases whose answers changed in the source or the candidate (W27); `3edc166` feat(verify): name a receipt whose source changed since the check as stale (W27)
 - Experimental Rattle target, not verified on a real Rattle toolchain. `b882925` feat: add experimental rattle target (unverified on a real Rattle toolchain)
 
 ### Agents, plugins and hooks
@@ -80,5 +82,4 @@ These stay as implemented and are open for the maintainer:
 ### Not in this release
 
 - The model arm of the benchmark (an agent with and without REWA, same model and budget, hidden holdout) was not run. See `docs/benchmark-plan.md`.
-- `rewa mutate` and `rewa drift` were planned and not started.
 - The release workflow, the plugin installs through the Claude Code marketplace, Codex, Cursor, `npx skills add` and Gemini CLI, and the plugin hooks inside those clients were not run end to end.

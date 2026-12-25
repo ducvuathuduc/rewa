@@ -89,6 +89,10 @@ rewa app verify --receipt runs/<app run>/receipt.json
 
 Read `decision`: exit 0 passed, 1 failed, 3 incomplete (an unstable or stale record), 4 invalid receipt. Over MCP, call the `app_replay` tool with `config` after the record exists. It needs a server started with `--approve`.
 
+## How strong are the recorded cases
+
+After a pass, run `rewa mutate --candidate port --contract <contract> --json` (or `--suite <suite>` for a bundled review). It plants small changes in a copy of the port and lists the ones the gate still passes. Add a recorded case for each survivor, or report it as unchecked.
+
 ## Before the first port on a machine
 
 Run `rewa selftest` (MCP `selftest`, needs `--approve`). It plants wrong candidates and one correct candidate and shows whether REWA gives each the expected decision here. Exit 3 means a plant was skipped because its toolchain is missing.

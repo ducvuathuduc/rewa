@@ -95,6 +95,8 @@ Trên bộ đo độ chính xác của cổng kiểm tra (67 bản có nhãn, kh
 | So mọi export và CLI của package TypeScript từ dữ liệu người gọi | `rewa repo`, `rewa project` |
 | Kiểm cả một chương trình dòng lệnh: mã thoát, stdout, stderr và thay đổi tệp | `rewa app record`, `rewa app replay`, `rewa app verify` |
 | Không cho bản sửa làm hỏng trường hợp đã qua | `rewa guard accept` |
+| Đo độ mạnh của bộ trường hợp đã ghi: cài thay đổi nhỏ vào bản đang qua và liệt kê thay đổi mà cổng kiểm tra vẫn cho qua | `rewa mutate` |
+| Xem câu trả lời đã ghi nào của chương trình đã đổi ở bản gốc hoặc bản mới | `rewa app drift` |
 | Xem REWA có bắt được các bản sai cài sẵn trên máy này không | `rewa selftest` |
 | Xem tác vụ cần công cụ nào | `rewa doctor --task review-go` |
 

@@ -13,29 +13,52 @@
 // leave no Audit_Log entry. The server therefore replaces the `tools/call`
 // handler after registration with `handleCall`, which validates with the same
 // zod schemas, runs the tool, appends the session Audit_Log entry and only
-// then returns the response (Requirement 13.4). Calls run one at a time, so
-// the Audit_Log order is the call order and each call's adapters are disposed
-// before the next one starts. Every response is redacted with the key values
-// Secret_Scan reads (Requirement 32.7).
+// then returns the response (Requirement 13.4). Every response is redacted
+// with the key values Secret_Scan reads (Requirement 32.7) and capped
+// (bounds.ts).
+//
+// Isolation (W11). "inline" (the default, used by in-process tests) runs
+// every call in this process, one at a time, on the shared registry.
+// "process" (the stdio server) runs every tool that executes code in its own
+// child process (call-worker.ts), at most `maxParallel` at once, so ping and
+// cancellation stay live and no call disposes another call's adapters. The
+// read-only tools still run inline, one at a time. The child relays its
+// Audit_Log events; the parent appends them and then the call's tool_call
+// entry when the call completes, so the session chain has one writer.
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { homedir } from "node:os";
+import { type ChildProcess, fork, spawn } from "node:child_process";
+import { availableParallelism, homedir } from "node:os";
 import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import { type DefaultRegistry, createDefaultRegistry } from "../adapters/index.js";
 import { currentKeyValues } from "../config.js";
 import { PRODUCT } from "../product.js";
 import { redactValue } from "../redact.js";
 import { SessionLog } from "./session-log.js";
 import { boundResult } from "./bounds.js";
+import { TEST_SLOW_TOOL, type WorkerCall, type WorkerMessage, testSlowEnabled } from "./call-worker.js";
 import { uuidEnabled, uuidTool, verifyUuid } from "./uuid-go.js";
 import { projectTool, projectTools } from "../port-project/run.js";
 import {realpathSync} from "node:fs";
-import { SERVER_INSTRUCTIONS, TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type ToolOutcome, WRITES, runTool, toolOutputSchema } from "./tools.js";
+import { SERVER_INSTRUCTIONS, TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type ToolName, type ToolOutcome, WRITES, approvalFields, runTool, toolOutputSchema } from "./tools.js";
 
 /** Default parent of the session and engine run directories: outside any source checkout, so a sandbox never overlaps one. */
 export const DEFAULT_RUNS_DIR = join(homedir(), `.${PRODUCT.cliName}`, "runs");
+
+/** Tools that only read files: they stay in the server process under process isolation. */
+export const INLINE_TOOLS: readonly ToolName[] = ["list_pairs", "plan", "parity_report", "audit_verify", "evidence_check", "handoff", "evidence_show"];
+
+/** Default process-isolated calls at once: half the CPUs, 1 to 4. */
+export function defaultMaxParallel(cpus: number = availableParallelism()): number {
+  return Math.min(4, Math.max(1, Math.floor(cpus / 2)));
+}
+
+/** Interval of notifications/progress while a call runs, when the client asked for progress. */
+const PROGRESS_MS = 5_000;
 
 /**
  * Windows npm shims pass the shared script as argv[1]. Use the REWA name
@@ -62,6 +85,17 @@ export interface ServerOptions {
   version?: string;
   /** Diagnostics sink; default stderr. */
   log?: (line: string) => void;
+  /** "inline" (default): every call in this process, one at a time. "process": code-running tools in a child process each. */
+  isolation?: "process" | "inline";
+  /** Process-isolated calls at once. Default `defaultMaxParallel()`. */
+  maxParallel?: number;
+}
+
+export interface CallOptions {
+  /** Aborting stops the call: its child process tree is killed and the result is "cancelled". */
+  signal?: AbortSignal;
+  /** Called every 5 s while the call runs, with the elapsed seconds. */
+  onProgress?: (seconds: number) => void;
 }
 
 export interface TwinportMcp {
@@ -69,8 +103,28 @@ export interface TwinportMcp {
   session: SessionLog;
   registry: DefaultRegistry;
   /** Validates, runs and logs one call; the `tools/call` handler. */
-  handleCall(name: string, args: unknown): Promise<CallToolResult>;
+  handleCall(name: string, args: unknown, call?: CallOptions): Promise<CallToolResult>;
   close(): Promise<void>;
+}
+
+/** Kills a call worker and every process it started. */
+function killTree(child: ChildProcess): void {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => child.kill("SIGKILL"));
+  } else {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {
+      child.kill("SIGKILL");
+    }
+  }
+}
+
+/** The worker entry next to this module: call-worker.js in dist, call-worker.ts under tsx. */
+function workerEntry(): string {
+  const self = fileURLToPath(import.meta.url);
+  return fileURLToPath(new URL(self.endsWith(".ts") ? "./call-worker.ts" : "./call-worker.js", import.meta.url));
 }
 
 export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
@@ -79,6 +133,8 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   const runsDir = opts.runsDir ?? DEFAULT_RUNS_DIR;
   const registry = opts.registry ?? createDefaultRegistry();
   const session = new SessionLog(runsDir, undefined, keyValues);
+  const isolation = opts.isolation ?? "inline";
+  const maxParallel = Math.max(1, Math.floor(opts.maxParallel ?? defaultMaxParallel()));
   let runs = 0;
   const ctx: ToolContext = {
     registry,
@@ -119,48 +175,199 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
       annotations: WRITES,
     },async()=>handleCall(name,{}));
   }
-  let queue: Promise<unknown> = Promise.resolve();
-  const handleCall = (name: string, args: unknown): Promise<CallToolResult> => {
-    const run = async (): Promise<CallToolResult> => {
-      const outcome: ToolOutcome = project && projectTools.some(k=>k===name)
-        ? projectTool(ctx.cwd,project,name,args,ctx.runsDir)
-        : name === uuidTool && uuidRoot
-        ? verifyUuid(ctx.cwd, uuidRoot, args)
-        : await runTool(ctx, name, args);
-      const r = outcome.result;
-      const errors = Array.isArray(r.errors) ? (r.errors as { field: string }[]) : [];
-      // Audit_Log entry first, response second (Requirement 13.4).
-      session.record({
-        tool: name,
-        status: r.status,
-        actions: outcome.actions,
-        ...(typeof r.ruleId === "string" ? { ruleId: r.ruleId } : {}),
-        ignoredApprovalFields: outcome.ignoredApprovalFields,
-        fields: errors.map((e) => e.field),
-        ...(typeof r.verdict === "string" ? { verdict: r.verdict } : {}),
-        ...((name === "review" || name === "project" || name === "check" || name === "verify") && typeof r.decision === "string" ? { decision: r.decision } : {}),
-        ...(typeof r.divergenceCount === "number" ? { divergenceCount: r.divergenceCount } : {}),
-        ...(typeof r.reportPath === "string" && name !== "parity_report" ? { reportPath: r.reportPath } : {}),
-      });
-      const result = boundResult(redactValue(
-        outcome.ignoredApprovalFields.length === 0 ? r : { ...r, ignoredApprovalFields: outcome.ignoredApprovalFields, approval: "ignored: approval comes only from the server's --approve start option" },
-        keyValues,
-      ));
-      return {
-        // Compact text: the same JSON as structuredContent without indentation, so each result costs fewer tokens.
-        content: [{ type: "text", text: JSON.stringify(result) }],
-        structuredContent: result,
-        ...(result.status === "ok" ? {} : { isError: true }),
-      };
+  const slowTool = isolation === "process" && testSlowEnabled();
+  if (slowTool) {
+    server.registerTool(TEST_SLOW_TOOL, {
+      title: "Sleep (test only)",
+      description: "Test only (REWA_TEST_SLOW_TOOL=1): sleep in a child process for the given seconds.",
+      inputSchema: { seconds: z.number().int().min(1).max(600).optional() },
+      outputSchema: toolOutputSchema(),
+      annotations: WRITES,
+    }, async () => handleCall(TEST_SLOW_TOOL, {}));
+  }
+
+  const inlineOutcome = async (name: string, args: unknown): Promise<ToolOutcome> =>
+    project && projectTools.some(k=>k===name)
+      ? projectTool(ctx.cwd,project,name,args,ctx.runsDir)
+      : name === uuidTool && uuidRoot
+      ? verifyUuid(ctx.cwd, uuidRoot, args)
+      : await runTool(ctx, name, args);
+
+  /** Appends the relayed events and the call's entry, then builds the response (Requirement 13.4: entry first). */
+  const respond = (name: string, outcome: ToolOutcome, events: readonly Extract<WorkerMessage, { type: "audit" }>[] = []): CallToolResult => {
+    for (const e of events) session.audit.append(e.engine, e.event, e.detail);
+    const r = outcome.result;
+    const errors = Array.isArray(r.errors) ? (r.errors as { field: string }[]) : [];
+    session.record({
+      tool: name,
+      status: r.status,
+      actions: outcome.actions,
+      ...(typeof r.ruleId === "string" ? { ruleId: r.ruleId } : {}),
+      ignoredApprovalFields: outcome.ignoredApprovalFields,
+      fields: errors.map((e) => e.field),
+      ...(typeof r.verdict === "string" ? { verdict: r.verdict } : {}),
+      ...((name === "review" || name === "project" || name === "check" || name === "verify") && typeof r.decision === "string" ? { decision: r.decision } : {}),
+      ...(typeof r.divergenceCount === "number" ? { divergenceCount: r.divergenceCount } : {}),
+      ...(typeof r.reportPath === "string" && name !== "parity_report" ? { reportPath: r.reportPath } : {}),
+    });
+    const result = boundResult(redactValue(
+      outcome.ignoredApprovalFields.length === 0 ? r : { ...r, ignoredApprovalFields: outcome.ignoredApprovalFields, approval: "ignored: approval comes only from the server's --approve start option" },
+      keyValues,
+    ));
+    return {
+      // Compact text: the same JSON as structuredContent without indentation, so each result costs fewer tokens.
+      content: [{ type: "text", text: JSON.stringify(result) }],
+      structuredContent: result,
+      ...(result.status === "ok" ? {} : { isError: true }),
     };
+  };
+
+  const cancelled = (name: string, args: unknown): ToolOutcome => ({
+    result: { status: "cancelled", tool: name, message: "The client cancelled the call; its process tree was stopped." },
+    actions: [],
+    ignoredApprovalFields: approvalFields(args),
+  });
+
+  // Inline calls: one at a time, so the shared registry is disposed between calls.
+  let queue: Promise<unknown> = Promise.resolve();
+  const enqueue = (run: () => Promise<CallToolResult>): Promise<CallToolResult> => {
     const next = queue.then(run, run);
     queue = next.catch(() => undefined);
     return next;
   };
 
-  server.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  // Process calls: a semaphore of maxParallel.
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  const children = new Set<ChildProcess>();
+  const inflight = new Set<Promise<unknown>>();
+  const acquire = (signal?: AbortSignal): Promise<boolean> => {
+    if (active < maxParallel) {
+      active++;
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      const go = (): void => {
+        signal?.removeEventListener("abort", stop);
+        active++;
+        resolve(true);
+      };
+      const stop = (): void => {
+        const i = waiting.indexOf(go);
+        if (i >= 0) waiting.splice(i, 1);
+        resolve(false);
+      };
+      waiting.push(go);
+      signal?.addEventListener("abort", stop, { once: true });
+    });
+  };
+  const release = (): void => {
+    active--;
+    waiting.shift()?.();
+  };
+
+  const runInChild = (name: string, args: unknown, signal?: AbortSignal): Promise<{ outcome: ToolOutcome; events: Extract<WorkerMessage, { type: "audit" }>[] }> =>
+    new Promise((resolve) => {
+      const events: Extract<WorkerMessage, { type: "audit" }>[] = [];
+      const call: WorkerCall = {
+        name, args, approved: ctx.approved, runsDir: ctx.runsDir, cwd: ctx.cwd, keyValues,
+        ...(ctx.harnessDir === undefined ? {} : { harnessDir: ctx.harnessDir }),
+        runId: ctx.nextRunId(), sessionId: session.sessionId,
+        ...(project === undefined ? {} : { project }),
+        ...(uuidRoot === undefined ? {} : { uuidRoot }),
+      };
+      const child = fork(workerEntry(), [], {
+        cwd: ctx.cwd,
+        env: { ...process.env, REWA_MCP_CALL_WORKER: "1" },
+        stdio: ["ignore", "pipe", "pipe", "ipc"],
+        serialization: "json",
+        // fork passes this to spawn; the ForkOptions type omits it.
+        ...({ windowsHide: true } as object),
+        // Its own process group, so a cancel can kill everything it started.
+        detached: process.platform !== "win32",
+      });
+      children.add(child);
+      log(`${serverName}: call ${name} worker pid ${child.pid}`);
+      const forward = (d: Buffer): void => {
+        const text = d.toString("utf8").trimEnd();
+        if (text !== "") log(text);
+      };
+      child.stdout?.on("data", forward);
+      child.stderr?.on("data", forward);
+      let outcome: ToolOutcome | undefined;
+      let wasCancelled = false;
+      const onAbort = (): void => {
+        wasCancelled = true;
+        killTree(child);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      child.on("message", (m: WorkerMessage) => {
+        if (m.type === "audit") events.push(m);
+        else if (m.type === "done") outcome = m.outcome;
+      });
+      let settled = false;
+      const settle = (code: number | null, error?: Error): void => {
+        if (settled) return;
+        settled = true;
+        children.delete(child);
+        signal?.removeEventListener("abort", onAbort);
+        log(`${serverName}: call ${name} worker pid ${child.pid} stopped${wasCancelled ? " (cancelled)" : ""}`);
+        if (wasCancelled) return resolve({ outcome: cancelled(name, args), events });
+        resolve({
+          outcome: outcome ?? {
+            result: { status: "error", tool: name, message: `the call worker ${error === undefined ? `exited with code ${code}` : `failed: ${error.message}`} before it answered` },
+            actions: [],
+            ignoredApprovalFields: approvalFields(args),
+          },
+          events,
+        });
+      };
+      child.on("exit", (code) => settle(code));
+      child.on("error", (e) => settle(null, e));
+      if (signal?.aborted) onAbort();
+      else child.send({ type: "call", call });
+    });
+
+  const handleCall = (name: string, args: unknown, call: CallOptions = {}): Promise<CallToolResult> => {
+    const started = Date.now();
+    const timer = call.onProgress === undefined ? undefined : setInterval(() => call.onProgress?.(Math.round((Date.now() - started) / 1000)), PROGRESS_MS);
+    const done = <T>(p: Promise<T>): Promise<T> => p.finally(() => {
+      if (timer !== undefined) clearInterval(timer);
+    });
+    const inline = isolation === "inline" || (INLINE_TOOLS as readonly string[]).includes(name) || !isKnownCall(name);
+    if (inline) return done(enqueue(async () => respond(name, await inlineOutcome(name, args))));
+    const p = done((async () => {
+      if (!(await acquire(call.signal))) return respond(name, cancelled(name, args));
+      try {
+        const { outcome, events } = await runInChild(name, args, call.signal);
+        return respond(name, outcome, events);
+      } finally {
+        release();
+      }
+    })());
+    inflight.add(p);
+    void p.finally(() => inflight.delete(p)).catch(() => undefined);
+    return p;
+  };
+
+  /** A name the child can run; anything else is answered inline as "not found". */
+  const isKnownCall = (name: string): boolean =>
+    (TOOL_NAMES as readonly string[]).includes(name) ||
+    (project !== undefined && projectTools.some((k) => k === name)) ||
+    (name === uuidTool && uuidRoot !== undefined) ||
+    (name === TEST_SLOW_TOOL && slowTool);
+
+  server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const token = request.params._meta?.progressToken;
     try {
-      return await handleCall(request.params.name, request.params.arguments);
+      return await handleCall(request.params.name, request.params.arguments, {
+        signal: extra.signal,
+        ...(token === undefined ? {} : {
+          onProgress: (seconds: number) => {
+            void extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: seconds, message: `${request.params.name} running for ${seconds} s` } }).catch(() => undefined);
+          },
+        }),
+      });
     } catch (e) {
       // The Audit_Log append itself failed: report it without content from the call.
       log(`${serverName}: tool call ${request.params.name} failed: ${(e as Error).message}`);
@@ -174,6 +381,9 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
     registry,
     handleCall,
     async close() {
+      // The client is gone: stop running workers, then let every call write its entry.
+      for (const child of children) killTree(child);
+      await Promise.allSettled([...inflight]);
       await queue;
       await server.close();
       registry.disposeAll();
@@ -181,9 +391,9 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   };
 }
 
-/** Starts the server on stdio; resolves when the transport is connected. */
+/** Starts the server on stdio with process isolation; resolves when the transport is connected. */
 export async function startStdioServer(opts: ServerOptions): Promise<TwinportMcp> {
-  const mcp = createTwinportMcp(opts);
+  const mcp = createTwinportMcp({ isolation: "process", ...opts });
   const transport = new StdioServerTransport();
   await mcp.server.connect(transport);
   const deliver = transport.onmessage;

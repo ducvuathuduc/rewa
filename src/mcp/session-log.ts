@@ -22,7 +22,7 @@ import { AuditLog } from "../audit.js";
 export const MCP_ENGINE = "mcp";
 
 /** Result status of one tool call, as the response and the Audit_Log name it. */
-export type ToolStatus = "ok" | "refused" | "invalid arguments" | "not found" | "denied" | "approval required" | "error";
+export type ToolStatus = "ok" | "refused" | "invalid arguments" | "not found" | "denied" | "approval required" | "error" | "cancelled";
 
 /** One action a tool call proposed, with the Guard's answer. */
 export interface ProposedAction {

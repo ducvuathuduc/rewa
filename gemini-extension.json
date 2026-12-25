@@ -1,0 +1,12 @@
+{
+  "name": "rewa",
+  "version": "0.2.0-beta.3",
+  "description": "Check that a code port behaves like the original with the REWA gate: record, check, verify a receipt.",
+  "mcpServers": {
+    "rewa": {
+      "command": "npx",
+      "args": ["-y", "rewa-agents@0.2.0-beta.3", "mcp"]
+    }
+  },
+  "contextFileName": "skills/rewa-gate/SKILL.md"
+}

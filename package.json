@@ -53,6 +53,8 @@
     "docs/upgrade.md",
     "docs/parity-with-upstream.md",
     "THIRD_PARTY_NOTICES.md",
+    "server.json",
+    "gemini-extension.json",
     "bench/upstream-compare/README.md",
     "bench/upstream-compare/results.json",
     "bench/upstream-compare/rust-hh/**",
@@ -90,6 +92,7 @@
     "python"
   ],
   "license": "MIT",
+  "mcpName": "io.github.ducvuathuduc/rewa",
   "name": "rewa-agents",
   "optionalDependencies": {
     "@relate/relate": "1.6.0"

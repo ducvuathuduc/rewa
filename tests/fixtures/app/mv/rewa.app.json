@@ -1,0 +1,8 @@
+{
+  "$schema": "../../../../schemas/rewa.app-1.json",
+  "schema": "rewa.app/1",
+  "source": { "run": ["node", "cli.mjs"] },
+  "candidate": { "run": ["node", "bad-copy.mjs"] },
+  "fresh": ["data"],
+  "cases": "cases.jsonl"
+}

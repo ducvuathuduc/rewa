@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import type { CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
 import { REVIEW_DEFAULTS, outputInsideCandidate, review } from "../../rewa/review.js";
+import { type ReviewFacts, reviewJUnit } from "../../rewa/junit.js";
+import { reviewSarif, writeCiFiles } from "../../rewa/sarif.js";
 
 const posix = (s: string) => /^[a-zA-Z0-9_./:=@%+,-]+$/.test(s) ? s : "'" + s.replaceAll("'", "'\\''") + "'";
 const powershell = (s: string) => /^[a-zA-Z0-9_./:\\=@%+,-]+$/.test(s) ? s : "'" + s.replaceAll("'", "''") + "'";
@@ -40,6 +42,8 @@ export const reviewCommand: CommandSpec = {
     {name:"runs-dir",kind:"path",value:"<dir>",description:"Output parent, outside the candidate. Defaults to runs/, or ~/.rewa/runs when runs/ would fall inside the candidate.",example:"--runs-dir runs"},
     ...SETTINGS.map(s => ({ name: s.flag, kind: "int" as const, value: "<n>", description: s.description + " Default " + REVIEW_DEFAULTS[s.key] + ".", example: "--" + s.flag + " " + REVIEW_DEFAULTS[s.key] })),
     {name:"json",kind:"boolean",description:"Print a machine-readable decision."},
+    {name:"junit",kind:"path",value:"<file>",description:"Also write JUnit XML of the result here. Never changes the exit code.",example:"--junit rewa.junit.xml"},
+    {name:"sarif",kind:"path",value:"<file>",description:"Also write SARIF 2.1.0 of the result here. Never changes the exit code.",example:"--sarif rewa.sarif"},
   ],
   examples:["review --example bad","review --suite escape --example good","review --candidate review/date/good --input 0 --json"],
   async run(flags,ctx) {
@@ -92,6 +96,9 @@ export const reviewCommand: CommandSpec = {
       verifyAgain: { argv: verifyArgv, command: verifyArgv && shellLine(verifyArgv), meaning: "Checks the same receipt again. It stays invalid until the inputs match." },
       newReview: { argv: newArgv, command: shellLine(newArgv), meaning: "Creates new evidence for the current files. It does not validate the old receipt." },
     } : undefined;
+    const facts = {...r, suite: String(suite), target: String(target)} as ReviewFacts;
+    writeCiFiles({ junit: flags.junit as string | undefined, sarif: flags.sarif as string | undefined, cwd: ctx.cwd,
+      suites: () => reviewJUnit(facts), findings: () => reviewSarif(facts, candidate), warn: line => ctx.io.err(line + "\n") });
     const display = (path:string) => relative(ctx.cwd,path).replaceAll("\\","/") || ".";
     if (flags.json) ctx.io.out(JSON.stringify({...r, runsDir, movedRuns, replay, replayArgv: verifyArgv ?? newArgv, replayNote, next}) + "\n");
     else {

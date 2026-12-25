@@ -1,0 +1,178 @@
+// One run of a program in a sandbox: argv without a shell, a pinned
+// environment, a wall limit, and the captured exit, output and file effects.
+
+import { createHash } from "node:crypto";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
+import { currentKeyValues } from "../../config.js";
+import { childEnv, runChild } from "../../engine/child-runner.js";
+import type { AppCase, AppConfig, Normalizer } from "./config.js";
+import { AppUsageError } from "./config.js";
+import { type Redaction, normalizeBytes, pathForms } from "./normalize.js";
+import { AppRefusal, type FileEffects, type FileState, diffTrees, makeSandbox, walkTree } from "./snapshot.js";
+
+/** Most stdout bytes one run may print; more is refused. */
+export const OUTPUT_LIMIT = 1_048_576;
+
+/** Parent variables a run sees. Everything else is pinned or absent. */
+const RUN_ENV_VARS = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "WINDIR"];
+/** Parent variables a build sees: toolchain caches and homes as well. */
+const BUILD_ENV_VARS = [
+  ...RUN_ENV_VARS, "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "ProgramFiles",
+  "GOCACHE", "GOPATH", "GOROOT", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "CGO_ENABLED", "CARGO_HOME", "RUSTUP_HOME", "LANG",
+];
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The program on PATH, with PATHEXT on Windows. */
+function onPath(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  const path = Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
+  const exts = platform === "win32" ? ["", ...(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter((e) => e !== "")] : [""];
+  for (const dir of path.split(delimiter).filter((d) => d !== "")) {
+    for (const ext of exts) {
+      const p = join(dir.replace(/^"|"$/g, ""), name + ext);
+      if (isFile(p)) return p;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A word of a command that names a file of the configuration folder becomes
+ * absolute, since the run happens in a sandbox (Go Anything resolveWord, MIT).
+ */
+function resolveWord(dir: string, word: string): string {
+  if (word.startsWith("-")) return word;
+  const path = resolve(dir, word);
+  if ((/[\\/]/.test(word) || isFile(path)) && existsSync(path)) return realpathSync.native(path);
+  return word;
+}
+
+export interface ResolvedCommand {
+  argv: string[];
+  /** Words that name files, as given -> absolute path; their digests bind receipts. */
+  files: Record<string, string>;
+}
+
+/**
+ * The argv REWA spawns. `node` is the Node that runs REWA. Other bare names
+ * are looked up on PATH; a Windows batch file is refused because Node cannot
+ * start one without a shell.
+ */
+export function resolveCommand(dir: string, run: readonly string[], field: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): ResolvedCommand {
+  const files: Record<string, string> = {};
+  const argv = run.map((w) => {
+    const r = resolveWord(dir, w);
+    if (r !== w || (isAbsolute(w) && isFile(w))) files[w] = r;
+    return r;
+  });
+  const [program] = run;
+  if (files[program] === undefined) {
+    if (/[\\/]/.test(program) || isAbsolute(program)) throw new AppUsageError(`${field}[0]: ${program} does not exist`);
+    if (program === "node") argv[0] = process.execPath;
+    else {
+      const found = onPath(program, env, platform);
+      if (found === undefined) throw new AppUsageError(`${field}[0]: ${program} is not on PATH`);
+      const ext = extname(found).toLowerCase();
+      if (platform === "win32" && (ext === ".cmd" || ext === ".bat"))
+        throw new AppUsageError(`${field}[0]: ${program} resolves to the batch file ${found}; Node cannot start it without a shell. Name the program it runs instead, for example node and the script path.`);
+      argv[0] = found;
+    }
+  }
+  return { argv, files };
+}
+
+/** What one run produced, after redaction and the configured normalizers. */
+export interface Observation {
+  /** "0", "1", ... or "signal SIGKILL" or "timeout". */
+  exit: string;
+  stdout: Buffer;
+  stderr: Buffer;
+  effects: FileEffects;
+  ms: number;
+}
+
+/** A raw run: the same fields before the normalizers, with the redaction it needs. */
+export interface RawRun extends Observation {
+  redaction: Redaction;
+}
+
+function normalizeState(s: FileState, redaction: Redaction, normalizers: readonly Normalizer[]): FileState {
+  if (s.bytes === undefined) return s;
+  const bytes = normalizeBytes(s.bytes, redaction, normalizers);
+  if (bytes === s.bytes) return s;
+  return { sha256: hash(bytes), size: bytes.length, bytes };
+}
+
+const hash = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
+
+/** The observation the comparison sees, with `normalizers` applied to output and file text. */
+export function observe(raw: RawRun, normalizers: readonly Normalizer[]): Observation {
+  const map = (m: Map<string, FileState>) => new Map([...m].map(([p, s]) => [p, normalizeState(s, raw.redaction, normalizers)] as const));
+  return {
+    exit: raw.exit,
+    stdout: normalizeBytes(raw.stdout, raw.redaction, normalizers),
+    stderr: normalizeBytes(raw.stderr, raw.redaction, normalizers),
+    effects: { written: map(raw.effects.written), modified: map(raw.effects.modified), removed: raw.effects.removed },
+    ms: raw.ms,
+  };
+}
+
+/** Runs `argv` with the case's arguments in a new sandbox. Throws AppRefusal when the run cannot be captured. */
+export async function runCase(config: AppConfig, argv: readonly string[], c: AppCase, cwdRel = ""): Promise<RawRun> {
+  const box = makeSandbox(config);
+  try {
+    const before = walkTree(box.cwd, config.limits.fileBytes);
+    const cwd = cwdRel === "" ? box.cwd : join(box.cwd, ...cwdRel.split("/"));
+    const env = childEnv({
+      toolchainVars: RUN_ENV_VARS,
+      keyValues: currentKeyValues(),
+      vars: { TZ: "UTC", LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home },
+    });
+    const r = await runChild({ command: argv[0], args: [...argv.slice(1), ...c.args], cwd }, {
+      stdin: c.stdin ?? "",
+      env,
+      timeoutMs: config.limits.timeoutMs,
+      rawStdoutLimitBytes: OUTPUT_LIMIT,
+    });
+    if (r.kind === "spawn error") throw new AppRefusal(`cannot start ${argv[0]}: ${r.message}`);
+    if (r.kind === "stdout limit") throw new AppRefusal(`output exceeds limits: more than ${OUTPUT_LIMIT} bytes on stdout`);
+    const after = walkTree(box.cwd, config.limits.fileBytes);
+    const effects = diffTrees(before, after, config.limits);
+    const redaction: Redaction = { cwd: pathForms([box.cwd]), root: pathForms([box.root]) };
+    if (r.kind === "timeout")
+      return { exit: "timeout", stdout: Buffer.alloc(0), stderr: Buffer.from(r.stderr, "utf8"), effects, ms: r.elapsedMs, redaction };
+    const exit = r.code !== null ? String(r.code) : `signal ${r.signal ?? "unknown"}`;
+    return { exit, stdout: r.stdout, stderr: Buffer.from(r.stderr, "utf8"), effects, ms: r.elapsedMs, redaction };
+  } finally {
+    box.dispose();
+  }
+}
+
+export interface BuildResult {
+  ok: boolean;
+  exit: string;
+  /** The last 2000 characters of stderr and stdout. */
+  output: string;
+  ms: number;
+}
+
+/** Runs the candidate build once in the configuration folder. */
+export async function runBuild(config: AppConfig, build: readonly string[]): Promise<BuildResult> {
+  const { argv } = resolveCommand(config.dir, build, "candidate.build");
+  const r = await runChild({ command: argv[0], args: argv.slice(1), cwd: config.dir }, {
+    stdin: "",
+    env: childEnv({ toolchainVars: BUILD_ENV_VARS, keyValues: currentKeyValues(), vars: {} }),
+    timeoutMs: 300_000,
+  });
+  if (r.kind === "spawn error") return { ok: false, exit: "spawn error", output: r.message, ms: 0 };
+  const output = ((r.kind === "exited" ? r.stdout.toString("utf8") : "") + r.stderr).slice(-2000);
+  if (r.kind !== "exited") return { ok: false, exit: r.kind, output, ms: r.elapsedMs };
+  return { ok: r.code === 0, exit: r.code === null ? `signal ${r.signal}` : String(r.code), output, ms: r.elapsedMs };
+}

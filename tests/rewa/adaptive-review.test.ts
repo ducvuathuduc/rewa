@@ -1,10 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
-import { rustLinks } from "../helpers/toolchains.js";
+import { rustLinks, goOnPath } from "../helpers/toolchains.js";
 
 const hasRust = rustLinks();
 it.skipIf(!hasRust)("runs a full schedule when a Rust thread-local changes later calls", () => {
@@ -27,7 +26,7 @@ pub fn escape(value: &str) -> String {
   } finally { rmSync(dir, {recursive:true, force:true}); }
 }, 120000);
 
-const hasGo = spawnSync("go", ["version"]).status === 0;
+const hasGo = goOnPath();
 it.skipIf(!hasGo)("shortens a stateless Go review, binds the choice and honors required sequences", () => {
   const dir = mkdtempSync(join(tmpdir(), "rewa-adaptive-"));
   try {

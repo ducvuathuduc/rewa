@@ -2,7 +2,7 @@
 // heap pointer a candidate could recognise; comments that merely look like directives were
 // refused; the result did not say which platform a pass covers; a "constructor" argument
 // reached the SDK's raw error.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,11 +10,12 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const root = mkdtempSync(join(tmpdir(), "rewa examiner4 "));
 afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const runsDir = join(root, "runs");
 const good = readFileSync("review/escape/good/escape.go", "utf8");
 let n = 0;

@@ -18,7 +18,7 @@ You are the implementer. Deliver working source, native tests and a runnable CLI
 
 Include each exported constant as its own case. Capture snapshots of mutable state by value at each step. REWA compares every extra row and field, including mutations and callback counts. Additional probes cannot replace a missing public entry. Preserve original test vectors exactly, including Unicode escapes.
 
-MCP record/replay/gate are optional unit checks. MCP has no port or candidate tool. If a signature is unsupported, a check is denied or a tool is unavailable, continue implementation and independent verification. Never pass approve to a tool or change MCP permissions. Use CLI --approve only for an individually authorized command. Do not call a hosted model via the port command unless authorized. Report actual test results and blockers separately. For a whole repo, finish this workflow instead of switching to the bundled examples.
+MCP record is how the gate learns the source behavior of one unit; MCP check and gate compare a candidate directory against it, and verify replays the receipt. MCP has no port tool. If recording is refused or needs approval, report that unit as unchecked. If a signature is unsupported, a check is denied or a tool is unavailable, continue implementation and independent verification. Never pass approve to a tool or change MCP permissions. Use CLI --approve only for an individually authorized command. Do not call a hosted model via the port command unless authorized. Report actual test results and blockers separately. For a whole repo, finish this workflow instead of switching to the bundled examples.
 
 ## Individual units and existing contracts
 

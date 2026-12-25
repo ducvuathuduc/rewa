@@ -18,12 +18,43 @@ export function toolchainEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   return withLocalPaths({ home: homedir(), env });
 }
 
-/** True when a working `go` is found on PATH or in a product toolchain directory. */
+/**
+ * True when a working `go` is found on PATH or in a product toolchain
+ * directory. With REWA_REQUIRE_TOOLCHAINS=1 (CI) a missing Go throws
+ * MissingToolchainError instead, so a test that would skip fails.
+ */
 export function goAvailable(): boolean {
   try {
     findGo();
     return true;
-  } catch {
+  } catch (e) {
+    if (toolchainsRequired()) throw e;
+    return false;
+  }
+}
+
+/** REWA_REQUIRE_TOOLCHAINS=1: Go and Python must be present; the CI test job sets it. */
+export function toolchainsRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.REWA_REQUIRE_TOOLCHAINS === "1";
+}
+
+/**
+ * True when `go version` runs from PATH, as the CLI under test finds it.
+ * With REWA_REQUIRE_TOOLCHAINS=1 a missing Go throws, so CI never skips the Go tests silently.
+ */
+export function goOnPath(): boolean {
+  if (spawnSync("go", ["version"], { windowsHide: true, timeout: 30_000 }).status === 0) return true;
+  if (toolchainsRequired()) throw new MissingToolchainError("go on PATH (REWA_REQUIRE_TOOLCHAINS=1)", ["go"]);
+  return false;
+}
+
+/** True when a Python 3 interpreter is found; throws under REWA_REQUIRE_TOOLCHAINS=1 when it is missing. */
+export function pythonAvailable(): boolean {
+  try {
+    findPython();
+    return true;
+  } catch (e) {
+    if (toolchainsRequired()) throw e;
     return false;
   }
 }

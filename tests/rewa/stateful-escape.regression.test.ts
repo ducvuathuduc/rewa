@@ -10,10 +10,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const root = mkdtempSync(join(tmpdir(), "rewa stateful "));
 afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const good = readFileSync("review/escape/good/escape.go", "utf8");
 const runsDir = join(root, "runs");
 

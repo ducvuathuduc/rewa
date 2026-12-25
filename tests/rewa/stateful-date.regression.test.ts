@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const root = mkdtempSync(join(tmpdir(), "rewa date state "));
 afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const runsDir = join(root, "runs");
 let n = 0;
 function port(edit: { format?: (s: string) => string; isvalid?: (s: string) => string }): string {

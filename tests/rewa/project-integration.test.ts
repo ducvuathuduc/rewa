@@ -9,11 +9,12 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const CLI = join(ROOT, "dist", "rewa-cli.js");
 const cache = join(ROOT, "examples/second/.cache/es-toolkit/src/math/mean.ts");
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const ready = go && existsSync(CLI) && existsSync(cache);
 const runs = mkdtempSync(join(tmpdir(), "rewa project it "));
 afterAll(() => rmSync(runs, { recursive: true, force: true, maxRetries: 3 }));

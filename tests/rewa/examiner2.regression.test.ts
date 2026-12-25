@@ -2,7 +2,7 @@
 // goroutine count missed (time.AfterFunc, init workers, goroutine swaps, late exits), stdin
 // reads, a go.mod whose go line changes semantics, a package-level copy of time.Local, a
 // runs dir below a file, mislabelled stderr overflow, and __proto__ over raw stdio.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -10,11 +10,12 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const root = mkdtempSync(join(tmpdir(), "rewa examiner2 "));
 afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const runsDir = join(root, "runs");
 const good = readFileSync("review/escape/good/escape.go", "utf8");
 let n = 0;

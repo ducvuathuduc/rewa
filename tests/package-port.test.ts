@@ -13,6 +13,7 @@ import { packagePlan, snapshot } from "../src/port-project/analyze.js";
 import { projectTool, runPort } from "../src/port-project/run.js";
 import { mine } from "../src/port-project/cases.js";
 import { createTwinportMcp } from "../src/mcp/server.js";
+import { goOnPath } from "./helpers/toolchains.js";
 
 const dirs: string[] = [];
 it("infers calls to imported functions passed to unnamed table helpers", () => {
@@ -240,7 +241,7 @@ it.skipIf(spawnSync("go", ["version"]).status !== 0)(
   180000,
 );
 
-const hasGo = spawnSync("go", ["version"]).status === 0;
+const hasGo = goOnPath();
 function goPackage(files: Record<string, string>) {
   const root = temp();
   for (const [file, text] of Object.entries(files)) put(root, file, text);

@@ -1,16 +1,16 @@
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const root = mkdtempSync(join(tmpdir(),"review suite "));
 afterAll(() => rmSync(root,{force:true,recursive:true,maxRetries:3}));
 const candidate = join(root,"my port");
 cpSync("review/date/good",candidate,{recursive:true});
 const cfg = {suite:"date" as const, candidate, runsDir:join(root,"runs")};
-const go = spawnSync("go",["version"]).status === 0;
+const go = goOnPath();
 
 describe.skipIf(!go)("caller conformance", () => {
   it("distinguishes message, class and missing throw, with a valid control", () => {

@@ -11,12 +11,12 @@ import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { shellLine } from "../../src/toolkit-cli/commands/review.js";
-import { rustLinks } from "../helpers/toolchains.js";
+import { rustLinks, goOnPath } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
 const CLI = join(ROOT, "src", "rewa-cli.ts");
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const work = mkdtempSync(join(tmpdir(), "rewa cli paths "));
 const home = join(work, "home");
 mkdirSync(home);

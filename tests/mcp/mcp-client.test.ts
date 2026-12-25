@@ -9,19 +9,19 @@
  * variables are empty in the server's environment, and the session Audit_Log
  * must show no network action. The whole file runs under 120 s.
  */
-import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AuditLog } from "../../src/audit.js";
 import { PROJECT_ROOT, type StartedServer, startMcpServer, toolBody } from "../helpers/mcp-client.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay"];
 const FIXTURE = join(PROJECT_ROOT, "tests", "fixtures", "pairs", "js-ts");
 const PAIR = "javascript->typescript";
 const UNIT = "src/pricing.js#lineTotal";
-const goAvailable = spawnSync("go", ["version"], { timeout: 5_000 }).status === 0;
+const goAvailable = goOnPath();
 
 let started = 0;
 let root: string;

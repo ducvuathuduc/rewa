@@ -12,12 +12,12 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { rustLinks } from "../helpers/toolchains.js";
+import { rustLinks, goOnPath } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 // The server and CLI start in a temporary project, so load tsx by absolute URL.
 const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const work = mkdtempSync(join(tmpdir(), "rewa mcp challenge "));
 const project = join(work, "project");
 const runsDir = join(work, "runs");

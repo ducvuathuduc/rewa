@@ -7,11 +7,12 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, it } from "vitest";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const root = resolve(__dirname, "../..");
 const env = process.env as Record<string, string>;
 const tsx = pathToFileURL(createRequire(join(root, "package.json")).resolve("tsx")).href;
-const hasGo = spawnSync("go", ["version"], {windowsHide: true}).status === 0;
+const hasGo = goOnPath();
 
 it.skipIf(!hasGo)("scores trusted Go candidates through CLI and MCP and retains the same stored candidate", async () => {
   const work = mkdtempSync(join(tmpdir(), "rewa-guard-entrypoints-"));

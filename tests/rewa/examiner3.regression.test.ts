@@ -2,16 +2,16 @@
 // read as a normal return, platform-specific file names, the enclosing module's go.mod,
 // a zone pin that a candidate could recognise by name, go.mod files Go cannot parse, and a
 // local variable named like a package.
-import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { review } from "../../src/rewa/review.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const root = mkdtempSync(join(tmpdir(), "rewa examiner3 "));
 afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const runsDir = join(root, "runs");
 const good = readFileSync("review/escape/good/escape.go", "utf8");
 let n = 0;

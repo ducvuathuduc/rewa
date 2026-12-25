@@ -13,10 +13,11 @@ import { validateArgs } from "../../src/mcp/tools.js";
 import { projectPin } from "../../src/rewa/project.js";
 import { review } from "../../src/rewa/review.js";
 import { sha256Hex } from "../../src/rewa/canonical.js";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const root = mkdtempSync(join(tmpdir(), "rewa examiner "));
 afterAll(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
-const go = spawnSync("go", ["version"]).status === 0;
+const go = goOnPath();
 const runsDir = join(root, "runs");
 const good = readFileSync("review/escape/good/escape.go", "utf8");
 let n = 0;

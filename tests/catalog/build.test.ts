@@ -174,8 +174,8 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     const test: Product = { displayName: "Zzprod", cliName: "zzprod" };
     const build = buildCatalogTree({ root: ROOT, product: test, version: "9.9.9", packageName: "zzprod-pkg" });
     for (const file of build.files) {
-      // Schema identifiers such as rewa.contract/1, the .rewa/ state directory and REWA_* environment variables name a format, not the product.
-      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
+      // Schema identifiers such as rewa.contract/1, rewa.app/1, the .rewa/ state directory and REWA_* environment variables name a format, not the product.
+      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
       expect(file.path.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.displayName.toLowerCase());

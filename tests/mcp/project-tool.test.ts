@@ -5,14 +5,14 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { goOnPath } from "../helpers/toolchains.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
-const ready = spawnSync("go", ["version"]).status === 0 && existsSync(join(ROOT, "examples/second/.cache/es-toolkit/src/math/mean.ts"));
+const ready = goOnPath() && existsSync(join(ROOT, "examples/second/.cache/es-toolkit/src/math/mean.ts"));
 const runsDir = mkdtempSync(join(tmpdir(), "rewa mcp project "));
 const pin = (f: string) => createHash("sha256").update(readFileSync(join(ROOT, f))).digest("hex");
 

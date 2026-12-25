@@ -39,7 +39,7 @@ rewa check --pair "typescript->go" --unit "src/dates.ts#addDays" --repo source -
 
 With a contract file, run `rewa check --contract rewa.contract.json --candidate port --json`. Over MCP, call the `check` tool with the same contract and candidate. For one pair and unit you can also call the `gate` tool with `pair`, `unit`, `tracePath` and `portDir`.
 
-Read `status` and the exit code: 0 passed, 1 failed, 3 incomplete. A tool call that succeeds can still report `failed`. An `incomplete` status means a toolchain or input was missing. Run `rewa doctor` and report it as unverified.
+Read `status` and the exit code: 0 passed, 1 failed, 3 incomplete. A tool call that succeeds can still report `failed`. An `incomplete` status means a toolchain or input was missing. Run `rewa doctor --task review-go` (or call the `doctor` MCP tool with `task`) and report the unit as unverified.
 
 ## 3. Turn each witness into a native failing test
 
@@ -76,6 +76,26 @@ Tell the user the status, the receipt path, the native tests you added and what 
 Never report a port as correct unless `check` returns status `passed` and `verify` replays its receipt with decision `passed`.
 At any other status, report each witness and the receipt or run path, and stop.
 Take the result from the `check` and `verify` output only, never from your own reading of the code.
+
+## Command-line programs
+
+For a whole command-line program, check exit code, stdout, stderr and file effects instead of one function. The owner writes a `rewa.app/1` configuration with the source command, the candidate command, the cases file and the folders each run starts from:
+
+```sh
+rewa app record --config rewa.app.json
+rewa app replay --config rewa.app.json --json
+rewa app verify --receipt runs/<app run>/receipt.json
+```
+
+Read `decision`: exit 0 passed, 1 failed, 3 incomplete (an unstable or stale record), 4 invalid receipt. Over MCP, call the `app_replay` tool with `config` after the record exists. It needs a server started with `--approve`.
+
+## Before the first port on a machine
+
+Run `rewa selftest` (MCP `selftest`, needs `--approve`). It plants wrong candidates and one correct candidate and shows whether REWA gives each the expected decision here. Exit 3 means a plant was skipped because its toolchain is missing.
+
+## MCP tools
+
+The `rewa` MCP server has these tools. For the gate loop: `list_pairs`, `plan`, `record`, `replay`, `fuzz`, `gate`, `check`, `verify` and `evidence_show`. For suites and projects: `review`, `guard`, `project` and `handoff`. For the machine and the evidence: `doctor`, `selftest`, `app_replay`, `parity_report`, `audit_verify` and `evidence_check`. The read-only tools run without approval. The others need the server's `--approve` start option. An approval field in the arguments is ignored.
 
 ## Language pairs
 

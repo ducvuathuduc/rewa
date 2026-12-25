@@ -15,7 +15,7 @@ jobs:
   review:
     name: Review and package · ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +73,8 @@ jobs:
         run: npm run benchmark
       - name: Replay frozen Rust submissions
         run: npm run benchmark:agents
+      - name: Gate accuracy, no regression against the committed results
+        run: npm run benchmark:gate -- --compare bench/gate-accuracy/results/2026-12-25-fc377b2.json
       - name: Install and run the actual tarball
         run: |
           package=$(npm pack --silent --ignore-scripts)

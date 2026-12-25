@@ -1,5 +1,6 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { acceptCandidate, compareGuardScores, inspectGuardSource } from "../../src/rewa/guard.js";
@@ -48,6 +49,35 @@ describe("Repair Guard", () => {
     const result = acceptCandidate({candidate, store: join(unrelated, "store"), suite: "escape"},
       () => ({score, binding: "fixed"}));
     expect(readFileSync(join(result.best!.path, "go.mod"), "utf8")).toContain("go 1.23");
+  });
+
+  it("takes over a lock left by an exited process, and still refuses a live owner", () => {
+    const root = mkdtempSync(join(tmpdir(), "rewa-guard-lock-"));
+    work.push(root);
+    const candidate = join(root, "port");
+    const store = join(root, "store");
+    mkdirSync(candidate);
+    writeFileSync(join(candidate, "escape.go"), "package port\nfunc Escape(s string) string { return s }");
+    const lockAs = (pid: number) => {
+      mkdirSync(join(store, "lock"), {recursive: true});
+      writeFileSync(join(store, "lock", "owner.json"), JSON.stringify({pid, host: hostname(), startedAt: new Date().toISOString()}));
+    };
+    const dead = spawnSync(process.execPath, ["-e", "0"]).pid!;
+    lockAs(dead);
+    expect(acceptCandidate({candidate, store, suite: "escape"}, () => ({score, binding: "fixed"}))).toMatchObject({accepted: true});
+    expect(existsSync(join(store, "lock"))).toBe(false);
+
+    lockAs(process.pid);
+    expect(() => acceptCandidate({candidate, store, suite: "escape"}, () => ({score, binding: "fixed"})))
+      .toThrow(`The Repair Guard store is locked by process ${process.pid}.`);
+    rmSync(join(store, "lock"), {recursive: true});
+
+    // A lock without an owner file is stale only after 10 minutes.
+    mkdirSync(join(store, "lock"));
+    expect(() => acceptCandidate({candidate, store, suite: "escape"}, () => ({score, binding: "fixed"}))).toThrow("is locked");
+    const old = new Date(Date.now() - 11 * 60_000);
+    utimesSync(join(store, "lock"), old, old);
+    expect(acceptCandidate({candidate, store, suite: "escape"}, () => ({score, binding: "fixed"}))).toMatchObject({accepted: true});
   });
 
   it("ignores stub text in comments and returned strings", () => {

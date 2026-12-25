@@ -14,7 +14,7 @@ import { TOOL_NAMES } from "../../src/mcp/tools.js";
 
 const DiscoverResult = z.object({ supportedVersions: z.array(z.string()), resultType: z.string(), serverInfo: z.object({ name: z.string(), version: z.string() }) });
 
-const WRITE_TOOLS = ["record", "replay", "fuzz", "gate", "review", "guard", "project", "check"];
+const WRITE_TOOLS = ["record", "replay", "fuzz", "gate", "review", "guard", "project", "check", "selftest", "app_replay"];
 
 let dir: string;
 let mcp: TwinportMcp;

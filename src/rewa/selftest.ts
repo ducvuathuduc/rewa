@@ -123,8 +123,10 @@ async function loosenedCheck(root: string): Promise<string> {
   }
 }
 
-export async function runSelftest(log: (line: string) => void = () => undefined): Promise<SelftestResult> {
-  const root = mkdtempSync(join(tmpdir(), "rewa-selftest-"));
+/** `parent` holds the temporary working folder (default: the OS temp directory); it is removed afterwards. */
+export async function runSelftest(log: (line: string) => void = () => undefined, parent: string = tmpdir()): Promise<SelftestResult> {
+  mkdirSync(parent, { recursive: true });
+  const root = mkdtempSync(join(parent, "rewa-selftest-"));
   const results: PlantResult[] = [];
   const plant = async (name: string, about: string, expected: string, run: () => Promise<string> | string): Promise<void> => {
     const t0 = Date.now();

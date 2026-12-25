@@ -60,6 +60,12 @@ import { runVerify } from "../rewa/verify.js";
 import { oneObligationContract } from "../toolkit-cli/commands/check.js";
 import { type EvidenceGroups, evidencePage } from "../toolkit-cli/commands/evidence.js";
 import { CliStop } from "../toolkit-cli/shared.js";
+import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport } from "../setup/doctor.js";
+import { runSelftest } from "../rewa/selftest.js";
+import { AppUsageError } from "../rewa/app/config.js";
+import { replayApp } from "../rewa/app/replay.js";
+import { AppRefusal } from "../rewa/app/snapshot.js";
+import { homedir } from "node:os";
 import type { GuardAction, GuardDecision } from "../types.js";
 import type { ProposedAction, ToolStatus } from "./session-log.js";
 
@@ -289,11 +295,34 @@ export const TOOL_SCHEMAS = {
       pageSize: z.number().int().min(1).max(50).optional().describe("Cases per page, 1 to 50. Default 20."),
     },
   },
+  doctor: {
+    title: "Check the toolchains a task needs",
+    annotations: READ_ONLY,
+    description: "Same as the CLI doctor --json: which toolchains a task needs (Node, Go and Cargo without a task), which are present with their version, and how to install the missing ones. Runs version probes only. exitCode 0 ready, 5 a toolchain is missing.",
+    shape: {
+      task: z.enum(DOCTOR_TASKS).optional().describe("review-go, review-rust, review-python, project or hooks. Default: Node, Go and Cargo."),
+    },
+  },
+  selftest: {
+    title: "Run the REWA self test",
+    annotations: WRITES,
+    description: "Same as the CLI selftest: plant wrong candidates and one correct candidate under the runs directory, run each through REWA and report which got the expected decision. Requires server startup --approve. Read decision and exitCode (0 every plant caught, 1 a plant was missed, 3 a plant was skipped because its toolchain is missing).",
+    shape: {},
+  },
+  app_replay: {
+    title: "Replay an app record on the candidate",
+    annotations: WRITES,
+    description: "Same as the CLI app replay: build the candidate once, run it on every case recorded by `rewa app record` and compare exit code, stdout, stderr and file effects. Requires server startup --approve. status ok only means the tool ran: read decision and exitCode (0 passed, 1 failed, 2 usage, 3 incomplete). Verify the receipt with the CLI `rewa app verify --receipt <receipt>`.",
+    shape: {
+      config: str("rewa.app/1 configuration inside the server's working directory. Its commands run as written, so use trusted configurations only."),
+      recorded: str("Record folder from app record, inside the server's working directory. Default: .rewa/app-record next to the configuration.").optional(),
+    },
+  },
 } as const satisfies Record<string, { title: string; annotations: ToolAnnotations; description: string; shape: z.ZodRawShape }>;
 
 export type ToolName = keyof typeof TOOL_SCHEMAS;
 
-export const TOOL_NAMES: readonly ToolName[] = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show"];
+export const TOOL_NAMES: readonly ToolName[] = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay"];
 
 /** Tools that only read files (or, for verify, write only their own run directory) and need no approval. */
 export const READ_ONLY_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((n) => TOOL_SCHEMAS[n].annotations.readOnlyHint);
@@ -1145,7 +1174,66 @@ const evidenceShow: Handler<"evidence_show"> = async (call, args) => {
   };
 };
 
+const selftestTool: Handler<"selftest"> = async (call) => {
+  const { approved, cwd, runsDir } = call.ctx;
+  const output = resolve(runsDir);
+  const parent = join(output, "selftest");
+  const guard = new Guard({ sourceDir: cwd, sandboxDir: output, allowedHosts: [], approved, dryRun: false });
+  call.propose(guard, { kind: "write", path: parent });
+  const r = await runSelftest(() => undefined, parent);
+  return {
+    status: "ok",
+    decision: r.decision,
+    exitCode: r.exitCode,
+    caught: r.plants.filter((p) => p.caught === true).length,
+    plants: r.plants.map((p) => ({ plant: p.plant, expected: p.expected, observed: p.observed, caught: p.caught, ms: p.ms })),
+  };
+};
+
+/** Failed app cases returned inline by app_replay; the rest are in the report file. */
+const APP_WITNESSES = 5;
+
+const appReplayTool: Handler<"app_replay"> = async (call, args) => {
+  const { approved, cwd, runsDir } = call.ctx;
+  const base = resolve(cwd);
+  const output = resolve(runsDir);
+  const parent = join(output, "rewa-app");
+  const guard = new Guard({ sourceDir: cwd, sandboxDir: output, allowedHosts: [], approved, dryRun: false });
+  call.propose(guard, { kind: "write", path: parent });
+  const config = scopedPath(call, "config", args.config, [base], "file");
+  const recorded = args.recorded === undefined ? undefined : scopedPath(call, "recorded", args.recorded, [base], "dir");
+  try {
+    const r = await replayApp({ configPath: config, ...(recorded === undefined ? {} : { recorded }), runsDir: parent, runId: call.ctx.nextRunId() });
+    const failed = r.cases.filter((c) => c.status === "failed");
+    return {
+      status: "ok",
+      decision: r.decision,
+      exitCode: r.exitCode,
+      ...(r.reason === undefined ? {} : { reason: r.reason }),
+      total: r.total,
+      passed: r.passed,
+      failed: r.failed,
+      witnessCount: failed.length,
+      witnesses: failed.slice(0, APP_WITNESSES).map((c) => ({ case: c.name, differences: c.differences.length, field: c.differences[0]?.field, witness: c.differences[0]?.witness })),
+      run: r.runDir,
+      report: r.reportFile,
+      ...(r.receiptFile === undefined ? {} : { receipt: r.receiptFile }),
+      ms: r.ms,
+    };
+  } catch (e) {
+    if (e instanceof AppUsageError) return usageResult(e);
+    if (e instanceof AppRefusal) return { status: "ok", decision: "incomplete", exitCode: 3, reason: e.message };
+    throw e;
+  }
+};
+
 const HANDLERS: { [N in ToolName]: Handler<N> } = {
+  doctor: async (_call, args) => {
+    const report = await doctorReport({ ...(args.task === undefined ? {} : { task: args.task }), home: homedir(), env: process.env, platform: process.platform });
+    return { status: "ok", ...report, exitCode: report.ok ? 0 : DOCTOR_MISSING };
+  },
+  selftest: selftestTool,
+  app_replay: appReplayTool,
   check: checkTool,
   verify: verifyTool,
   evidence_show: evidenceShow,

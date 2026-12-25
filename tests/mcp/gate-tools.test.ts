@@ -3,7 +3,7 @@
 // --approve start option; evidence_show pages are bounded.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -142,4 +142,54 @@ describe("MCP check and verify against the CLI", () => {
       await mcp.close();
     }
   }, 300_000);
+});
+
+describe("MCP app_replay and selftest against the CLI", () => {
+  it("gives the CLI's app replay decision for a failing and a passing candidate", async () => {
+    const app = join(root, "app-mv");
+    cpSync(join(ROOT, "tests", "fixtures", "app", "mv"), app, { recursive: true });
+    const config = join(app, "rewa.app.json");
+    const good = join(app, "rewa.good.json");
+    writeFileSync(good, JSON.stringify({ ...JSON.parse(readFileSync(config, "utf8")), candidate: { run: ["node", "good-move.mjs"] } }));
+    const rec = cli("app", "record", "--config", config);
+    expect(rec.status, rec.err + rec.out).toBe(0);
+    const mcp = createTwinportMcp({ approved: true, cwd: root, runsDir: join(root, "mcp-app"), keyValues: [], log: () => {} });
+    try {
+      for (const [file, decision, code] of [[config, "failed", 1], [good, "passed", 0]] as const) {
+        const c = cliJson("app", "replay", "--config", file, "--runs-dir", join(root, "cli-app"));
+        expect(c.code, JSON.stringify(c.body).slice(0, 1500)).toBe(code);
+        expect(c.body.decision).toBe(decision);
+        const m = (await mcp.handleCall("app_replay", { config: file })).structuredContent as Record<string, unknown>;
+        expect(m, JSON.stringify(m).slice(0, 1500)).toMatchObject({ status: "ok", tool: "app_replay", decision, exitCode: code, total: c.body.total, passed: c.body.passed });
+        expect(typeof m.receipt).toBe("string");
+        if (decision === "failed") {
+          const firstCli = (c.body.cases as { status: string; differences: { witness: string }[] }[]).find((x) => x.status === "failed");
+          expect((m.witnesses as { witness: string }[])[0].witness).toBe(firstCli?.differences[0].witness);
+        }
+      }
+      const outside = await mcp.handleCall("app_replay", { config: join(tmpdir(), "rewa.app.json") });
+      expect(outside.structuredContent).toMatchObject({ status: "denied", ruleId: "MCP-GATE-PATH" });
+    } finally {
+      await mcp.close();
+    }
+  }, 300_000);
+
+  it("refuses selftest and app_replay without the --approve start option and writes nothing", async () => {
+    const runs = join(root, "mcp-selftest-unapproved");
+    const mcp = createTwinportMcp({ approved: false, cwd: root, runsDir: runs, keyValues: [], log: () => {} });
+    try {
+      const s = await mcp.handleCall("selftest", {});
+      expect(s.isError).toBe(true);
+      expect(s.structuredContent).toMatchObject({ status: "approval required", ruleId: "G-GATE-7" });
+      const a = await mcp.handleCall("app_replay", { config: join(root, "app-mv", "rewa.app.json") });
+      expect(a.structuredContent).toMatchObject({ status: "approval required", ruleId: "G-GATE-7" });
+      expect(existsSync(join(runs, "selftest"))).toBe(false);
+      expect(existsSync(join(runs, "rewa-app"))).toBe(false);
+      const d = (await mcp.handleCall("doctor", { task: "review-go" })).structuredContent as Record<string, unknown>;
+      expect(d).toMatchObject({ status: "ok", tool: "doctor", task: "review-go" });
+      expect([0, 5]).toContain(d.exitCode);
+    } finally {
+      await mcp.close();
+    }
+  });
 });

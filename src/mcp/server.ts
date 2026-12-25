@@ -50,7 +50,7 @@ import { SERVER_INSTRUCTIONS, TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type T
 export const DEFAULT_RUNS_DIR = join(homedir(), `.${PRODUCT.cliName}`, "runs");
 
 /** Tools that only read files: they stay in the server process under process isolation. */
-export const INLINE_TOOLS: readonly ToolName[] = ["list_pairs", "plan", "parity_report", "audit_verify", "evidence_check", "handoff", "evidence_show"];
+export const INLINE_TOOLS: readonly ToolName[] = ["list_pairs", "plan", "parity_report", "audit_verify", "evidence_check", "handoff", "evidence_show", "doctor"];
 
 /** Default process-isolated calls at once: half the CPUs, 1 to 4. */
 export function defaultMaxParallel(cpus: number = availableParallelism()): number {
@@ -217,7 +217,7 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
       ignoredApprovalFields: outcome.ignoredApprovalFields,
       fields: errors.map((e) => e.field),
       ...(typeof r.verdict === "string" ? { verdict: r.verdict } : {}),
-      ...((name === "review" || name === "project" || name === "check" || name === "verify") && typeof r.decision === "string" ? { decision: r.decision } : {}),
+      ...((name === "review" || name === "project" || name === "check" || name === "verify" || name === "selftest" || name === "app_replay") && typeof r.decision === "string" ? { decision: r.decision } : {}),
       ...(typeof r.divergenceCount === "number" ? { divergenceCount: r.divergenceCount } : {}),
       ...(typeof r.reportPath === "string" && name !== "parity_report" ? { reportPath: r.reportPath } : {}),
     });

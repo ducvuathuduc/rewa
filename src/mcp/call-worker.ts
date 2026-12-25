@@ -1,6 +1,6 @@
 // One MCP tool call in its own process (W11). The server forks this entry
 // for every tool that runs code (record, replay, fuzz, gate, review, guard,
-// project, check, verify and the trusted project tools), so a long call never
+// project, check, verify, selftest, app_replay and the trusted project tools), so a long call never
 // blocks the server's event loop (ping and cancellation stay live) and each
 // call gets its own adapter registry (no shared disposeAll).
 //

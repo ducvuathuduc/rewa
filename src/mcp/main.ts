@@ -36,7 +36,7 @@ export interface McpArgs {
 
 export function usage(): string {
   return `Usage: ${NAME} [--approve] [--runs-dir <dir>] [--max-parallel <n>] [--help]\n\n`
-    + "  --approve         Enable record, replay, fuzz, gate, review, guard, project and check for this server process.\n"
+    + "  --approve         Enable record, replay, fuzz, gate, review, guard, project, check, selftest and app_replay for this server process.\n"
     + "  --uuid-go-root <dir>  Allow the fixed UUID verification in this trusted checkout only.\n"
     + "  --go-project <dir> <digest>  Enable package test generation and verification in a trusted checkout.\n"
     + "  --runs-dir <dir>  Directory for session logs, engine runs and review receipts.\n"

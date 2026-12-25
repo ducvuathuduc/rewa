@@ -66,6 +66,7 @@ beforeAll(() => {
     "src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
     "src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
     "src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+    "src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
   });
   put(root, {
     "ts-alias/src/alias.ts": "function inc(x: number): number {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
@@ -74,6 +75,8 @@ beforeAll(() => {
     "ts-holes-undefined/src/arr.ts": "export function holes(n: number): Array<number | undefined> {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a: Array<number | undefined> = [];\n  for (let i = 0; i < k; i++) a.push(i === 1 ? 1 : undefined);\n  return a;\n}\n",
     "ts-holes/src/arr.ts": "export function holes(n: number): Array<number | undefined> {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a: Array<number | undefined> = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
     "ts-renamed/src/api.ts": "function add(a: number, b: number): number {\n  return a + b;\n}\nexport { add as sum };\n",
+    "ts-big-exact/src/big.ts": "export function big(n: number): number {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+    "ts-big-plus-one/src/big.ts": "export function big(n: number): number {\n  return (BigInt(2 ** 53) + 1n) as unknown as number;\n}\n",
   });
   const git = (...a: string[]) => spawnSync("git", ["-c", "user.name=rewa", "-c", "user.email=rewa@example.test", "-c", "core.autocrlf=false", ...a], { cwd: repo, encoding: "utf8" });
   git("init", "-q");
@@ -162,6 +165,24 @@ describe("sparse array holes (bug 3)", () => {
       const stale = await mcp.handleCall("gate", { pair, unit, tracePath: old, portDir: join(root, "ts-holes"), repoRoot: repo });
       expect(stale.structuredContent, JSON.stringify(stale.structuredContent)).toMatchObject({ accepted: false, failingCheck: "no cases" });
       expect(String(stale.structuredContent?.reason)).toContain("cannot tell an array hole from undefined");
+    } finally {
+      await mcp.close();
+    }
+  }, 300_000);
+});
+describe("integers past 2^53 (retag must not round)", () => {
+  it("fails a TypeScript candidate that returns 2^53+1n where the source returns 2^53 (CLI check and MCP gate)", async () => {
+    const unit = "src/big.js#big";
+    const trace = record(unit);
+    expect(check(unit, trace, "ts-big-exact")).toMatchObject({ code: 0, status: "passed" });
+    const bad = check(unit, trace, "ts-big-plus-one");
+    expect(bad, JSON.stringify(bad).slice(0, 1500)).toMatchObject({ code: 1, status: "failed" });
+    const mcp = createTwinportMcp({ approved: true, cwd: root, runsDir: join(root, "mcp-runs"), keyValues: [], log: () => {} });
+    try {
+      const gate = await mcp.handleCall("gate", { pair, unit, tracePath: trace, portDir: join(root, "ts-big-plus-one"), repoRoot: repo });
+      expect(gate.structuredContent, JSON.stringify(gate.structuredContent)).toMatchObject({ accepted: false });
+      const good = await mcp.handleCall("gate", { pair, unit, tracePath: trace, portDir: join(root, "ts-big-exact"), repoRoot: repo });
+      expect(good.structuredContent).toMatchObject({ verdict: "parity", accepted: true });
     } finally {
       await mcp.close();
     }

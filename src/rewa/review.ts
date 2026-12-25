@@ -39,7 +39,7 @@ export type Suite = keyof typeof pins;
 export type FailureKind =
   | "invalid-input" | "output-inside-candidate" | "unsupported-candidate" | "toolchain-unavailable"
   | "untrusted-asset" | "build-failure" | "candidate-timeout" | "protocol-violation" | "oracle-failure" | "unsupported-construct"
-  | "runner-failure" | "permission-denied" | "candidate-changed" | "stale-evidence"
+  | "runner-failure" | "permission-denied" | "candidate-changed" | "stale-evidence" | "uncovered-code"
   | "behavioral-mismatch" | "side-effect" | "candidate-crash";
 export type Decision = "passed" | "failed" | "usage" | "incomplete" | "invalid";
 export const EXIT_CODES: Record<Decision, number> = { passed: 0, failed: 1, usage: 2, incomplete: 3, invalid: 4 };
@@ -239,6 +239,38 @@ function rows(text: string, count: number): Outcome[] | undefined {
   return undefined;
 }
 
+/**
+ * Candidate statement blocks with a zero count in a Go coverage profile (go tool covdata textfmt
+ * output: "mode: set", then "file:startLine.startCol,endLine.endCol statements count" per block,
+ * one line per block and process). A block counts as run when any line for it has a count above 0.
+ * Only files of package review/port, the candidate, are read; blocks without statements are skipped.
+ * Returns "file.go:line.col-line.col" sorted by file and position.
+ */
+export function uncoveredBlocks(profile: string): string[] {
+  const blocks = new Map<string, boolean>();
+  for (const line of profile.split(/\r?\n/)) {
+    const m = /^review\/port\/([^:/]+\.go):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$/.exec(line);
+    if (!m || m[6] === "0") continue;
+    const key = m[1] + ":" + m[2] + "." + m[3] + "-" + m[4] + "." + m[5];
+    blocks.set(key, (blocks.get(key) ?? false) || m[7] !== "0");
+  }
+  const at = (k: string) => { const [, f, a, b] = /^(.+):(\d+)\.(\d+)-/.exec(k)!; return [f, +a, +b] as const; };
+  return [...blocks].filter(([, ran]) => !ran).map(([k]) => k)
+    .sort((x, y) => { const [fx, lx, cx] = at(x), [fy, ly, cy] = at(y); return fx < fy ? -1 : fx > fy ? 1 : lx - ly || cx - cy; });
+}
+
+/** Merges the counter files the decision runs left in `dir` and returns the candidate blocks none of them ran. */
+function uncoveredGo(cwd: string, dir: string): string[] {
+  const out = join(cwd, "cover.txt");
+  const r = spawn(cwd, "go", ["tool", "covdata", "textfmt", "-i=" + dir, "-o=" + out], "", 60000);
+  let profile = "";
+  try { profile = readFileSync(out, "utf8"); } catch { /* checked below */ }
+  // No profile means review cannot tell what ran: never a pass.
+  if (r.status !== 0 || !/^mode: set\r?\n/.test(profile) || !/^review\/port\//m.test(profile))
+    throw new Stop("incomplete", "runner-failure", "Go statement coverage of the candidate could not be read. " + (r.stderr || r.error || "").slice(0, 300));
+  return uncoveredBlocks(profile);
+}
+
 const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 function validRow(suite: Suite, op: unknown, value: unknown): boolean {
   if (typeof value !== "string" || value.length > 1024 || /[\uD800-\uDFFF]/u.test(value)) return false;
@@ -427,7 +459,7 @@ function run(o: ReviewOptions, cwd: string) {
         imports.some(x => !["time","math","fmt","strings","strconv"].includes(x)))
       throw new Stop("usage", "unsupported-candidate", "Only package port with time, math, fmt, strings and strconv imports is supported. Remove external calls and platform-specific files.");
     requiresFullSchedule = checkConstructs(cwd, files.map(f => join(portDir, f.name)));
-    const build = spawn(cwd, "go", ["build", "-o", binary, "."], "", 120000);
+    const build = spawn(cwd, "go", ["build", "-cover", "-covermode=set", "-o", binary, "."], "", 120000);
     if (build.status !== 0) throw new Stop("incomplete", "build-failure", "Go build failed. " + build.stderr.slice(0, 500));
   } else if (target === "cargo") {
     cargo = buildCargo(cwd, files, escape.rustDriver(operation), o.member);
@@ -466,6 +498,10 @@ function run(o: ReviewOptions, cwd: string) {
 
   const exec = join(cwd, "exec");
   mkdirSync(exec);
+  // Go statement coverage of the decision runs (go build -cover): a pass needs every candidate
+  // statement to have run at least once, see uncoveredGo below.
+  const coverDir = join(cwd, "cover");
+  if (target === "go") mkdirSync(coverDir);
   const effects: Effect[] = [];
   const crashes: Crash[] = [];
   let counter = 0;
@@ -476,7 +512,7 @@ function run(o: ReviewOptions, cwd: string) {
     // Generous limits: a crash such as a stack overflow can take seconds on a loaded machine,
     // and a timeout is reported as incomplete, never as a pass.
     const r = spawn(exec, program, args, target === "go" ? JSON.stringify(calls) : escape.encode(calls), calls.length > 2000 ? 120000 : 30000,
-      { REWA_OBSERVATIONS: obs, REWA_META: meta, REWA_SETTLE_MS: String(settle) });
+      { REWA_OBSERVATIONS: obs, REWA_META: meta, REWA_SETTLE_MS: String(settle), ...(target === "go" ? { GOCOVERDIR: coverDir } : {}) });
     if (r.error && !r.timedOut && !r.overflow) throw new Stop("incomplete", "runner-failure", r.error);
     if (r.timedOut) throw new Stop("incomplete", "candidate-timeout", "The candidate did not finish " + label + " within the time limit.");
     if (r.status === 70 && r.stderr.startsWith("rewa runner:"))
@@ -623,6 +659,13 @@ function run(o: ReviewOptions, cwd: string) {
   if (o.challenge && canonicalDigest(challenges(o.challenge, suite)) !== canonicalDigest(reviewer))
     throw new Stop("invalid", "candidate-changed", "Reviewer inputs changed during review.");
   const failed = differences.length > 0 || misses.length > 0 || crashes.length > 0 || effects.length > 0;
+  if (!failed && target === "go") {
+    const uncovered = uncoveredGo(cwd, coverDir);
+    if (uncovered.length)
+      throw new Stop("incomplete", "uncovered-code", "No scheduled call ran " + (uncovered.length === 1 ? "this candidate statement" : uncovered.length + " candidate statement blocks") +
+        ": " + uncovered.slice(0, 5).join(", ") + (uncovered.length > 5 ? ", ..." : "") +
+        ". Review cannot vouch for code it never ran. Add a challenge case or required sequence that reaches it, or remove it.");
+  }
   const decision: Decision = failed ? "failed" : "passed";
   const observations = canonicalDigest({ expected, actual: actual ?? null, repeat: repeat ?? null, freshActual: freshActual.map(x => x ?? null),
     warmFirst: warmFirst ?? null, warmSecond: warmSecond ?? null, sequence: sequence ?? null, effects, crashes,
@@ -663,6 +706,8 @@ function run(o: ReviewOptions, cwd: string) {
       ...(plan.coverage.anchorValuesSkipped ? [plan.coverage.anchorValuesSkipped + " values have no fresh anchor session. Raise --sessions."] : []),
       ...(plan.coverage.shortPairsSkipped ? [plan.coverage.shortPairsSkipped + " A,A,B pairs did not get a fresh process. Raise --sessions."] : []),
       "A state bug that needs a longer or different history than this schedule can pass. Add it to a challenge file as a required sequence.",
+      target === "go" ? "Every candidate statement ran at least once (go build -cover). A statement that ran can still be wrong on an input or history this schedule did not try." :
+        "Statement coverage is checked for Go candidates only: code no scheduled call ran can still pass here.",
       ...(target !== "go" ? ["Experimental " + target + " " + suite + " only. Trusted code only. No OS sandbox or background-task checks."] : []),
       "Checked on " + platform + " only. int size, floating-point fusion (FMA on arm64) and other architecture details can differ elsewhere; review on each platform you ship.",
     ],

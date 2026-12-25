@@ -109,16 +109,18 @@ describe("MCP client over stdio (Requirements 13.1, 13.7, 13.10)", () => {
 
   it.skipIf(!goAvailable)("returns a completed failed review and audits the decision over stdio", async () => {
     const args = { suite: "escape", candidate: "review/escape/bad", input: "O'Connor" };
+    // Two reviews of a failing Go candidate, each with reduction and a regression test: about 17 s alone,
+    // over 60 s in the full suite on a loaded machine. Same limits for the SDK request and the test.
     const r = await server.client.callTool({
       name: "review",
       arguments: args,
-    });
+    }, undefined, { timeout: 180_000 });
     const result = toolBody(r);
     expect(result, JSON.stringify(result)).toMatchObject({ tool: "review", status: "ok", decision: "failed" });
     expect(result.exitCode).toBeGreaterThan(0);
     expect(r.isError).toBeUndefined();
     expect(existsSync(result.receipt as string)).toBe(true);
-    const verified = await server.client.callTool({ name: "review", arguments: { ...args, verify: result.receipt } });
+    const verified = await server.client.callTool({ name: "review", arguments: { ...args, verify: result.receipt } }, undefined, { timeout: 180_000 });
     expect(toolBody(verified)).toMatchObject({ status: "ok", decision: "failed" });
     expect(verified.isError).toBeUndefined();
     const session = readdirSync(runsDir).find((d) => d.startsWith("mcp-"))!;
@@ -128,5 +130,5 @@ describe("MCP client over stdio (Requirements 13.1, 13.7, 13.10)", () => {
       detail: { tool: "review", status: "ok", decision: "failed", actions: expect.arrayContaining([expect.objectContaining({ kind: "write", ruleId: "G-ALLOW-WRITE" })]) },
     });
     expect(AuditLog.verifyChain(auditPath)).toMatchObject({ ok: true });
-  }, 60_000);
+  }, 400_000);
 });

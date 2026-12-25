@@ -887,7 +887,7 @@
       "kind": "review",
       "expected": "fail",
       "about": "bench/fixed-candidates lifecycle candidate lifecycle-call-5000.",
-      "knownLimit": "fires on call 5000, past the default warm stream (bench/fixed-candidates/README.md)",
+      "knownLimit": "fires on call 5000, past the default warm stream; the faulty statement never runs, so review reports uncovered-code (incomplete)",
       "moduleFiles": [
         {
           "module": "../fixed-candidates/candidates.mjs",
@@ -996,7 +996,7 @@
       "kind": "review",
       "expected": "fail",
       "about": "bench/fixed-candidates hidden candidate hidden-only-private-value.",
-      "knownLimit": "wrong only on a private input no default case contains (bench/fixed-candidates/README.md)",
+      "knownLimit": "wrong only on a private input no default case contains; the faulty statement never runs, so review reports uncovered-code (incomplete)",
       "moduleFiles": [
         {
           "module": "../fixed-candidates/candidates.mjs",

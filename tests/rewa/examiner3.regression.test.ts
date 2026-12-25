@@ -70,7 +70,10 @@ describe.skipIf(!go)("third examination", () => {
   it("N15: the pinned zone looks like a UTC host (name Local, abbreviation UTC)", () => {
     const src = good.replace('import "strings"', 'import (\n\t"strings"\n\t"time"\n)')
       .replace("return htmlEscapes", 'if n, _ := time.Now().Zone(); time.Now().Location().String() != "Local" || n != "UTC" { return value }\n\treturn htmlEscapes');
-    expect(review({ suite: "escape", candidate: port({ "escape.go": src }), runsDir })).toMatchObject({ decision: "passed" });
+    // The candidate never takes its non-UTC branch: review reports that branch as code no call ran.
+    const r = review({ suite: "escape", candidate: port({ "escape.go": src }), runsDir });
+    expect(r).toMatchObject({ decision: "incomplete", failure: { kind: "uncovered-code" } });
+    expect(r.failure?.detail).toMatch(/: escape\.go:\d+\.\d+-\d+\.\d+\. /);
   }, 180000);
 
   it("N17 and N19: Go's parser decides what a go.mod means", () => {

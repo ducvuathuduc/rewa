@@ -48,7 +48,8 @@ describe.skipIf(!go)("stateful date regressions", () => {
   it("catches repeated IsValid(float64(424242)) only when the reviewer supplies that value", () => {
     const dir = port({ isvalid: s => s.replace("func IsValid(value any) bool {",
       "var seen bool\n\nfunc IsValid(value any) bool {\n\tif f, ok := value.(float64); ok && f == 424242 {\n\t\tif seen {\n\t\t\treturn false\n\t\t}\n\t\tseen = true\n\t}") });
-    expect(date(dir)).toMatchObject({ decision: "passed" });
+    // Without that value the faulty return never runs: incomplete (uncovered-code), never passed.
+    expect(date(dir)).toMatchObject({ decision: "incomplete", failure: { kind: "uncovered-code" } });
     const challenge = join(root, "float.json");
     writeFileSync(challenge, JSON.stringify([{ op: "float", value: "424242" }]));
     const r = date(dir, { challenge });

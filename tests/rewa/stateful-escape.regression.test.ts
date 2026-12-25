@@ -103,7 +103,8 @@ describe.skipIf(!go)("stateful false PASS regressions (escape)", () => {
 
   it("needs reviewer data for a bug that only fires on private input, and reports it with that data", () => {
     const dir = candidate("private", "var last string", "if last == value && value == \"ZZ<&\" { return value }; last = value");
-    expect(review({ suite: "escape", candidate: dir, runsDir })).toMatchObject({ decision: "passed" });
+    // Without that data the faulty statement never runs: incomplete (uncovered-code), never passed.
+    expect(review({ suite: "escape", candidate: dir, runsDir })).toMatchObject({ decision: "incomplete", failure: { kind: "uncovered-code" } });
     const challenge = join(root, "private.json");
     writeFileSync(challenge, JSON.stringify([{ op: "escape", value: "ZZ<&" }]));
     const r = review({ suite: "escape", candidate: dir, runsDir, challenge });
@@ -117,7 +118,8 @@ describe.skipIf(!go)("stateful false PASS regressions (escape)", () => {
     // Wrong only on the 300th call of a process: past every default anchor session.
     const dir = candidate("late", "var calls int", "calls++; if calls == 300 { return \"late\" }");
     const r1 = review({ suite: "escape", candidate: dir, runsDir, randomCalls: 0, budget: 100, sessions: 2 });
-    expect(r1.decision).toBe("passed");
+    // The return on call 300 never runs: incomplete (uncovered-code), never passed.
+    expect(r1).toMatchObject({ decision: "incomplete", failure: { kind: "uncovered-code" } });
     const challenge = join(root, "long.json");
     // 256 is the per-sequence cap. The warm stream concatenates sequences, so two
     // required sequences reach call 300 there even though neither does alone.

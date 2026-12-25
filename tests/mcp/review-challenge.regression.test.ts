@@ -110,8 +110,8 @@ describe("review over MCP never narrows the reviewer's scope", () => {
       "--candidate", "onlyextra", "--challenge", "cases/private.json", "--runs-dir", runsDir, "--json"], { cwd: project, encoding: "utf8" });
     expect(cli.status).toBe(1);
     expect(JSON.parse(cli.stdout)).toMatchObject({ decision: "failed", reviewerCases: 1, failures: 1, checked: mcp.checked });
-    // The same candidate passes the public rows. The challenge is what finds it.
-    expect(await call({ suite: "escape", candidate: "onlyextra" })).toMatchObject({ decision: "passed", reviewerCases: 0 });
+    // Without the challenge the faulty statement never runs: incomplete, never passed. The challenge is what finds it.
+    expect(await call({ suite: "escape", candidate: "onlyextra" })).toMatchObject({ decision: "incomplete", failure: { kind: "uncovered-code" } });
   }, 120_000);
 
   it.skipIf(!go)("treats empty, malformed and wrong-operation challenges as usage errors", async () => {

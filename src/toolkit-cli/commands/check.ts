@@ -46,7 +46,8 @@ export function oneObligationContract(flags: FlagValues, ctx: Pick<CommandContex
   const [src, tgt] = pair.split("->");
   const parsed = parseTrace(readFileSync(trace));
   if (!parsed.ok) throw new CliStop(2, `--trace ${trace} is not a valid Trace_File`);
-  const rel = (p: string): string => relative(ctx.cwd, p).split(/[\\/]/).join("/");
+  // The working directory itself is "." (an empty source.repo fails the Contract schema).
+  const rel = (p: string): string => relative(ctx.cwd, p).split(/[\\/]/).join("/") || ".";
   const raw = {
     schema: "rewa.contract/1",
     id: `adhoc.${unit.replace(/[^A-Za-z0-9]+/g, "-")}`,

@@ -187,4 +187,13 @@ describe("integers past 2^53 (retag must not round)", () => {
       await mcp.close();
     }
   }, 300_000);
+});describe("--repo . from inside the source checkout", () => {
+  it("checks with --repo . run from the checkout instead of exiting 2 on an empty source.repo", () => {
+    const unit = "src/api.js#add";
+    const trace = record(unit);
+    const r = spawnSync(process.execPath, ["--import", TSX, CLI, "check", "--pair", pair, "--unit", unit, "--repo", ".", "--trace", trace,
+      "--candidate", join(root, "ts-exported"), "--runs-dir", join(root, "check-runs-dot"), "--json"], { cwd: repo, encoding: "utf8", timeout: 240_000 });
+    expect(r.status, (r.stderr ?? "") + (r.stdout ?? "").slice(0, 1500)).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ status: "passed" });
+  }, 300_000);
 });

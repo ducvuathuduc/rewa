@@ -7,7 +7,9 @@ import { readGitCommit } from "../../mcp/tools.js";
 import { CheckUsageError, runCheck } from "../../rewa/check.js";
 import { type Contract, ContractError, contractDigest, contractPair, loadContract, parseContract } from "../../rewa/contract.js";
 import { fileSha256 } from "../../rewa/digest.js";
+import { checkJUnit } from "../../rewa/junit.js";
 import { renderSummary, statusLine } from "../../rewa/report.js";
+import { checkSarif, writeCiFiles } from "../../rewa/sarif.js";
 import { exitCodeFor } from "../../rewa/status.js";
 import { parseTrace } from "../../engine/trace-codec.js";
 import { readFileSync } from "node:fs";
@@ -98,6 +100,8 @@ export const checkCommand: CommandSpec = {
     { name: "unit", kind: "string", value: "<file>#<symbol>", description: "One-Obligation mode: the Unit.", example: "--unit pkgs/core/src/isValid/index.ts#isValid" },
     { name: "repo", kind: "dir", value: "<dir>", description: "One-Obligation mode: source checkout.", example: "--repo vendor/date-fns" },
     { name: "trace", kind: "file", value: "<file>", description: "One-Obligation mode: the Trace_File Oracle.", example: "--trace examples/date-fns-isvalid/range.trace" },
+    { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
+    { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
   ],
   examples: [
     "check --contract examples/date-fns-isvalid/rewa.contract.json --candidate examples/date-fns-isvalid/ports/corrected",
@@ -151,6 +155,11 @@ export const checkCommand: CommandSpec = {
         allowExistingRunDir: adhocRaw !== undefined,
       });
       if (flags.verbose === true) for (const f of out.files) io.err(`file: ${f}\n`);
+      writeCiFiles({
+        junit: flags.junit as string | undefined, sarif: flags.sarif as string | undefined, cwd: ctx.cwd,
+        suites: () => checkJUnit(out.result), findings: () => checkSarif(out.result, resolve(ctx.cwd, flags.candidate as string)),
+        warn: (line) => io.err(`${line}\n`),
+      });
       const pair = contractPair(contract);
       if (json) io.out(`${JSON.stringify(out.result, null, 2)}\n`);
       else if (flags.quiet === true) io.out(`${statusLine(out.result, pair)}\n`);

@@ -1,0 +1,85 @@
+name: REWA
+description: Run a REWA check, project, review or app replay from npm and keep JUnit, SARIF and a job summary.
+author: ducvuathuduc
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  version:
+    description: rewa-agents version on npm.
+    required: false
+    default: 0.2.0-beta.3
+  command:
+    description: "One of: check, project, review, app replay."
+    required: true
+  args:
+    description: Arguments after the command, split on whitespace (no shell quoting). --json, --junit and --sarif are added.
+    required: false
+    default: ""
+  junit:
+    description: JUnit XML output path.
+    required: false
+    default: rewa.junit.xml
+  sarif:
+    description: SARIF 2.1.0 output path.
+    required: false
+    default: rewa.sarif
+
+outputs:
+  decision:
+    description: passed, failed, incomplete or invalid.
+    value: ${{ steps.rewa.outputs.decision }}
+  exit-code:
+    description: "REWA exit code: 0 passed, 1 failed, 2 usage, 3 incomplete, 4 invalid."
+    value: ${{ steps.rewa.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 22
+    - id: rewa
+      shell: bash
+      env:
+        REWA_VERSION: ${{ inputs.version }}
+        REWA_COMMAND: ${{ inputs.command }}
+        REWA_ARGS: ${{ inputs.args }}
+        REWA_JUNIT: ${{ inputs.junit }}
+        REWA_SARIF: ${{ inputs.sarif }}
+      run: |
+        set -uo pipefail
+        set -f
+        case "$REWA_COMMAND" in
+          check|project|review) words=("$REWA_COMMAND") ;;
+          "app replay") words=(app replay) ;;
+          *) echo "::error::command must be check, project, review or app replay"; exit 2 ;;
+        esac
+        if ! [[ "$REWA_VERSION" =~ ^[0-9A-Za-z.+-]+$ ]]; then echo "::error::version must be an npm version"; exit 2; fi
+        read -r -a extra <<< "$REWA_ARGS"
+        out="$RUNNER_TEMP/rewa-result.json"
+        npx -y "rewa-agents@$REWA_VERSION" "${words[@]}" "${extra[@]}" --json --junit "$REWA_JUNIT" --sarif "$REWA_SARIF" > "$out"
+        code=$?
+        node -e '
+          const fs = require("fs");
+          const [file, code, command] = process.argv.slice(1);
+          let r = {};
+          try { r = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+          const decision = String(r.decision ?? r.status ?? (code === "2" ? "usage" : "unknown"));
+          const lines = ["## REWA " + command + ": " + decision.toUpperCase(), "", "Exit code " + code + "."];
+          const cases = Array.isArray(r.cases) ? r.cases : [];
+          const obligations = Array.isArray(r.obligations) ? r.obligations : [];
+          const contracts = Array.isArray(r.contracts) ? r.contracts : [];
+          const rows = [
+            ...obligations.map(o => [o.id, o.status, (o.reasons || []).join(", ")]),
+            ...contracts.map(c => [c.contract, c.decision, c.reason]),
+            ...cases.map(c => [c.name, c.status, c.differences && c.differences[0] ? c.differences[0].witness : ""]),
+          ].slice(0, 50);
+          if (typeof r.checked === "number") rows.push(["table rows", decision, (r.checked - Number(r.failures || 0)) + "/" + r.checked + " matched"]);
+          const cell = s => String(s ?? "").replace(/[|\n\r]/g, " ").slice(0, 200);
+          if (rows.length) lines.push("", "| Item | Status | Detail |", "| --- | --- | --- |", ...rows.map(x => "| " + x.map(cell).join(" | ") + " |"));
+          if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, "decision=" + decision.replace(/[^a-z]/g, "") + "\nexit-code=" + code + "\n");
+        ' "$out" "$code" "$REWA_COMMAND"
+        exit "$code"

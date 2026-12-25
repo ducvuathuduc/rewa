@@ -2,6 +2,8 @@ import type { CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
 import { reviewProject } from "../../rewa/project.js";
 import { preflightProject } from "../../rewa/preflight.js";
+import { projectJUnit } from "../../rewa/junit.js";
+import { projectSarif, writeCiFiles } from "../../rewa/sarif.js";
 import { rewaRunId, rewaRunsDir } from "./check.js";
 
 export const projectCommand: CommandSpec = {
@@ -14,6 +16,8 @@ export const projectCommand: CommandSpec = {
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent for check and verification evidence.", example: "--runs-dir runs" },
     { name: "json", kind: "boolean", description: "Print one rewa.review/1 JSON document." },
     { name: "preflight", kind: "boolean", description: "Check contracts, oracles, entries, candidates and source checkouts without running any code. Exit 0 ready, 3 blocked." },
+    { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
+    { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
   ],
   examples: ["project --manifest project.json --sha256 <digest> --preflight", "project --manifest project.json --sha256 <digest>"],
   async run(flags, ctx) {
@@ -34,6 +38,10 @@ export const projectCommand: CommandSpec = {
         runsDir: rewaRunsDir(flags, ctx), runId: rewaRunId(ctx, "project"),
         registry: ctx.registry, cliArgv: [process.execPath, process.argv[1]],
         log: line => io.err(line + "\n"),
+      });
+      writeCiFiles({
+        junit: flags.junit as string | undefined, sarif: flags.sarif as string | undefined, cwd: ctx.cwd,
+        suites: () => projectJUnit(r), findings: () => projectSarif(r), warn: (line) => io.err(line + "\n"),
       });
       if (flags.json) io.out(JSON.stringify(r, null, 2) + "\n");
       else {

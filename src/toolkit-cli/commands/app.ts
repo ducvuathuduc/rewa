@@ -2,7 +2,10 @@
 // app with its exit code, output and file effects.
 
 import { relative } from "node:path";
-import { AppUsageError } from "../../rewa/app/config.js";
+import { AppUsageError, loadAppConfig } from "../../rewa/app/config.js";
+import { resolveCommand } from "../../rewa/app/run.js";
+import { appJUnit } from "../../rewa/junit.js";
+import { appSarif, writeCiFiles } from "../../rewa/sarif.js";
 import { recordApp } from "../../rewa/app/record.js";
 import { verifyAppReceipt } from "../../rewa/app/receipt.js";
 import { replayApp } from "../../rewa/app/replay.js";
@@ -90,6 +93,8 @@ export const appReplayCommand: CommandSpec = {
     configFlag,
     { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from app record. Default: .rewa/app-record next to the configuration.", example: "--recorded .rewa/app-record" },
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the run directory. Default: runs/ under the working directory.", example: "--runs-dir runs" },
+    { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
+    { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
     jsonFlag,
   ],
   examples: ["app replay --config rewa.app.json", "app replay --config rewa.app.json --json"],
@@ -101,6 +106,18 @@ export const appReplayCommand: CommandSpec = {
       runId: rewaRunId(ctx, "app"),
       log: (l) => ctx.io.err(l + "\n"),
     }));
+    const candidateFile = (): string | undefined => {
+      try {
+        const config = loadAppConfig(flags.config as string);
+        return Object.values(resolveCommand(config.dir, config.candidate.run, "candidate.run").files)[0];
+      } catch {
+        return undefined;
+      }
+    };
+    writeCiFiles({
+      junit: flags.junit as string | undefined, sarif: flags.sarif as string | undefined, cwd: ctx.cwd,
+      suites: () => appJUnit(r), findings: () => appSarif(r, candidateFile()), warn: (l) => ctx.io.err(l + "\n"),
+    });
     if (flags.json) {
       ctx.io.out(JSON.stringify(r, null, 2) + "\n");
       return r.exitCode;

@@ -119,6 +119,7 @@
     "catalog-gen": "node dist-scripts/scripts/catalog-gen.js",
     "catalog-check": "node dist-scripts/scripts/catalog-check.js",
     "bench-leak-check": "node dist-scripts/scripts/bench-leak-check.js",
+    "hygiene-check": "node dist-scripts/scripts/hygiene-check.js",
     "merge-gate": "node dist-scripts/scripts/merge-gate.js",
     "prepublishOnly": "npm run typecheck && npm run build && node scripts/release-check.mjs --quick",
     "release-check": "node scripts/release-check.mjs",

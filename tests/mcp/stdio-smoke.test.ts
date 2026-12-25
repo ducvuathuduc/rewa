@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..", "..");
-const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard"];
+const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show"];
 
 let runsDir: string;
 let client: Client;
@@ -43,7 +43,7 @@ afterAll(async () => {
 const body = (r: Awaited<ReturnType<Client["callTool"]>>) => r.structuredContent as Record<string, unknown>;
 
 describe("rewa-mcp over stdio", () => {
-  it("lists exactly the thirteen tools, each with an object schema naming its fields and required list", async () => {
+  it("lists exactly the sixteen tools, each with an object schema naming its fields and required list", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name)).toEqual(TOOLS);
     for (const t of tools) {

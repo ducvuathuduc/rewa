@@ -20,7 +20,7 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packageVersion } from "../toolkit-cli.js";
-import { DEFAULT_RUNS_DIR, mcpServerName, startStdioServer } from "./server.js";
+import { DEFAULT_RUNS_DIR, defaultMaxParallel, mcpServerName, startStdioServer } from "./server.js";
 
 const NAME = mcpServerName();
 
@@ -29,15 +29,18 @@ export interface McpArgs {
   uuidRoot?: string;
   project?: {root:string,digest:string};
   runsDir: string;
+  /** Process-isolated tool calls at once (`--max-parallel`). */
+  maxParallel?: number;
   help: boolean;
 }
 
 export function usage(): string {
-  return `Usage: ${NAME} [--approve] [--runs-dir <dir>] [--help]\n\n`
-    + "  --approve         Enable record, replay, fuzz, gate and review for this server process.\n"
+  return `Usage: ${NAME} [--approve] [--runs-dir <dir>] [--max-parallel <n>] [--help]\n\n`
+    + "  --approve         Enable record, replay, fuzz, gate, review, guard, project and check for this server process.\n"
     + "  --uuid-go-root <dir>  Allow the fixed UUID verification in this trusted checkout only.\n"
     + "  --go-project <dir> <digest>  Enable package test generation and verification in a trusted checkout.\n"
     + "  --runs-dir <dir>  Directory for session logs, engine runs and review receipts.\n"
+    + `  --max-parallel <n>  Tool calls that run code at once, each in its own process (1 to 64). Default ${defaultMaxParallel()}.\n`
     + "  --help            Show this help.\n";
 }
 
@@ -58,6 +61,11 @@ export function parseMcpArgs(argv: readonly string[], cwd: string = process.cwd(
       out.uuidRoot = resolve(cwd, path);
     }
     else if (a === "--help" || a === "-h") out.help = true;
+    else if (a === "--max-parallel") {
+      const v = argv[++i];
+      if (v === undefined || !/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 64) throw new Error("--max-parallel needs a whole number from 1 to 64");
+      out.maxParallel = Number(v);
+    }
     else if (a === "--runs-dir") {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith("--")) throw new Error("--runs-dir needs a value");
@@ -84,7 +92,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write(usage());
     return 0;
   }
-  const mcp = await startStdioServer({ approved: args.approved, project:args.project, uuidRoot: args.uuidRoot, runsDir: args.runsDir, version: packageVersion() });
+  const mcp = await startStdioServer({ approved: args.approved, project:args.project, uuidRoot: args.uuidRoot, runsDir: args.runsDir, version: packageVersion(), ...(args.maxParallel === undefined ? {} : { maxParallel: args.maxParallel }) });
   process.stderr.write(`${NAME}: listening on stdio; session Audit_Log ${mcp.session.filePath}; write approval ${args.approved ? "on (--approve)" : "off"}\n`);
   let closing = false;
   const shutdown = (): void => {

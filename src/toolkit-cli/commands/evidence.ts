@@ -12,11 +12,12 @@ export const PAGE_SIZE = 20;
 export const EVIDENCE_PAGE_SCHEMA = "rewa.evidence-page/1";
 
 type Groups = Record<string, { obligation: string; class: string; cases: Divergence[] }>;
+export type EvidenceGroups = Groups;
 
-/** Page `page` (1-based) of a group. Pages reassemble the group in order (Property 8). */
-export function evidencePage(id: string, g: Groups[string], page: number, run: string) {
-  const pages = Math.max(1, Math.ceil(g.cases.length / PAGE_SIZE));
-  const cases = g.cases.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((d) => ({
+/** Page `page` (1-based) of a group, `pageSize` cases per page. Pages reassemble the group in order (Property 8). */
+export function evidencePage(id: string, g: Groups[string], page: number, run: string, pageSize: number = PAGE_SIZE) {
+  const pages = Math.max(1, Math.ceil(g.cases.length / pageSize));
+  const cases = g.cases.slice((page - 1) * pageSize, page * pageSize).map((d) => ({
     input: d.case,
     env: { zone: d.zone, locale: d.locale },
     origin: d.origin,

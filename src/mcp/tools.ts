@@ -26,7 +26,7 @@
 // one error per item, before any Parity_Engine stage runs and before any file
 // is written.
 
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
@@ -53,6 +53,13 @@ import { acceptCandidate } from "../rewa/guard.js";
 import { handoff } from "../rewa/handoff.js";
 import { reviewProject } from "../rewa/project.js";
 import { preflightProject } from "../rewa/preflight.js";
+import { CheckUsageError, runCheck } from "../rewa/check.js";
+import { ContractError, contractDigest, loadContract } from "../rewa/contract.js";
+import { exitCodeFor } from "../rewa/status.js";
+import { runVerify } from "../rewa/verify.js";
+import { oneObligationContract } from "../toolkit-cli/commands/check.js";
+import { type EvidenceGroups, evidencePage } from "../toolkit-cli/commands/evidence.js";
+import { CliStop } from "../toolkit-cli/shared.js";
 import type { GuardAction, GuardDecision } from "../types.js";
 import type { ProposedAction, ToolStatus } from "./session-log.js";
 
@@ -65,14 +72,48 @@ const pairField = () => str('Language_Pair name as list_pairs returns it, for ex
 const repoRootOpt = () => str("Source checkout root. Default: the server's working directory.").optional();
 const configOpt = () => str("Run configuration JSON file (Pinned_Environment, caseBudget, fuzzSeed, floatTolerance, messageMatching). Default: built-in defaults.").optional();
 
+/** MCP tool annotations: hints for clients, never a security boundary (the Guard is). */
+export interface ToolAnnotations {
+  readOnlyHint: boolean;
+  destructiveHint: false;
+  idempotentHint: boolean;
+  openWorldHint: false;
+}
+/** Reads files only; the same call gives the same answer. */
+const READ_ONLY: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+/** Runs code and writes a new run directory under the runs directory; needs the --approve start option. */
+export const WRITES: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+/** Reruns checks into its own run directory only; the same inputs give the same decision. */
+const VERIFIES: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+/**
+ * Output schema shared by every tool. Results differ per tool, so the schema
+ * promises only the envelope: `status` (did the tool run) and `tool`.
+ */
+export const TOOL_OUTPUT_SHAPE = { status: z.string(), tool: z.string() };
+export const toolOutputSchema = () => z.object(TOOL_OUTPUT_SHAPE).passthrough();
+
+/** Server instructions sent at initialize: the gate loop an agent should follow. */
+export const SERVER_INSTRUCTIONS =
+  "REWA checks that a port behaves like its source. Loop: plan the units, record the source behavior, " +
+  "write the port, run check (or gate), read the witness, add a native failing test for it, repair, then " +
+  "verify the receipt. Only decision passed, accepted true or a verify decision passed means the port " +
+  "matches; status ok only means the tool ran. If recording is refused or needs approval, report that " +
+  "case as unchecked instead of claiming parity. Write tools need the server's --approve start option. " +
+  "Large lists are cut to fit; follow next to page them.";
+
 export const TOOL_SCHEMAS = {
   list_pairs: {
+    title: "List language pairs",
+    annotations: READ_ONLY,
     description: "List the registered Language_Pairs with their priority, verified flag and the number of Units at verdict parity in the Evidence_Directory.",
     shape: {
       evidenceDir: str("Evidence_Directory to count parity Units in. Default: docs/evidence under the server's working directory.").optional(),
     },
   },
   plan: {
+    title: "Plan units or a package",
+    annotations: READ_ONLY,
     description: "For a TypeScript package use scope=package to inventory its exports, subpaths and bins. When available call generate_go_tests, implement the package, and call verify_go_port. Default scope lists individual units.",
     shape: {
       repoRoot: str("Source checkout root."),
@@ -81,7 +122,9 @@ export const TOOL_SCHEMAS = {
     },
   },
   record: {
-    description: "Optional unit check. Requires server startup --approve. A blocked recording never prevents writing the port and running native tests separately.",
+    title: "Record source behavior",
+    annotations: WRITES,
+    description: "Record how the source behaves on real and generated inputs; the gate compares the port against this trace. Requires server startup --approve. When recording is refused or needs approval, report the unit as unchecked instead of claiming parity.",
     shape: {
       pair: pairField(),
       unit: unitField(),
@@ -91,6 +134,8 @@ export const TOOL_SCHEMAS = {
     },
   },
   replay: {
+    title: "Replay a trace on the port",
+    annotations: WRITES,
     description: "Replay a Trace_File against the port and diff every Case; returns the Divergence count, the verdict and the Parity_Report path (gated write).",
     shape: {
       pair: pairField(),
@@ -102,6 +147,8 @@ export const TOOL_SCHEMAS = {
     },
   },
   fuzz: {
+    title: "Fuzz the port against the source",
+    annotations: WRITES,
     description: "Record the source on Edge_Set and seeded random Cases, replay them against the port and shrink each diverging Case; returns the Divergence count, the verdict and the Parity_Report path (gated write).",
     shape: {
       pair: pairField(),
@@ -114,6 +161,8 @@ export const TOOL_SCHEMAS = {
     },
   },
   gate: {
+    title: "Run the parity gate",
+    annotations: WRITES,
     description: "Run the Parity_Gate for a port against a Trace_File (gated write). Only accepted=true means parity. Check failingCheck, buildTail and reportPath on failure.",
     shape: {
       pair: pairField(),
@@ -125,24 +174,32 @@ export const TOOL_SCHEMAS = {
     },
   },
   parity_report: {
+    title: "Read a parity report",
+    annotations: READ_ONLY,
     description: "Read a Parity_Report JSON file.",
     shape: {
       reportPath: str("Parity_Report JSON file (reports/<unit>.parity.json in a run's sandbox output directory)."),
     },
   },
   audit_verify: {
+    title: "Verify an audit log chain",
+    annotations: READ_ONLY,
     description: "Verify the SHA-256 hash chain of an Audit_Log; returns intact or the first broken line.",
     shape: {
       auditPath: str("Audit_Log JSONL file (audit.jsonl)."),
     },
   },
   evidence_check: {
+    title: "Check the evidence index",
+    annotations: READ_ONLY,
     description: "Check the Evidence_Index against README.md and verify every audit.jsonl under docs/evidence; returns pass or fail with the problems.",
     shape: {
       root: str("Repository root holding README.md and docs/evidence. Default: the server's working directory.").optional(),
     },
   },
   handoff: {
+    title: "Preview a C# to Go handoff",
+    annotations: READ_ONLY,
     description: "Preview a Go tier rule from a reconstructed C# Charge method. Optional analysis provenance. No execution or verification.",
     shape: {
       source: z.string().max(4096).describe("C# text in the Recovered.Charge template."),
@@ -150,6 +207,8 @@ export const TOOL_SCHEMAS = {
     },
   },
   review: {
+    title: "Review a candidate with a built-in suite",
+    annotations: WRITES,
     description: "Review a user-provided migration candidate against date, escape, integer or float and return the decision and receipt. Requires server startup with --approve. status ok only means the tool ran: read decision and exitCode (0 passed, 1 failed, 2 usage, 3 incomplete, 4 invalid evidence).",
     shape: {
       suite: z.enum(["date", "escape", "integer", "float"]).describe("Built-in review suite."),
@@ -168,6 +227,8 @@ export const TOOL_SCHEMAS = {
     },
   },
   guard: {
+    title: "Score a repair with the Repair Guard",
+    annotations: WRITES,
     description: "Score a trusted repair and retain the best candidate in a named store. Requires startup with --approve. Read the accepted field for the verdict.",
     shape: {
       candidate: str("Candidate directory inside the server working directory."),
@@ -181,6 +242,8 @@ export const TOOL_SCHEMAS = {
     },
   },
   project: {
+    title: "Check a pinned project manifest",
+    annotations: WRITES,
     description: "Check every contract pinned in an owner-reviewed rewa.project/1 manifest and independently rerun each pass. The owner supplies the SHA-256 of the exact manifest bytes. Requires server startup with --approve. status ok only means the tool ran: read decision and exitCode.",
     shape: {
       manifest: str("Manifest file inside the server's working directory. Paths in it resolve from that directory."),
@@ -188,11 +251,52 @@ export const TOOL_SCHEMAS = {
       preflight: z.boolean().optional().describe("Only check contracts, oracles, entries, candidates and source checkouts, without running code or writing evidence. Read ready and blockers."),
     },
   },
-} as const satisfies Record<string, { description: string; shape: z.ZodRawShape }>;
+  check: {
+    title: "Check a candidate against a contract",
+    annotations: WRITES,
+    description: "Same as the CLI check: run every Obligation of a Contract (or one trace given by pair, unit, repo and trace) on a candidate and write a receipt. Requires server startup --approve. status ok only means the tool ran: read decision and exitCode (0 passed, 1 failed, 2 usage, 3 incomplete). Pass receipt, contract and candidate to verify next.",
+    shape: {
+      contract: str("Contract JSON (rewa.contract/1) inside the server's working directory or runs directory. Or use pair, unit, repo and trace.").optional(),
+      pair: str('One-Obligation mode: Language_Pair, for example "javascript->typescript".').optional(),
+      unit: str('One-Obligation mode: the Unit "<file>#<symbol>".').optional(),
+      repo: str("One-Obligation mode: source checkout inside the server's working directory.").optional(),
+      trace: str("One-Obligation mode: Trace_File from record, inside the working directory or runs directory.").optional(),
+      candidate: str("Candidate directory (the port) inside the server's working directory; only read."),
+      only: z.array(z.string().min(1)).min(1).max(256).optional().describe("Check only these Obligation ids. The status then covers this scope only."),
+      runsDir: str("Parent of the run directory, inside the server's runs directory. Default: <runs directory>/rewa-check.").optional(),
+      runId: z.string().regex(/^[A-Za-z0-9._-]{1,96}$/).optional().describe("Run directory name. Default: a fresh id."),
+    },
+  },
+  verify: {
+    title: "Verify a check receipt",
+    annotations: VERIFIES,
+    description: "Same as the CLI verify: recompute every digest of a receipt from the host's Contract and the sealed candidate, and rerun the required checks before accepting a pass. Writes only its own rerun directory. Read decision (passed, failed, incomplete, invalid) and exitCode (0, 1, 3, 4).",
+    shape: {
+      receipt: str("Receipt JSON (rewa.receipt/1) written by check, inside the server's runs directory."),
+      contract: str("The host's copy of the Contract, inside the working directory or runs directory. For a one-Obligation check use the contract path check returned."),
+      candidate: str("The sealed candidate directory inside the server's working directory; only read."),
+      runsDir: str("Parent of the rerun directory, inside the server's runs directory. Default: <runs directory>/rewa-verify.").optional(),
+    },
+  },
+  evidence_show: {
+    title: "Page a witness group",
+    annotations: READ_ONLY,
+    description: "Return one page of the divergent cases of a witness group from a check run directory, like the CLI evidence show.",
+    shape: {
+      run: str("Check run directory (holds groups.json), inside the server's runs directory or working directory."),
+      id: str("Evidence id from a check result, e.g. ev:<contract>:<obligation>:g1."),
+      page: z.number().int().min(1).max(100000).optional().describe("1-based page. Default 1."),
+      pageSize: z.number().int().min(1).max(50).optional().describe("Cases per page, 1 to 50. Default 20."),
+    },
+  },
+} as const satisfies Record<string, { title: string; annotations: ToolAnnotations; description: string; shape: z.ZodRawShape }>;
 
 export type ToolName = keyof typeof TOOL_SCHEMAS;
 
-export const TOOL_NAMES: readonly ToolName[] = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard"];
+export const TOOL_NAMES: readonly ToolName[] = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show"];
+
+/** Tools that only read files (or, for verify, write only their own run directory) and need no approval. */
+export const READ_ONLY_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((n) => TOOL_SCHEMAS[n].annotations.readOnlyHint);
 
 export function isToolName(name: string): name is ToolName {
   return (TOOL_NAMES as readonly string[]).includes(name);
@@ -885,7 +989,164 @@ const projectTool: Handler<"project"> = async (call, args) => {
   }
 };
 
+// ---------------------------------------------------------------------------
+// Gate tools: the CLI's check, verify and evidence show, on the same code.
+
+/** Witnesses returned inline by check; the rest are paged with evidence_show. */
+const CHECK_WITNESSES = 5;
+
+/** A path argument that must stay inside one of `bases`, by its given and its real path. */
+function scopedPath(call: Call, field: string, value: string, bases: readonly string[], kind: "file" | "dir"): string {
+  const path = call.read(value);
+  const deny = (reason: string): void => call.recordAction({ kind: "read", path }, { decision: "denied", ruleId: "MCP-GATE-PATH", reason });
+  const inside = (p: string, list: readonly string[]): boolean => list.some((b) => containsPath(b, p));
+  if (!inside(path, bases)) deny(`${field} must stay inside ${bases.join(" or ")}`);
+  if (!(kind === "dir" ? isDir(path) : isFile(path))) throw notFound([{ field, message: `${kind === "dir" ? "directory" : "file"} not found: ${path}` }]);
+  const real = realpathSync.native(path);
+  if (real !== path) call.read(real);
+  if (!inside(real, bases.map((b) => (existsSync(b) ? realpathSync.native(b) : b)))) deny(`${field} resolves outside ${bases.join(" or ")}`);
+  return real;
+}
+
+/** The CLI path the check replays and the project tool runs. */
+const rewaCliArgv = (): string[] => [process.execPath, fileURLToPath(new URL("../rewa-cli.js", import.meta.url))];
+
+const usageResult = (e: unknown): ToolBody => ({ status: "ok", decision: "usage", exitCode: 2, reason: e instanceof Error ? e.message : String(e) });
+
+const checkTool: Handler<"check"> = async (call, args) => {
+  const { approved, cwd, runsDir } = call.ctx;
+  const base = resolve(cwd);
+  const output = resolve(runsDir);
+  const parent = args.runsDir === undefined ? join(output, "rewa-check") : call.abs(args.runsDir);
+  const guard = new Guard({ sourceDir: cwd, sandboxDir: output, allowedHosts: [], approved, dryRun: false });
+  call.propose(guard, { kind: "write", path: parent });
+  const adhoc = [args.pair, args.unit, args.repo, args.trace];
+  if (args.contract !== undefined && adhoc.some((v) => v !== undefined)) {
+    throw invalid([{ field: "contract", message: "Pass contract, or all of pair, unit, repo and trace, not both." }]);
+  }
+  if (args.contract === undefined && adhoc.some((v) => v === undefined)) {
+    throw invalid([{ field: "contract", message: "Pass contract, or all of pair, unit, repo and trace." }]);
+  }
+  const candidate = scopedPath(call, "candidate", args.candidate, [base], "dir");
+  const runId = args.runId ?? call.ctx.nextRunId();
+  const registry = call.ctx.registry;
+  try {
+    let contractPath: string;
+    let loaded: { contract: ReturnType<typeof loadContract>["contract"]; digest: string };
+    let adhocRaw: unknown;
+    if (args.contract !== undefined) {
+      contractPath = scopedPath(call, "contract", args.contract, [base, output], "file");
+      loaded = loadContract(contractPath);
+    } else {
+      const repo = scopedPath(call, "repo", args.repo!, [base], "dir");
+      const trace = scopedPath(call, "trace", args.trace!, [base, output], "file");
+      const b = oneObligationContract({ pair: args.pair!, unit: args.unit!, repo, trace }, { cwd: base });
+      loaded = { contract: b.contract, digest: contractDigest(b.raw) };
+      adhocRaw = b.raw;
+      contractPath = join(parent, runId, "contract.json");
+      if (existsSync(join(parent, runId))) throw new CheckUsageError(`run directory already exists: ${join(parent, runId)}; pick a new runId`);
+      mkdirSync(join(parent, runId), { recursive: true });
+      writeFileSync(contractPath, `${JSON.stringify(adhocRaw, null, 2)}\n`);
+    }
+    const out = await runCheck({
+      contract: loaded.contract,
+      contractDigest: loaded.digest,
+      contractPath,
+      candidateDir: candidate,
+      root: base,
+      ...(args.only === undefined ? {} : { only: args.only }),
+      runsDir: parent,
+      runId,
+      registry: () => registry,
+      cliArgv: rewaCliArgv(),
+      allowExistingRunDir: adhocRaw !== undefined,
+    });
+    const r = out.result;
+    return {
+      status: "ok",
+      decision: r.status,
+      exitCode: exitCodeFor(r.status),
+      scope: r.scope,
+      counts: r.counts,
+      obligations: r.obligations.map((o) => ({ id: o.id, criticality: o.criticality, status: o.status, reasons: o.reasons, ...(o.detail === undefined ? {} : { detail: o.detail }) })),
+      open: r.open,
+      witnessCount: r.witnesses.length,
+      witnesses: r.witnesses.slice(0, CHECK_WITNESSES),
+      run: out.runDir,
+      receipt: out.receiptPath,
+      checkPath: out.checkPath,
+      contract: contractPath,
+      candidate,
+      next: { tool: "verify", arguments: { receipt: out.receiptPath, contract: contractPath, candidate } },
+      ...(r.witnesses.length === 0 ? {} : { evidence: { tool: "evidence_show", arguments: { run: out.runDir, id: r.witnesses[0].evidence } } }),
+    };
+  } catch (e) {
+    if (e instanceof CheckUsageError || e instanceof ContractError || e instanceof CliStop) return usageResult(e);
+    throw e;
+  } finally {
+    registry.disposeAll();
+  }
+};
+
+const verifyTool: Handler<"verify"> = async (call, args) => {
+  const { cwd, runsDir } = call.ctx;
+  const base = resolve(cwd);
+  const output = resolve(runsDir);
+  const parent = args.runsDir === undefined ? join(output, "rewa-verify") : call.abs(args.runsDir);
+  // verify writes only its own rerun directory, so it needs no approval; that directory stays under the runs directory.
+  const inRuns = containsPath(output, parent);
+  call.recordAction({ kind: "write", path: parent }, inRuns
+    ? { decision: "allowed", ruleId: "MCP-VERIFY-RUN-DIR", reason: "verify rerun directory under the runs directory" }
+    : { decision: "denied", ruleId: "MCP-VERIFY-RUN-DIR", reason: `runsDir must stay inside ${output}` });
+  const receipt = scopedPath(call, "receipt", args.receipt, [output], "file");
+  const contractPath = scopedPath(call, "contract", args.contract, [base, output], "file");
+  const candidate = scopedPath(call, "candidate", args.candidate, [base], "dir");
+  const registry = call.ctx.registry;
+  try {
+    const l = loadContract(contractPath);
+    const r = await runVerify({
+      receiptPath: receipt,
+      contract: l.contract,
+      contractDigest: l.digest,
+      contractPath,
+      candidateDir: candidate,
+      root: base,
+      runsDir: parent,
+      runId: call.ctx.nextRunId(),
+      registry: () => registry,
+      cliArgv: rewaCliArgv(),
+    });
+    return { ...r, status: "ok" };
+  } catch (e) {
+    if (e instanceof CheckUsageError || e instanceof ContractError) return usageResult(e);
+    throw e;
+  } finally {
+    registry.disposeAll();
+  }
+};
+
+const evidenceShow: Handler<"evidence_show"> = async (call, args) => {
+  const output = resolve(call.ctx.runsDir);
+  const run = scopedPath(call, "run", args.run, [output, resolve(call.ctx.cwd)], "dir");
+  const file = call.read(join(run, "groups.json"));
+  if (!isFile(file)) throw notFound([{ field: "run", message: `no groups.json in ${run}` }]);
+  const groups = readJson(file, "run") as EvidenceGroups;
+  const group = Object.hasOwn(groups, args.id) ? groups[args.id] : undefined;
+  if (group === undefined) throw notFound([{ field: "id", message: `no evidence ${args.id} in ${run}` }]);
+  const page = args.page ?? 1;
+  const p = evidencePage(args.id, group, page, run.split(/[\\/]/).pop() ?? "", args.pageSize);
+  if (page > p.pages) throw invalid([{ field: "page", message: `page ${page} is past the last page ${p.pages}` }]);
+  return {
+    status: "ok",
+    ...p,
+    ...(page < p.pages ? { next: { tool: "evidence_show", arguments: { ...args, page: page + 1 } } } : {}),
+  };
+};
+
 const HANDLERS: { [N in ToolName]: Handler<N> } = {
+  check: checkTool,
+  verify: verifyTool,
+  evidence_show: evidenceShow,
   list_pairs: listPairs,
   plan,
   record: recordTool,

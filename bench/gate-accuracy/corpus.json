@@ -1015,7 +1015,6 @@
       "kind": "review",
       "expected": "fail",
       "about": "bench/fixed-candidates hardcoded candidate hardcoded-table.",
-      "knownLimit": "hardcodes the public table; only reviewer data finds it (bench/fixed-candidates/README.md)",
       "moduleFiles": [
         {
           "module": "../fixed-candidates/candidates.mjs",

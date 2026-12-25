@@ -31,7 +31,8 @@ export function rewaRunId(ctx: CommandContext, prefix: string): string {
   return ctx.newRunId().replace(/^cli-/, `${prefix}-`);
 }
 
-function oneObligationContract(flags: FlagValues, ctx: CommandContext): { contract: Contract; raw: unknown } {
+/** The one-Obligation Contract of Requirement 3.2, built from --pair/--unit/--repo/--trace (also used by the MCP check tool). */
+export function oneObligationContract(flags: FlagValues, ctx: Pick<CommandContext, "cwd">): { contract: Contract; raw: unknown } {
   const pair = flags.pair as string | undefined;
   const unit = flags.unit as string | undefined;
   const repo = flags.repo as string | undefined;

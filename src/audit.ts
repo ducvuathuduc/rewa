@@ -89,20 +89,28 @@ export class AuditLog {
   }
 
   /** Re-reads the file and verifies every chain hash. Returns the first
-   *  broken line number (1-based), or null when the chain is intact. */
+   *  broken line number (1-based), or null when the chain is intact.
+   *  Byte-exact: each line must be exactly what append() wrote
+   *  (JSON.stringify of the event), so a change that parses to an equal value
+   *  (an exponent written as E+206, a digit that rounds to the same double,
+   *  added whitespace) still breaks the chain. One final LF is allowed and one
+   *  CR per line is stripped, for CRLF checkouts. */
   static verifyChain(filePath: string): { ok: boolean; brokenLine: number | null; lines: number } {
-    const raw = readFileSync(filePath, "utf-8").trim();
+    const raw = readFileSync(filePath, "utf-8");
     if (raw === "") return { ok: true, brokenLine: null, lines: 0 };
     const lines = raw.split("\n");
+    if (lines[lines.length - 1] === "") lines.pop();
     let prev = GENESIS;
     for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].endsWith("\r") ? lines[i].slice(0, -1) : lines[i];
       let parsed: AuditEvent;
       try {
-        parsed = JSON.parse(lines[i]) as AuditEvent;
+        parsed = JSON.parse(line) as AuditEvent;
       } catch {
         // A changed byte that breaks the JSON is a broken link, not a crash.
         return { ok: false, brokenLine: i + 1, lines: lines.length };
       }
+      if (line !== JSON.stringify(parsed)) return { ok: false, brokenLine: i + 1, lines: lines.length };
       const { hash, ...rest } = parsed;
       if (chainHash(prev, rest) !== hash) {
         return { ok: false, brokenLine: i + 1, lines: lines.length };

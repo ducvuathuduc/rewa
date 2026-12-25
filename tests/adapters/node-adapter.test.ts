@@ -331,6 +331,17 @@ describe("toolchains and helpers", () => {
     expect(retag(float(0.5), { t: "int" })).toEqual(float(0.5));
     expect(retag(float(NaN), { t: "int" })).toEqual(float(NaN));
   });
+
+  it("keeps an int that a binary64 cannot hold exactly instead of rounding it to a float", () => {
+    expect(retag({ t: "int", v: "9007199254740993" }, { t: "float" })).toEqual({ t: "int", v: "9007199254740993" });
+    expect(retag({ t: "int", v: "9007199254740992" }, { t: "float" })).toEqual({ t: "float", v: "9007199254740992" });
+    const huge = "1" + "0".repeat(400);
+    expect(retag({ t: "int", v: huge }, { t: "float" })).toEqual({ t: "int", v: huge });
+    expect(retag({ t: "list", v: [{ t: "int", v: "-9007199254740993" }] }, { t: "list", of: { t: "float" } })).toEqual({
+      t: "list",
+      v: [{ t: "int", v: "-9007199254740993" }],
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -634,12 +634,18 @@ function memberWithTag(t: CanonicalType, tag: string): CanonicalType | undefined
 
 /**
  * Retags int and float at every depth by the declared type: an int where only
- * float is declared becomes float; an integral finite float where only int is
- * declared becomes int. Everything else is returned unchanged.
+ * float is declared becomes float when a binary64 holds it exactly; an
+ * integral finite float where only int is declared becomes int. Everything
+ * else is returned unchanged, so an int such as 2^53+1 stays an int and the
+ * Differ reports it instead of rounding it to the float 2^53.
  */
 export function retag(value: Canonical, type: CanonicalType): Canonical {
   const tags = acceptedTags(type);
-  if (value.t === "int" && !tags.has("int") && tags.has("float")) return { t: "float", v: floatText(Number(BigInt(value.v))) };
+  if (value.t === "int" && !tags.has("int") && tags.has("float")) {
+    const big = BigInt(value.v);
+    const n = Number(big);
+    return Number.isFinite(n) && BigInt(n) === big ? { t: "float", v: floatText(n) } : value;
+  }
   if (value.t === "float" && !tags.has("float") && tags.has("int")) {
     const n = parseFloatText(value.v);
     if (n !== undefined && Number.isFinite(n) && Number.isInteger(n)) return { t: "int", v: BigInt(n).toString() };

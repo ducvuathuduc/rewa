@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { canonicalDigest, sha256Hex } from "./canonical.js";
 import { outputInsideCandidate, review, type ReviewOptions } from "./review.js";
@@ -240,12 +241,7 @@ export function acceptCandidate(options: GuardOptions, evaluate = reviewScore) {
 
   mkdirSync(store, {recursive: true});
   const lock = join(store, "lock");
-  try { mkdirSync(lock); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw Error("The Repair Guard store is locked. Retry when the active review finishes.");
-    throw error;
-  }
+  takeLock(lock);
 
   let stage: string | undefined;
   try {
@@ -377,6 +373,61 @@ export function acceptCandidate(options: GuardOptions, evaluate = reviewScore) {
       retention, best: {digest, score: scored.score, receipt: scored.receipt, heldOutReceipt: scored.heldOutReceipt, path}, violations: [], score: scored.score};
   } finally {
     if (stage) rmSync(stage, {force: true, recursive: true, maxRetries: 3});
+    rmSync(join(lock, "owner.json"), {force: true});
     rmdirSync(lock);
+  }
+}
+
+/** A lock without an owner file older than this is left by a process that died while taking it. */
+const OWNERLESS_LOCK_MS = 10 * 60_000;
+
+type LockOwner = {pid: number; host: string; startedAt: string};
+
+function lockOwner(lock: string): LockOwner | undefined {
+  try {
+    const owner = JSON.parse(readFileSync(join(lock, "owner.json"), "utf8")) as Partial<LockOwner>;
+    return Number.isSafeInteger(owner.pid) && typeof owner.host === "string" ? owner as LockOwner : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function processGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/** True when the lock was left by a process that no longer runs on this host. */
+function staleLock(lock: string, owner: LockOwner | undefined): boolean {
+  if (owner) return owner.host === hostname() && owner.pid !== process.pid && processGone(owner.pid);
+  if (existsSync(join(lock, "owner.json"))) return false;
+  try {
+    return Date.now() - statSync(lock).mtimeMs > OWNERLESS_LOCK_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Takes the store lock (a directory, so taking it is atomic) and records its owner. */
+function takeLock(lock: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      mkdirSync(lock);
+      writeFileSync(join(lock, "owner.json"), JSON.stringify({pid: process.pid, host: hostname(), startedAt: new Date().toISOString()}));
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const owner = lockOwner(lock);
+      if (attempt === 0 && staleLock(lock, owner)) {
+        rmSync(lock, {recursive: true, force: true});
+        continue;
+      }
+      const by = owner ? ` by process ${owner.pid}${owner.host === hostname() ? "" : ` on ${owner.host}`}` : "";
+      throw Error(`The Repair Guard store is locked${by}. Retry when the active review finishes.`);
+    }
   }
 }

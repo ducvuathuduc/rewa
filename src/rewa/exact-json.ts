@@ -45,8 +45,35 @@ export function jsRepresentable(token: string): boolean {
   return canonicalNumber(token) === canonicalNumber(numberToken(n));
 }
 
-/** JSON.parse that keeps every number as an ExactNumber. */
+/**
+ * Deepest array/object nesting parseExact accepts. JSON.parse with a reviver
+ * recurses once per level, so a 10000-deep line would overflow the stack
+ * (RangeError); observation values nest far less than this.
+ */
+export const MAX_EXACT_DEPTH = 1000;
+
+/** Array/object nesting depth of JSON text, scanned without recursion; strings are skipped. */
+function textDepth(text: string, limit: number): number {
+  let depth = 0;
+  let max = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i++; // backslash: skip the escaped character
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x5b || c === 0x7b) {
+      if (++depth > max) max = depth;
+      if (max > limit) return max;
+    } else if (c === 0x5d || c === 0x7d) depth--;
+  }
+  return max;
+}
+
+/** JSON.parse that keeps every number as an ExactNumber. SyntaxError for invalid or too deeply nested JSON. */
 export function parseExact(text: string): unknown {
+  if (textDepth(text, MAX_EXACT_DEPTH) > MAX_EXACT_DEPTH) throw new SyntaxError(`JSON nests deeper than ${MAX_EXACT_DEPTH} levels`);
   return JSON.parse(text, (_key, value, context?: { source?: string }) => {
     if (typeof value !== "number") return value;
     if (typeof context?.source !== "string") {

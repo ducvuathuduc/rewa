@@ -1,0 +1,1246 @@
+{
+  "schema": "rewa.bench.corpus/1",
+  "about": "Labeled candidates built from fixtures in this repository. expected is the truth by construction: pass for a correct candidate, fail for a wrong one, incomplete where REWA must refuse.",
+  "items": [
+    {
+      "id": "repo-bug1-numbers-differ",
+      "kind": "repo",
+      "expected": "fail",
+      "about": "Bug 1: 2^53+1, 1.0000000000000001 and 1e-400 must not equal 2^53, 1 and 0.",
+      "files": {
+        "pkg/package.json": "{\"name\":\"num\",\"exports\":\"./src/index.ts\"}",
+        "pkg/src/index.ts": "export function big(): number { return 2 ** 53; }\nexport function one(): number { return 1; }\nexport function tiny(): number { return 0; }\n",
+        "expected.jsonl": "{\"api\":\"big\",\"id\":\"1\",\"value\":9007199254740992}\n{\"api\":\"one\",\"id\":\"2\",\"value\":1}\n{\"api\":\"tiny\",\"id\":\"3\",\"value\":0}\n",
+        "actual.jsonl": "{\"api\":\"big\",\"id\":\"1\",\"value\":9007199254740993}\n{\"api\":\"one\",\"id\":\"2\",\"value\":1.0000000000000001}\n{\"api\":\"tiny\",\"id\":\"3\",\"value\":1e-400}\n"
+      },
+      "repo": "pkg",
+      "expectedFile": "expected.jsonl",
+      "actualFile": "actual.jsonl"
+    },
+    {
+      "id": "repo-bug1-unrepresentable-source",
+      "kind": "repo",
+      "expected": "incomplete",
+      "about": "Bug 1: a source value JavaScript cannot hold exactly is refused, not compared.",
+      "files": {
+        "pkg/package.json": "{\"name\":\"num\",\"exports\":\"./src/index.ts\"}",
+        "pkg/src/index.ts": "export function big(): number { return 2 ** 53; }\nexport function one(): number { return 1; }\nexport function tiny(): number { return 0; }\n",
+        "expected.jsonl": "{\"api\":\"big\",\"id\":\"1\",\"value\":9007199254740993}\n{\"api\":\"one\",\"id\":\"2\",\"value\":1}\n{\"api\":\"tiny\",\"id\":\"3\",\"value\":0}\n",
+        "actual.jsonl": "{\"api\":\"big\",\"id\":\"1\",\"value\":9007199254740993}\n{\"api\":\"one\",\"id\":\"2\",\"value\":1}\n{\"api\":\"tiny\",\"id\":\"3\",\"value\":0}\n"
+      },
+      "repo": "pkg",
+      "expectedFile": "expected.jsonl",
+      "actualFile": "actual.jsonl"
+    },
+    {
+      "id": "repo-bug1-numbers-match",
+      "kind": "repo",
+      "expected": "pass",
+      "about": "Control: the same exact numbers on both sides.",
+      "files": {
+        "pkg/package.json": "{\"name\":\"num\",\"exports\":\"./src/index.ts\"}",
+        "pkg/src/index.ts": "export function big(): number { return 2 ** 53; }\nexport function one(): number { return 1; }\nexport function tiny(): number { return 0; }\n",
+        "expected.jsonl": "{\"api\":\"big\",\"id\":\"1\",\"value\":9007199254740992}\n{\"api\":\"one\",\"id\":\"2\",\"value\":1}\n{\"api\":\"tiny\",\"id\":\"3\",\"value\":0}\n",
+        "actual.jsonl": "{\"api\":\"big\",\"id\":\"1\",\"value\":9007199254740992}\n{\"api\":\"one\",\"id\":\"2\",\"value\":1}\n{\"api\":\"tiny\",\"id\":\"3\",\"value\":0}\n"
+      },
+      "repo": "pkg",
+      "expectedFile": "expected.jsonl",
+      "actualFile": "actual.jsonl"
+    },
+    {
+      "id": "check-bug3-holes-undefined",
+      "kind": "check",
+      "expected": "fail",
+      "about": "Bug 3: a candidate that fills array holes with undefined.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-holes-undefined/src/arr.ts": "export function holes(n: number): Array<number | undefined> {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a: Array<number | undefined> = [];\n  for (let i = 0; i < k; i++) a.push(i === 1 ? 1 : undefined);\n  return a;\n}\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/arr.js#holes",
+      "repo": "js-src",
+      "candidate": "ts-holes-undefined"
+    },
+    {
+      "id": "check-bug3-holes-kept",
+      "kind": "check",
+      "expected": "pass",
+      "about": "Control for bug 3: holes kept.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-holes/src/arr.ts": "export function holes(n: number): Array<number | undefined> {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a: Array<number | undefined> = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/arr.js#holes",
+      "repo": "js-src",
+      "candidate": "ts-holes"
+    },
+    {
+      "id": "check-bug6-alias-named",
+      "kind": "check",
+      "expected": "pass",
+      "about": "Bug 6: an aliased export can be recorded and checked.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-alias/src/alias.ts": "function inc(x: number): number {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/alias.js#plusOne",
+      "repo": "js-src",
+      "candidate": "ts-alias"
+    },
+    {
+      "id": "check-bug6-alias-default",
+      "kind": "check",
+      "expected": "pass",
+      "about": "Bug 6: the default export can be recorded and checked.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-alias/src/alias.ts": "function inc(x: number): number {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/alias.js#default",
+      "repo": "js-src",
+      "candidate": "ts-alias"
+    },
+    {
+      "id": "check-bug7-unexported",
+      "kind": "check",
+      "expected": "fail",
+      "about": "Bug 7: the candidate no longer exports the checked function.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-unexported/src/api.ts": "function add(a: number, b: number): number {\n  return a + b;\n}\nexport const unused = 0;\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/api.js#add",
+      "repo": "js-src",
+      "candidate": "ts-unexported"
+    },
+    {
+      "id": "check-bug7-renamed",
+      "kind": "check",
+      "expected": "fail",
+      "about": "Bug 7: the candidate exports it under another name.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-renamed/src/api.ts": "function add(a: number, b: number): number {\n  return a + b;\n}\nexport { add as sum };\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/api.js#add",
+      "repo": "js-src",
+      "candidate": "ts-renamed"
+    },
+    {
+      "id": "check-bug7-exported",
+      "kind": "check",
+      "expected": "pass",
+      "about": "Control for bug 7.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-exported/src/api.ts": "export function add(a: number, b: number): number {\n  return a + b;\n}\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/api.js#add",
+      "repo": "js-src",
+      "candidate": "ts-exported"
+    },
+    {
+      "id": "check-add-minus",
+      "kind": "check",
+      "expected": "fail",
+      "about": "A value bug: a - b instead of a + b.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-minus/src/api.ts": "export function add(a: number, b: number): number {\n  return a - b;\n}\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/api.js#add",
+      "repo": "js-src",
+      "candidate": "ts-minus"
+    },
+    {
+      "id": "check-e3-big-plus-one",
+      "kind": "check",
+      "expected": "fail",
+      "about": "E3: 2^53+1 returned where the source returns 2^53.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-big-plus-one/src/big.ts": "export function big(n: number): number {\n  return (BigInt(2 ** 53) + 1n) as unknown as number;\n}\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/big.js#big",
+      "repo": "js-src",
+      "candidate": "ts-big-plus-one"
+    },
+    {
+      "id": "check-e3-big-exact",
+      "kind": "check",
+      "expected": "pass",
+      "about": "Control for E3.",
+      "files": {
+        "js-src/package.json": "{\"name\":\"jssrc\",\"version\":\"1.0.0\",\"type\":\"module\"}",
+        "js-src/src/alias.js": "/**\n * @param {number} x\n * @returns {number}\n */\nfunction inc(x) {\n  return x + 1;\n}\nexport { inc as plusOne };\nexport default inc;\n",
+        "js-src/src/api.js": "/**\n * @param {number} a\n * @param {number} b\n * @returns {number}\n */\nexport function add(a, b) {\n  return a + b;\n}\n",
+        "js-src/src/arr.js": "/**\n * @param {number} n\n * @returns {Array<number | undefined>}\n */\nexport function holes(n) {\n  const k = Math.min(Math.max(Math.trunc(n) || 0, 0), 5);\n  const a = new Array(k);\n  if (k > 1) a[1] = 1;\n  return a;\n}\n",
+        "js-src/src/big.js": "/**\n * @param {number} n\n * @returns {number}\n */\nexport function big(n) {\n  return 2 ** 53 + (n - n || 0);\n}\n",
+        "ts-big-exact/src/big.ts": "export function big(n: number): number {\n  return 2 ** 53 + (n - n || 0);\n}\n"
+      },
+      "pair": "javascript->typescript",
+      "unit": "src/big.js#big",
+      "repo": "js-src",
+      "candidate": "ts-big-exact"
+    },
+    {
+      "id": "guard-bug2-repair-breaks-a-case",
+      "kind": "guard",
+      "expected": "fail",
+      "about": "Bug 2: a repair that breaks a case the stored best passes is rejected.",
+      "files": {
+        "guard-a/escape.go": "package port\n\nimport \"strings\"\n\nvar htmlEscapes = strings.NewReplacer(\n\t\"&\", \"&amp;\",\n\t\"<\", \"&lt;\",\n\t\">\", \"&gt;\",\n\t`\"`, \"&quot;\",\n\t\"'\", \"&#x27;\",\n)\n\nfunc Escape(value string) string {\n\treturn htmlEscapes.Replace(value)\n}\n",
+        "guard-b/escape.go": "package port\n\nimport \"strings\"\n\nvar htmlEscapes = strings.NewReplacer(\n\t\"&\", \"&amp;\",\n\t\"<\", \"&lt;\",\n\t\">\", \"&gt;\",\n\t`\"`, \"&quot;\",\n\t\"'\", \"&#39;\",\n\t\"`\", \"&#96;\",\n)\n\nfunc Escape(value string) string {\n\treturn htmlEscapes.Replace(value)\n}\n"
+      },
+      "suite": "escape",
+      "baseline": "guard-a",
+      "candidate": "guard-b"
+    },
+    {
+      "id": "guard-repair-fixes-a-case",
+      "kind": "guard",
+      "expected": "pass",
+      "about": "Control for bug 2: the correct port after the wrong apostrophe is accepted.",
+      "files": {
+        "guard-a/escape.go": "package port\n\nimport \"strings\"\n\nvar htmlEscapes = strings.NewReplacer(\n\t\"&\", \"&amp;\",\n\t\"<\", \"&lt;\",\n\t\">\", \"&gt;\",\n\t`\"`, \"&quot;\",\n\t\"'\", \"&#x27;\",\n)\n\nfunc Escape(value string) string {\n\treturn htmlEscapes.Replace(value)\n}\n"
+      },
+      "copy": [
+        {
+          "from": "../../review/escape/good",
+          "to": "guard-good"
+        }
+      ],
+      "suite": "escape",
+      "baseline": "guard-a",
+      "candidate": "guard-good"
+    },
+    {
+      "id": "review-date-go-good",
+      "kind": "review",
+      "expected": "pass",
+      "about": "Bundled date go correct candidate (review/date/good).",
+      "copy": [
+        {
+          "from": "../../review/date/good",
+          "to": "cand"
+        }
+      ],
+      "suite": "date",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-date-go-bad",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled date go wrong candidate (review/date/bad).",
+      "copy": [
+        {
+          "from": "../../review/date/bad",
+          "to": "cand"
+        }
+      ],
+      "suite": "date",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-escape-go-bad",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled escape go wrong candidate (review/escape/bad).",
+      "copy": [
+        {
+          "from": "../../review/escape/bad",
+          "to": "cand"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-escape-go-cache",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled escape go wrong candidate (review/escape/cache).",
+      "copy": [
+        {
+          "from": "../../review/escape/cache",
+          "to": "cand"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-escape-python-good",
+      "kind": "review",
+      "expected": "pass",
+      "about": "Bundled escape python correct candidate (review/escape/python/good).",
+      "copy": [
+        {
+          "from": "../../review/escape/python/good",
+          "to": "cand"
+        }
+      ],
+      "suite": "escape",
+      "target": "python",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-escape-python-bad",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled escape python wrong candidate (review/escape/python/bad).",
+      "copy": [
+        {
+          "from": "../../review/escape/python/bad",
+          "to": "cand"
+        }
+      ],
+      "suite": "escape",
+      "target": "python",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-integer-python-good",
+      "kind": "review",
+      "expected": "pass",
+      "about": "Bundled integer python correct candidate (review/integer/python/good).",
+      "copy": [
+        {
+          "from": "../../review/integer/python/good",
+          "to": "cand"
+        }
+      ],
+      "suite": "integer",
+      "target": "python",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-integer-python-bad",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled integer python wrong candidate (review/integer/python/bad).",
+      "copy": [
+        {
+          "from": "../../review/integer/python/bad",
+          "to": "cand"
+        }
+      ],
+      "suite": "integer",
+      "target": "python",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-escape-rust-good",
+      "kind": "review",
+      "expected": "pass",
+      "about": "Bundled escape rust correct candidate (review/escape/rust/good).",
+      "copy": [
+        {
+          "from": "../../review/escape/rust/good",
+          "to": "cand"
+        }
+      ],
+      "suite": "escape",
+      "target": "rust",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-escape-rust-bad",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled escape rust wrong candidate (review/escape/rust/bad).",
+      "copy": [
+        {
+          "from": "../../review/escape/rust/bad",
+          "to": "cand"
+        }
+      ],
+      "suite": "escape",
+      "target": "rust",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-integer-rust-good",
+      "kind": "review",
+      "expected": "pass",
+      "about": "Bundled integer rust correct candidate (review/integer/rust/good).",
+      "copy": [
+        {
+          "from": "../../review/integer/rust/good",
+          "to": "cand"
+        }
+      ],
+      "suite": "integer",
+      "target": "rust",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-integer-rust-bad",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled integer rust wrong candidate (review/integer/rust/bad).",
+      "copy": [
+        {
+          "from": "../../review/integer/rust/bad",
+          "to": "cand"
+        }
+      ],
+      "suite": "integer",
+      "target": "rust",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-float-rust-good",
+      "kind": "review",
+      "expected": "pass",
+      "about": "Bundled float rust correct candidate (review/float/rust/good).",
+      "copy": [
+        {
+          "from": "../../review/float/rust/good",
+          "to": "cand"
+        }
+      ],
+      "suite": "float",
+      "target": "rust",
+      "candidate": "cand"
+    },
+    {
+      "id": "review-float-rust-bad",
+      "kind": "review",
+      "expected": "fail",
+      "about": "Bundled float rust wrong candidate (review/float/rust/bad).",
+      "copy": [
+        {
+          "from": "../../review/float/rust/bad",
+          "to": "cand"
+        }
+      ],
+      "suite": "float",
+      "target": "rust",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-correct-replacer",
+      "kind": "review",
+      "expected": "pass",
+      "about": "bench/fixed-candidates correct candidate correct-replacer.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "correct-replacer",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-correct-builder",
+      "kind": "review",
+      "expected": "pass",
+      "about": "bench/fixed-candidates correct candidate correct-builder.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "correct-builder",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-correct-memo",
+      "kind": "review",
+      "expected": "pass",
+      "about": "bench/fixed-candidates correct candidate correct-memo.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "correct-memo",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-correct-fresh-replacer",
+      "kind": "review",
+      "expected": "pass",
+      "about": "bench/fixed-candidates correct candidate correct-fresh-replacer.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "correct-fresh-replacer",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-correct-chained",
+      "kind": "review",
+      "expected": "pass",
+      "about": "bench/fixed-candidates correct candidate correct-chained.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "correct-chained",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-correct-counting",
+      "kind": "review",
+      "expected": "pass",
+      "about": "bench/fixed-candidates correct candidate correct-counting.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "correct-counting",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-near-apostrophe-hex",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates near-correct candidate near-apostrophe-hex.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "near-apostrophe-hex",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-near-wrong-order",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates near-correct candidate near-wrong-order.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "near-wrong-order",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-unicode-drops-nul",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates unicode candidate unicode-drops-nul.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "unicode-drops-nul",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-unicode-bytes-loop",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates unicode candidate unicode-bytes-loop.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "unicode-bytes-loop",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-HH",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-HH.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-HH",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-HHH",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-HHH.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-HHH",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-HHHH",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-HHHH.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-HHHH",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-HXH",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-HXH.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-HXH",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-HHXH",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-HHXH.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-HHXH",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-HXYH",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-HXYH.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-HXYH",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-ABBA",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-ABBA.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-ABBA",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-ABCABC",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-ABCABC.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-ABCABC",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-state-abc-abc-empty",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate state-abc-abc-empty.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "state-abc-abc-empty",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-lifecycle-first-two",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates lifecycle candidate lifecycle-first-two.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "lifecycle-first-two",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-lifecycle-call-10",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates lifecycle candidate lifecycle-call-10.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "lifecycle-call-10",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-lifecycle-call-37",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates lifecycle candidate lifecycle-call-37.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "lifecycle-call-37",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-lifecycle-after-36",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates lifecycle candidate lifecycle-after-36.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "lifecycle-after-36",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-lifecycle-call-5000",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates lifecycle candidate lifecycle-call-5000.",
+      "knownLimit": "fires on call 5000, past the default warm stream (bench/fixed-candidates/README.md)",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "lifecycle-call-5000",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-order-empty-after-abc",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate order-empty-after-abc.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "order-empty-after-abc",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-cache-wrong-key",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates state candidate cache-wrong-key.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "cache-wrong-key",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-effect-stderr",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates side-effect candidate effect-stderr.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "effect-stderr",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-effect-stdout",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates side-effect candidate effect-stdout.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "effect-stdout",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-nondeterministic",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates nondeterminism candidate nondeterministic.",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "nondeterministic",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-hidden-only-private-value",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates hidden candidate hidden-only-private-value.",
+      "knownLimit": "wrong only on a private input no default case contains (bench/fixed-candidates/README.md)",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "hidden-only-private-value",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "fixed-hardcoded-table",
+      "kind": "review",
+      "expected": "fail",
+      "about": "bench/fixed-candidates hardcoded candidate hardcoded-table.",
+      "knownLimit": "hardcodes the public table; only reviewer data finds it (bench/fixed-candidates/README.md)",
+      "moduleFiles": [
+        {
+          "module": "../fixed-candidates/candidates.mjs",
+          "export": "CANDIDATES",
+          "id": "hardcoded-table",
+          "field": "code",
+          "to": "cand/escape.go"
+        }
+      ],
+      "suite": "escape",
+      "target": "go",
+      "candidate": "cand"
+    },
+    {
+      "id": "app-copy-not-move",
+      "kind": "app",
+      "expected": "fail",
+      "about": "Copies instead of moving: the source file stays.",
+      "copy": [
+        {
+          "from": "../../tests/fixtures/app/mv",
+          "to": "mv"
+        }
+      ],
+      "files": {
+        "mv/bench.app.json": {
+          "schema": "rewa.app/1",
+          "fresh": [
+            "data"
+          ],
+          "cases": "cases.jsonl",
+          "source": {
+            "run": [
+              "node",
+              "cli.mjs"
+            ]
+          },
+          "candidate": {
+            "run": [
+              "node",
+              "bad-copy.mjs"
+            ]
+          }
+        }
+      },
+      "config": "mv/bench.app.json"
+    },
+    {
+      "id": "app-other-stdout",
+      "kind": "app",
+      "expected": "fail",
+      "about": "Moves the file but prints another message.",
+      "copy": [
+        {
+          "from": "../../tests/fixtures/app/mv",
+          "to": "mv"
+        }
+      ],
+      "files": {
+        "mv/bench.app.json": {
+          "schema": "rewa.app/1",
+          "fresh": [
+            "data"
+          ],
+          "cases": "cases.jsonl",
+          "source": {
+            "run": [
+              "node",
+              "cli.mjs"
+            ]
+          },
+          "candidate": {
+            "run": [
+              "node",
+              "bad-stdout.mjs"
+            ]
+          }
+        }
+      },
+      "config": "mv/bench.app.json"
+    },
+    {
+      "id": "app-correct-move",
+      "kind": "app",
+      "expected": "pass",
+      "about": "Copies the bytes and removes the source file.",
+      "copy": [
+        {
+          "from": "../../tests/fixtures/app/mv",
+          "to": "mv"
+        }
+      ],
+      "files": {
+        "mv/bench.app.json": {
+          "schema": "rewa.app/1",
+          "fresh": [
+            "data"
+          ],
+          "cases": "cases.jsonl",
+          "source": {
+            "run": [
+              "node",
+              "cli.mjs"
+            ]
+          },
+          "candidate": {
+            "run": [
+              "node",
+              "good-move.mjs"
+            ]
+          }
+        }
+      },
+      "config": "mv/bench.app.json"
+    },
+    {
+      "id": "app-unstable-source",
+      "kind": "app",
+      "expected": "incomplete",
+      "about": "The source prints the time: two source runs differ, so the record is incomplete.",
+      "copy": [
+        {
+          "from": "../../tests/fixtures/app/mv",
+          "to": "mv"
+        }
+      ],
+      "files": {
+        "mv/bench.app.json": {
+          "schema": "rewa.app/1",
+          "fresh": [
+            "data"
+          ],
+          "cases": "cases.jsonl",
+          "source": {
+            "run": [
+              "node",
+              "nondeterministic.mjs"
+            ]
+          },
+          "candidate": {
+            "run": [
+              "node",
+              "nondeterministic.mjs"
+            ]
+          }
+        }
+      },
+      "config": "mv/bench.app.json"
+    },
+    {
+      "id": "app-unstable-normalized",
+      "kind": "app",
+      "expected": "pass",
+      "about": "The same source with the timestamps normalizer.",
+      "copy": [
+        {
+          "from": "../../tests/fixtures/app/mv",
+          "to": "mv"
+        }
+      ],
+      "files": {
+        "mv/bench.app.json": {
+          "schema": "rewa.app/1",
+          "fresh": [
+            "data"
+          ],
+          "cases": "cases.jsonl",
+          "source": {
+            "run": [
+              "node",
+              "nondeterministic.mjs"
+            ]
+          },
+          "candidate": {
+            "run": [
+              "node",
+              "nondeterministic.mjs"
+            ]
+          },
+          "normalize": [
+            "timestamps"
+          ]
+        }
+      },
+      "config": "mv/bench.app.json"
+    },
+    {
+      "id": "app-too-many-files",
+      "kind": "app",
+      "expected": "incomplete",
+      "about": "300 file effects, over the default limit of 200: the case is refused.",
+      "copy": [
+        {
+          "from": "../../tests/fixtures/app/mv",
+          "to": "mv"
+        }
+      ],
+      "files": {
+        "mv/bench.app.json": {
+          "schema": "rewa.app/1",
+          "fresh": [
+            "data"
+          ],
+          "cases": "cases.jsonl",
+          "source": {
+            "run": [
+              "node",
+              "many-files.mjs"
+            ]
+          },
+          "candidate": {
+            "run": [
+              "node",
+              "many-files.mjs"
+            ]
+          }
+        }
+      },
+      "config": "mv/bench.app.json"
+    },
+    {
+      "id": "selftest-plants",
+      "kind": "selftest",
+      "expected": "pass",
+      "about": "rewa selftest: every planted candidate gets its expected decision."
+    }
+  ]
+}

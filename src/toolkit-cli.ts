@@ -49,6 +49,7 @@ import { graphBuildCommand, graphNextCommand, graphQueryCommand } from "./toolki
 import { APP_COMMANDS } from "./toolkit-cli/commands/app.js";
 import { selftestCommand } from "./toolkit-cli/commands/selftest.js";
 import { coverageCommand } from "./toolkit-cli/commands/coverage.js";
+import { mutateCommand } from "./toolkit-cli/commands/mutate.js";
 
 export { EXIT_USAGE, type CommandContext, type CommandSpec, type Io };
 
@@ -76,7 +77,7 @@ export const COMMANDS: readonly CommandSpec[] = [
  * command unchanged. The `twinport` bin keeps COMMANDS, so its output stays
  * byte-identical (task 1.1).
  */
-export const REWA_COMMANDS: readonly CommandSpec[] = [guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphQueryCommand, graphBuildCommand, ...APP_COMMANDS, selftestCommand, coverageCommand, ...COMMANDS];
+export const REWA_COMMANDS: readonly CommandSpec[] = [guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphQueryCommand, graphBuildCommand, ...APP_COMMANDS, selftestCommand, coverageCommand, mutateCommand, ...COMMANDS];
 
 export function usageLine(product: Product = PRODUCT): string {
   return renderUsageLine(product);

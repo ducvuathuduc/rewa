@@ -103,6 +103,15 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     };
     expect(manifest.skills).toBe("./skills/");
     expect(manifest.mcpServers).toBe("./.mcp.json");
+    // openai/codex#39895: hooks load only through .codex-plugin/plugin.json, never with a root plugin.json.
+    expect((manifest as { hooks?: string }).hooks).toBe("./hooks/hooks.json");
+    expect(files.has("plugins/codex/plugin.json")).toBe(false);
+    for (const dir of ["claude", "codex"]) {
+      const hooks = JSON.parse(files.get(`plugins/${dir}/hooks/hooks.json`)!) as { hooks: Record<string, Array<{ matcher?: string }>> };
+      expect(Object.keys(hooks.hooks).sort()).toEqual(["SessionStart", "Stop"]);
+      expect(hooks.hooks.SessionStart![0]!.matcher).toBe("startup|clear|compact");
+      expect(files.get(`plugins/${dir}/hooks/stop.mjs`)).toContain('".rewa", "hook.json"');
+    }
     expect([...files.keys()].some((path) => path.startsWith("plugins/codex/skills/"))).toBe(true);
     expect(files.has("plugins/codex/.mcp.json")).toBe(true);
 
@@ -165,8 +174,8 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     const test: Product = { displayName: "Zzprod", cliName: "zzprod" };
     const build = buildCatalogTree({ root: ROOT, product: test, version: "9.9.9", packageName: "zzprod-pkg" });
     for (const file of build.files) {
-      // Schema identifiers such as rewa.contract/1 name a file format, not the product.
-      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify)\b/g, "");
+      // Schema identifiers such as rewa.contract/1 and the .rewa/ state directory name a format, not the product.
+      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook)\b|\.rewa\b/g, "");
       expect(file.path.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.displayName.toLowerCase());

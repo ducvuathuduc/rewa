@@ -322,6 +322,15 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   if (!codexMcpFile) {
     throw new CatalogRenderError(codexManifestFile.template, "mcpServers", 'the target "./.mcp.json" does not exist');
   }
+  // openai/codex#39895: a root plugin.json makes Codex load the plugin through
+  // the Agent Plugins loader, which ignores `hooks` and silently drops every
+  // hook. The Codex plugin therefore ships only .codex-plugin/plugin.json.
+  if (codexManifest.hooks !== "./hooks/hooks.json" || !byPath.has(`${PLUGIN_DIRS.codex}/hooks/hooks.json`)) {
+    throw new CatalogRenderError(codexManifestFile.template, "hooks", 'must be "./hooks/hooks.json" and the file must exist');
+  }
+  if (byPath.has(`${PLUGIN_DIRS.codex}/plugin.json`)) {
+    throw new CatalogRenderError(codexManifestFile.template, "manifest", "a root plugin.json disables the Codex plugin hooks (openai/codex#39895)");
+  }
 
   const claudeManifestFile = byPath.get(`${PLUGIN_DIRS.claude}/.claude-plugin/plugin.json`);
   if (!claudeManifestFile) {

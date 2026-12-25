@@ -120,3 +120,62 @@ export function uninstallEntry(format: Format, raw: string, path: readonly strin
   doc.deleteIn(path);
   return doc.toString();
 }
+
+/** Each array of `value`, keyed by event, as the merged arrays hold it: foreign groups first, REWA's groups last. */
+function mergedArrays(current: unknown, value: Settings, marker: string): Settings {
+  if (!isRecord(current)) throw new Error("the hooks entry is not a mapping");
+  const out: Settings = {};
+  for (const [event, groups] of Object.entries(value)) {
+    if (!Array.isArray(groups)) throw new Error("hook groups must be an array");
+    const existing = current[event];
+    if (existing !== undefined && !Array.isArray(existing)) throw new Error("the existing hook event is not an array");
+    const foreign = (existing ?? []).filter((group: unknown) => !JSON.stringify(group).includes(marker));
+    out[event] = [...foreign, ...groups];
+  }
+  return out;
+}
+
+/**
+ * Adds REWA's hook groups to an existing JSON hooks mapping without touching
+ * other handlers. A group whose JSON holds `marker` is REWA's own and is
+ * replaced, so a second install does not add a duplicate.
+ */
+export function mergeEntry(format: Format, raw: string, path: readonly string[], value: Settings, marker: string): string {
+  if (format !== "json" && format !== "jsonc") throw new Error("hook merge supports JSON settings only");
+  let result = raw;
+  const merged = mergedArrays(entry(format, raw, path), value, marker);
+  for (const [event, groups] of Object.entries(merged)) {
+    result = applyEdits(result, modify(result, [...path, event], groups, { formattingOptions: { insertSpaces: true, tabSize: 2 } }));
+  }
+  if (!mergedMatches(format, result, path, value)) throw new Error("could not verify merged hooks");
+  return result;
+}
+
+/** True when every REWA group of `value` is present in the file's hook arrays. */
+export function mergedMatches(format: Format, raw: string, path: readonly string[], value: Settings): boolean {
+  const current = entry(format, raw, path);
+  if (!isRecord(current)) return false;
+  return Object.entries(value).every(([event, groups]) => {
+    const existing = current[event];
+    return Array.isArray(groups) && Array.isArray(existing) && groups.every((group) => existing.some((item) => isDeepStrictEqual(item, group)));
+  });
+}
+
+/** Removes only REWA's groups (those whose JSON holds `marker`) and the event arrays that become empty. */
+export function unmergeEntry(format: Format, raw: string, path: readonly string[], value: Settings, marker: string): string {
+  if (format !== "json" && format !== "jsonc") throw new Error("hook merge supports JSON settings only");
+  const current = entry(format, raw, path);
+  if (!isRecord(current)) return raw;
+  let result = raw;
+  for (const event of Object.keys(value)) {
+    const existing = current[event];
+    if (!Array.isArray(existing)) continue;
+    const kept = existing.filter((group: unknown) => !JSON.stringify(group).includes(marker));
+    result = applyEdits(result, modify(result, [...path, event], kept.length ? kept : undefined, { formattingOptions: { insertSpaces: true, tabSize: 2 } }));
+  }
+  const left = entry(format, result, path);
+  if (isRecord(left) && Object.keys(left).length === 0) {
+    result = applyEdits(result, modify(result, [...path], undefined, { formattingOptions: { insertSpaces: true, tabSize: 2 } }));
+  }
+  return result;
+}

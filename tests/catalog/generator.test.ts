@@ -168,8 +168,8 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
     const test: Product = { displayName: "Zeta Test Name", cliName: "zeta-test" };
     const c = generateCatalog({ product: test, packageName: "zeta-pkg" });
     for (const e of [...c.skills, ...c.agents, ...c.references]) {
-      // Schema identifiers such as rewa.contract/1 name a file format, not the product.
-      const text = e.content.replace(/\brewa\.(?:contract|project|receipt|check|verify)\b/g, "");
+      // Schema identifiers such as rewa.contract/1 and the .rewa/ state directory name a format, not the product.
+      const text = e.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook)\b|\.rewa\b/g, "");
       expect(text.toLowerCase()).not.toContain(REWA.cliName);
     }
     expect(c.skills.map((s) => s.name)).toEqual(["zeta-test-gate", "zeta-test-review", "zeta-test-repair-guard", "zeta-test-package-port"]);

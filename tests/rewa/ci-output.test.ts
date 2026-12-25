@@ -137,6 +137,35 @@ describe("check --junit --sarif", () => {
   }, 120_000);
 });
 
+describe("check --known-failures", () => {
+  it("lists pinned known failures, keeps the Status failed and exit 1, and refuses a list with another digest", async () => {
+    // Every failing case of the first run, as the run directory lists them (witnesses show one per group).
+    const first = JSON.parse((await cli("check", "--contract", contract, "--candidate", candidate, "--json")).stdout) as { run: { id: string } };
+    const groups = JSON.parse(readFileSync(join(runsDir, first.run.id, "groups.json"), "utf8")) as Record<string, { obligation: string; cases: { case: unknown }[] }>;
+    const failing = Object.values(groups).flatMap((g) => g.cases.map((c) => JSON.stringify({ obligation: g.obligation, input: c.case, reason: "upper case is intended" })));
+    expect(failing.length).toBeGreaterThan(1);
+    const list = join(root, "known.jsonl");
+    writeFileSync(list, failing.join("\n") + "\n");
+    const sha = fileSha256(list);
+    const r = await cli("check", "--contract", contract, "--candidate", candidate, "--json", "--known-failures", list, "--known-sha256", sha);
+    expect(r.code, r.stderr).toBe(1);
+    const json = JSON.parse(r.stdout);
+    expect(json.status).toBe("failed");
+    expect(json.known).toMatchObject({ sha256: sha, knownOnly: true });
+    expect(json.known.matched).toBe(json.known.failing);
+
+    const other = join(root, "other.jsonl");
+    writeFileSync(other, failing[0] + "\n");
+    const partial = await cli("check", "--contract", contract, "--candidate", candidate, "--json", "--known-failures", other, "--known-sha256", fileSha256(other));
+    expect(partial.code).toBe(1);
+    expect(JSON.parse(partial.stdout).known).toMatchObject({ matched: 1, knownOnly: false });
+
+    const wrong = await cli("check", "--contract", contract, "--candidate", candidate, "--known-failures", list, "--known-sha256", "0".repeat(64));
+    expect(wrong.code).toBe(2);
+    expect(wrong.stderr).toMatch(/not the pinned/);
+  }, 120_000);
+});
+
 describe("project and review CI files", () => {
   it("writes app replay files with one failing testcase per differing case", async () => {
     const dir = join(root, "app");

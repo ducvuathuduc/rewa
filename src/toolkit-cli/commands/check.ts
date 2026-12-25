@@ -8,6 +8,7 @@ import { CheckUsageError, runCheck } from "../../rewa/check.js";
 import { type Contract, ContractError, contractDigest, contractPair, loadContract, parseContract } from "../../rewa/contract.js";
 import { fileSha256 } from "../../rewa/digest.js";
 import { checkJUnit } from "../../rewa/junit.js";
+import { type KnownFailures, KnownFailuresError, applyKnownFailures, loadKnownFailures } from "../../rewa/known-failures.js";
 import { renderSummary, statusLine } from "../../rewa/report.js";
 import { checkSarif, writeCiFiles } from "../../rewa/sarif.js";
 import { exitCodeFor } from "../../rewa/status.js";
@@ -100,6 +101,8 @@ export const checkCommand: CommandSpec = {
     { name: "unit", kind: "string", value: "<file>#<symbol>", description: "One-Obligation mode: the Unit.", example: "--unit pkgs/core/src/isValid/index.ts#isValid" },
     { name: "repo", kind: "dir", value: "<dir>", description: "One-Obligation mode: source checkout.", example: "--repo vendor/date-fns" },
     { name: "trace", kind: "file", value: "<file>", description: "One-Obligation mode: the Trace_File Oracle.", example: "--trace examples/date-fns-isvalid/range.trace" },
+    { name: "known-failures", kind: "file", value: "<file>", description: "JSONL of known failing cases ({obligation, input}). Listed as known; the Status stays failed.", example: "--known-failures known.jsonl" },
+    { name: "known-sha256", kind: "string", value: "<digest>", description: "Owner-pinned SHA-256 of the known-failures file. Required with --known-failures.", example: "--known-sha256 <digest>" },
     { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
     { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
   ],
@@ -134,6 +137,15 @@ export const checkCommand: CommandSpec = {
       digest = contractDigest(b.raw);
       contractPath = join(runsDir, runId, "contract.json");
     }
+    if ((flags["known-failures"] === undefined) !== (flags["known-sha256"] === undefined))
+      throw new CliStop(2, "pass --known-failures and --known-sha256 together", true);
+    let known: KnownFailures | undefined;
+    try {
+      if (flags["known-failures"] !== undefined) known = loadKnownFailures(flags["known-failures"] as string, flags["known-sha256"] as string);
+    } catch (e) {
+      if (e instanceof KnownFailuresError) throw new CliStop(2, e.message);
+      throw e;
+    }
     const only = flags.only === undefined ? undefined : (flags.only as string).split(",").map((s) => s.trim()).filter((s) => s !== "");
     if (adhocRaw !== undefined) {
       mkdirSync(join(runsDir, runId), { recursive: true });
@@ -161,9 +173,12 @@ export const checkCommand: CommandSpec = {
         warn: (line) => io.err(`${line}\n`),
       });
       const pair = contractPair(contract);
-      if (json) io.out(`${JSON.stringify(out.result, null, 2)}\n`);
+      const knownSummary = known === undefined ? undefined : applyKnownFailures(out, known);
+      if (json) io.out(`${JSON.stringify(knownSummary === undefined ? out.result : { ...out.result, known: knownSummary }, null, 2)}\n`);
       else if (flags.quiet === true) io.out(`${statusLine(out.result, pair)}\n`);
       else io.out(renderSummary(out.result, pair));
+      if (knownSummary !== undefined && !json && flags.quiet !== true)
+        io.out(`Known failures   ${knownSummary.matched}/${knownSummary.failing} failing cases are listed${knownSummary.knownOnly ? "; every failure is known, the Status stays failed" : ""}\n`);
       return exitCodeFor(out.result.status);
     } catch (e) {
       if (e instanceof CheckUsageError) throw new CliStop(2, e.message);

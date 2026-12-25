@@ -52,6 +52,7 @@
 <li class="toc-h2"><a href="#guard">Guard</a></li>
 <li class="toc-h2"><a href="#project">Project</a></li>
 <li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+<li class="toc-h2"><a href="#drift">Drift</a></li>
 <li class="toc-h2"><a href="#mutation-testing">Mutation testing</a></li>
 <li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
 <li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>
@@ -95,6 +96,8 @@
 npx rewa-agents app replay --config rewa.app.json
 npx rewa-agents app verify --receipt runs/app-ID/receipt.json</code></pre></div>
 <p><code>app record</code> runs the source twice per case and exits 3 when the two runs differ; add <code>timestamps</code>, <code>uuids</code> or <code>crlf</code> to <code>normalize</code> when the difference is expected. <code>app replay</code> builds the candidate once, runs every recorded case in a fresh folder and exits 0, 1 or 3. <code>app verify</code> recomputes the receipt's digests (exit 4 when one changed; the reason says stale when the source moved on) and replays a pass again. <code>app drift --config rewa.app.json</code> runs the source and the candidate on every recorded case, also on a stale record, and lists each case whose answer changed: source changed, candidate still old, both differ, or a candidate regression. It exits 0 without drift and 1 with drift.</p>
+<h2 id="drift">Drift</h2>
+<p><code>npx rewa-agents drift --pair &lt;pair&gt; --unit &lt;unit&gt; --repo &lt;source&gt; --trace &lt;trace&gt;</code> records the source again on exactly the inputs, zones and locales of a trace, under its pinned environment, and lists each recorded case whose answer changed, with the old and the new answer. Add <code>--candidate &lt;dir&gt;</code> to check the candidate against both recordings: the verdict says whether it is still old, follows the changed source, differs from both or regressed. <code>--out &lt;file&gt;</code> keeps the new recording. It exits 0 without drift, 1 with drift and 3 when the source could not be recorded again. <code>verify</code> of a receipt whose source changed stays <code>invalid</code> and says the receipt is stale.</p>
 <h2 id="mutation-testing">Mutation testing</h2>
 <p><code>npx rewa-agents mutate --candidate port --suite escape</code> (or <code>--contract &lt;file&gt;</code> for <code>check</code>) copies a candidate that passes, plants one small change at a time (a flipped comparison, <code>+</code> for <code>-</code>, an integer one higher, <code>true</code> for <code>false</code>, <code>&amp;&amp;</code> for <code>||</code>) and runs the same gate on each copy. A change the gate still passes survived: no recorded case tells it apart. Add a case for each survivor, or confirm the change is equivalent. It exits 0 when every mutant was killed, 1 when one survived and 3 when the run was incomplete. Your files are never changed.</p>
 <h2 id="self-test-and-toolchains">Self test and toolchains</h2>
@@ -178,6 +181,7 @@ console.log(JSON.stringify(values.map(convert)));</code></pre></div>
                 <li class="toc-h2"><a href="#guard">Guard</a></li>
                 <li class="toc-h2"><a href="#project">Project</a></li>
                 <li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+                <li class="toc-h2"><a href="#drift">Drift</a></li>
                 <li class="toc-h2"><a href="#mutation-testing">Mutation testing</a></li>
                 <li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
                 <li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>
@@ -213,6 +217,7 @@ console.log(JSON.stringify(values.map(convert)));</code></pre></div>
 <li class="toc-h2"><a href="#guard">Guard</a></li>
 <li class="toc-h2"><a href="#project">Project</a></li>
 <li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+<li class="toc-h2"><a href="#drift">Drift</a></li>
 <li class="toc-h2"><a href="#mutation-testing">Mutation testing</a></li>
 <li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
 <li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>
@@ -261,6 +266,7 @@ console.log(JSON.stringify(values.map(convert)));</code></pre></div>
                 <li class="toc-h2"><a href="#guard">Guard</a></li>
                 <li class="toc-h2"><a href="#project">Project</a></li>
                 <li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+                <li class="toc-h2"><a href="#drift">Drift</a></li>
                 <li class="toc-h2"><a href="#mutation-testing">Mutation testing</a></li>
                 <li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
                 <li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>

@@ -52,6 +52,7 @@ Also: `3f3566d` fix: load the TypeScript compiler lazily in the package planner;
 - `rewa doctor --task <task>` and `--json` (exit 5 when a toolchain is missing). `0e35d8a` feat(doctor): add --task and --json and export doctorReport
 - `rewa mutate`: plants small changes in a copy of a passing candidate and lists the ones the gate still passes. `bb32225` feat: rewa mutate plants small changes in a copy of a passing candidate and lists the survivors (W20)
 - `rewa app drift`: lists the recorded cases whose answers changed in the source or the candidate; `app verify` and `verify` name a receipt whose source changed as stale (decision still invalid). `ddedc64` feat: rewa app drift lists recorded cases whose answers changed in the source or the candidate (W27); `3edc166` feat(verify): name a receipt whose source changed since the check as stale (W27)
+- `rewa drift`: records the source again on a trace's inputs and lists the changed answers, with a candidate verdict. `src/rewa/drift.ts`, `src/toolkit-cli/commands/drift.ts` (W27)
 - Experimental Rattle target, not verified on a real Rattle toolchain. `b882925` feat: add experimental rattle target (unverified on a real Rattle toolchain)
 
 ### Agents, plugins and hooks

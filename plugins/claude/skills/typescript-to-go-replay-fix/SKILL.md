@@ -5,7 +5,7 @@ description: Replay and fix divergences in a TypeScript to Go port with REWA. Re
 
 # Replay a Go port and fix its divergences
 
-Invoke with `/twinport:typescript-to-go-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
+Invoke with `/rewa:typescript-to-go-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
 
 ## Steps
 

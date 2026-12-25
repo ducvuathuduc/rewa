@@ -5,7 +5,7 @@ description: Review a port from JavaScript to TypeScript made with REWA. Checks 
 
 # Review a JavaScript to TypeScript port
 
-Invoke with `/twinport:javascript-to-typescript-review-port` in Claude Code. This Skill reads files and changes none.
+Invoke with `/rewa:javascript-to-typescript-review-port` in Claude Code. This Skill reads files and changes none.
 
 ## Steps
 

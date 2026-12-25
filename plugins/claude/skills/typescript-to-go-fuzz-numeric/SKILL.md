@@ -5,7 +5,7 @@ description: Fuzz numeric edges of a TypeScript to Go port with REWA. Runs seede
 
 # Fuzz the numeric edges of a Go port
 
-Invoke with `/twinport:typescript-to-go-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
+Invoke with `/rewa:typescript-to-go-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
 
 ## Steps
 

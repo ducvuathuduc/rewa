@@ -5,7 +5,7 @@ description: Review a port from Python to TypeScript made with REWA. Checks the 
 
 # Review a Python to TypeScript port
 
-Invoke with `/twinport:python-to-typescript-review-port` in Claude Code. This Skill reads files and changes none.
+Invoke with `/rewa:python-to-typescript-review-port` in Claude Code. This Skill reads files and changes none.
 
 ## Steps
 

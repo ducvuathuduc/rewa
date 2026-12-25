@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { CATALOG_PRODUCT, type Product } from "../product.js";
+import { REWA, type Product } from "../product.js";
 import {
   AGENT_TARGETS,
   type AgentTarget,
@@ -19,7 +19,7 @@ import {
   countsLine,
   generateCatalog,
 } from "./generator.js";
-import { renderShells } from "./plugin-shells.js";
+import { DEFAULT_PACKAGE_NAME, pluginMcpLaunch, renderShells } from "./plugin-shells.js";
 
 /** Output directories of the three Plugin_Packages, relative to the repo root. */
 export const PLUGIN_DIRS = {
@@ -53,14 +53,13 @@ interface DraftFile extends BuiltFile {
 }
 
 const ENV_REFERENCE = /^\$\{(env:)?[A-Z][A-Z0-9_]*(:-)?\}$/;
-const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]*$/;
 
 /** True when `value` names an environment variable, never a literal key (Requirement 32.6). */
 export function isEnvReference(value: string): boolean {
   return ENV_REFERENCE.test(value);
 }
 
-function readVersion(root: string): string {
+function readPackage(root: string): { name: string; version: string } {
   const file = join(root, "package.json");
   let text: string;
   try {
@@ -79,7 +78,8 @@ function readVersion(root: string): string {
   if (typeof version !== "string" || version === "") {
     throw new CatalogRenderError("package.json", "version", "missing or empty");
   }
-  return version;
+  const name = (parsed as { name?: unknown } | null)?.name;
+  return { name: typeof name === "string" && name !== "" ? name : DEFAULT_PACKAGE_NAME, version };
 }
 
 /** One table row per Skill and per Subagent (Requirement 17.6). */
@@ -178,37 +178,32 @@ function serversOf(manifest: Record<string, unknown>, file: DraftFile): Record<s
   return out;
 }
 
-/** A server starts the MCP_Server by command name, and keys are env-var references only. */
-function checkServer(file: DraftFile, name: string, entry: Record<string, unknown>, mcpCommand: string): void {
+/**
+ * A server is named after the product and starts the MCP_Server with exactly
+ * `npx -y <package>@<exact version> mcp`. The REWA MCP tools need no key, so
+ * any `env` or `env_vars` entry fails the build.
+ */
+function checkServer(
+  file: DraftFile,
+  name: string,
+  entry: Record<string, unknown>,
+  launch: { command: string; args: string[] },
+  serverName: string,
+): void {
   const where = `mcpServers.${name}`;
+  if (name !== serverName) {
+    throw new CatalogRenderError(file.template, "mcpServers", `the server key must be "${serverName}"`);
+  }
   const command = entry.command;
-  if (typeof command !== "string" || command !== mcpCommand) {
-    throw new CatalogRenderError(file.template, `${where}.command`, `must be "${mcpCommand}"`);
+  if (typeof command !== "string" || command !== launch.command) {
+    throw new CatalogRenderError(file.template, `${where}.command`, `must be "${launch.command}"`);
   }
-  if (/[\\/]/.test(command)) {
-    throw new CatalogRenderError(file.template, `${where}.command`, "must be a command name with no path separator");
+  const args = entry.args;
+  if (!Array.isArray(args) || args.length !== launch.args.length || args.some((arg, i) => arg !== launch.args[i])) {
+    throw new CatalogRenderError(file.template, `${where}.args`, `must be ${JSON.stringify(launch.args)}`);
   }
-  const env = entry.env;
-  if (env !== undefined) {
-    if (env === null || typeof env !== "object" || Array.isArray(env)) {
-      throw new CatalogRenderError(file.template, `${where}.env`, "must be an object of environment variable references");
-    }
-    for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
-      if (typeof value !== "string" || !isEnvReference(value)) {
-        throw new CatalogRenderError(file.template, `${where}.env.${key}`, "must be an environment variable reference, not a value");
-      }
-    }
-  }
-  const envVars = entry.env_vars;
-  if (envVars !== undefined) {
-    if (!Array.isArray(envVars)) {
-      throw new CatalogRenderError(file.template, `${where}.env_vars`, "must be an array of environment variable names");
-    }
-    for (const item of envVars) {
-      if (typeof item !== "string" || !ENV_VAR_NAME.test(item)) {
-        throw new CatalogRenderError(file.template, `${where}.env_vars`, "must hold environment variable names only");
-      }
-    }
+  if (entry.env !== undefined || entry.env_vars !== undefined) {
+    throw new CatalogRenderError(file.template, `${where}.env`, "must not pass environment variables; the MCP tools need no key");
   }
 }
 
@@ -250,18 +245,22 @@ function checkDraft(file: DraftFile, forbidden: readonly string[]): void {
  * Renders the whole output tree in memory. Throws `CatalogRenderError` before
  * any file is written when a render, a name set or a manifest check fails.
  */
-export function buildCatalogTree(opts: { root: string; product?: Product; version?: string }): CatalogBuild {
+export function buildCatalogTree(opts: { root: string; product?: Product; version?: string; packageName?: string }): CatalogBuild {
   const root = resolve(opts.root);
-  const product = opts.product ?? CATALOG_PRODUCT;
-  const version = opts.version ?? readVersion(root);
+  const product = opts.product ?? REWA;
+  const pkg = opts.version !== undefined && opts.packageName !== undefined
+    ? { name: opts.packageName, version: opts.version }
+    : readPackage(root);
+  const version = opts.version ?? pkg.version;
+  const packageName = opts.packageName ?? pkg.name;
   const templatesDir = join(root, "templates");
-  const mcpCommand = `${product.cliName}-mcp`;
+  const launch = pluginMcpLaunch(version, packageName);
 
   const catalogs = {} as Record<AgentTarget, Catalog>;
   const shells = {} as Record<AgentTarget, ReturnType<typeof renderShells>>;
   for (const agent of AGENT_TARGETS) {
     catalogs[agent] = generateCatalog({ templatesDir, agent, product });
-    shells[agent] = renderShells(agent, { templatesDir, product, version });
+    shells[agent] = renderShells(agent, { templatesDir, product, version, packageName });
   }
 
   sameNames("Skill", catalogs.claude, catalogs.codex, "codex");
@@ -316,17 +315,17 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
     throw new CatalogRenderError("templates/plugins/claude/.claude-plugin/plugin.json", "manifest", "the Claude Code plugin manifest is missing");
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(claudeManifestFile, "manifest"), claudeManifestFile))) {
-    checkServer(claudeManifestFile, name, entry, mcpCommand);
+    checkServer(claudeManifestFile, name, entry, launch, product.cliName);
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(codexMcpFile, "mcpServers"), codexMcpFile))) {
-    checkServer(codexMcpFile, name, entry, mcpCommand);
+    checkServer(codexMcpFile, name, entry, launch, product.cliName);
   }
   const cursorMcpFile = byPath.get(`${PLUGIN_DIRS.cursor}/mcp.json`);
   if (!cursorMcpFile) {
     throw new CatalogRenderError("templates/plugins/cursor/mcp.json", "mcpServers", "the Cursor MCP config is missing");
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(cursorMcpFile, "mcpServers"), cursorMcpFile))) {
-    checkServer(cursorMcpFile, name, entry, mcpCommand);
+    checkServer(cursorMcpFile, name, entry, launch, product.cliName);
   }
 
   const docs: DraftFile = { path: DOCS_PAGE, content: renderDocsPage(catalogs.claude, product), template: DOCS_PAGE };

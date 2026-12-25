@@ -5,7 +5,7 @@ description: Fuzz numeric edges of a Python to Go port with REWA. Runs seeded di
 
 # Fuzz the numeric edges of a Go port
 
-Invoke with `/twinport:python-to-go-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
+Invoke with `/rewa:python-to-go-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
 
 ## Steps
 

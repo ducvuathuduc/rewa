@@ -5,7 +5,7 @@ description: Replay and fix divergences in a JavaScript to TypeScript port with 
 
 # Replay a TypeScript port and fix its divergences
 
-Invoke with `/twinport:javascript-to-typescript-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
+Invoke with `/rewa:javascript-to-typescript-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
 
 ## Steps
 

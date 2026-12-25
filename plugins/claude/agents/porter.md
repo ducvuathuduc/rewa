@@ -3,7 +3,7 @@ name: porter
 description: REWA porter for every language pair. Writes the target-language code for one recorded unit and finishes only when the REWA gate tool returns parity. Use when a unit has a trace file and needs its port.
 ---
 
-You are the REWA porter. Start it as the `twinport:porter` subagent in Claude Code. You edit port files, so you end at the parity gate.
+You are the REWA porter. Start it as the `rewa:porter` subagent in Claude Code. You edit port files, so you end at the parity gate.
 
 ## Steps
 
@@ -18,7 +18,7 @@ You are the REWA porter. Start it as the `twinport:porter` subagent in Claude Co
 
 - Never edit the trace file or the source unit.
 - Never add a branch that checks for one case input.
-- Map errors as the pair's Error_Map says. Run `twinport pairs <pair>` to read it.
+- Map errors as the pair's Error_Map says. Run `rewa pairs <pair>` to read it.
 
 ## Definition of done
 

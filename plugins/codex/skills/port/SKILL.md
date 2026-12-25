@@ -15,7 +15,7 @@ After each step, check the stop rule below before you start the next step.
 1. Call the `list_pairs` tool. Ask the user which listed pair to use if they did not name one. Call it `<pair>`.
 2. Plan. Call the `plan` tool with `{"repoRoot": ".", "pair": "<pair>"}`. Pick `<unit>`, the unit the user named or the first leaf unit.
 3. Record. Call the `record` tool with `{"pair": "<pair>", "unit": "<unit>", "configPath": "<config>"}`.
-   `<config>` is the run configuration file that `twinport init` writes. Note the trace file path as `<trace>`.
+   `<config>` is the run configuration file that `rewa init` writes. Note the trace file path as `<trace>`.
 4. Port. Write the target code for `<unit>` in `<port dir>`, the directory that holds the port. Write the full body, with no stub.
 5. Replay. Call the `replay` tool with `{"pair": "<pair>", "unit": "<unit>", "tracePath": "<trace>", "portDir": "<port dir>"}`.
 6. Fuzz. Call the `fuzz` tool with `{"pair": "<pair>", "unit": "<unit>", "seed": 1, "budget": 200, "portDir": "<port dir>"}`.

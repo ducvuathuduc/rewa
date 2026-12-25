@@ -5,7 +5,7 @@ description: Plan a module for a TypeScript to Go port with REWA. Lists every un
 
 # Plan a TypeScript module for a Go port
 
-Invoke with `/twinport:typescript-to-go-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
+Invoke with `/rewa:typescript-to-go-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
 
 ## Steps
 

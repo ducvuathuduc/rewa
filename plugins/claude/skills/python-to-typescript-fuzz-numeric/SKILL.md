@@ -5,7 +5,7 @@ description: Fuzz numeric edges of a Python to TypeScript port with REWA. Runs s
 
 # Fuzz the numeric edges of a TypeScript port
 
-Invoke with `/twinport:python-to-typescript-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
+Invoke with `/rewa:python-to-typescript-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
 
 ## Steps
 

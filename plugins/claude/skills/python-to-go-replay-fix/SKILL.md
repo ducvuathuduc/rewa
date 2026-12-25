@@ -5,7 +5,7 @@ description: Replay and fix divergences in a Python to Go port with REWA. Replay
 
 # Replay a Go port and fix its divergences
 
-Invoke with `/twinport:python-to-go-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
+Invoke with `/rewa:python-to-go-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
 
 ## Steps
 

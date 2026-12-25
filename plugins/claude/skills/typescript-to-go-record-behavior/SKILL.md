@@ -5,12 +5,12 @@ description: Record behavior of one TypeScript unit before a TypeScript to Go po
 
 # Record a TypeScript unit before the Go port
 
-Invoke with `/twinport:typescript-to-go-record-behavior` in Claude Code. This Skill writes only a trace file and audit log entries.
+Invoke with `/rewa:typescript-to-go-record-behavior` in Claude Code. This Skill writes only a trace file and audit log entries.
 
 ## Steps
 
 1. Call the `list_pairs` tool. Check that the result lists `typescript->go`. If it does not, stop and report the pairs it lists.
-2. Find the run configuration file in the repository root. If there is none, stop and ask the user to run `twinport init`.
+2. Find the run configuration file in the repository root. If there is none, stop and ask the user to run `rewa init`.
 3. Call the `record` tool with `{"pair": "typescript->go", "unit": "<unit>", "configPath": "<config>"}`.
    `<unit>` is the unit name from the `plan` tool. `<config>` is the run configuration file path.
 4. If the result is "approval required" or "denied", stop. Report the guard rule id to the user.

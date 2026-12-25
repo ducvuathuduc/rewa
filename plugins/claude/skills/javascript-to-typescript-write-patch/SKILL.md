@@ -5,7 +5,7 @@ description: Write the patch artifact for a JavaScript to TypeScript port with R
 
 # Write the patch artifact for a TypeScript port
 
-Invoke with `/twinport:javascript-to-typescript-write-patch` in Claude Code. This Skill writes a patch file, so it starts and ends at the parity gate.
+Invoke with `/rewa:javascript-to-typescript-write-patch` in Claude Code. This Skill writes a patch file, so it starts and ends at the parity gate.
 
 ## Steps
 

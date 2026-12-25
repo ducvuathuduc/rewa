@@ -9,7 +9,7 @@
     "twinport-mcp": "dist/mcp/main.js"
   },
   "bugs": {
-    "url": "https://github.com/ducvuathuduc/twinport/issues"
+    "url": "https://github.com/ducvuathuduc/inferathon-migration-agent/issues"
   },
   "dependencies": {
     "@lezer/rust": "1.0.3",
@@ -74,7 +74,7 @@
     "!**/*.exe",
     "!**/target/**"
   ],
-  "homepage": "https://github.com/ducvuathuduc/twinport#readme",
+  "homepage": "https://rewriteanything.tech/",
   "keywords": [
     "code-migration",
     "porting",
@@ -96,7 +96,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ducvuathuduc/twinport.git"
+    "url": "git+https://github.com/ducvuathuduc/inferathon-migration-agent.git"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -1,47 +1,37 @@
-# REWA parity workflow
+# REWA gate workflow
 
-Copy the block below into the repository's `AGENTS.md` so Codex follows the parity workflow.
+Copy the block below into the repository's `AGENTS.md` so Codex runs the REWA gate before it reports a port.
 
-<!-- twinport:parity:start -->
-A port lands only when the REWA parity gate returns verdict `parity`.
+<!-- rewa:gate:start -->
+Never report a port, conversion or repair as correct unless `rewa check` reports decision `passed` and `rewa verify` replays its receipt.
 
-### Plan the module
-
-```sh
-twinport plan --pair "typescript->go" --repo .
-```
-
-### Record the source behavior
+### Record the original behavior
 
 ```sh
-twinport record --pair "typescript->go" --unit addDays --config twinport.config.json --approve
+rewa record --pair "typescript->go" --unit "src/dates.ts#addDays" --repo . --runs-dir runs --approve
 ```
 
-### Port one unit
+### Check the candidate
 
 ```sh
-twinport port --pair "typescript->go" --unit addDays --port-dir port --approve
+rewa check --pair "typescript->go" --unit "src/dates.ts#addDays" --repo . --trace <trace file that record printed> --candidate port --json
 ```
 
-### Replay the trace against the port
+### Read the witness and repair
 
 ```sh
-twinport replay --pair "typescript->go" --unit addDays --trace traces/addDays.trace.jsonl --port-dir port --approve
+rewa evidence show --id <evidence id from the check result> --run runs/<check run>
 ```
 
-### Fuzz the unit
+Write a native failing test from the witness, fix the port, and run `rewa check` again.
+
+### Verify the receipt
 
 ```sh
-twinport fuzz --pair "typescript->go" --unit addDays --seed 1 --budget 200 --port-dir port --approve
+rewa verify --receipt runs/<check run>/receipt.json --contract runs/<check run>/contract.json --candidate port --json
 ```
 
-### Run the parity gate
+When `rewa check` or `rewa verify` exits with any code other than 0, stop, do not claim the port is done, and report the decision, the receipt path and each witness.
 
-```sh
-twinport gate --pair "typescript->go" --unit addDays --trace traces/addDays.trace.jsonl --port-dir port --approve
-```
-
-When `twinport gate` exits with any code other than 0, stop, do not claim the port is done, and report the Parity_Report path it prints and each divergence.
-
-The same steps are available as MCP tools of the `twinport` server and as Skills invoked with `$<name>`.
-<!-- twinport:parity:end -->
+The same steps are available as MCP tools of the `rewa` server and as Skills invoked with `$rewa-gate`.
+<!-- rewa:gate:end -->

@@ -5,7 +5,7 @@ description: Port one unit from JavaScript to TypeScript with REWA. Writes the T
 
 # Port one JavaScript unit to TypeScript
 
-Invoke with `/twinport:javascript-to-typescript-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
+Invoke with `/rewa:javascript-to-typescript-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
 
 ## Steps
 

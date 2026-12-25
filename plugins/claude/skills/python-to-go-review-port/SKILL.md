@@ -5,7 +5,7 @@ description: Review a port from Python to Go made with REWA. Checks the parity r
 
 # Review a Python to Go port
 
-Invoke with `/twinport:python-to-go-review-port` in Claude Code. This Skill reads files and changes none.
+Invoke with `/rewa:python-to-go-review-port` in Claude Code. This Skill reads files and changes none.
 
 ## Steps
 

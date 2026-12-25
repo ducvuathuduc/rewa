@@ -5,7 +5,7 @@ description: Review a port from TypeScript to Go made with REWA. Checks the pari
 
 # Review a TypeScript to Go port
 
-Invoke with `/twinport:typescript-to-go-review-port` in Claude Code. This Skill reads files and changes none.
+Invoke with `/rewa:typescript-to-go-review-port` in Claude Code. This Skill reads files and changes none.
 
 ## Steps
 

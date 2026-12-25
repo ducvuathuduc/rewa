@@ -5,12 +5,12 @@ description: Record behavior of one Python unit before a Python to TypeScript po
 
 # Record a Python unit before the TypeScript port
 
-Invoke with `/twinport:python-to-typescript-record-behavior` in Claude Code. This Skill writes only a trace file and audit log entries.
+Invoke with `/rewa:python-to-typescript-record-behavior` in Claude Code. This Skill writes only a trace file and audit log entries.
 
 ## Steps
 
 1. Call the `list_pairs` tool. Check that the result lists `python->typescript`. If it does not, stop and report the pairs it lists.
-2. Find the run configuration file in the repository root. If there is none, stop and ask the user to run `twinport init`.
+2. Find the run configuration file in the repository root. If there is none, stop and ask the user to run `rewa init`.
 3. Call the `record` tool with `{"pair": "python->typescript", "unit": "<unit>", "configPath": "<config>"}`.
    `<unit>` is the unit name from the `plan` tool. `<config>` is the run configuration file path.
 4. If the result is "approval required" or "denied", stop. Report the guard rule id to the user.

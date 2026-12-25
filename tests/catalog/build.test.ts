@@ -1,10 +1,10 @@
-import { copyFileSync, cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DOCS_PAGE, buildCatalogTree, isEnvReference, writeCatalogTree, type CatalogBuild } from "../../src/catalog/build.js";
 import { countsLine, generateCatalog } from "../../src/catalog/generator.js";
-import { CATALOG_PRODUCT, type Product } from "../../src/product.js";
+import { REWA, type Product } from "../../src/product.js";
 
 const ROOT = process.cwd();
 const temps: string[] = [];
@@ -74,7 +74,7 @@ describe("Catalog_Build plugin sets (Req 15.3, 16.4)", () => {
       const differing = claude.map((line, i) => (line === codex[i] ? -1 : i)).filter((i) => i >= 0);
       expect(differing.length, skill.name).toBeGreaterThan(0);
       for (const i of differing) {
-        expect(claude[i], skill.name).toContain(`/${CATALOG_PRODUCT.cliName}:${skill.name}`);
+        expect(claude[i], skill.name).toContain(`/${REWA.cliName}:${skill.name}`);
         expect(codex[i], skill.name).toContain(`$${skill.name}`);
       }
     }
@@ -87,12 +87,12 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(files.has("plugins/claude/CLAUDE.md")).toBe(false);
     const manifest = JSON.parse(files.get("plugins/claude/.claude-plugin/plugin.json")!) as {
       name: string;
-      mcpServers: Record<string, { command: string }>;
+      mcpServers: Record<string, { command: string; args: string[] }>;
     };
-    expect(manifest.name).toBe(CATALOG_PRODUCT.cliName);
-    const servers = Object.keys(manifest.mcpServers);
-    expect(servers).toHaveLength(1);
-    expect(manifest.mcpServers[servers[0]!]!.command).toBe(`${CATALOG_PRODUCT.cliName}-mcp`);
+    expect(manifest.name).toBe("rewa");
+    expect(Object.keys(manifest.mcpServers)).toEqual(["rewa"]);
+    const version = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string }).version;
+    expect(manifest.mcpServers.rewa).toEqual({ command: "npx", args: ["-y", `rewa-agents@${version}`, "mcp"] });
   });
 
   it("wires the Codex manifest, both targets and the AGENTS.md block", () => {
@@ -107,8 +107,8 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(files.has("plugins/codex/.mcp.json")).toBe(true);
 
     const agents = files.get("plugins/codex/AGENTS.md")!;
-    const start = `<!-- ${CATALOG_PRODUCT.cliName}:parity:start -->`;
-    const end = `<!-- ${CATALOG_PRODUCT.cliName}:parity:end -->`;
+    const start = `<!-- ${REWA.cliName}:gate:start -->`;
+    const end = `<!-- ${REWA.cliName}:gate:end -->`;
     expect(agents.split(start).length - 1).toBe(1);
     expect(agents.split(end).length - 1).toBe(1);
     const from = agents.indexOf(start);
@@ -116,8 +116,8 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(from).toBeGreaterThan(-1);
     expect(to).toBeGreaterThan(from);
     const block = agents.slice(from, to);
-    const positions = ["plan", "record", "port", "replay", "fuzz", "gate"].map((command) =>
-      block.indexOf(`${CATALOG_PRODUCT.cliName} ${command} --pair`),
+    const positions = ["record --pair", "check --pair", "evidence show", "verify --receipt"].map((command) =>
+      block.indexOf(`${REWA.cliName} ${command}`),
     );
     for (const position of positions) expect(position).toBeGreaterThan(-1);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
@@ -125,7 +125,7 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
 
   it("ships the Cursor rule and its one-server mcp.json", () => {
     const files = byPath(buildCatalogTree({ root: ROOT }));
-    const rule = files.get(`plugins/cursor/rules/${CATALOG_PRODUCT.cliName}-parity.mdc`);
+    const rule = files.get("plugins/cursor/rules/rewa-gate.mdc");
     expect(rule).toBeDefined();
     const frontMatter = /^---\n([\s\S]*?)\n---\n/.exec(rule!);
     expect(frontMatter).not.toBeNull();
@@ -137,27 +137,25 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(Object.keys(mcp.mcpServers)).toHaveLength(1);
   });
 
-  it("names every key only by environment variable and rejects a literal value", () => {
+  it("launches the same npx entry in every plugin with no environment, and rejects any other shape", () => {
     const files = byPath(buildCatalogTree({ root: ROOT }));
-    const claude = JSON.parse(files.get("plugins/claude/.claude-plugin/plugin.json")!) as {
-      mcpServers: Record<string, { env?: Record<string, string> }>;
-    };
-    for (const server of Object.values(claude.mcpServers)) {
-      for (const value of Object.values(server.env ?? {})) expect(isEnvReference(value)).toBe(true);
+    const version = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string }).version;
+    const expected = { command: "npx", args: ["-y", `rewa-agents@${version}`, "mcp"] };
+    for (const path of ["plugins/claude/.claude-plugin/plugin.json", "plugins/codex/.mcp.json", "plugins/cursor/mcp.json"]) {
+      const config = JSON.parse(files.get(path)!) as { mcpServers: Record<string, unknown> };
+      expect(config.mcpServers, path).toEqual({ rewa: expected });
     }
-    const codex = JSON.parse(files.get("plugins/codex/.mcp.json")!) as {
-      mcpServers: Record<string, { env_vars: string[] }>;
-    };
-    for (const server of Object.values(codex.mcpServers)) {
-      expect(Array.isArray(server.env_vars)).toBe(true);
-      for (const name of server.env_vars) expect(name).toMatch(/^[A-Z][A-Z0-9_]*$/);
-    }
-    const cursor = JSON.parse(files.get("plugins/cursor/mcp.json")!) as {
-      mcpServers: Record<string, { env?: Record<string, string> }>;
-    };
-    for (const server of Object.values(cursor.mcpServers)) {
-      for (const value of Object.values(server.env ?? {})) expect(isEnvReference(value)).toBe(true);
-    }
+    const temp = tempDir();
+    cpSync(join(ROOT, "templates"), join(temp, "templates"), { recursive: true });
+    copyFileSync(join(ROOT, "package.json"), join(temp, "package.json"));
+    const codexMcp = join(temp, "templates", "plugins", "codex", ".mcp.json");
+    const shipped = readFileSync(codexMcp, "utf8");
+    writeFileSync(codexMcp, shipped.replace('"mcp"]', '"mcp"], "env_vars": ["SIE_API_KEY"]'));
+    expect(() => buildCatalogTree({ root: temp })).toThrow(/must not pass environment variables/);
+    writeFileSync(codexMcp, '{ "mcpServers": { "twinport": { "command": "twinport-mcp", "args": [] } } }\n');
+    expect(() => buildCatalogTree({ root: temp })).toThrow(/server key must be "rewa"/);
+    writeFileSync(codexMcp, shipped.replace('"mcp"]', '"mcp", "--approve"]'));
+    expect(() => buildCatalogTree({ root: temp })).toThrow(/args/);
     expect(isEnvReference("abc123literal")).toBe(false);
     expect(isEnvReference("${SIE_API_KEY:-}")).toBe(true);
     expect(isEnvReference("${env:SIE_API_KEY}")).toBe(true);
@@ -165,13 +163,13 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
 
   it("holds no confirmed product name when given a test product (Req 23.3)", () => {
     const test: Product = { displayName: "Zzprod", cliName: "zzprod" };
-    const build = buildCatalogTree({ root: ROOT, product: test });
+    const build = buildCatalogTree({ root: ROOT, product: test, version: "9.9.9", packageName: "zzprod-pkg" });
     for (const file of build.files) {
-      expect(file.path.toLowerCase(), file.path).not.toContain(CATALOG_PRODUCT.cliName);
-      expect(file.content.toLowerCase(), file.path).not.toContain(CATALOG_PRODUCT.cliName);
-      expect(file.content.toLowerCase(), file.path).not.toContain(CATALOG_PRODUCT.displayName.toLowerCase());
+      expect(file.path.toLowerCase(), file.path).not.toContain(REWA.cliName);
+      expect(file.content.toLowerCase(), file.path).not.toContain(REWA.cliName);
+      expect(file.content.toLowerCase(), file.path).not.toContain(REWA.displayName.toLowerCase());
     }
-    expect(build.files.some((file) => file.path === "plugins/cursor/rules/zzprod-parity.mdc")).toBe(true);
+    expect(build.files.some((file) => file.path === "plugins/cursor/rules/zzprod-gate.mdc")).toBe(true);
   });
 });
 

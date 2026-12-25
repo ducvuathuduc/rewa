@@ -10,7 +10,7 @@ Invoke with `$python-to-typescript-map-errors` in Codex. This Skill edits the po
 ## Steps
 
 1. Call the `list_pairs` tool. Check that the result lists `python->typescript`. If it does not, stop and report the pairs it lists.
-2. Run `twinport pairs python->typescript` and read its Error_Map table. Each row maps a source error kind to a target error kind.
+2. Run `rewa pairs python->typescript` and read its Error_Map table. Each row maps a source error kind to a target error kind.
 3. Call the `replay` tool with `{"pair": "python->typescript", "unit": "<unit>", "tracePath": "<trace>", "portDir": "<port dir>"}`.
    `<unit>` is the unit name, `<trace>` the trace file path and `<port dir>` the port directory.
 4. Call the `parity_report` tool with `{"reportPath": "<report>"}`. `<report>` is the parity report path from step 3.

@@ -5,7 +5,7 @@ description: Write the patch artifact for a Python to Go port with REWA. Produce
 
 # Write the patch artifact for a Go port
 
-Invoke with `/twinport:python-to-go-write-patch` in Claude Code. This Skill writes a patch file, so it starts and ends at the parity gate.
+Invoke with `/rewa:python-to-go-write-patch` in Claude Code. This Skill writes a patch file, so it starts and ends at the parity gate.
 
 ## Steps
 

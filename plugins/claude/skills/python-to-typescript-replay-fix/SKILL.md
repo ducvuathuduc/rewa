@@ -5,7 +5,7 @@ description: Replay and fix divergences in a Python to TypeScript port with REWA
 
 # Replay a TypeScript port and fix its divergences
 
-Invoke with `/twinport:python-to-typescript-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
+Invoke with `/rewa:python-to-typescript-replay-fix` in Claude Code. This Skill edits the port, so it ends at the parity gate.
 
 ## Steps
 

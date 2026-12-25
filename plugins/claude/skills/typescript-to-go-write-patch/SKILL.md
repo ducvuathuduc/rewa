@@ -5,7 +5,7 @@ description: Write the patch artifact for a TypeScript to Go port with REWA. Pro
 
 # Write the patch artifact for a Go port
 
-Invoke with `/twinport:typescript-to-go-write-patch` in Claude Code. This Skill writes a patch file, so it starts and ends at the parity gate.
+Invoke with `/rewa:typescript-to-go-write-patch` in Claude Code. This Skill writes a patch file, so it starts and ends at the parity gate.
 
 ## Steps
 

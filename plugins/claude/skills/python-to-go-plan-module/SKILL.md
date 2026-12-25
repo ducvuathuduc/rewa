@@ -5,7 +5,7 @@ description: Plan a module for a Python to Go port with REWA. Lists every unit w
 
 # Plan a Python module for a Go port
 
-Invoke with `/twinport:python-to-go-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
+Invoke with `/rewa:python-to-go-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
 
 ## Steps
 

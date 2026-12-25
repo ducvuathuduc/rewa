@@ -5,7 +5,7 @@ description: Port one unit from Python to Go with REWA. Writes the Go code for o
 
 # Port one Python unit to Go
 
-Invoke with `/twinport:python-to-go-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
+Invoke with `/rewa:python-to-go-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
 
 ## Steps
 

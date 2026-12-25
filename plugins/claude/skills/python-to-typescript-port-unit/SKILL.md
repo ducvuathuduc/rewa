@@ -5,7 +5,7 @@ description: Port one unit from Python to TypeScript with REWA. Writes the TypeS
 
 # Port one Python unit to TypeScript
 
-Invoke with `/twinport:python-to-typescript-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
+Invoke with `/rewa:python-to-typescript-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
 
 ## Steps
 

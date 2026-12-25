@@ -5,12 +5,12 @@ description: Map errors for a TypeScript to Go port with REWA. Makes the Go port
 
 # Map TypeScript errors to Go errors
 
-Invoke with `/twinport:typescript-to-go-map-errors` in Claude Code. This Skill edits the port, so it ends at the parity gate.
+Invoke with `/rewa:typescript-to-go-map-errors` in Claude Code. This Skill edits the port, so it ends at the parity gate.
 
 ## Steps
 
 1. Call the `list_pairs` tool. Check that the result lists `typescript->go`. If it does not, stop and report the pairs it lists.
-2. Run `twinport pairs typescript->go` and read its Error_Map table. Each row maps a source error kind to a target error kind.
+2. Run `rewa pairs typescript->go` and read its Error_Map table. Each row maps a source error kind to a target error kind.
 3. Call the `replay` tool with `{"pair": "typescript->go", "unit": "<unit>", "tracePath": "<trace>", "portDir": "<port dir>"}`.
    `<unit>` is the unit name, `<trace>` the trace file path and `<port dir>` the port directory.
 4. Call the `parity_report` tool with `{"reportPath": "<report>"}`. `<report>` is the parity report path from step 3.

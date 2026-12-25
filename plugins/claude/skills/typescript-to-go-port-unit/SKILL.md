@@ -5,7 +5,7 @@ description: Port one unit from TypeScript to Go with REWA. Writes the Go code f
 
 # Port one TypeScript unit to Go
 
-Invoke with `/twinport:typescript-to-go-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
+Invoke with `/rewa:typescript-to-go-port-unit` in Claude Code. This Skill edits files, so it ends at the parity gate.
 
 ## Steps
 

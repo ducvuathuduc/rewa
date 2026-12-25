@@ -5,7 +5,7 @@ description: Plan a module for a Python to TypeScript port with REWA. Lists ever
 
 # Plan a Python module for a TypeScript port
 
-Invoke with `/twinport:python-to-typescript-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
+Invoke with `/rewa:python-to-typescript-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
 
 ## Steps
 

@@ -5,7 +5,7 @@ description: Pin clock and locale for a JavaScript to TypeScript port with REWA.
 
 # Pin the clock and the locale for a TypeScript port
 
-Invoke with `/twinport:javascript-to-typescript-pin-clock-locale` in Claude Code. This Skill edits code, so it ends at the parity gate.
+Invoke with `/rewa:javascript-to-typescript-pin-clock-locale` in Claude Code. This Skill edits code, so it ends at the parity gate.
 
 The pinned defaults are the instant `2026-01-15T12:00:00.000Z`, the zone `UTC`, the locale `en-US` and the seed `1`.
 

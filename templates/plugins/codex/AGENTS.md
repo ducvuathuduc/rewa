@@ -1,47 +1,37 @@
-# {{product}} parity workflow
+# {{product}} gate workflow
 
-Copy the block below into the repository's `AGENTS.md` so Codex follows the parity workflow.
+Copy the block below into the repository's `AGENTS.md` so Codex runs the {{product}} gate before it reports a port.
 
-<!-- {{plugin}}:parity:start -->
-A port lands only when the {{product}} parity gate returns verdict `parity`.
+<!-- {{plugin}}:gate:start -->
+Never report a port, conversion or repair as correct unless `{{cli}} check` reports decision `passed` and `{{cli}} verify` replays its receipt.
 
-### Plan the module
-
-```sh
-{{plugin}} plan --pair "typescript->go" --repo .
-```
-
-### Record the source behavior
+### Record the original behavior
 
 ```sh
-{{plugin}} record --pair "typescript->go" --unit addDays --config {{plugin}}.config.json --approve
+{{cli}} record --pair "typescript->go" --unit "src/dates.ts#addDays" --repo . --runs-dir runs --approve
 ```
 
-### Port one unit
+### Check the candidate
 
 ```sh
-{{plugin}} port --pair "typescript->go" --unit addDays --port-dir port --approve
+{{cli}} check --pair "typescript->go" --unit "src/dates.ts#addDays" --repo . --trace <trace file that record printed> --candidate port --json
 ```
 
-### Replay the trace against the port
+### Read the witness and repair
 
 ```sh
-{{plugin}} replay --pair "typescript->go" --unit addDays --trace traces/addDays.trace.jsonl --port-dir port --approve
+{{cli}} evidence show --id <evidence id from the check result> --run runs/<check run>
 ```
 
-### Fuzz the unit
+Write a native failing test from the witness, fix the port, and run `{{cli}} check` again.
+
+### Verify the receipt
 
 ```sh
-{{plugin}} fuzz --pair "typescript->go" --unit addDays --seed 1 --budget 200 --port-dir port --approve
+{{cli}} verify --receipt runs/<check run>/receipt.json --contract runs/<check run>/contract.json --candidate port --json
 ```
 
-### Run the parity gate
+When `{{cli}} check` or `{{cli}} verify` exits with any code other than 0, stop, do not claim the port is done, and report the decision, the receipt path and each witness.
 
-```sh
-{{plugin}} gate --pair "typescript->go" --unit addDays --trace traces/addDays.trace.jsonl --port-dir port --approve
-```
-
-When `{{plugin}} gate` exits with any code other than 0, stop, do not claim the port is done, and report the Parity_Report path it prints and each divergence.
-
-The same steps are available as MCP tools of the `{{mcpServer}}` server and as Skills invoked with `$<name>`.
-<!-- {{plugin}}:parity:end -->
+The same steps are available as MCP tools of the `{{mcpServer}}` server and as Skills invoked with `${{cli}}-gate`.
+<!-- {{plugin}}:gate:end -->

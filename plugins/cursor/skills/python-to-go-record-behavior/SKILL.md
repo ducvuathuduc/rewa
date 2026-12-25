@@ -10,7 +10,7 @@ Invoke with `/python-to-go-record-behavior` in Cursor. This Skill writes only a 
 ## Steps
 
 1. Call the `list_pairs` tool. Check that the result lists `python->go`. If it does not, stop and report the pairs it lists.
-2. Find the run configuration file in the repository root. If there is none, stop and ask the user to run `twinport init`.
+2. Find the run configuration file in the repository root. If there is none, stop and ask the user to run `rewa init`.
 3. Call the `record` tool with `{"pair": "python->go", "unit": "<unit>", "configPath": "<config>"}`.
    `<unit>` is the unit name from the `plan` tool. `<config>` is the run configuration file path.
 4. If the result is "approval required" or "denied", stop. Report the guard rule id to the user.

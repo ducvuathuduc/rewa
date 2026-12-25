@@ -1,7 +1,7 @@
 {
   "name": "{{plugin}}",
   "version": "{{version}}",
-  "description": "Parity skills and MCP server for porting code between languages; a port lands only at parity gate verdict parity.",
+  "description": "Gate skills and MCP server that check a code port against the original; report a port as correct only after check passes and verify replays its receipt.",
   "author": {
     "name": "{{product}} contributors"
   },
@@ -16,6 +16,6 @@
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "{{product}}",
-    "shortDescription": "Behavioral parity for code ports"
+    "shortDescription": "Check that a code port behaves like the original"
   }
 }

@@ -2,18 +2,21 @@
 // 16.1). Each shell is a plain file under `templates/plugins/<agent>/`,
 // rendered with the same `renderTemplate` as the Catalog. The output path is
 // the template path relative to that directory, with one exception: the Cursor
-// rule template `rules/parity.mdc` renders to `rules/<plugin>-parity.mdc`.
+// rule template `rules/gate.mdc` renders to `rules/<plugin>-gate.mdc`.
 
 import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CATALOG_PRODUCT, type Product } from "../product.js";
+import { REWA, type Product } from "../product.js";
 import { type AgentTarget, CatalogRenderError, renderTemplate } from "./generator.js";
 
 /** Shell templates live under `<templatesDir>/plugins/<agent>/`. */
 export const PLUGIN_TEMPLATES_SUBDIR = "plugins";
 
+/** The npm package the plugins launch with `npx -y <package>@<version> mcp`. */
+export const DEFAULT_PACKAGE_NAME = "rewa-agents";
+
 /** The one template whose output name carries the plugin name. */
-const CURSOR_RULE_TEMPLATE = "rules/parity.mdc";
+const CURSOR_RULE_TEMPLATE = "rules/gate.mdc";
 
 export interface RenderedShell {
   /** Output path relative to `plugins/<agent>/`, `/`-separated. */
@@ -24,18 +27,27 @@ export interface RenderedShell {
 }
 
 /** The parameter values every shell template may place. */
-export function shellParams(product: Product, version: string): Record<string, string> {
+export function shellParams(product: Product, version: string, packageName: string = DEFAULT_PACKAGE_NAME): Record<string, string> {
   return {
     plugin: product.cliName,
     product: product.displayName,
+    cli: product.cliName,
     version,
-    mcpCommand: `${product.cliName}-mcp`,
+    npmPackage: packageName,
     mcpServer: product.cliName,
   };
 }
 
+/**
+ * The one MCP launch every plugin config carries: `npx -y <package>@<exact version> mcp`.
+ * The REWA MCP tools need no key, so the entry passes no environment.
+ */
+export function pluginMcpLaunch(version: string, packageName: string = DEFAULT_PACKAGE_NAME): { command: string; args: string[] } {
+  return { command: "npx", args: ["-y", `${packageName}@${version}`, "mcp"] };
+}
+
 function outputPath(agent: AgentTarget, rel: string, product: Product): string {
-  if (agent === "cursor" && rel === CURSOR_RULE_TEMPLATE) return `rules/${product.cliName}-parity.mdc`;
+  if (agent === "cursor" && rel === CURSOR_RULE_TEMPLATE) return `rules/${product.cliName}-gate.mdc`;
   return rel;
 }
 
@@ -65,10 +77,10 @@ function listTemplateFiles(absDir: string, rel: string, template: string): strin
  */
 export function renderShells(
   agent: AgentTarget,
-  opts: { templatesDir: string; product?: Product; version: string },
+  opts: { templatesDir: string; product?: Product; version: string; packageName?: string },
 ): RenderedShell[] {
-  const product = opts.product ?? CATALOG_PRODUCT;
-  const params = shellParams(product, opts.version);
+  const product = opts.product ?? REWA;
+  const params = shellParams(product, opts.version, opts.packageName);
   const dir = join(opts.templatesDir, PLUGIN_TEMPLATES_SUBDIR, agent);
   const dirLabel = `templates/${PLUGIN_TEMPLATES_SUBDIR}/${agent}`;
   const files = listTemplateFiles(dir, "", dirLabel);

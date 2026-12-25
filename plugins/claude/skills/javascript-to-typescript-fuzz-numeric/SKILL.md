@@ -5,7 +5,7 @@ description: Fuzz numeric edges of a JavaScript to TypeScript port with REWA. Ru
 
 # Fuzz the numeric edges of a TypeScript port
 
-Invoke with `/twinport:javascript-to-typescript-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
+Invoke with `/rewa:javascript-to-typescript-fuzz-numeric` in Claude Code. This Skill can edit the port, so it ends at the parity gate.
 
 ## Steps
 

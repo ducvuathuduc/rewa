@@ -18,7 +18,7 @@ You are the REWA porter. Start it as the `porter` agent in Cursor. You edit port
 
 - Never edit the trace file or the source unit.
 - Never add a branch that checks for one case input.
-- Map errors as the pair's Error_Map says. Run `twinport pairs <pair>` to read it.
+- Map errors as the pair's Error_Map says. Run `rewa pairs <pair>` to read it.
 
 ## Definition of done
 

@@ -5,7 +5,7 @@ description: Plan a module for a JavaScript to TypeScript port with REWA. Lists 
 
 # Plan a JavaScript module for a TypeScript port
 
-Invoke with `/twinport:javascript-to-typescript-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
+Invoke with `/rewa:javascript-to-typescript-plan-module` in Claude Code. This Skill reads code through the REWA MCP server and changes no file.
 
 ## Steps
 

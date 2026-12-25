@@ -9,7 +9,7 @@
     "twinport-mcp": "dist/mcp/main.js"
   },
   "bugs": {
-    "url": "https://github.com/ducvuathuduc/twinport/issues"
+    "url": "https://github.com/ducvuathuduc/inferathon-migration-agent/issues"
   },
   "dependencies": {
     "@lezer/rust": "1.0.3",
@@ -53,6 +53,8 @@
     "docs/upgrade.md",
     "docs/parity-with-upstream.md",
     "THIRD_PARTY_NOTICES.md",
+    "server.json",
+    "gemini-extension.json",
     "bench/upstream-compare/README.md",
     "bench/upstream-compare/results.json",
     "bench/upstream-compare/rust-hh/**",
@@ -74,7 +76,7 @@
     "!**/*.exe",
     "!**/target/**"
   ],
-  "homepage": "https://github.com/ducvuathuduc/twinport#readme",
+  "homepage": "https://rewriteanything.tech/",
   "keywords": [
     "code-migration",
     "porting",
@@ -90,13 +92,14 @@
     "python"
   ],
   "license": "MIT",
+  "mcpName": "io.github.ducvuathuduc/rewa",
   "name": "rewa-agents",
   "optionalDependencies": {
     "@relate/relate": "1.6.0"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ducvuathuduc/twinport.git"
+    "url": "git+https://github.com/ducvuathuduc/inferathon-migration-agent.git"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

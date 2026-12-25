@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSy
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isDeepStrictEqual } from "node:util";
-import { entry, installEntry, uninstallEntry, type Format, type Settings } from "./config.js";
+import { entry, installEntry, mergeEntry, mergedMatches, uninstallEntry, unmergeEntry, type Format, type Settings } from "./config.js";
 
 export interface SetupContext {
   cwd: string;
@@ -13,7 +13,12 @@ export interface SetupContext {
 }
 
 type Definition =
-  | { kind: "config"; path: string[]; format: Format; value: Settings }
+  /**
+   * `merge` names a marker found in every REWA handler: when the entry already
+   * exists, REWA's groups are added to its event arrays instead of failing,
+   * and uninstall removes only the groups that hold the marker.
+   */
+  | { kind: "config"; path: string[]; format: Format; value: Settings; merge?: string }
   | { kind: "text"; text: string; standalone?: boolean; label?: string };
 
 export type Target = Definition & { file: string; id: string; projectRoot?: string };
@@ -24,6 +29,8 @@ type RecordFile = {
   after: string;
   target: Target;
   undo?: Undo;
+  /** The exact file before a merge, so uninstall restores it byte for byte when nothing else changed. */
+  beforeText?: string;
 };
 
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -95,12 +102,16 @@ function update(target: Target, existing: string | undefined) {
     return raw + (raw && !raw.endsWith("\n") ? "\n\n" : raw ? "\n" : "") + target.text;
   }
   const [bom, body] = splitBom(raw);
-  if (entry(target.format, body, target.path) !== undefined) throw new Error("the requested configuration entry already exists");
+  if (entry(target.format, body, target.path) !== undefined) {
+    if (!target.merge) throw new Error("the requested configuration entry already exists");
+    return bom + mergeEntry(target.format, body, target.path, target.value, target.merge);
+  }
   return bom + installEntry(target.format, body, target.path, target.value);
 }
 
 function matches(target: Target, raw: string) {
   if (target.kind === "text") return target.standalone ? raw === target.text : raw.includes(target.text);
+  if (target.merge) return mergedMatches(target.format, splitBom(raw)[1], target.path, target.value);
   return isDeepStrictEqual(entry(target.format, splitBom(raw)[1], target.path), target.value);
 }
 
@@ -108,6 +119,7 @@ function removeEntry(record: RecordFile, raw: string): string | undefined {
   const { target, undo } = record;
   if (digest(raw) === record.after) {
     if (record.before === undefined) return undefined;
+    if (record.beforeText !== undefined && digest(record.beforeText) === record.before) return record.beforeText;
     if (undo) {
       const restored = raw.slice(0, undo.offset) + raw.slice(undo.offset + undo.length);
       if (digest(restored) === record.before) return restored;
@@ -118,6 +130,11 @@ function removeEntry(record: RecordFile, raw: string): string | undefined {
     return raw.replace(target.text, "");
   }
   const [bom, body] = splitBom(raw);
+  if (target.merge) {
+    const result = unmergeEntry(target.format, body, target.path, target.value, target.merge);
+    if (mergedMatches(target.format, result, target.path, target.value)) throw new Error("could not verify uninstall");
+    return bom + result;
+  }
   const result = uninstallEntry(target.format, body, target.path, target.value);
   if (entry(target.format, result, target.path) !== undefined) throw new Error("could not verify uninstall");
   return bom + result;
@@ -182,7 +199,9 @@ function install(options: Options, state: string): Result {
       result.lines.push("--- " + target.file, "+++ " + target.file, "+ " + describe(target));
       if (!options.dryRun) {
         if (!prior || upgrading) {
-          const next: RecordFile = { version: 1, target, before: hash(base), after: digest(updated), undo: insertSpan(base ?? "", updated) };
+          const undo = insertSpan(base ?? "", updated);
+          const next: RecordFile = { version: 1, target, before: hash(base), after: digest(updated), undo };
+          if (target.kind === "config" && target.merge && base !== undefined && !undo) next.beforeText = base;
           atomicWrite(metadataFile, JSON.stringify(next) + "\n", metadata);
         }
         try {

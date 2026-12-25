@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkCatalog, runCatalogCheck } from "../../scripts/catalog-check.js";
 import { GATE_RULE_TEMPLATE } from "../../src/catalog/generator.js";
-import { CATALOG_PRODUCT } from "../../src/product.js";
+import { REWA } from "../../src/product.js";
 
 // Task 17.3: Catalog check (Requirements 15.6, 17.3, 17.5, 17.7, 17.8).
 
@@ -21,6 +21,7 @@ function tempCopy(): string {
   temps.push(dir);
   cpSync(join(ROOT, "templates"), join(dir, "templates"), { recursive: true });
   cpSync(join(ROOT, "plugins"), join(dir, "plugins"), { recursive: true });
+  cpSync(join(ROOT, "skills"), join(dir, "skills"), { recursive: true });
   cpSync(join(ROOT, "site", "docs-src"), join(dir, "site", "docs-src"), { recursive: true });
   copyFileSync(join(ROOT, "package.json"), join(dir, "package.json"));
   for (const file of ["README.md", join("site", "index.html")]) {
@@ -41,7 +42,7 @@ function edit(root: string, path: string, change: (text: string) => string): voi
   writeFileSync(file, change(readFileSync(file, "utf8")), "utf8");
 }
 
-const EDIT_SKILL = "typescript-to-go-port-unit";
+const EDIT_SKILL = "rewa-gate";
 const claudeSkill = `plugins/claude/skills/${EDIT_SKILL}/SKILL.md`;
 const codexSkill = `plugins/codex/skills/${EDIT_SKILL}/SKILL.md`;
 
@@ -66,9 +67,20 @@ describe("catalog-check on a temp copy (Req 17.5)", () => {
   it("names a planted stray file and exits 1", () => {
     const root = tempCopy();
     writeFileSync(join(root, "plugins", "claude", "skills", "stray.txt"), "stray\n");
+    mkdirSync(join(root, "skills", "old-skill"));
+    writeFileSync(join(root, "skills", "old-skill", "SKILL.md"), "---\nname: old-skill\ndescription: Old.\n---\n");
     const { code, err } = run(root);
     expect(code).toBe(1);
     expect(err).toContain("plugins/claude/skills/stray.txt: stray:");
+    expect(err).toContain("skills/old-skill/SKILL.md: stray:");
+  });
+
+  it("names a root Skill that differs from the generator", () => {
+    const root = tempCopy();
+    edit(root, "skills/rewa-review/SKILL.md", (t) => `${t}hand edit\n`);
+    const { code, err } = run(root);
+    expect(code).toBe(1);
+    expect(err).toContain("skills/rewa-review/SKILL.md: differs:");
   });
 
   it("names a missing generated file and a changed committed file", () => {
@@ -132,7 +144,7 @@ describe("catalog-check Codex vs Claude Code (Req 15.6)", () => {
     const claude = readFileSync(join(ROOT, ...claudeSkill.split("/")), "utf8");
     const codex = readFileSync(join(ROOT, ...codexSkill.split("/")), "utf8");
     expect(claude).not.toBe(codex);
-    expect(claude).toContain(`/${CATALOG_PRODUCT.cliName}:${EDIT_SKILL}`);
+    expect(claude).toContain(`/${REWA.cliName}:${EDIT_SKILL}`);
     expect(checkCatalog(ROOT).failures.filter((f) => f.rule.startsWith("codex"))).toEqual([]);
   });
 });

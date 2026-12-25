@@ -1,11 +1,8 @@
 {
   "mcpServers": {
     "{{mcpServer}}": {
-      "command": "{{mcpCommand}}",
-      "args": [],
-      "env": {
-        "SIE_API_KEY": "${env:SIE_API_KEY}"
-      }
+      "command": "npx",
+      "args": ["-y", "{{npmPackage}}@{{version}}", "mcp"]
     }
   }
 }

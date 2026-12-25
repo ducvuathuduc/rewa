@@ -37,10 +37,10 @@ function frontMatter(src: string): { data: Record<string, string>; body: string 
   return { data, body: lines.slice(end + 1).join("\n") };
 }
 
-/** True when the rule body states the parity rule and the record, replay, fuzz and gate commands. */
+/** True when the rule body states the gate rule and the record, check and verify commands. */
 function statesParityRule(body: string): boolean {
-  const rule = /lands only (when|at)[^.\n]*parity gate[^.\n]*verdict[^.\n]*parity/i.test(body);
-  const commands = ["record", "replay", "fuzz", "gate"].every((c) => new RegExp(`\\btwinport ${c}\\b`).test(body));
+  const rule = /never report[^.\n]*correct unless[^.\n]*check[^.\n]*passed[^.\n]*verify[^.\n]*receipt/i.test(body);
+  const commands = ["record", "check", "verify"].every((c) => new RegExp(`\\brewa ${c}\\b`).test(body));
   return rule && commands;
 }
 
@@ -82,19 +82,20 @@ const cursorMcp = (): Record<string, ServerEntry> => mcpServers(JSON.parse(readF
 describe("Cursor_Plugin layout (Req 16.1)", () => {
   it("has .cursor-plugin/plugin.json that parses and names the plugin", () => {
     const manifest = JSON.parse(readFileSync(join(CURSOR, ".cursor-plugin", "plugin.json"), "utf8")) as Record<string, unknown>;
-    expect(manifest.name).toBe("twinport");
+    expect(manifest.name).toBe("rewa");
     expect(typeof manifest.description).toBe("string");
     expect((manifest.description as string).length).toBeGreaterThan(0);
   });
 
-  it("mcp.json parses and defines exactly one stdio entry launching twinport-mcp", () => {
+  it("mcp.json parses and defines exactly one stdio entry named rewa launching npx rewa-agents mcp", () => {
     const servers = cursorMcp();
-    const entries = Object.values(servers);
-    expect(entries).toHaveLength(1);
-    const [entry] = entries;
-    expect(isStdio(entry!)).toBe(true);
-    expect(entry!.command).toBe("twinport-mcp");
-    expect(Array.isArray(entry!.args ?? [])).toBe(true);
+    expect(Object.keys(servers)).toEqual(["rewa"]);
+    const entry = servers.rewa!;
+    expect(isStdio(entry)).toBe(true);
+    expect(entry.command).toBe("npx");
+    const version = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string }).version;
+    expect(entry.args).toEqual(["-y", `rewa-agents@${version}`, "mcp"]);
+    expect(entry.env).toBeUndefined();
   });
 
   it("has skills/ and agents/ directories with Catalog entries", () => {
@@ -107,8 +108,8 @@ describe("Cursor_Plugin rules (Req 16.1, 16.5)", () => {
   const rulesDir = join(CURSOR, "rules");
   const rules = readdirSync(rulesDir).filter((n) => n.endsWith(".mdc"));
 
-  it("rules/twinport-parity.mdc is present", () => {
-    expect(rules).toContain("twinport-parity.mdc");
+  it("rules/rewa-gate.mdc is present", () => {
+    expect(rules).toEqual(["rewa-gate.mdc"]);
   });
 
   it("every .mdc rule has front matter with a non-empty description", () => {
@@ -120,8 +121,8 @@ describe("Cursor_Plugin rules (Req 16.1, 16.5)", () => {
     }
   });
 
-  it("twinport-parity.mdc is alwaysApply true and states the parity rule with record, replay, fuzz and gate", () => {
-    const fm = frontMatter(readFileSync(join(rulesDir, "twinport-parity.mdc"), "utf8"))!;
+  it("rewa-gate.mdc is alwaysApply true and states the gate rule with record, check and verify", () => {
+    const fm = frontMatter(readFileSync(join(rulesDir, "rewa-gate.mdc"), "utf8"))!;
     expect(fm.data.alwaysApply).toBe("true");
     expect(statesParityRule(fm.body)).toBe(true);
   });
@@ -135,9 +136,10 @@ describe("Cursor_Plugin rules (Req 16.1, 16.5)", () => {
   });
 
   it("the parity-rule detector rejects a rule without the verdict or a command", () => {
-    expect(statesParityRule("A port lands only when the Twinport parity gate returns verdict `parity`.\ntwinport record\ntwinport replay\ntwinport fuzz\ntwinport gate")).toBe(true);
-    expect(statesParityRule("Ports are nice.\ntwinport record\ntwinport replay\ntwinport fuzz\ntwinport gate")).toBe(false);
-    expect(statesParityRule("A port lands only when the Twinport parity gate returns verdict `parity`.\ntwinport record\ntwinport gate")).toBe(false);
+    const rule = "Never report a port as correct unless `rewa check` reports decision `passed` and `rewa verify` replays its receipt.";
+    expect(statesParityRule(`${rule}\nrewa record\nrewa check\nrewa verify`)).toBe(true);
+    expect(statesParityRule("Ports are nice.\nrewa record\nrewa check\nrewa verify")).toBe(false);
+    expect(statesParityRule("Never report a port as correct unless check reports decision passed and verify replays its receipt.\nrewa record")).toBe(false);
   });
 });
 
@@ -152,19 +154,19 @@ describe("Cursor_Plugin catalog matches the Claude_Code_Plugin (Req 16.4, 16.5)"
 });
 
 describe("Archived manual Cursor configuration snippets (Req 16.2, 16.5)", () => {
-  it("every mcpServers snippet parses as JSON and starts twinport-mcp with the plugin's command and args", () => {
+  // The archived page documents the deprecated `twinport-mcp` alias bin, which
+  // package.json still ships; the plugin itself launches `npx rewa-agents mcp`.
+  it("every mcpServers snippet parses as JSON and starts the deprecated twinport-mcp alias as stdio", () => {
     const md = readFileSync(INSTALL_PAGE, "utf8");
     const snippets = jsonSnippets(md);
-    const [plugin] = Object.values(cursorMcp());
+    const bins = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { bin: Record<string, string> }).bin;
+    expect(bins["twinport-mcp"]).toBeTypeOf("string");
     for (const s of snippets) {
       let parsed: unknown;
       expect(() => (parsed = JSON.parse(s)), `snippet parses:\n${s}`).not.toThrow();
-      const entries = Object.values(mcpServers(parsed)).filter((e) => e.command === plugin!.command);
+      const entries = Object.values(mcpServers(parsed)).filter((e) => e.command === "twinport-mcp");
       expect(entries.length, "snippet has a twinport-mcp entry").toBeGreaterThan(0);
-      for (const e of entries) {
-        expect(isStdio(e)).toBe(true);
-        expect(e.args ?? []).toEqual(plugin!.args ?? []);
-      }
+      for (const e of entries) expect(isStdio(e)).toBe(true);
     }
     expect(md).toContain(".cursor/mcp.json");
     expect(md).toContain("~/.cursor/mcp.json");

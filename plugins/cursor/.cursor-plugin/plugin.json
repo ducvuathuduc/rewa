@@ -1,8 +1,8 @@
 {
-  "name": "twinport",
+  "name": "rewa",
   "displayName": "REWA",
   "version": "0.2.0-beta.3",
-  "description": "Parity skills, subagents and MCP server for porting code between languages; a port lands only at parity gate verdict parity.",
+  "description": "Gate skills, subagents and MCP server that check a code port against the original; report a port as correct only after check passes and verify replays its receipt.",
   "author": {
     "name": "REWA contributors"
   },

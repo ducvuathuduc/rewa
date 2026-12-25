@@ -1,0 +1,32 @@
+---
+description: REWA gate rule. Report a port as correct only after check passes and verify replays its receipt. Record, check, repair and verify commands.
+alwaysApply: true
+---
+
+Never report a port, conversion or repair as correct unless `rewa check` reports status `passed` and `rewa verify` replays its receipt with decision `passed`.
+
+### Record the original behavior
+
+```sh
+rewa record --pair "typescript->go" --unit "src/dates.ts#addDays" --repo source --approve
+```
+
+### Check the candidate
+
+```sh
+rewa check --pair "typescript->go" --unit "src/dates.ts#addDays" --repo source --trace <trace file that record printed> --candidate port --json
+```
+
+### Repair from the witness
+
+Read each witness with `rewa evidence show --id <evidence id from the check result>`. Write a native failing test from it, fix the port, and run `rewa check` again.
+
+### Verify the receipt
+
+```sh
+rewa verify --receipt runs/<check run>/receipt.json --contract runs/<check run>/contract.json --candidate port --json
+```
+
+When `rewa check` or `rewa verify` exits with any code other than 0, stop, do not claim the port is done, and report the status, the receipt path and each witness.
+
+Never edit a trace file, a contract or the source unit to make a case pass. Take the status from the `check` and `verify` results only.

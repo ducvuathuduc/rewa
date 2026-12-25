@@ -16,8 +16,8 @@ import {
   writeCatalog,
   type GeneratorIo,
 } from "../../src/catalog/generator.js";
-import { CATALOG_PAIRS, PORT_SKILL, ROLES, TASK_KINDS } from "../../src/catalog/task-kinds.js";
-import { CATALOG_PRODUCT, type Product } from "../../src/product.js";
+import { GATE_SKILLS, REFERENCE_PAIRS, ROLES } from "../../src/catalog/task-kinds.js";
+import { REWA, type Product } from "../../src/product.js";
 import { findBanned } from "../../scripts/lib/banned-words.js";
 import { EM_DASH, splitBodyParagraphs } from "../../scripts/lib/style-check.js";
 
@@ -51,15 +51,17 @@ function capture(argv: string[]): { code: number; out: string; err: string } {
   return { code: runGenerator(argv, io), out, err };
 }
 
+const FILE_COUNT = GATE_SKILLS.length + REFERENCE_PAIRS.length + ROLES.length;
+
 describe("Catalog_Generator determinism (Req 17.4)", () => {
-  it.each(AGENT_TARGETS)("renders byte-identical files twice into two temp dirs for %s", (agent) => {
+  it.each([...AGENT_TARGETS, "skills"])("renders byte-identical files twice into two temp dirs for %s", (agent) => {
     const a = tempDir();
     const b = tempDir();
     expect(capture(["--out", a, "--agent", agent]).code).toBe(0);
     expect(capture(["--out", b, "--agent", agent]).code).toBe(0);
     const filesA = listFiles(a);
     expect(filesA).toEqual(listFiles(b));
-    expect(filesA.length).toBe(9 * CATALOG_PAIRS.length + 1 + ROLES.length);
+    expect(filesA.length).toBe(FILE_COUNT);
     const forbidden = [a, b, process.cwd(), DEFAULT_TEMPLATES_DIR, userInfo().username, hostname()]
       .filter((v) => v.length >= 3)
       .map((v) => v.toLowerCase());
@@ -75,23 +77,23 @@ describe("Catalog_Generator determinism (Req 17.4)", () => {
 });
 
 describe("Catalog counts (Req 14.5, 17.1, 17.2, 17.3)", () => {
-  it("renders 9 Skills per pair plus port, and 6 Subagents, and prints the counts", () => {
+  it("renders the 4 gate Skills, one reference page per registered pair and 6 Subagents", () => {
     const catalog = generateCatalog();
-    expect(TASK_KINDS).toHaveLength(9);
-    expect(ROLES.map((r) => r.slug)).toEqual([
-      "planner",
-      "recorder",
-      "porter",
-      "parity-reviewer",
-      "numeric-auditor",
-      "safety-reviewer",
-    ]);
-    expect(catalog.skills).toHaveLength(TASK_KINDS.length * CATALOG_PAIRS.length + 1);
+    expect(catalog.skills.map((s) => s.name)).toEqual(["rewa-gate", "rewa-review", "rewa-repair-guard", "rewa-package-port"]);
+    expect(ROLES.map((r) => r.slug)).toEqual(["planner", "recorder", "porter", "parity-reviewer", "numeric-auditor", "safety-reviewer"]);
     expect(catalog.agents).toHaveLength(ROLES.length);
+    expect(REFERENCE_PAIRS.map((p) => p.id)).toEqual([
+      "typescript->go",
+      "python->go",
+      "javascript->typescript",
+      "python->typescript",
+      "typescript->rust",
+      "python->rust",
+    ]);
+    expect(catalog.references.map((r) => r.path)).toEqual(REFERENCE_PAIRS.map((p) => `skills/rewa-gate/references/${p.slug}.md`));
     expect(capture([]).out).toBe(`${countsLine(catalog)}\n`);
-    expect(countsLine(catalog)).toBe(`Catalog: ${catalog.skills.length} Skills, ${catalog.agents.length} Subagents`);
+    expect(countsLine(catalog)).toBe("Catalog: 4 Skills, 6 Subagents");
   });
-  // Property 13 (pair and template subsets, determinism, naming) lives in tests/catalog/catalog.prop.test.ts.
 });
 
 describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => {
@@ -102,44 +104,33 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
       expect(e.name).toMatch(NAME_PATTERN);
       expect(e.description.length).toBeGreaterThanOrEqual(1);
       expect(e.description.length).toBeLessThanOrEqual(MAX_DESCRIPTION);
-      expect(e.content.startsWith(`---\nname: ${e.name}\ndescription: ${e.description}\n---\n`)).toBe(true);
+      expect(e.content.startsWith(`---\nname: ${e.name}\ndescription: ${e.description}\n`)).toBe(true);
+    }
+    for (const s of catalog.skills) expect(s.content).toMatch(/^license: MIT$/m);
+  });
+
+  it("links every reference page from the gate Skill", () => {
+    const gate = catalog.skills.find((s) => s.name === "rewa-gate")!;
+    for (const ref of catalog.references) {
+      const rel = ref.path.replace("skills/rewa-gate/", "");
+      expect(gate.content).toContain(`(${rel})`);
     }
   });
 
-  it("names the source language, the target language and the task kind in each pair Skill description", () => {
-    for (const pair of CATALOG_PAIRS) {
-      for (const kind of TASK_KINDS) {
-        const skill = catalog.skills.find((s) => s.name === `${pair.slug}-${kind.slug}`);
-        expect(skill, `${pair.slug}-${kind.slug}`).toBeDefined();
-        const d = skill!.description.toLowerCase();
-        expect(d).toContain(pair.params.source.toLowerCase());
-        expect(d).toContain(pair.params.target.toLowerCase());
-        expect(d).toContain(kind.title.toLowerCase().replace(/_/g, " "));
-        expect(skill!.pair).toBe(pair.id);
-      }
-    }
-  });
-
-  it("puts the parity gate rule in every Skill that edits files", () => {
+  it("puts the gate rule in every Skill that edits files", () => {
     const editing = catalog.skills.filter((s) => s.editsFiles);
-    expect(editing.length).toBe(6 * CATALOG_PAIRS.length + 1);
+    expect(editing.map((s) => s.name)).toEqual(["rewa-gate", "rewa-repair-guard", "rewa-package-port"]);
     for (const s of editing) {
       expect(s.content).toContain(GATE_RULE_TEMPLATE);
-      expect(s.content).toContain("verdict `parity`");
+      expect(s.content).toContain("Never report a port as correct unless");
     }
   });
 
-  it("runs plan, record, port, replay, fuzz and gate in order in the port Skill and stops on non-parity", () => {
-    const port = catalog.skills.find((s) => s.name === PORT_SKILL.slug)!;
-    expect(port.pair).toBeNull();
-    const at = ["2. Plan.", "3. Record.", "4. Port.", "5. Replay.", "6. Fuzz.", "7. Gate."].map((m) => port.content.indexOf(m));
+  it("runs record, check, evidence, verify in order in the gate Skill", () => {
+    const gate = catalog.skills.find((s) => s.name === "rewa-gate")!;
+    const at = ["rewa record --pair", "rewa check --pair", "rewa evidence show", "rewa verify --receipt"].map((m) => gate.content.indexOf(m));
     for (const i of at) expect(i).toBeGreaterThan(-1);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
-    expect(port.content).toContain("run no later step and write no patch artifact");
-    expect(port.content).toContain("`trace tampered`");
-    for (const tool of ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report"]) {
-      expect(port.content).toContain(`\`${tool}\` tool`);
-    }
   });
 
   it("renders only the invocation lines differently across agents", () => {
@@ -147,18 +138,19 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
     const codex = generateCatalog({ agent: "codex" });
     expect(codex.skills.map((s) => s.name)).toEqual(claude.skills.map((s) => s.name));
     for (let i = 0; i < claude.skills.length; i++) {
-      const a = claude.skills[i].content.split("\n");
-      const b = codex.skills[i].content.split("\n");
+      const a = claude.skills[i]!.content.split("\n");
+      const b = codex.skills[i]!.content.split("\n");
       expect(b.length).toBe(a.length);
       const diff = a.map((line, j) => (line === b[j] ? -1 : j)).filter((j) => j >= 0);
       expect(diff.length).toBe(1);
-      expect(a[diff[0]]).toContain(`/${CATALOG_PRODUCT.cliName}:${claude.skills[i].name}`);
-      expect(b[diff[0]]).toContain(`$${claude.skills[i].name}`);
+      expect(a[diff[0]!]).toContain(`/${REWA.cliName}:${claude.skills[i]!.name}`);
+      expect(b[diff[0]!]).toContain(`$${claude.skills[i]!.name}`);
     }
+    expect(codex.references).toEqual(claude.references);
   });
 
   it("follows the style guide: no banned word, no em dash, sentences of 25 words or fewer", () => {
-    for (const e of [...catalog.skills, ...catalog.agents]) {
+    for (const e of [...catalog.skills, ...catalog.agents, ...catalog.references.map((r) => ({ name: r.path, content: r.content, description: "" }))]) {
       expect(findBanned(e.content), e.name).toEqual([]);
       expect(e.content.includes(EM_DASH), e.name).toBe(false);
       const body = e.content.replace(/^---\n[\s\S]*?\n---\n/, "");
@@ -174,13 +166,14 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
 
   it("reads the product name from the Product constant (Req 23.3)", () => {
     const test: Product = { displayName: "Zeta Test Name", cliName: "zeta-test" };
-    const c = generateCatalog({ product: test });
-    for (const e of [...c.skills, ...c.agents]) {
-      expect(e.content.toLowerCase()).not.toContain(CATALOG_PRODUCT.displayName.toLowerCase());
-      expect(e.content.toLowerCase()).not.toContain(CATALOG_PRODUCT.cliName);
+    const c = generateCatalog({ product: test, packageName: "zeta-pkg" });
+    for (const e of [...c.skills, ...c.agents, ...c.references]) {
+      // Schema identifiers such as rewa.contract/1 and the .rewa/ state directory name a format, not the product.
+      const text = e.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook)\b|\.rewa\b/g, "");
+      expect(text.toLowerCase()).not.toContain(REWA.cliName);
     }
-    expect(c.skills.some((s) => s.content.includes("Zeta Test Name"))).toBe(true);
-    expect(c.skills.find((s) => s.name === "port")!.content).toContain("`/zeta-test:port`");
+    expect(c.skills.map((s) => s.name)).toEqual(["zeta-test-gate", "zeta-test-review", "zeta-test-repair-guard", "zeta-test-package-port"]);
+    expect(c.skills.find((s) => s.name === "zeta-test-gate")!.content).toContain("`/zeta-test:zeta-test-gate`");
   });
 });
 
@@ -201,7 +194,7 @@ describe("Catalog render failures (Req 17.9)", () => {
 
   it("exits 1, names the template and parameter, and leaves the output directory unchanged", () => {
     const templates = brokenTemplates(
-      "skills/map-errors.md.tmpl",
+      "skills/rewa-review.md.tmpl",
       "---\nname: {{name}}\ndescription: x {{noSuchParam}}\n---\n",
     );
     const out = tempDir();
@@ -211,27 +204,37 @@ describe("Catalog render failures (Req 17.9)", () => {
     const r = capture(["--out", out, "--templates", templates]);
     expect(r.code).toBe(1);
     expect(r.out).toBe("");
-    expect(r.err).toContain("templates/skills/map-errors.md.tmpl");
+    expect(r.err).toContain("templates/skills/rewa-review.md.tmpl");
     expect(r.err).toContain('parameter "noSuchParam"');
     expect(listFiles(out)).toEqual(before);
     expect(readFileSync(join(out, "skills", "kept", "SKILL.md"), "utf8")).toBe("committed\n");
   });
 
-  it("fails the pair-agnostic port Skill when it references a pair parameter", () => {
-    const templates = brokenTemplates("skills/port.md.tmpl", "---\nname: {{name}}\ndescription: {{source}}\n---\n");
+  it("fails a gate Skill that references a pair parameter", () => {
+    const templates = brokenTemplates("skills/rewa-gate.md.tmpl", "---\nname: {{name}}\ndescription: {{source}}\n---\n");
     const r = capture(["--templates", templates]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain('templates/skills/port.md.tmpl: parameter "source"');
+    expect(r.err).toContain('templates/skills/rewa-gate.md.tmpl: parameter "source"');
   });
 
   it("fails an editing Skill that drops the gate rule", () => {
     const templates = brokenTemplates(
-      "skills/port-unit.md.tmpl",
-      "---\nname: {{name}}\ndescription: Port {{source}} to {{target}}.\n---\n\nNo gate here.\n",
+      "skills/rewa-repair-guard.md.tmpl",
+      "---\nname: {{name}}\ndescription: Guard a port repair.\nlicense: MIT\ncompatibility: {{compatibility}}\n---\n\nNo gate here.\n",
     );
     const r = capture(["--templates", templates]);
     expect(r.code).toBe(1);
-    expect(r.err).toContain('templates/skills/port-unit.md.tmpl: parameter "gateRule"');
+    expect(r.err).toContain('templates/skills/rewa-repair-guard.md.tmpl: parameter "gateRule"');
+  });
+
+  it("fails a Skill without license MIT or with a body over 500 lines", () => {
+    const noLicense = brokenTemplates("skills/rewa-review.md.tmpl", "---\nname: {{name}}\ndescription: Review a port.\n---\n\nBody.\n");
+    expect(capture(["--templates", noLicense]).err).toContain('parameter "license"');
+    const long = brokenTemplates(
+      "skills/rewa-review.md.tmpl",
+      `---\nname: {{name}}\ndescription: Review a port.\nlicense: MIT\ncompatibility: {{compatibility}}\n---\n${"line\n".repeat(501)}`,
+    );
+    expect(capture(["--templates", long]).err).toContain('parameter "body"');
   });
 
   it("exits 2 on a usage error", () => {
@@ -244,6 +247,6 @@ describe("Catalog render failures (Req 17.9)", () => {
     const out = tempDir();
     expect(() => generateCatalog({ templatesDir: join(out, "none") })).toThrow(CatalogRenderError);
     expect(listFiles(out)).toEqual([]);
-    expect(writeCatalog(out, generateCatalog()).length).toBe(9 * CATALOG_PAIRS.length + 1 + 6);
+    expect(writeCatalog(out, generateCatalog()).length).toBe(FILE_COUNT);
   });
 });

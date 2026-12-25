@@ -2,15 +2,16 @@
 // 15.3, 15.5, 16.1, 16.4, 17.6, 17.9, 32.6).
 //
 // Renders the three Plugin_Packages from one Catalog plus the plugin shells,
-// and the Docs_Site Skills and agents page. Everything is rendered and checked
-// in memory first, so a failure writes nothing. `writeCatalogTree` then writes
-// only changed bytes and removes files the build no longer produces, but only
-// under the three plugin directories.
+// the agent-neutral Skills under `skills/`, and the Docs_Site Skills and
+// agents page. Everything is rendered and checked in memory first, so a
+// failure writes nothing. `writeCatalogTree` then writes only changed bytes and
+// removes files the build no longer produces, but only under the output
+// directories (`OUTPUT_DIRS`).
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { CATALOG_PRODUCT, type Product } from "../product.js";
+import { REWA, type Product } from "../product.js";
 import {
   AGENT_TARGETS,
   type AgentTarget,
@@ -19,7 +20,7 @@ import {
   countsLine,
   generateCatalog,
 } from "./generator.js";
-import { renderShells } from "./plugin-shells.js";
+import { DEFAULT_PACKAGE_NAME, pluginMcpLaunch, renderShells } from "./plugin-shells.js";
 
 /** Output directories of the three Plugin_Packages, relative to the repo root. */
 export const PLUGIN_DIRS = {
@@ -27,6 +28,12 @@ export const PLUGIN_DIRS = {
   codex: "plugins/codex",
   cursor: "plugins/cursor",
 } as const;
+
+/** The agent-neutral Skills at the repository root, for `npx skills add <repo>`. */
+export const SKILLS_DIR = "skills";
+
+/** Every directory the build owns: it writes there and removes files it no longer produces. */
+export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SKILLS_DIR];
 
 /** The Docs_Site Skills and agents page (Requirement 17.6). */
 export const DOCS_PAGE = "site/docs-src/skills-and-agents.md";
@@ -53,14 +60,13 @@ interface DraftFile extends BuiltFile {
 }
 
 const ENV_REFERENCE = /^\$\{(env:)?[A-Z][A-Z0-9_]*(:-)?\}$/;
-const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]*$/;
 
 /** True when `value` names an environment variable, never a literal key (Requirement 32.6). */
 export function isEnvReference(value: string): boolean {
   return ENV_REFERENCE.test(value);
 }
 
-function readVersion(root: string): string {
+function readPackage(root: string): { name: string; version: string } {
   const file = join(root, "package.json");
   let text: string;
   try {
@@ -79,7 +85,8 @@ function readVersion(root: string): string {
   if (typeof version !== "string" || version === "") {
     throw new CatalogRenderError("package.json", "version", "missing or empty");
   }
-  return version;
+  const name = (parsed as { name?: unknown } | null)?.name;
+  return { name: typeof name === "string" && name !== "" ? name : DEFAULT_PACKAGE_NAME, version };
 }
 
 /** One table row per Skill and per Subagent (Requirement 17.6). */
@@ -178,37 +185,32 @@ function serversOf(manifest: Record<string, unknown>, file: DraftFile): Record<s
   return out;
 }
 
-/** A server starts the MCP_Server by command name, and keys are env-var references only. */
-function checkServer(file: DraftFile, name: string, entry: Record<string, unknown>, mcpCommand: string): void {
+/**
+ * A server is named after the product and starts the MCP_Server with exactly
+ * `npx -y <package>@<exact version> mcp`. The REWA MCP tools need no key, so
+ * any `env` or `env_vars` entry fails the build.
+ */
+function checkServer(
+  file: DraftFile,
+  name: string,
+  entry: Record<string, unknown>,
+  launch: { command: string; args: string[] },
+  serverName: string,
+): void {
   const where = `mcpServers.${name}`;
+  if (name !== serverName) {
+    throw new CatalogRenderError(file.template, "mcpServers", `the server key must be "${serverName}"`);
+  }
   const command = entry.command;
-  if (typeof command !== "string" || command !== mcpCommand) {
-    throw new CatalogRenderError(file.template, `${where}.command`, `must be "${mcpCommand}"`);
+  if (typeof command !== "string" || command !== launch.command) {
+    throw new CatalogRenderError(file.template, `${where}.command`, `must be "${launch.command}"`);
   }
-  if (/[\\/]/.test(command)) {
-    throw new CatalogRenderError(file.template, `${where}.command`, "must be a command name with no path separator");
+  const args = entry.args;
+  if (!Array.isArray(args) || args.length !== launch.args.length || args.some((arg, i) => arg !== launch.args[i])) {
+    throw new CatalogRenderError(file.template, `${where}.args`, `must be ${JSON.stringify(launch.args)}`);
   }
-  const env = entry.env;
-  if (env !== undefined) {
-    if (env === null || typeof env !== "object" || Array.isArray(env)) {
-      throw new CatalogRenderError(file.template, `${where}.env`, "must be an object of environment variable references");
-    }
-    for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
-      if (typeof value !== "string" || !isEnvReference(value)) {
-        throw new CatalogRenderError(file.template, `${where}.env.${key}`, "must be an environment variable reference, not a value");
-      }
-    }
-  }
-  const envVars = entry.env_vars;
-  if (envVars !== undefined) {
-    if (!Array.isArray(envVars)) {
-      throw new CatalogRenderError(file.template, `${where}.env_vars`, "must be an array of environment variable names");
-    }
-    for (const item of envVars) {
-      if (typeof item !== "string" || !ENV_VAR_NAME.test(item)) {
-        throw new CatalogRenderError(file.template, `${where}.env_vars`, "must hold environment variable names only");
-      }
-    }
+  if (entry.env !== undefined || entry.env_vars !== undefined) {
+    throw new CatalogRenderError(file.template, `${where}.env`, "must not pass environment variables; the MCP tools need no key");
   }
 }
 
@@ -250,19 +252,24 @@ function checkDraft(file: DraftFile, forbidden: readonly string[]): void {
  * Renders the whole output tree in memory. Throws `CatalogRenderError` before
  * any file is written when a render, a name set or a manifest check fails.
  */
-export function buildCatalogTree(opts: { root: string; product?: Product; version?: string }): CatalogBuild {
+export function buildCatalogTree(opts: { root: string; product?: Product; version?: string; packageName?: string }): CatalogBuild {
   const root = resolve(opts.root);
-  const product = opts.product ?? CATALOG_PRODUCT;
-  const version = opts.version ?? readVersion(root);
+  const product = opts.product ?? REWA;
+  const pkg = opts.version !== undefined && opts.packageName !== undefined
+    ? { name: opts.packageName, version: opts.version }
+    : readPackage(root);
+  const version = opts.version ?? pkg.version;
+  const packageName = opts.packageName ?? pkg.name;
   const templatesDir = join(root, "templates");
-  const mcpCommand = `${product.cliName}-mcp`;
+  const launch = pluginMcpLaunch(version, packageName);
 
   const catalogs = {} as Record<AgentTarget, Catalog>;
   const shells = {} as Record<AgentTarget, ReturnType<typeof renderShells>>;
   for (const agent of AGENT_TARGETS) {
-    catalogs[agent] = generateCatalog({ templatesDir, agent, product });
-    shells[agent] = renderShells(agent, { templatesDir, product, version });
+    catalogs[agent] = generateCatalog({ templatesDir, agent, product, packageName });
+    shells[agent] = renderShells(agent, { templatesDir, product, version, packageName });
   }
+  const standalone = generateCatalog({ templatesDir, agent: "skills", product, packageName });
 
   sameNames("Skill", catalogs.claude, catalogs.codex, "codex");
   sameNames("Skill", catalogs.claude, catalogs.cursor, "cursor");
@@ -273,9 +280,14 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
     const dir = PLUGIN_DIRS[agent];
     for (const shell of shells[agent]) drafts.push({ path: `${dir}/${shell.path}`, content: shell.content, template: shell.template });
     for (const entry of catalogs[agent].skills) drafts.push({ path: `${dir}/${entry.path}`, content: entry.content, template: entry.template });
+    for (const entry of catalogs[agent].references) drafts.push({ path: `${dir}/${entry.path}`, content: entry.content, template: entry.template });
     if (agent !== "codex") {
       for (const entry of catalogs[agent].agents) drafts.push({ path: `${dir}/${entry.path}`, content: entry.content, template: entry.template });
     }
+  }
+
+  for (const entry of [...standalone.skills, ...standalone.references]) {
+    drafts.push({ path: entry.path, content: entry.content, template: entry.template });
   }
 
   const byPath = new Map<string, DraftFile>();
@@ -310,23 +322,32 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   if (!codexMcpFile) {
     throw new CatalogRenderError(codexManifestFile.template, "mcpServers", 'the target "./.mcp.json" does not exist');
   }
+  // openai/codex#39895: a root plugin.json makes Codex load the plugin through
+  // the Agent Plugins loader, which ignores `hooks` and silently drops every
+  // hook. The Codex plugin therefore ships only .codex-plugin/plugin.json.
+  if (codexManifest.hooks !== "./hooks/hooks.json" || !byPath.has(`${PLUGIN_DIRS.codex}/hooks/hooks.json`)) {
+    throw new CatalogRenderError(codexManifestFile.template, "hooks", 'must be "./hooks/hooks.json" and the file must exist');
+  }
+  if (byPath.has(`${PLUGIN_DIRS.codex}/plugin.json`)) {
+    throw new CatalogRenderError(codexManifestFile.template, "manifest", "a root plugin.json disables the Codex plugin hooks (openai/codex#39895)");
+  }
 
   const claudeManifestFile = byPath.get(`${PLUGIN_DIRS.claude}/.claude-plugin/plugin.json`);
   if (!claudeManifestFile) {
     throw new CatalogRenderError("templates/plugins/claude/.claude-plugin/plugin.json", "manifest", "the Claude Code plugin manifest is missing");
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(claudeManifestFile, "manifest"), claudeManifestFile))) {
-    checkServer(claudeManifestFile, name, entry, mcpCommand);
+    checkServer(claudeManifestFile, name, entry, launch, product.cliName);
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(codexMcpFile, "mcpServers"), codexMcpFile))) {
-    checkServer(codexMcpFile, name, entry, mcpCommand);
+    checkServer(codexMcpFile, name, entry, launch, product.cliName);
   }
   const cursorMcpFile = byPath.get(`${PLUGIN_DIRS.cursor}/mcp.json`);
   if (!cursorMcpFile) {
     throw new CatalogRenderError("templates/plugins/cursor/mcp.json", "mcpServers", "the Cursor MCP config is missing");
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(cursorMcpFile, "mcpServers"), cursorMcpFile))) {
-    checkServer(cursorMcpFile, name, entry, mcpCommand);
+    checkServer(cursorMcpFile, name, entry, launch, product.cliName);
   }
 
   const docs: DraftFile = { path: DOCS_PAGE, content: renderDocsPage(catalogs.claude, product), template: DOCS_PAGE };
@@ -376,7 +397,7 @@ function pruneEmptyDirs(absDir: string): void {
 /**
  * Writes the tree under `root`. Call only after `buildCatalogTree` returned.
  * Writes a file only when its bytes differ, deletes files the build does not
- * produce under the three plugin directories, and removes empty directories.
+ * produce under the output directories, and removes empty directories.
  */
 export function writeCatalogTree(
   root: string,
@@ -399,7 +420,7 @@ export function writeCatalogTree(
   }
 
   const produced = new Set(build.files.map((file) => file.path));
-  for (const dir of Object.values(PLUGIN_DIRS)) {
+  for (const dir of OUTPUT_DIRS) {
     const absDir = join(rootDir, ...dir.split("/"));
     if (!existsSync(absDir)) continue;
     for (const rel of listFilesUnder(absDir, "")) {

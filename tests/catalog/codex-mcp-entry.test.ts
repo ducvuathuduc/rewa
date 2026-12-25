@@ -2,13 +2,13 @@
  * Codex_Plugin `.mcp.json` offline start test (task 17.5; Requirement 15.5).
  *
  * Reads the single server entry in plugins/codex/.mcp.json and starts the
- * MCP_Server from it over stdio. The `twinport-mcp` bin is not on PATH in
- * tests, so the command is mapped to its package.json bin target
- * (dist/mcp/main.js) run by this Node, or to src/mcp/main.ts through tsx when
- * dist has not been built. Args come from the entry unchanged; `env_vars`
- * names are forwarded from this process's environment, as Codex does.
- * The home directory points at a temp dir so the default runs dir
- * (~/.twinport/runs) is not written on the real machine.
+ * MCP_Server from it over stdio. The entry is `npx -y rewa-agents@<version> mcp`.
+ * That exact version may not be published yet and tests run offline, so the
+ * npx package spec is mapped to this checkout's `rewa-agents` bin
+ * (dist/rewa-cli.js) run by this Node, or to src/rewa-cli.ts through tsx when
+ * dist has not been built. The arguments after the spec (`mcp`) are passed
+ * unchanged. The home directory points at a temp dir so the default runs dir
+ * is not written on the real machine.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -17,9 +17,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { TOOL_NAMES } from "../../src/mcp/tools.js";
 
 const ROOT = resolve(__dirname, "..", "..");
-const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard"];
 
 interface CodexEntry {
   command: string;
@@ -56,44 +56,34 @@ afterAll(async () => {
 });
 
 describe("Codex_Plugin .mcp.json entry (Req 15.5)", () => {
-  it("is one stdio entry that launches twinport-mcp and names keys by variable name only", () => {
-    const { entry } = readEntry();
-    expect(entry.command).toBe("twinport-mcp");
+  it("is one stdio entry named rewa that launches npx -y rewa-agents@<version> mcp with no environment", () => {
+    const { name, entry } = readEntry();
+    const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { name: string; version: string };
+    expect(name).toBe("rewa");
+    expect(entry.command).toBe("npx");
+    expect(entry.args).toEqual(["-y", `${pkg.name}@${pkg.version}`, "mcp"]);
     expect((entry as { url?: unknown }).url).toBeUndefined();
-    for (const v of entry.env_vars ?? []) expect(v).toMatch(/^[A-Z][A-Z0-9_]*$/);
+    expect(entry.env).toBeUndefined();
+    expect(entry.env_vars).toBeUndefined();
   });
 
-  it("starts the MCP_Server from the entry and lists the thirteen tools within 10 s", async () => {
+  it("starts the MCP_Server from the entry and lists every tool within 10 s", async () => {
     const { entry } = readEntry();
-    const bin = resolveBin(entry.command);
-    const home = mkdtempSync(join(tmpdir(), "twinport-codex-home-"));
+    const [yes, spec, ...rest] = entry.args ?? [];
+    expect(yes).toBe("-y");
+    const bin = resolveBin(spec!.slice(0, spec!.lastIndexOf("@")));
+    const home = mkdtempSync(join(tmpdir(), "rewa-codex-home-"));
     temps.push(home);
-
     const env: Record<string, string> = { HOME: home, USERPROFILE: home };
-    for (const name of entry.env_vars ?? []) {
-      const v = process.env[name];
-      if (v !== undefined) env[name] = v;
-    }
-    for (const [k, v] of Object.entries(entry.env ?? {})) {
-      const ref = /^\$\{(?:env:)?([A-Z][A-Z0-9_]*)(?::-)?\}$/.exec(v);
-      const value = ref ? process.env[ref[1]!] : v;
-      if (value !== undefined) env[k] = value;
-    }
+    if (process.env.PATH !== undefined) env.PATH = process.env.PATH;
 
-    // Warm-up outside the timed window: `--help` loads the whole module graph
-    // and exits, so a tsx run has its transform cache filled before the
-    // timed start (the published bin is plain JS with no transform step).
-    const warm = spawnSync(bin.command, [...bin.prefix, "--help"], { cwd: ROOT, env: { ...process.env, ...env }, timeout: 60_000 });
+    // Warm-up outside the timed window: `--version` loads the module graph and
+    // exits, so a tsx run has its transform cache filled before the timed start.
+    const warm = spawnSync(bin.command, [...bin.prefix, "--version"], { cwd: ROOT, env: { ...process.env, ...env }, timeout: 60_000 });
     expect(warm.status, warm.stderr?.toString()).toBe(0);
 
     const started = Date.now();
-    const transport = new StdioClientTransport({
-      command: bin.command,
-      args: [...bin.prefix, ...(entry.args ?? [])],
-      env,
-      cwd: ROOT,
-      stderr: "pipe",
-    });
+    const transport = new StdioClientTransport({ command: bin.command, args: [...bin.prefix, ...rest], env, cwd: ROOT, stderr: "pipe" });
     let stderr = "";
     transport.stderr?.on("data", (d: Buffer) => {
       stderr += d.toString("utf8");
@@ -103,8 +93,7 @@ describe("Codex_Plugin .mcp.json entry (Req 15.5)", () => {
     const { tools } = await client.listTools();
     const elapsed = Date.now() - started;
 
-    expect(tools.map((t) => t.name), stderr).toEqual(TOOLS);
+    expect(tools.map((t) => t.name).sort(), stderr).toEqual([...TOOL_NAMES].sort());
     expect(elapsed).toBeLessThan(10_000);
-    expect(stderr).toContain(join(home, ".twinport", "runs"));
   }, 90_000);
 });

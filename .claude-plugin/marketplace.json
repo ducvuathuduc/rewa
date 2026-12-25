@@ -1,14 +1,14 @@
 {
-  "name": "twinport",
-  "description": "REWA parity skills, subagents and MCP server for porting code between languages.",
+  "name": "rewa",
+  "description": "REWA gate skills, subagents and MCP server that check a code port against the original.",
   "owner": {
     "name": "REWA contributors"
   },
   "plugins": [
     {
-      "name": "twinport",
+      "name": "rewa",
       "source": "./plugins/claude",
-      "description": "Parity skills, subagents and MCP server for porting code between languages; a port lands only at parity gate verdict parity."
+      "description": "Gate skills, subagents and MCP server that check a code port against the original; report a port as correct only after check passes and verify replays its receipt."
     }
   ]
 }

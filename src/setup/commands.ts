@@ -9,8 +9,9 @@ import { CliStop } from "../toolkit-cli/shared.js";
 import { agents, type AgentAdapter } from "./catalog.js";
 import { setup, type SetupContext, type Target } from "./installer.js";
 import { mcpLaunch, rewaLaunch, withLocalPaths } from "./launch.js";
-import { hookTargets, supportsHooks } from "./hooks.js";
+import { hookTargets, projectManifest, supportsHooks, type HookMode } from "./hooks.js";
 import { chooseAgents, firstTask, terminalPrompt, type SetupPrompt } from "./guided.js";
+import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, type DoctorTask } from "./doctor.js";
 
 function context(ctx: CommandContext): SetupContext {
   const home = process.platform === "win32" ? ctx.env.USERPROFILE || ctx.env.HOME : ctx.env.HOME;
@@ -118,10 +119,13 @@ export const setupCommand: CommandSpec = {
   flags: [
     { name: "agent", kind: "string", value: "<id|all>", description: "Adapter ID. Use all with --dry-run or --uninstall." },
     { name: "dry-run", kind: "boolean", description: "Print the proposed changes without writing any files." },
+    { name: "hooks", kind: "boolean", description: "Opt in to project hooks. Use with --hook-suite, or with --hook-manifest and --hook-sha256." },
     { name: "hook-suite", kind: "string", value: "<date|escape>", description: "Opt in to project hooks for a trusted Go port in port/." },
+    { name: "hook-manifest", kind: "string", value: "<file>", description: "Owner-pinned rewa.project/1 manifest inside the project for the hooks to check." },
+    { name: "hook-sha256", kind: "string", value: "<digest>", description: "Owner SHA-256 of the --hook-manifest bytes." },
     { name: "uninstall", kind: "boolean", description: "Remove only files and entries managed by REWA setup." },
   ],
-  examples: ["setup", "setup --agent all --dry-run", "setup --uninstall"],
+  examples: ["setup", "setup --agent all --dry-run", "setup --agent codex --hooks --hook-suite escape", "setup --agent claude-code --hooks --hook-manifest project.json --hook-sha256 <digest>", "setup --uninstall"],
   async run(flags, ctx) {
     if (Object.keys(flags).length === 0) return guidedSetup(ctx);
     const dryRun = flags["dry-run"] === true;
@@ -138,11 +142,25 @@ export const setupCommand: CommandSpec = {
     if (id !== "all" && candidates.length && !supported.length) throw new CliStop(2, "This adapter is unavailable.", true);
     const setupCtx = context(ctx);
     const hookSuite = flags["hook-suite"];
-    if (hookSuite !== undefined && (uninstall || !supportsHooks(id) || (hookSuite !== "date" && hookSuite !== "escape"))) {
-      throw new CliStop(2, "Choose a supported hook client and --hook-suite date or escape.", true);
+    const hookManifest = flags["hook-manifest"];
+    const hookSha = flags["hook-sha256"];
+    const wantsHooks = flags.hooks === true || hookSuite !== undefined || hookManifest !== undefined || hookSha !== undefined;
+    let hookMode: HookMode | undefined;
+    if (wantsHooks) {
+      if (uninstall || !supportsHooks(id)) throw new CliStop(2, "Choose a supported hook client: claude-code, codex, cursor, gemini-cli or kiro.", true);
+      if (hookManifest !== undefined || hookSha !== undefined) {
+        if (hookSuite !== undefined || typeof hookManifest !== "string" || typeof hookSha !== "string") {
+          throw new CliStop(2, "Pass --hook-manifest <file> together with --hook-sha256 <digest>, without --hook-suite.", true);
+        }
+        hookMode = projectManifest(context(ctx), hookManifest, hookSha);
+      } else if (hookSuite === "date" || hookSuite === "escape") {
+        hookMode = { suite: hookSuite };
+      } else {
+        throw new CliStop(2, "Choose --hook-suite date or escape, or --hook-manifest <file> with --hook-sha256 <digest>.", true);
+      }
     }
     const targets = supported.flatMap(agent => targetsFor(agent, setupCtx));
-    if (supportsHooks(id) && (hookSuite === "date" || hookSuite === "escape")) targets.push(...hookTargets(setupCtx, id, hookSuite).map(target => ({ ...target, projectRoot: setupCtx.cwd })));
+    if (hookMode && supportsHooks(id)) targets.push(...hookTargets(setupCtx, id, hookMode).map(target => ({ ...target, projectRoot: setupCtx.cwd })));
     const result = setup({ context: setupCtx, dryRun, uninstall, agent: id, targets });
     for (const line of result.lines) ctx.io.out(line + "\n");
     for (const agent of candidates.filter(agent => agent.available === false)) ctx.io.out("  " + agent.id + " unavailable\n");
@@ -166,10 +184,23 @@ export const doctorCommand: CommandSpec = {
   name: "doctor",
   summary: "check Node, Go and Cargo and print installation guidance",
   usesLlm: false,
-  flags: [],
-  examples: ["doctor"],
-  async run(_flags, ctx) {
+  flags: [
+    { name: "task", kind: "string", value: "<" + DOCTOR_TASKS.join("|") + ">", description: "Check only what this task needs. Exit 0 ready, 5 a toolchain is missing." },
+    { name: "json", kind: "boolean", description: "Print one JSON document {ok, checks:[{name, ok, version?, fix?}]}. Exit 0 ready, 5 a toolchain is missing." },
+  ],
+  examples: ["doctor", "doctor --task review-go --json"],
+  async run(flags, ctx) {
     const setupCtx = context(ctx);
+    const task = flags.task;
+    if (task !== undefined && !(DOCTOR_TASKS as readonly unknown[]).includes(task)) {
+      throw new CliStop(2, "Choose --task from " + DOCTOR_TASKS.join(", ") + ".", true);
+    }
+    if (task !== undefined || flags.json === true) {
+      const report = await doctorReport({ task: task as DoctorTask | undefined, home: setupCtx.home, env: setupCtx.env, platform: setupCtx.platform });
+      if (flags.json === true) ctx.io.out(JSON.stringify(report, null, 2) + "\n");
+      else for (const check of report.checks) ctx.io.out(check.name + "  " + (check.ok ? check.version : "missing. " + check.fix) + "\n");
+      return report.ok ? 0 : DOCTOR_MISSING;
+    }
     const env = withLocalPaths(setupCtx);
     const nodeMajor = Number(process.versions.node.split(".")[0]);
     const results = [nodeMajor >= 22 ? process.version : undefined, version("go", ["version"], setupCtx, env), version("cargo", ["--version"], setupCtx, env)];

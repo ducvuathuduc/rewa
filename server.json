@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ducvuathuduc/rewa",
+  "title": "REWA",
+  "description": "Check that a code port behaves like the original: record, check, verify a receipt.",
+  "version": "0.2.0-beta.3",
+  "websiteUrl": "https://rewriteanything.tech/",
+  "repository": {
+    "url": "https://github.com/ducvuathuduc/inferathon-migration-agent",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "rewa-agents",
+      "version": "0.2.0-beta.3",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

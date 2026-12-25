@@ -1,11 +1,8 @@
 {
   "mcpServers": {
-    "twinport": {
-      "command": "twinport-mcp",
-      "args": [],
-      "env": {
-        "SIE_API_KEY": "${env:SIE_API_KEY}"
-      }
+    "rewa": {
+      "command": "npx",
+      "args": ["-y", "rewa-agents@0.2.0-beta.3", "mcp"]
     }
   }
 }

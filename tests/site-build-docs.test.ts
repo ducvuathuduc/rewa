@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildDocs, buildSite, DEFAULT_BASE_URL, DOC_PAGES, type DocSource, main, RESULTS_END, RESULTS_START } from "../scripts/site-build.js";
+import { buildDocs, buildSite, catalogCountProblems, DEFAULT_BASE_URL, DOC_PAGES, type DocSource, main, RESULTS_END, RESULTS_START } from "../scripts/site-build.js";
 import { githubSlug, parseFrontMatter, renderInline, renderMarkdown, Slugger } from "../scripts/lib/markdown.js";
 
 const TEMPLATE = readFileSync(fileURLToPath(new URL("../site/templates/docs.html", import.meta.url)), "utf-8");
@@ -67,6 +67,14 @@ describe("REWA homepage", () => {
   it("rejects legacy AB markers on the REWA homepage", () => {
     const result = buildSite(`<main data-twinport-home>${RESULTS_START}${RESULTS_END}</main>`, [], null);
     expect(result.problems).toHaveLength(1);
+  });
+
+  it("compares only the catalog counts the homepage shows with the generator", () => {
+    const entries = [{ id: "homepage-catalog-skills", number: "37", file: "catalog/homepage-counts.json", field: "skills", runId: "homepage-catalog" }];
+    const shown = '<main data-twinport-home><span data-ev="homepage-catalog-skills">37</span><!--@homepage-catalog-skills--></main>';
+    expect(catalogCountProblems(shown, entries, { "homepage-catalog-skills": 4 })).toEqual(["catalog: @homepage-catalog-skills must match the generator count (4)"]);
+    expect(catalogCountProblems(shown, entries, { "homepage-catalog-skills": 37 })).toEqual([]);
+    expect(catalogCountProblems("<main data-twinport-home></main>", entries, { "homepage-catalog-skills": 4 })).toEqual([]);
   });
 });
 

@@ -298,6 +298,22 @@ export interface DocsResult {
   llmsTxt: string;
 }
 
+/**
+ * Catalog counts the homepage shows must match the generator. A count whose
+ * `<!--@id-->` anchor is not on the homepage is not shown, so its frozen
+ * Evidence_Index entry is not compared with the current catalog.
+ */
+export function catalogCountProblems(homeHtml: string, entries: EvidenceEntry[], counts: Record<string, number>): string[] {
+  const problems: string[] = [];
+  for (const [id, count] of Object.entries(counts)) {
+    if (!homeHtml.includes(`<!--@${id}-->`)) continue;
+    if (!numbersEqual(entries.find((entry) => entry.id === id)?.number, count)) {
+      problems.push(`catalog: @${id} must match the generator count (${count})`);
+    }
+  }
+  return problems;
+}
+
 export function normalizeBaseUrl(url: string): string {
   const u = url.trim().replace(/\/+$/, "");
   if (!/^https?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/i.test(u)) throw new Error(`--base-url must be an http(s) URL, got ${JSON.stringify(url)}`);
@@ -625,16 +641,11 @@ export function main(
   if (TWINPORT_HOME.test(before)) {
     try {
       const { skillCount, agentCount } = buildCatalogTree({ root });
-      const catalogCounts = {
+      r.problems.push(...catalogCountProblems(before, entries, {
         "homepage-catalog-skills": skillCount,
         "homepage-catalog-subagents": agentCount,
         "homepage-catalog-pairs": CATALOG_PAIRS.length,
-      };
-      for (const [id, count] of Object.entries(catalogCounts)) {
-        if (!numbersEqual(entries.find((entry) => entry.id === id)?.number, count)) {
-          r.problems.push(`catalog: @${id} must match the generator count (${count})`);
-        }
-      }
+      }));
     } catch (e) {
       r.problems.push(`catalog: ${(e as Error).message}`);
     }

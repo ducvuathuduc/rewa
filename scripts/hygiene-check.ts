@@ -45,6 +45,8 @@ export const EVIDENCE_PREFIXES = ["docs/evidence/", "examples/"] as const;
 export const PATH_ALLOWLIST: Record<string, string> = {
   "src/setup/catalog.ts": "computes the per-user AppData config directory of each agent",
   "tests/setup/setup.test.ts": "points APPDATA at a temporary fake home",
+  "tests/setup/doctor.test.ts": "points APPDATA at a temporary fake home",
+  "tests/setup/tier1-dry-run.test.ts": "points APPDATA at a temporary fake home",
   "tests/guard-engine.test.ts": "fake Go path C:\\Users\\x for the guard rule",
   "bench/paired/audit-inputs.json": "frozen benchmark input string C:\\Users\\Public",
   "bench/fixed-candidates/results/2026-12-20/provenance-ga.json": "recorded provenance of the 2026-12-20 Go Anything run",

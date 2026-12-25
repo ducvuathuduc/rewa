@@ -31,7 +31,7 @@ import { SessionLog } from "./session-log.js";
 import { uuidEnabled, uuidTool, verifyUuid } from "./uuid-go.js";
 import { projectTool, projectTools } from "../port-project/run.js";
 import {realpathSync} from "node:fs";
-import { TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type ToolOutcome, runTool } from "./tools.js";
+import { SERVER_INSTRUCTIONS, TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type ToolOutcome, WRITES, runTool, toolOutputSchema } from "./tools.js";
 
 /** Default parent of the session and engine run directories: outside any source checkout, so a sandbox never overlaps one. */
 export const DEFAULT_RUNS_DIR = join(homedir(), `.${PRODUCT.cliName}`, "runs");
@@ -91,25 +91,31 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   };
 
   const serverName = mcpServerName();
-  const server = new McpServer({ name: serverName, version: opts.version ?? "0.0.0" });
+  const server = new McpServer({ name: serverName, version: opts.version ?? "0.0.0" }, { instructions: SERVER_INSTRUCTIONS });
   for (const name of TOOL_NAMES) {
     const t = TOOL_SCHEMAS[name];
     // The callback is not reached: `handleCall` replaces the SDK's tools/call handler below.
-    server.registerTool(name, { description: t.description, inputSchema: t.shape }, async () => handleCall(name, {}));
+    server.registerTool(name, { title: t.title, description: t.description, inputSchema: t.shape, outputSchema: toolOutputSchema(), annotations: t.annotations }, async () => handleCall(name, {}));
   }
 
   const uuidRoot = uuidEnabled(ctx.cwd, opts.uuidRoot) ? opts.uuidRoot : undefined;
   if (uuidRoot) {
     server.registerTool(uuidTool, {
+      title: "Verify the UUID Go port",
       description: "Build and test the Go library and CLI you wrote in go-port/ against the original uuidjs/uuid TypeScript package. No arguments. Repair any failure and rerun. Check accepted, exitCode and log.",
       inputSchema: {},
+      outputSchema: toolOutputSchema(),
+      annotations: WRITES,
     }, async () => handleCall(uuidTool, {}));
   }
   const project=opts.project && realpathSync(ctx.cwd)===opts.project.root ? opts.project:undefined;
   if(project)for(const name of projectTools){
     server.registerTool(name,{
+      title:name==="generate_go_tests"?"Generate Go tests for the package":"Verify the Go package port",
       description:name==="generate_go_tests"?"Record the TypeScript exports of this trusted package and generate Go tests. Returns the Go binding names and argument shapes to implement. No arguments.":"Run generated independent caller comparisons, native Go tests and vet for go-port/. No arguments. Check accepted and fix failures.",
       inputSchema:{},
+      outputSchema: toolOutputSchema(),
+      annotations: WRITES,
     },async()=>handleCall(name,{}));
   }
   let queue: Promise<unknown> = Promise.resolve();

@@ -52,7 +52,6 @@ export const PATH_ALLOWLIST: Record<string, string> = {
   "bench/fixed-candidates/results/2026-12-20/provenance-ga.json": "recorded provenance of the 2026-12-20 Go Anything run",
   "scripts/hygiene-check.ts": "defines the local-path patterns and this allowlist",
   "tests/hygiene-check.test.ts": "feeds the local-path patterns fake file contents",
-  "docs/sie-api-notes.md": "pending: names the owner's account e-mail; the docs owner removes it, then this entry goes",
 };
 
 export const LOCAL_PATH_PATTERNS: Array<[string, RegExp]> = [

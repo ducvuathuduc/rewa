@@ -95,12 +95,12 @@
 </ul>
 <p>Aider reads the instructions in AGENTS.md. These checks ran on Windows. The editor may ask you to trust the server before it starts.</p>
 <h2 id="ask-for-a-port">Ask for a port</h2>
-<p>The <code>rewa-port</code> skill guides your agent through a rewrite. Start with a function, a language and a caller you want to protect.</p>
+<p>The <code>rewa-port</code> skill that setup installs guides your agent through a rewrite. The plugins add four gate Skills: <code>rewa-gate</code>, <code>rewa-review</code>, <code>rewa-repair-guard</code> and <code>rewa-package-port</code>. Start with a function, a language and a caller you want to protect.</p>
 <blockquote>
 <p>Move the HTML escaping function to Go. Use REWA to check repeated calls and save the regression test.</p>
 </blockquote>
 <h2 id="work-with-tools">Work with tools</h2>
-<p>The MCP server exposes 13 tools. Use <code>review</code> to compare the port, <code>guard</code> to keep a better repair and <code>verify</code> to check a receipt. <a href="../install/#agent-access">Review access settings</a>.</p>
+<p>The MCP server exposes 19 tools. Use <code>record</code> and <code>check</code> to compare a port with the original, <code>evidence_show</code> to page a witness group, <code>verify</code> to check a receipt, <code>review</code> for a bundled suite, <code>guard</code> to keep a better repair, <code>app_replay</code> for a whole command-line program, <code>doctor</code> for toolchains and <code>selftest</code> to see REWA catch planted wrong candidates. <a href="../install/#agent-access">Review access settings</a>.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../install/"><span class="pager-label">Previous</span><span class="pager-title">Installation</span><span class="pager-desc">Connect REWA to your coding agent with one command. Choose an agent and review the changes before saving.</span></a>

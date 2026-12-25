@@ -36,6 +36,20 @@ Four candidates used the shorter schedule. The two runs used the same inputs and
 
 In a Go replay, the replacement changed 87 results on the challenge schedule. Repair Guard kept the earlier implementation. The retained copy stayed available by its content digest.
 
+## Gate accuracy
+
+`npm run benchmark:gate` runs 67 labeled candidates from this repository through every gate command: `check`, `review`, `repo`, `app`, `guard` and `selftest`. No model is involved. On Windows with Go, Python and a rustc that could not link, on commit fc377b2:
+
+| Measure | Result |
+| --- | ---: |
+| Expected decision | 59 of 67 |
+| Wrong candidates passed | 2 of 42 |
+| Correct candidates failed | 0 of 22 |
+| Incomplete where a decision was expected | 6 |
+| Median time per item | 6.7 s |
+
+The two passed wrong candidates fail only on call 5000 or on a private input; the default schedule reaches neither. The six incomplete items are Rust reviews, refused because rustc could not link. A judge can run held-out candidates with `--holdout <dir>`. Comparing agents with and without REWA under one model and budget was not run for this release.
+
 ## How to read the results
 
 These experiments measure detection on specific functions and planted bugs. The Rust tools used different reference implementations and schedules. Compare them on your own inputs by adding a reviewer challenge.

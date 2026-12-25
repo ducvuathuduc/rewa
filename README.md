@@ -99,14 +99,25 @@ For a ready-to-run example, try `npx rewa-agents demo` with Go installed. It che
 
 | Task | Start here |
 | --- | --- |
-| Review Go, Rust, Cargo and Python implementations | [Language guides](https://rewriteanything.tech/docs/language-pairs/) |
+| Check one function, or a set of owner-pinned functions, against recorded source behavior | `rewa record`, `rewa check`, `rewa verify` · [gate Skill](skills/rewa-gate/SKILL.md) |
+| Compare every export and CLI of a TypeScript package from caller observations | `rewa repo`, `rewa project` · [package workflow](docs/package-go.md) |
+| Check a whole command-line program: exit code, stdout, stderr and file effects | `rewa app record`, `rewa app replay`, `rewa app verify` |
+| Review Go, Rust, Cargo and Python implementations of the bundled suites | `rewa review` · [Language guides](https://rewriteanything.tech/docs/language-pairs/) |
+| Keep a repair from breaking a case that already passed | `rewa guard accept` |
+| See that REWA catches planted wrong candidates on this machine | `rewa selftest` |
+| Check which toolchains a task needs | `rewa doctor --task review-go` (also `review-rust`, `review-python`, `project`, `hooks`) |
 | Compare a Node.js upgrade with a code change | [Runtime upgrades](docs/upgrade.md) |
-| Record and replay an existing interface | [CLI reference](https://rewriteanything.tech/docs/parity-engine/) |
 | Compare original, reconstructed and translated behavior | [REA handoff](docs/upgrade.md#separate-a-reconstruction-error-from-a-translation-error) |
+
+A case REWA cannot run or refuses to compare is reported as `incomplete` (exit 3), never as passed. The Repair Guard compares case by case by default: it rejects a repair that fails any case the retained candidate passes. `--retention count` compares failure counts only. `check`, `project`, `review` and `app replay` also write JUnit XML (`--junit`) and SARIF 2.1.0 (`--sarif`) for CI.
+
+The MCP server (`npx rewa-agents mcp`) has 19 tools, including `check`, `verify`, `evidence_show`, `review`, `guard`, `project`, `doctor`, `selftest` and `app_replay`. Tools that write a new run (`record`, `replay`, `fuzz`, `gate`, `review`, `guard`, `project`, `check`, `selftest`, `app_replay`) need write approval, which the server takes only as a start option. `verify` needs none; it reruns a passed receipt into its own directory under the runs directory. Agent hooks are opt-in: `rewa setup --hooks`. [Agent setup](docs/agents.md)
 
 ## Evidence
 
 The adaptive schedule reached the same decisions as the full schedule on **31 Go candidates** with **11,312 fewer calls**. Both accepted all six correct controls. [Methods and full results](https://rewriteanything.tech/docs/benchmark/)
+
+On the offline gate-accuracy corpus of 67 labeled candidates, REWA gave the expected decision on 59. It passed 2 of 42 wrong candidates, both documented limits, and failed none of 22 correct ones. The 6 Rust items were incomplete because rustc could not link on the test machine. [Gate accuracy](bench/gate-accuracy/README.md)
 
 <details>
 <summary>Explore four cases</summary>
@@ -146,7 +157,7 @@ Trace a date-formatting call back to the value that changed. [Read the case stud
 
 ## Limitations
 
-Each receipt describes the inputs, call order, code and runtime that were checked. Add your own caller sequences before a release. Run trusted code only. [Execution guide](https://rewriteanything.tech/docs/safety/)
+Each receipt describes the inputs, call order, code and runtime that were checked. Add your own caller sequences before a release. Run trusted code only. A function-level check covers the recorded cases of that function; a package or app check covers the observations and cases you supplied. [Execution guide](https://rewriteanything.tech/docs/safety/)
 
 </details>
 

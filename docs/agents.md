@@ -2,7 +2,7 @@
 
 Run `npx rewa-agents setup` in your project, choose your coding agents, and review the files REWA will update. Approve the changes, restart the selected agents, and paste the example task into one of them. If that configuration is already in place, setup will tell you which agents to open.
 
-For scripts, use `npx rewa-agents setup --agent <id>`. Preview every adapter with `npx rewa-agents setup --agent all --dry-run`. Run `npx rewa-agents doctor` to check the runtime or `npx rewa-agents demo` to see REWA detect a behavioral difference and replay the corrected port's receipt.
+For scripts, use `npx rewa-agents setup --agent <id>`. Preview every adapter with `npx rewa-agents setup --agent all --dry-run`. Run `npx rewa-agents doctor` to check the runtime, or `npx rewa-agents doctor --task review-go` (also `review-rust`, `review-python`, `project`, `hooks`) to check only what one task needs; `--task` and `--json` exit 0 when ready and 5 when a toolchain is missing. Run `npx rewa-agents selftest` to see REWA catch planted wrong candidates on this machine, or `npx rewa-agents demo` to see REWA detect a behavioral difference and replay the corrected port's receipt.
 
 Project adapters write under the current directory. User adapters write in the client’s settings directory. Inspect a project config before committing it because it may contain paths specific to your machine. The generated launch uses the current Node executable and the installed REWA MCP server. For npm registry installs the generated configuration pins the exact REWA version. npm can fetch it again after cache cleanup.
 
@@ -42,13 +42,27 @@ The `tested` rows completed setup, a second unchanged run, and uninstall with te
 
 The `config-only` entries were written and parsed in tests. For Aider, run `aider --read AGENTS.md` in the project that received the instructions.
 
-REWA installs the `rewa-port` skill for Claude Code, Codex CLI, Gemini CLI, Kiro, and OpenCode. Source paths and the rest of the adapter settings live in `src/setup/catalog.ts`.
+REWA setup installs the `rewa-port` skill for Claude Code, Codex CLI, Gemini CLI, Kiro, and OpenCode. Source paths and the rest of the adapter settings live in `src/setup/catalog.ts`.
+
+## Plugins, Skills and MCP tools
+
+The plugins ship four gate Skills: `rewa-gate` (record, check, native failing test, repair, verify), `rewa-review` (bundled suites), `rewa-repair-guard` and `rewa-package-port`. Each plugin starts the MCP server as `npx -y rewa-agents@<version> mcp` with no API key, under the server key `rewa`.
+
+| Client | Install | Tested here |
+| --- | --- | --- |
+| Claude Code | `/plugin marketplace add ducvuathuduc/inferathon-migration-agent`, then install `rewa` | manifest and catalog tests only |
+| Codex | the `plugins/codex` folder (`.codex-plugin/plugin.json`, hooks in `./hooks/hooks.json`) | manifest and catalog tests only |
+| Cursor | the `plugins/cursor` folder (rule `rules/rewa-gate.mdc`) | manifest and catalog tests only |
+| Any agent with Skills | `npx skills add ducvuathuduc/inferathon-migration-agent` | not run |
+| Gemini CLI | `gemini extensions install https://github.com/ducvuathuduc/inferathon-migration-agent` (`gemini-extension.json`) | not run |
+
+The MCP server has 19 tools: `list_pairs`, `plan`, `record`, `replay`, `fuzz`, `gate`, `parity_report`, `audit_verify`, `evidence_check`, `review`, `handoff`, `project`, `guard`, `check`, `verify`, `evidence_show`, `doctor`, `selftest` and `app_replay`. Each has a title, annotations and an output schema. The read-only tools and `verify` need no approval; the others need the server's `--approve` start option. `status: "ok"` only means the tool ran: read `decision` and `exitCode`.
 
 ## Review hooks for Go ports
 
-In a trusted project with a Go candidate in `port/`, preview `npx rewa-agents setup --agent claude-code --hook-suite escape --dry-run`. Remove `--dry-run` to install. Choose `date` instead of `escape` when the port follows the date suite. Setup leaves an existing hook definition in place if the path conflicts. Local Node must be on PATH for clients that use shell commands.
+Hooks are opt-in. In a trusted project with a Go candidate in `port/`, preview `npx rewa-agents setup --agent claude-code --hooks --hook-suite escape --dry-run`. Remove `--dry-run` to install. Choose `date` instead of `escape` when the port follows the date suite. To check an owner-pinned project instead of a bundled suite, use `--hooks --hook-manifest project.json --hook-sha256 <digest>`; the manifest must be inside the project. Setup merges its entry into an existing hook list and keeps your handlers; `--uninstall` restores the file byte for byte. Hook commands hold no absolute paths. Setup also writes `.rewa/hook.json`, which the plugin hooks read as the opt-in. Local Node must be on PATH for clients that use shell commands.
 
-After a detected edit to `port/`, the hook runs a short review. At turn end it runs a full review and independently replays the receipt before accepting a pass. Hooks run the candidate locally and put their evidence under the system temporary directory. Edits made through a tool without a file event can still be checked by the turn-end hook.
+After a detected edit to `port/`, the hook runs a short review. At turn end it runs a full review and independently replays the receipt before accepting a pass. Hooks run the candidate locally and put their evidence in `.rewa/hook-runs/<id>` in the project, which they remove when the run ends. A turn-end hook never blocks twice in a row (`stop_hook_active`, or Cursor's `loop_count`), and a missing toolchain never blocks: it names `rewa doctor` instead. Edits made through a tool without a file event can still be checked by the turn-end hook.
 
 | Client | Turn-end behavior | Hook docs |
 | --- | --- | --- |

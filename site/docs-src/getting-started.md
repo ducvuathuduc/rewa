@@ -111,8 +111,8 @@ Commit the repaired source and the regression test that reproduces the bug. Keep
 
 ### Which runtime do I need?
 
-Use the compiler or interpreter for your target. Check what is available on your machine.
+Use the compiler or interpreter for your target. Check what one task needs on your machine; the command exits 5 when a toolchain is missing.
 
 ```bash
-npx rewa-agents doctor
+npx rewa-agents doctor --task review-go
 ```

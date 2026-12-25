@@ -6,7 +6,8 @@ Start at the [project map](docs/README.md) to distinguish the local review, reco
 
 - Node.js 22 or later, with npm.
 - Git.
-- Go 1.23 or later. The test suite compiles and runs generated Go code, and so do `migrate`, `verify`, `ab` and `demo`. The agent uses the `GO_BIN` environment variable if set, then `~/.local/go/bin/go` if it exists, then `go` on `PATH`.
+- Go 1.23 or later. The test suite compiles and runs generated Go code, and so do `migrate`, `verify`, `ab` and `demo`. REWA and the tests look for Go in this order: the `GO_BIN` environment variable, `~/.local/go/bin`, `/usr/local/go/bin`, `/opt/homebrew/bin`, `/usr/lib/go/bin` (not on Windows), `%ProgramFiles%\Go\bin` (Windows), `~/go/bin`, then `go` on `PATH` (`toolchainDirs` in `src/setup/launch.ts`). Run `npx rewa-agents doctor --task review-go` to see what it finds.
+- Python 3 for the Python review targets, and rustc with a working linker for the Rust targets. A missing toolchain makes the tests that need it skip locally. CI sets `REWA_REQUIRE_TOOLCHAINS=1`, which turns that skip into a failure; set it yourself to check that nothing was skipped.
 - For the historical contract tests only, a checkout of date-fns at the pinned commit in `vendor/date-fns`. The directory is gitignored, so a fresh clone does not have it. Create it from the repository root:
 
 ```sh
@@ -15,6 +16,17 @@ git -C vendor/date-fns checkout a9739fb3e5384a810e90d7376446f6d84ecc5029
 ```
 
 Treat `vendor/date-fns` as read-only. The agent reads its sources and never writes to it.
+
+`vendor/date-fns` does not follow you into a `git worktree`. In a new worktree, link it to the copy in your main checkout instead of cloning again:
+
+```sh
+# Windows (a directory junction needs no administrator rights)
+cmd /c mklink /J <worktree>\vendor\date-fns <main checkout>\vendor\date-fns
+# Linux and macOS
+ln -s <main checkout>/vendor/date-fns <worktree>/vendor/date-fns
+```
+
+Remove the link with `rmdir` (Windows) or `rm` before you delete the worktree, so the target stays intact.
 
 Without Go and `vendor/date-fns`, `npm ci`, `npm run typecheck` and `npm run build` still work. `npm test` then reports failures in the tests that compile Go or read the date-fns sources. Install both before you report a test failure.
 
@@ -57,6 +69,22 @@ The repository ships a pre-commit hook in `.githooks/` that runs the same scan o
 ```sh
 git config core.hooksPath .githooks
 ```
+
+## Skills, plugins and generated files
+
+Skills, Subagents and plugin trees are generated. Edit `templates/` or `src/catalog/`, run `npm run catalog-gen`, and commit `templates/`, `plugins/`, `skills/` and `.claude-plugin/` together. `npm run catalog-check` fails when a generated file differs from its template. `site/docs/` is generated from `site/docs-src/` by `npm run site-build`. Never edit `docs/evidence/**` or `examples/**`: their bytes are bound by digests.
+
+## Working on REWA with a coding agent
+
+The repository has no `AGENTS.md` or `CLAUDE.md`. Give your coding agent these rules instead:
+
+1. Read this file and `docs/README.md` first. Use the commands above; do not invent new check scripts.
+2. Run `npm run typecheck`, `npm run build` and the vitest files for the code you changed (`npx vitest run <files>`) before you call a change done. Several tests spawn `dist/`, so build first.
+3. Every bug fix gets a regression test that fails before the fix and passes after it. Say both results in the pull request.
+4. Use REWA on itself: a change to a gate must keep `npm run benchmark:gate -- --compare bench/gate-accuracy/results/<latest>.json` at exit 0, and `npx rewa-agents selftest` must still catch every plant.
+5. Report `incomplete` and skipped tests as unchecked, never as passed.
+6. Keep prompts, plans, notes, logs, temporary files and machine paths out of commits. `npm run hygiene-check` fails on files that look like them.
+7. Do not change versions, publish, tag or push from an agent session unless the maintainer asked for it.
 
 ## Honesty rules
 

@@ -51,6 +51,9 @@
 <li class="toc-h2"><a href="#verify">Verify</a></li>
 <li class="toc-h2"><a href="#guard">Guard</a></li>
 <li class="toc-h2"><a href="#project">Project</a></li>
+<li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+<li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
+<li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>
 <li class="toc-h2"><a href="#upgrade">Upgrade</a></li>
 <li class="toc-h2"><a href="#handoff">Handoff</a></li>
 <li class="toc-h2"><a href="#record-and-replay">Record and replay</a></li>
@@ -85,23 +88,33 @@
 <h2 id="project">Project</h2>
 <p>Run several contracts from one manifest. Pin its digest before reviewing changes. Each passing result gets an independent replay. Add <code>--preflight</code> to list what blocks the run (missing or empty oracles, uncovered entries, missing candidates or source checkouts) without running any code; it exits 0 when ready and 3 when blocked.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">npx rewa-agents project --help</code></pre></div>
+<h2 id="command-line-apps">Command-line apps</h2>
+<p>Check a whole program by what it does: exit code, stdout, stderr and the files it creates, changes or removes. Write a <code>rewa.app/1</code> configuration with the source command, the candidate command, the folders each run starts from and a JSONL file of cases.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">npx rewa-agents app record --config rewa.app.json
+npx rewa-agents app replay --config rewa.app.json
+npx rewa-agents app verify --receipt runs/app-ID/receipt.json</code></pre></div>
+<p><code>app record</code> runs the source twice per case and exits 3 when the two runs differ; add <code>timestamps</code>, <code>uuids</code> or <code>crlf</code> to <code>normalize</code> when the difference is expected. <code>app replay</code> builds the candidate once, runs every recorded case in a fresh folder and exits 0, 1 or 3. <code>app verify</code> recomputes the receipt's digests (exit 4 when one changed) and replays a pass again.</p>
+<h2 id="self-test-and-toolchains">Self test and toolchains</h2>
+<p><code>npx rewa-agents selftest</code> plants wrong candidates and one correct candidate and runs each through REWA. It exits 0 when every plant got its expected decision, 1 when one was missed and 3 when one was skipped for a missing toolchain. <code>npx rewa-agents doctor --task review-go</code> checks only what a task needs (also <code>review-rust</code>, <code>review-python</code>, <code>project</code>, <code>hooks</code>) and exits 5 when something is missing.</p>
+<h2 id="ci-reports-and-known-failures">CI reports and known failures</h2>
+<p><code>check</code>, <code>project</code>, <code>review</code> and <code>app replay</code> take <code>--junit &lt;file&gt;</code> and <code>--sarif &lt;file&gt;</code>. Writing them never changes the exit code. <code>check --known-failures &lt;jsonl&gt; --known-sha256 &lt;digest&gt;</code> lists the failing cases an owner already accepted; the status stays <code>failed</code>. <code>coverage --contract &lt;file&gt;</code> lists comparison constants in the code that no recorded case reaches at c-1, c or c+1, and can write fixture lines for them.</p>
 <h2 id="upgrade">Upgrade</h2>
 <p>Give REWA two Node executables, two standalone JavaScript modules and a JSON array of inputs. Each module reads the array from stdin and prints one result per input in a JSON array.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">npx rewa-agents upgrade --help</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">npx rewa-agents upgrade --help</code></pre></div>
 <p>Read <code>runtime</code> for changes caused by Node, <code>code</code> for changes introduced by the rewrite, and <code>endToEnd</code> for the result a caller sees.</p>
 <p>On Windows, try the command below with <code>node22.exe</code> and <code>node24.exe</code> in the current folder. Save <code>[1.0001,2]</code> in <code>inputs.json</code>. For a runtime-only comparison, use this same program in both <code>original.mjs</code> and <code>candidate.mjs</code>.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">js</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-js">import { readFileSync } from &quot;node:fs&quot;;
+<div class="code-block"><div class="code-head"><span class="code-lang">js</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-js">import { readFileSync } from &quot;node:fs&quot;;
 const values = JSON.parse(readFileSync(0, &quot;utf8&quot;));
 const convert = x =&gt; typeof Float16Array === &quot;function&quot;
   ? new Float16Array([x])[0] : x;
 console.log(JSON.stringify(values.map(convert)));</code></pre></div>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-bash">npx rewa-agents upgrade --old-node ./node22.exe --new-node ./node24.exe --original original.mjs --candidate candidate.mjs --inputs inputs.json</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8" class="language-bash">npx rewa-agents upgrade --old-node ./node22.exe --new-node ./node24.exe --original original.mjs --candidate candidate.mjs --inputs inputs.json</code></pre></div>
 <p>On Node 22.23.5 and 24.24.0, the first value changed from <code>1.0001</code> to <code>1</code>. The code comparison stayed empty. The command exits with code 1 to flag the runtime change.</p>
 <h2 id="handoff">Handoff</h2>
 <p>Start from a reconstructed C# billing rule. An optional REA Evidence record identifies its origin. Supply observations from all three programs to compare the original, reconstruction and Go target.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8" class="language-bash">npx rewa-agents handoff --help</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9" class="language-bash">npx rewa-agents handoff --help</code></pre></div>
 <p>With the supported <code>Recovered.cs</code> template in the current folder, preview the Go translation and the inputs to measure.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9" class="language-bash">npx rewa-agents handoff --source Recovered.cs</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10" class="language-bash">npx rewa-agents handoff --source Recovered.cs</code></pre></div>
 <h2 id="record-and-replay">Record and replay</h2>
 <p>Use these commands for your own <a href="../language-pairs/">language pair</a>. Open the command's help for its required files and flags.</p>
 <div class="table-wrap">
@@ -161,6 +174,9 @@ console.log(JSON.stringify(values.map(convert)));</code></pre></div>
                 <li class="toc-h2"><a href="#verify">Verify</a></li>
                 <li class="toc-h2"><a href="#guard">Guard</a></li>
                 <li class="toc-h2"><a href="#project">Project</a></li>
+                <li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+                <li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
+                <li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>
                 <li class="toc-h2"><a href="#upgrade">Upgrade</a></li>
                 <li class="toc-h2"><a href="#handoff">Handoff</a></li>
                 <li class="toc-h2"><a href="#record-and-replay">Record and replay</a></li>
@@ -192,6 +208,9 @@ console.log(JSON.stringify(values.map(convert)));</code></pre></div>
 <li class="toc-h2"><a href="#verify">Verify</a></li>
 <li class="toc-h2"><a href="#guard">Guard</a></li>
 <li class="toc-h2"><a href="#project">Project</a></li>
+<li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+<li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
+<li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>
 <li class="toc-h2"><a href="#upgrade">Upgrade</a></li>
 <li class="toc-h2"><a href="#handoff">Handoff</a></li>
 <li class="toc-h2"><a href="#record-and-replay">Record and replay</a></li>
@@ -236,6 +255,9 @@ console.log(JSON.stringify(values.map(convert)));</code></pre></div>
                 <li class="toc-h2"><a href="#verify">Verify</a></li>
                 <li class="toc-h2"><a href="#guard">Guard</a></li>
                 <li class="toc-h2"><a href="#project">Project</a></li>
+                <li class="toc-h2"><a href="#command-line-apps">Command-line apps</a></li>
+                <li class="toc-h2"><a href="#self-test-and-toolchains">Self test and toolchains</a></li>
+                <li class="toc-h2"><a href="#ci-reports-and-known-failures">CI reports and known failures</a></li>
                 <li class="toc-h2"><a href="#upgrade">Upgrade</a></li>
                 <li class="toc-h2"><a href="#handoff">Handoff</a></li>
                 <li class="toc-h2"><a href="#record-and-replay">Record and replay</a></li>

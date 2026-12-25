@@ -62,8 +62,9 @@
 <p>A user configuration follows you across projects. A project configuration applies to this folder. <a href="../catalog/">Find your agent</a>.</p>
 </div>
 <h2 id="agent-access">Agent access</h2>
-<p>In Claude Code, look for the <code>rewa-port</code> skill and the REWA <code>plan</code> tool. Setup leaves MCP write approval off. Claude can still write the requested library, CLI and tests using its own editor permissions. For a trusted project, an individually approved CLI command can record one unit. The MCP server takes write approval only as a startup option. Never pass approval as a tool argument. Use <code>verify</code> from the CLI.</p>
+<p>In Claude Code, look for the <code>rewa-port</code> skill and the REWA MCP tools such as <code>plan</code>, <code>check</code> and <code>verify</code>. Setup leaves MCP write approval off. Claude can still write the requested library, CLI and tests using its own editor permissions. For a trusted project, an individually approved CLI command can record one unit. The MCP server takes write approval only as a startup option. Never pass approval as a tool argument. <code>verify</code>, <code>doctor</code> and the other read-only tools work without approval.</p>
 <p>Run setup again to refresh a managed Claude Code skill and server. If you edited a managed entry, setup leaves it in place. A project-level server in <code>.mcp.json</code> can point to a different build, so check which REWA server the client loaded.</p>
+<p>Check that your machine has what a task needs with <code>npx rewa-agents doctor --task review-go</code> (exit 0 ready, 5 missing), and see REWA catch planted wrong candidates with <code>npx rewa-agents selftest</code>.</p>
 <p><a href="../getting-started/">Run your first example</a>.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">

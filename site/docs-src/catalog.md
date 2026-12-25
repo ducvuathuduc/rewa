@@ -48,10 +48,10 @@ Aider reads the instructions in AGENTS.md. These checks ran on Windows. The edit
 
 ## Ask for a port
 
-The `rewa-port` skill guides your agent through a rewrite. Start with a function, a language and a caller you want to protect.
+The `rewa-port` skill that setup installs guides your agent through a rewrite. The plugins add four gate Skills: `rewa-gate`, `rewa-review`, `rewa-repair-guard` and `rewa-package-port`. Start with a function, a language and a caller you want to protect.
 
 > Move the HTML escaping function to Go. Use REWA to check repeated calls and save the regression test.
 
 ## Work with tools
 
-The MCP server exposes 13 tools. Use `review` to compare the port, `guard` to keep a better repair and `verify` to check a receipt. [Review access settings](../install/#agent-access).
+The MCP server exposes 19 tools. Use `record` and `check` to compare a port with the original, `evidence_show` to page a witness group, `verify` to check a receipt, `review` for a bundled suite, `guard` to keep a better repair, `app_replay` for a whole command-line program, `doctor` for toolchains and `selftest` to see REWA catch planted wrong candidates. [Review access settings](../install/#agent-access).

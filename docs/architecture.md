@@ -43,6 +43,10 @@ The candidate runs with the current user's operating-system permissions. Review 
 
 The MCP server rejects unknown argument fields, strips approval-like fields, confines candidate and challenge reads to its working directory and receipt reads to its runs directory, refuses review unless started with `--approve`, and appends every call to a hash-chained session audit log.
 
+### MCP process isolation
+
+The stdio server (`rewa mcp`, `rewa-mcp`) answers `list_pairs`, `plan`, `parity_report`, `audit_verify`, `evidence_check`, `handoff`, `evidence_show` and `doctor` in its own process, one call at a time. Every other tool (`record`, `replay`, `fuzz`, `gate`, `review`, `guard`, `project`, `check`, `verify`, `selftest`, `app_replay` and the trusted package tools) runs in a fresh child process per call (`src/mcp/call-worker.ts`), with its own adapter registry. At most `--max-parallel <n>` children run at once (default: half the CPUs, 1 to 4). The child relays its audit events over IPC and the parent appends them, followed by the call's entry, so one process writes the session hash chain. A client cancel kills the child's process tree and logs the call as `cancelled`. A client that sends a progress token gets a progress notification every 5 seconds. Each result is cut to 24 KiB: the longest lists and strings are shortened, `truncated` names what was cut, and `next` points at the tool that pages the rest. In-process tests use the `inline` mode, which runs every call in the server process.
+
 ## Language and capability matrix
 
 | Pair | Source analysis | Build | Unit replay | Caller replay | Stateful replay | Project | Upgrade | Readiness |

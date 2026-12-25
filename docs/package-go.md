@@ -35,6 +35,8 @@ The library workflow targets self-contained TypeScript packages whose public ent
 
 Numbers are compared by exact decimal value on both sides (the generated Go test decodes JSON with UseNumber), so an int64 2^53+1 does not match a TypeScript 2^53. A sparse array result is refused, because JSON and Go slices have no holes. Each call runs with a fresh scratch directory as its working and temp directory; the files and directories it leaves there (path, size, SHA-256) are part of the observation, so a port that copies where the original moves a file fails. Writes to absolute paths outside that directory are not captured. Each check is per public entry: function-level parity reported by `rewa check` is not package parity, and a Go port that drops a public export fails to compile the generated caller.
 
+`rewa repo --expected source.jsonl --actual target.jsonl` exits 0 when every row matches, 1 on a difference and 3 (incomplete) when a row was refused or a public entry has no row; an incomplete run is never reported as a pass. To check a whole command-line program by its exit code, output and file effects instead of its exports, use `rewa app record` and `rewa app replay` with a `rewa.app/1` configuration (schema in `schemas/rewa.app-1.json`).
+
 Class instances, remote services, user interfaces, monorepo orchestration, path plugins, dynamic exports, native extensions, non-JSON inputs, callbacks and unpinned time or randomness may require additional contracts. The Go verifier expects a self-contained module and copies Go source, go.mod and supported text assets. An unsupported or untested entry should be reviewed manually. Passing a finite set of examples cannot prove equivalence for all inputs.
 
 ## Source provenance

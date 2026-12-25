@@ -32,9 +32,33 @@ One repair per side yielded eight of twelve tasks on both sides. The two arms di
 | Question | Experiment | Status |
 | --- | --- | --- |
 | A. Does REWA catch wrong candidates better? | Benchmark 1, fixed candidates | Run offline, [results](../bench/fixed-candidates/README.md) |
+| A2. Does every REWA gate command give the right decision on labeled candidates? | Gate accuracy | Run offline, [results](../bench/gate-accuracy/README.md) |
 | B. Does REWA help an agent fix code correctly? | Benchmark 2, agent arms | Designed, needs a model budget |
 | C. Does REWA save time, tokens or money? | Benchmark 2 and 3 secondary metrics | Designed |
 | D. Does the rewritten software run better? | Benchmark 4, runtime performance on passed candidates only | Designed |
+
+## Gate accuracy (offline)
+
+`npm run benchmark:gate` runs 67 labeled candidates through the built CLI: `check`, `review`, `repo`, `app`, `guard` and `selftest` items built from fixtures in this repository. Each item gets a fresh folder. The summary (`rewa.bench.gate/1`) counts false PASS, false FAIL, incomplete results where a decision was expected, and time per item. `--holdout <dir>` runs an external corpus with the same item shape, so held-out candidates never have to enter the repository. `--compare <summary>` exits 1 when false PASS grew or a previously caught item is no longer caught; CI runs it against the committed results file.
+
+Result on 2026-12-25, commit fc377b2, Windows 11 x64, Node 22.23.5, Go 1.27.4, Python 3.15.2, rustc without a working linker ([results file](../bench/gate-accuracy/results/2026-12-25-fc377b2.json)):
+
+| Measure | Value |
+| --- | ---: |
+| Items with the expected decision | 59 of 67 |
+| False PASS | 2 of 42 wrong candidates |
+| False FAIL | 0 of 22 correct candidates |
+| Incomplete where a decision was expected | 6 (the Rust review items; rustc could not link) |
+| Median and 95th percentile time per item | 6.7 s and 14.1 s |
+| Total time | 445 s |
+
+The two false PASS items are the documented misses of Benchmark 1: a fault on call 5000 and a fault on a private input. These items are dev and regression data, not a holdout.
+
+## Model arm protocol (not run in this release)
+
+The question is whether an agent that uses REWA ships correct ports more often than the same agent without it. Both arms use the same model, reasoning effort, prompt, task, starting code, toolchain, token budget, cost cap and wall limit. The holdout checks stay hidden from the agent and run after it stops, on an immutable copy, with the network off. Metrics, reported per arm: false PASS rate (the agent reported done and a holdout check fails), port success (every holdout check passes), wall time and cost.
+
+This arm was not run for 0.2.0-beta.3. The agent used for development could not run model sessions on this machine during the release work (its model gateway returned HTTP 402), and no other model budget was approved. The gate-accuracy numbers above measure the gate alone, not its effect on an agent.
 
 ## Benchmark 1 · fixed candidates (offline)
 

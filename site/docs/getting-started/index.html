@@ -108,8 +108,8 @@ Actual     &lt;b&gt;A&amp;B&lt;/b&gt;</code></pre></div>
 <h3 id="what-should-i-commit">What should I commit?</h3>
 <p>Commit the repaired source and the regression test that reproduces the bug. Keep private inputs and generated receipts out of public commits.</p>
 <h3 id="which-runtime-do-i-need">Which runtime do I need?</h3>
-<p>Use the compiler or interpreter for your target. Check what is available on your machine.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11" class="language-bash">npx rewa-agents doctor</code></pre></div>
+<p>Use the compiler or interpreter for your target. Check what one task needs on your machine; the command exits 5 when a toolchain is missing.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11" class="language-bash">npx rewa-agents doctor --task review-go</code></pre></div>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a class="pager-next" href="../install/"><span class="pager-label">Next</span><span class="pager-title">Installation</span><span class="pager-desc">Connect REWA to your coding agent with one command. Choose an agent and review the changes before saving.</span></a>

@@ -65,8 +65,8 @@ the SHA-256 audit chain).
 
 ## Console (from the Dec 4 check)
 
-- Console: https://console.superlinked.com, account
-  dieuthanhvn1006@gmail.com, org PERSONAL. $20 free credits.
+- Console: https://console.superlinked.com, the owner's account, org PERSONAL.
+  $20 free credits.
 - Launch credits $500: PENDING (grant request 04/12 09:51).
 - The "infer-a-thon" key was created 07:44 08/12 (ACTIVE, INFERENCE, US,
   never expires). An older unused Default key from 04/12 also exists.

@@ -53,6 +53,26 @@ Run several contracts from one manifest. Pin its digest before reviewing changes
 npx rewa-agents project --help
 ```
 
+## Command-line apps
+
+Check a whole program by what it does: exit code, stdout, stderr and the files it creates, changes or removes. Write a `rewa.app/1` configuration with the source command, the candidate command, the folders each run starts from and a JSONL file of cases.
+
+```bash
+npx rewa-agents app record --config rewa.app.json
+npx rewa-agents app replay --config rewa.app.json
+npx rewa-agents app verify --receipt runs/app-ID/receipt.json
+```
+
+`app record` runs the source twice per case and exits 3 when the two runs differ; add `timestamps`, `uuids` or `crlf` to `normalize` when the difference is expected. `app replay` builds the candidate once, runs every recorded case in a fresh folder and exits 0, 1 or 3. `app verify` recomputes the receipt's digests (exit 4 when one changed) and replays a pass again.
+
+## Self test and toolchains
+
+`npx rewa-agents selftest` plants wrong candidates and one correct candidate and runs each through REWA. It exits 0 when every plant got its expected decision, 1 when one was missed and 3 when one was skipped for a missing toolchain. `npx rewa-agents doctor --task review-go` checks only what a task needs (also `review-rust`, `review-python`, `project`, `hooks`) and exits 5 when something is missing.
+
+## CI reports and known failures
+
+`check`, `project`, `review` and `app replay` take `--junit <file>` and `--sarif <file>`. Writing them never changes the exit code. `check --known-failures <jsonl> --known-sha256 <digest>` lists the failing cases an owner already accepted; the status stays `failed`. `coverage --contract <file>` lists comparison constants in the code that no recorded case reaches at c-1, c or c+1, and can write fixture lines for them.
+
 ## Upgrade
 
 Give REWA two Node executables, two standalone JavaScript modules and a JSON array of inputs. Each module reads the array from stdin and prints one result per input in a JSON array.

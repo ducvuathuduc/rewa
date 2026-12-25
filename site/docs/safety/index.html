@@ -58,7 +58,7 @@
 <h2 id="private-inputs">Private inputs</h2>
 <p>Keep the original, contract and private cases outside the candidate directory. Add a challenge when the caller depends on a specific order. Hold back cases that the agent should never see while writing a fix.</p>
 <h2 id="hooks">Hooks</h2>
-<p>For a trusted Go project, opt in to edit and end-of-turn checks for <code>port/</code>. An edit runs a short review. The end-of-turn check runs the full schedule and verifies the receipt.</p>
+<p>Hooks are opt-in: <code>rewa setup --hooks</code>. For a trusted Go project, opt in to edit and end-of-turn checks for <code>port/</code>. An edit runs a short review. The end-of-turn check runs the full schedule and verifies the receipt. It never blocks twice in a row, and a missing toolchain never blocks.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Client</th><th scope="col">End of turn</th></tr></thead>
@@ -75,7 +75,7 @@
 <h2 id="receipts">Receipts</h2>
 <p>A receipt identifies the code, contract, runtime and schedule used in a review. Replay it on the files you plan to merge. A match covers the observations in that run. Keep the full receipt private if inputs contain customer data.</p>
 <h2 id="refuse-path">Refuse path</h2>
-<p>When REWA cannot build a candidate or reproduce the inputs, inspect the reason before approving the change. A changed source or toolchain needs a new review.</p>
+<p>When REWA cannot build a candidate or reproduce the inputs, it reports <code>incomplete</code> (exit 3), never a pass. Inspect the reason before approving the change. A changed source or toolchain needs a new review.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../benchmark/"><span class="pager-label">Previous</span><span class="pager-title">Benchmarks</span><span class="pager-desc">A port matched every recorded example. Two calls in the same process exposed a cache bug. Here is how to reproduce it.</span></a>

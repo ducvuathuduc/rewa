@@ -83,7 +83,24 @@ REWA tìm lỗi, chạy bài kiểm thử vừa tạo rồi xác minh lại bả
 
 Trên cùng **31 bản Go**, lịch kiểm tra thích ứng đưa ra cùng kết luận với lịch đầy đủ và giảm **11.312 lượt gọi**. Cả sáu bản đối chứng đúng đều qua.
 
+Trên bộ đo độ chính xác của cổng kiểm tra (67 bản có nhãn, không dùng mô hình), REWA cho đúng kết luận ở 59 bản. REWA cho qua 2 trên 42 bản sai, cả hai là giới hạn đã ghi trong tài liệu, và không đánh trượt bản đúng nào trong 22 bản. 6 bản Rust bị báo `incomplete` vì máy đo không liên kết được rustc. [Chi tiết](bench/gate-accuracy/README.md)
+
 [Xem cách đo và kết quả](https://rewriteanything.tech/docs/benchmark/) · [Hướng dẫn lệnh](https://rewriteanything.tech/docs/parity-engine/) · [Danh sách agent](https://rewriteanything.tech/docs/catalog/)
+
+## REWA kiểm tra những gì
+
+| Việc cần làm | Lệnh |
+| --- | --- |
+| Kiểm một hàm, hoặc nhóm hàm do chủ dự án ghim, với hành vi đã ghi của bản gốc | `rewa record`, `rewa check`, `rewa verify` |
+| So mọi export và CLI của package TypeScript từ dữ liệu người gọi | `rewa repo`, `rewa project` |
+| Kiểm cả một chương trình dòng lệnh: mã thoát, stdout, stderr và thay đổi tệp | `rewa app record`, `rewa app replay`, `rewa app verify` |
+| Không cho bản sửa làm hỏng trường hợp đã qua | `rewa guard accept` |
+| Xem REWA có bắt được các bản sai cài sẵn trên máy này không | `rewa selftest` |
+| Xem tác vụ cần công cụ nào | `rewa doctor --task review-go` |
+
+Trường hợp REWA không chạy được hoặc từ chối so sánh được báo `incomplete` (mã thoát 3), không bao giờ được tính là qua. Repair Guard mặc định so từng trường hợp: bản sửa làm trượt một trường hợp mà bản đang giữ đã qua sẽ bị từ chối. `--retention count` chỉ so số lỗi. `check`, `project`, `review` và `app replay` ghi được JUnit (`--junit`) và SARIF (`--sarif`) cho CI.
+
+Máy chủ MCP (`npx rewa-agents mcp`) có 19 công cụ, gồm `check`, `verify`, `review`, `guard`, `project`, `doctor`, `selftest` và `app_replay`. Công cụ tạo lượt chạy mới cần quyền ghi, và máy chủ chỉ nhận quyền này khi khởi động. Hook cho agent chỉ bật khi bạn chọn: `rewa setup --hooks`.
 
 Mỗi kết quả áp dụng cho mã nguồn, môi trường, đầu vào và thứ tự gọi đã kiểm tra. Chỉ chạy mã bạn tin cậy.
 

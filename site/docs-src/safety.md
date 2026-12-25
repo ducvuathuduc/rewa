@@ -15,7 +15,7 @@ Keep the original, contract and private cases outside the candidate directory. A
 
 ## Hooks
 
-For a trusted Go project, opt in to edit and end-of-turn checks for `port/`. An edit runs a short review. The end-of-turn check runs the full schedule and verifies the receipt.
+Hooks are opt-in: `rewa setup --hooks`. For a trusted Go project, opt in to edit and end-of-turn checks for `port/`. An edit runs a short review. The end-of-turn check runs the full schedule and verifies the receipt. It never blocks twice in a row, and a missing toolchain never blocks.
 
 | Client | End of turn |
 | --- | --- |
@@ -33,4 +33,4 @@ A receipt identifies the code, contract, runtime and schedule used in a review. 
 
 ## Refuse path
 
-When REWA cannot build a candidate or reproduce the inputs, inspect the reason before approving the change. A changed source or toolchain needs a new review.
+When REWA cannot build a candidate or reproduce the inputs, it reports `incomplete` (exit 3), never a pass. Inspect the reason before approving the change. A changed source or toolchain needs a new review.

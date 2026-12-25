@@ -114,6 +114,14 @@ Start MCP with `node dist/rewa-cli.js mcp --approve --runs-dir <output>`. Use `l
 - The case limit is 10 seconds, stdout is capped at 1 MiB and the encoded Rust outcome at 4 MiB. The runner exposes `TZ`, `REWA_LOCALE`, `REWA_INSTANT` and `REWA_SEED`. It cannot force native clock or randomness calls to use them. File effects, stderr and unmarked argument mutations are outside the comparison. Run trusted code only.
 - Regression commands are `npm run typecheck`, `npm run build` and `npm test -- tests/pairs tests/adapters/rust.test.ts --maxWorkers=2 --minWorkers=1`. The CLI generation test supplies an offline completion and executes the resulting Rust code. The record, replay, fuzz and gate fixtures use no model.
 
+### Rattle (experimental)
+
+- `typescript->rattle` and `python->rattle` are experimental and unverified on a real Rattle toolchain. REWA has not built or run a port with Rattle (`github.com/anthropics/rattle`, research preview, written against commit `3237c14`). `pairs` and `list_pairs` show the note and never mark these pairs verified.
+- The port is the Rust contract above: one standalone `port.rs` with the same Type_Map, Error_Map and wire. `src/adapters/lang/rattle.ts` fills `harness/rattle/runner.rs.tmpl` and runs `rattle build --unproved --edition runner/2021` against the library `.rti` files. There is no proof verdict (`--unproved`).
+- Rattle runs only on x86-64 Linux. Set `REWA_RATTLE_HOME` to the `rattle/` folder of a bootstrapped checkout with `build/rattle` and `bazel-bin/library/<crate>/<crate>.rti`. `REWA_RATTLE` overrides the compiler path and `REWA_RATTLE_BUILD_TIMEOUT_MS` the build limit (default 15 minutes). The toolchain probe builds and runs `fn main() {}` once. On any other host, or when that fails, every gate stops on a missing `rattle` toolchain and never reports parity.
+- Rust-dialect differences: integer casts truncate, float-to-integer casts saturate, overflow, division by zero and bad indexes panic, and a panic aborts with SIGILL without unwinding, so it is a missing observation. `HashMap::new()` has a fixed seed. Rattle's library methods win method lookup over a trait's, so the runner calls trait methods by path. Code that rustc accepts can still behave differently, so replay always runs the Rattle binary.
+- Rattle is not a target of `review`, `check` or `verify`. The manual workflow `.github/workflows/rattle.yml` bootstraps Rattle on a large Linux runner and runs `tests/adapters/rattle.test.ts` and `tests/pairs/rattle.offline.test.ts` with the toolchain.
+
 ## Exit codes
 
 0 passed, 1 failed, 2 usage, 3 incomplete, 4 invalid evidence. The JSON result names the reason in `failure.kind`. MCP `status: "ok"` means the tool ran, not that the candidate passed.

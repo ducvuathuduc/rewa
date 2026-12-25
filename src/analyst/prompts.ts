@@ -340,10 +340,37 @@ const RUST_TARGET: PortTarget = {
   },
 };
 
+// Experimental, unverified on a real Rattle toolchain. Rattle builds the same
+// port.rs in its Rust dialect (anthropics/rattle rattle/tests/dialect/README.md, GUIDE.md "What is missing").
+const RATTLE_TARGET: PortTarget = {
+  fences: ["rust", "rs", "rattle"],
+  build(input) {
+    return {
+      system: [
+        "Return one fenced ```rust block containing the complete standalone port.rs module. It is built by the Rattle compiler in its Rust dialect, edition 2021, standard library only.",
+        `Use a top-level pub fn ${input.symbol} or its snake_case spelling with the Type_Map parameter and result types.`,
+        "For domain errors use Result<T, (&'static str, String)> with the mapped kind and message.",
+        "A panic, integer overflow, division by zero or bad index aborts the process and fails replay; nothing unwinds. Integer casts with `as` truncate and float-to-integer casts saturate, so check ranges explicitly.",
+        "Do not use static mut, union, repr(packed), asm!, core::arch, include_bytes!, proc macros, build scripts, external crates or child processes.",
+        "Do not rely on HashMap or HashSet iteration order (the seed is fixed but the order differs from JavaScript and Python); use Vec or BTreeMap for ordered output.",
+        "Call your own trait methods by path, as Trait::name(&value), because Rattle's library methods win method lookup.",
+        COMMON_RULES,
+      ].join(" "),
+      user: sharedSections(input, input.sourceLang).join("\n"),
+    };
+  },
+  files(completion) {
+    const code = firstFence(completion, RATTLE_TARGET.fences);
+    if (!code?.trim()) throw new PortOutputError("expected a nonempty Rust block for Rattle");
+    return { "port.rs": code };
+  },
+};
+
 const PORT_TARGETS: Readonly<Record<string, PortTarget>> = {
   go: GO_TARGET,
   typescript: TYPESCRIPT_TARGET,
   rust: RUST_TARGET,
+  rattle: RATTLE_TARGET,
 };
 
 /** Target languages that have a porting prompt. */

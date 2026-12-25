@@ -16,7 +16,8 @@ export const PAIRS_COMMAND = "pairs";
 export function pairRows(registry: DefaultRegistry): string[] {
   const rows = registry.names().map((name) => {
     const p = registry.get(name);
-    return [name, `${p.sourceLang} -> ${p.targetLang}`, P0_PAIR_NAMES.includes(name) ? "P0" : "P1", `toolchains: ${p.toolchains.map((t) => t.name).join(", ")}`];
+    return [name, `${p.sourceLang} -> ${p.targetLang}`, P0_PAIR_NAMES.includes(name) ? "P0" : "P1",
+      `toolchains: ${p.toolchains.map((t) => t.name).join(", ")}${p.experimental === undefined ? "" : ` (${p.experimental})`}`];
   });
   const widths = [0, 1, 2].map((i) => Math.max(0, ...rows.map((r) => r[i].length)));
   return rows.map((r) => r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(widths[i]))).join("  "));

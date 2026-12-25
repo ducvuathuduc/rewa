@@ -599,7 +599,8 @@ const listPairs: Handler<"list_pairs"> = async (call, args) => {
   const pairs = call.ctx.registry.names().map((name) => {
     const p = call.ctx.registry.get(name);
     const parityUnits = parity.get(name)?.size ?? 0;
-    const verified = parityUnits >= 3;
+    // Evidence files alone never verify a pair the adapter marks experimental.
+    const verified = p.experimental === undefined && parityUnits >= 3;
     return {
       pair: name,
       sourceLang: p.sourceLang,
@@ -607,6 +608,7 @@ const listPairs: Handler<"list_pairs"> = async (call, args) => {
       priority: P0_PAIR_NAMES.includes(name) ? "P0" : "P1",
       verified,
       status: verified ? "verified" : "experimental",
+      ...(p.experimental === undefined ? {} : { note: p.experimental }),
       parityUnits,
       toolchains: p.toolchains.map((t) => ({ adapter: t.adapter, name: t.name })),
     };

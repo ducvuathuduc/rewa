@@ -71,7 +71,8 @@ export function validateRustSignature(sig: UnitSignature): void {
 }
 
 // Only top-level public functions. rustc checks visibility, arity and types on the actual call.
-function runner(code: string, sig: UnitSignature): string {
+// The Rattle target (./rattle.ts) passes its own runner template; the call it fills in is the same.
+export function rustRunner(code: string, sig: UnitSignature, tmpl: URL = template): string {
   validateRustSignature(sig);
   const name = sig.unit.symbol;
   const snake = name.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
@@ -88,7 +89,7 @@ function runner(code: string, sig: UnitSignature): string {
   if (!refs) throw new Error(`no public Rust function for ${name} (also tried ${snake})`);
   const args = sig.params.map((p, i) => `${refs[i] ? "&" : ""}<${rustType(p.type)} as Wire>::read(&mut lines)`);
   const call = `let result: Result<${rustType(sig.returns)}, DomainError> = Outcome::outcome(port::${symbol}(${args.join(", ")}));`;
-  return readFileSync(template, "utf8").replace("{{CALL}}", call);
+  return readFileSync(tmpl, "utf8").replace("{{CALL}}", call);
 }
 
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
@@ -115,7 +116,7 @@ export function createRustTarget(): TargetAdapter {
         const file = join(root, "port.rs");
         if (!lstatSync(file).isFile()) throw new Error("expected a regular port.rs file");
         const code = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(file));
-        writeFileSync(join(dir, "runner.rs"), runner(code, sig));
+        writeFileSync(join(dir, "runner.rs"), rustRunner(code, sig));
         writeFileSync(join(dir, "port.rs"), code);
         const exe = join(dir, process.platform === "win32" ? "runner.exe" : "runner");
         const run = await runChild({

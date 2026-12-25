@@ -11,6 +11,7 @@ description: Compare a trusted Go, Rust or Python port with a pinned JavaScript 
 4. Reproduce a mismatch with the emitted test beside a disposable copy of the candidate. Keep the original test and run the same test on the repair. Do not edit the oracle or the approval manifest.
 5. Run a new review after edits. Call the returned `replay.tool` with its exact `replay.arguments`. Require both `decision: passed` and `verified: true`. Report the checked files, inputs, platform and limits.
 6. For multiple owner-pinned contracts use `project`. A helper passing cannot certify its callers. A C# `handoff` is an unverified preview and requires independent original observations.
+7. Rattle is not a `review` target. The `typescript->rattle` and `python->rattle` pairs of `list_pairs` are experimental and unverified on a real Rattle toolchain. They need x86-64 Linux with `REWA_RATTLE_HOME`. A missing `rattle` toolchain is unresolved, never passed.
 
 Example MCP arguments:
 

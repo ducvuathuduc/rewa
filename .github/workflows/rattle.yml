@@ -1,0 +1,100 @@
+# Experimental Rattle target: manual and optional.
+# REWA's rattle pairs are unverified on a real Rattle toolchain. This job
+# bootstraps anthropics/rattle (4 to 6 hours on 12 cores with 32 GiB of
+# memory, x86-64 Linux with AVX2 only) and runs the rattle adapter tests with
+# REWA_RATTLE_HOME set, so their build-and-replay tests run instead of being
+# skipped. It never runs on push or pull requests. GitHub-hosted runners stop a
+# job after 6 hours and the standard ones have too little memory, so pick a
+# large or self-hosted runner.
+name: Rattle target (manual, experimental)
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label with x86-64 Linux, AVX2, at least 32 GiB of memory and 100 GB of disk
+        required: true
+        default: ubuntu-latest
+      rattle_ref:
+        description: anthropics/rattle commit the adapter was written against
+        required: true
+        default: 3237c14
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rewa-rattle-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rattle:
+    name: Rattle adapter on a bootstrapped toolchain
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 720
+    defaults:
+      run:
+        shell: bash
+    env:
+      RATTLE_SRC: ${{ github.workspace }}/../rattle-src
+      RATTLE_REF: ${{ inputs.rattle_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check the host meets Rattle's requirements
+        run: |
+          [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo "Rattle needs x86-64 Linux"; exit 1; }
+          grep -qw avx2 /proc/cpuinfo || { echo "Rattle needs AVX2"; exit 1; }
+          mem_kib=$(awk '/MemTotal/ {print $2}' /proc/meminfo)
+          (( mem_kib >= 31 * 1024 * 1024 )) || { echo "Bootstrap needs 32 GiB of memory, this runner has $((mem_kib / 1024 / 1024)) GiB"; exit 1; }
+          bash --version | head -1
+          gcc --version | head -1
+          rustup --version
+      - name: Install Bazelisk as bazel
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/bazel" https://github.com/bazelbuild/bazelisk/releases/download/v1.25.0/bazelisk-linux-amd64
+          chmod +x "$HOME/.local/bin/bazel"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Fetch anthropics/rattle at the pinned commit
+        run: |
+          git clone https://github.com/anthropics/rattle.git "$RATTLE_SRC"
+          git -C "$RATTLE_SRC" checkout --detach "$RATTLE_REF"
+          git -C "$RATTLE_SRC" log -1 --format='%H %s'
+      - name: Bootstrap the compiler (hours)
+        working-directory: ${{ env.RATTLE_SRC }}/rattle
+        run: |
+          (cd ../antt && rustup target add x86_64-unknown-linux-musl)
+          ./bootstrap.sh
+          test -x build/rattle
+      - name: Build the standard library interfaces and smoke-test Rattle
+        working-directory: ${{ env.RATTLE_SRC }}/rattle
+        run: |
+          bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
+          echo hello | bazel run //tests/programs/cat
+          echo "REWA_RATTLE_HOME=$PWD" >> "$GITHUB_ENV"
+      - name: Build REWA
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run build
+      - name: Require REWA to detect the toolchain
+        run: |
+          node --input-type=module -e '
+            const { rattleSetup, rattleProbe } = await import("./dist/adapters/lang/rattle.js");
+            const setup = rattleSetup();
+            if (!setup.ok) { console.error(setup.reason); process.exit(1); }
+            const failure = await rattleProbe();
+            if (failure !== undefined) { console.error(failure); process.exit(1); }
+            console.log("rattle at", setup.exe);'
+      - name: Run the rattle adapter and Rust adapter tests
+        run: npx vitest run tests/adapters/rattle.test.ts tests/pairs/rattle.offline.test.ts tests/adapters/rust.test.ts --maxWorkers=2 --minWorkers=1
+      - name: Summarize the run
+        if: always()
+        run: |
+          echo '### REWA · Rattle (experimental)' >> "$GITHUB_STEP_SUMMARY"
+          echo "anthropics/rattle ${RATTLE_REF} · **${{ job.status }}**" >> "$GITHUB_STEP_SUMMARY"

@@ -11,7 +11,7 @@ describe("default registry (task 13.1)", () => {
     const reg = createDefaultRegistry();
     expect(P0_PAIR_NAMES).toEqual(["typescript->go", "python->go", "javascript->typescript", "python->typescript"]);
     expect(P0_PAIR_NAMES).toEqual([...P0_PAIRS]);
-    expect(reg.names()).toEqual([...P0_PAIR_NAMES, "typescript->rust", "python->rust"]);
+    expect(reg.names()).toEqual([...P0_PAIR_NAMES, "typescript->rust", "python->rust", "typescript->rattle", "python->rattle"]);
   });
 
   it("gives every pair a full Type_Map, timeout -> timeout, toolchains with install hints, and printable tables", () => {

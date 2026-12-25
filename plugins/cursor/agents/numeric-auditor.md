@@ -11,7 +11,7 @@ You are the REWA numeric auditor. Start it as the `numeric-auditor` agent in Cur
 2. Call the `parity_report` tool with `{"reportPath": "<report>"}`. `<report>` is the parity report path from step 1.
 3. For each divergence, read the shrunk input. Name the numeric rule the port breaks.
 4. Check division by zero, integer limits and overflow, negative zero, NaN, infinity and the rounding of halves.
-5. Check the integer width in the pair's Type_Map. Run `rewa pairs <pair>` to read it.
+5. Check the integer width in the pair's Type_Map. Run `rewa pairs --pair "<pair>"` to read it.
 6. Flag any declared float tolerance that has no reason.
 
 ## Output

@@ -1,6 +1,6 @@
 # Third-party notices
 
-REWA calls the following optional, separately installed executables. No engine source, binary, fixtures, branding or images are copied into REWA. The license files below are reproduced verbatim.
+REWA can call the Go Anything and Rust Anything executables when they are installed separately (`src/rewa/upstream/engine.ts`); it does not bundle them. Some REWA files adapt designs and code from the MIT-licensed projects below; each section lists those files with the upstream file and commit. No binary, fixture, branding or image from these projects is copied into REWA. The license files below are reproduced verbatim.
 
 ## Rust Anything
 
@@ -30,6 +30,18 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### Derived files
+
+Upstream: [erkamyaman/rust-anything](https://github.com/erkamyaman/rust-anything) at `54160af`. The license text above is the same at that commit.
+
+| REWA file | Upstream file | What was adapted |
+| --- | --- | --- |
+| `src/rewa/selftest.ts` | `src/selftest.rs` | Planted-candidate self test with an expected and observed table |
+| `src/rewa/sarif.ts` | `src/sarif.rs` | SARIF 2.1.0 run, rule and result layout and percent-encoded artifact URIs |
+| `src/rewa/junit.ts` | `src/gate_junit.rs` | Shape of the CI gate report |
+| `src/rewa/boundaries.ts` | `src/boundaries.rs` | Proposing cases at comparison boundaries |
+| `src/rewa/known-failures.ts` | `src/known_failures.rs` | Pinned list of known failing cases |
+
 ## Go Anything
 
 [LICENSE-MIT at a18b1336993c460d9f8ea50329c1be2f2c03f217](https://github.com/boracomet/go-anything/blob/a18b1336993c460d9f8ea50329c1be2f2c03f217/LICENSE-MIT)
@@ -58,3 +70,28 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+### Derived files
+
+Upstream: [boracomet/go-anything](https://github.com/boracomet/go-anything) at `7c8b43b`. The license text above is the same at that commit.
+
+| REWA file | Upstream file | What was adapted |
+| --- | --- | --- |
+| `src/rewa/app/record.ts` | `internal/app/cases.go`, `internal/app/record.go` | Case layout (`<name>.stdout`, `.stderr`, `.removed`, `.out/`) and the two-run settle |
+| `src/rewa/app/replay.ts` | `internal/app/replay.go` | Replaying recorded cases on the candidate |
+| `src/rewa/app/snapshot.ts` | `internal/app/run.go` | Fresh-folder sandbox copy and the removed-file list |
+| `src/rewa/app/run.ts` | `internal/app/run.go` | Resolving command words that name files of the configuration folder, and sandbox path redaction |
+| `src/rewa/app/normalize.ts` | `internal/app/normalize.go` | Timestamp and UUID normalizer patterns |
+| `src/rewa/selftest.ts` | `internal/selftest/selftest.go`, `internal/selftest/plants.go` | Planted-candidate self test |
+
+## Design references
+
+These projects informed a design. REWA contains no code or text copied from them, so no license text is reproduced.
+
+| Project | Commit | What it informed |
+| --- | --- | --- |
+| [obra/superpowers](https://github.com/obra/superpowers) | `522986d` | The SessionStart reminder hook pattern of the REWA plugins (`templates/plugins/*/hooks/session-start.mjs`) |
+| [morluto/rea](https://github.com/morluto/rea) | `1450af9` | The README layout and the reconstruction handoff (`rewa handoff`) |
+| [kalil0321/reverse-api-engineer](https://github.com/kalil0321/reverse-api-engineer) | `67a4d47` | A comparison point for agent tool surfaces; no design was adopted from it |
+| [anthropics/skills](https://github.com/anthropics/skills) | `719bc4d` | Skill folder layout and frontmatter |
+| [Agent Skills specification](https://agentskills.io/specification) | n/a | Skill `name`, `description`, `license` and `compatibility` fields and the body length limit checked in `tests/catalog/skills-spec.test.ts` |

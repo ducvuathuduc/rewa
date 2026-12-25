@@ -28,6 +28,7 @@ import { currentKeyValues } from "../config.js";
 import { PRODUCT } from "../product.js";
 import { redactValue } from "../redact.js";
 import { SessionLog } from "./session-log.js";
+import { boundResult } from "./bounds.js";
 import { uuidEnabled, uuidTool, verifyUuid } from "./uuid-go.js";
 import { projectTool, projectTools } from "../port-project/run.js";
 import {realpathSync} from "node:fs";
@@ -141,10 +142,10 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
         ...(typeof r.divergenceCount === "number" ? { divergenceCount: r.divergenceCount } : {}),
         ...(typeof r.reportPath === "string" && name !== "parity_report" ? { reportPath: r.reportPath } : {}),
       });
-      const result = redactValue(
+      const result = boundResult(redactValue(
         outcome.ignoredApprovalFields.length === 0 ? r : { ...r, ignoredApprovalFields: outcome.ignoredApprovalFields, approval: "ignored: approval comes only from the server's --approve start option" },
         keyValues,
-      );
+      ));
       return {
         // Compact text: the same JSON as structuredContent without indentation, so each result costs fewer tokens.
         content: [{ type: "text", text: JSON.stringify(result) }],

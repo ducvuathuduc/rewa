@@ -56,6 +56,7 @@ Rerun on 2765511, after four rounds of independent examination (construct check,
 - **What unified adds on these candidates:** a reduced sequence (median 3 calls, longest 37 where the bug needs 37 calls) instead of the position of a random failure (median 14, up to 40 in fresh sessions or 3418 in one stream); a Go test that was compiled and seen failing on the candidate; a receipt that reruns the same schedule; named side-effect and crash reasons. Whether the shorter witness helps an agent repair is Benchmark 3, not run.
 - **Cost:** unified took about 10 seconds per candidate, random-fresh under one second after the build.
 - **All arms miss** a bug that fires at call 5000 (longer than the default warm stream of 1232 calls), a bug on a private value no arm saw, and a candidate that hardcodes the public table. Raise `--random-calls` or add a required sequence for the first; only reviewer data finds the other two.
+  Since a36b55b, review reports the first two as incomplete (`uncovered-code`) instead of passing them, because their faulty statement never runs ([gate accuracy](../gate-accuracy/README.md)). The hardcoded-table candidate runs every statement; the current review fails it (`fixed-hardcoded-table` in gate accuracy).
 
 ## Limits
 

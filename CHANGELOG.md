@@ -31,6 +31,7 @@ Also: `3f3566d` fix: load the TypeScript compiler lazily in the package planner;
 - A Repair Guard store lock left by an exited process is taken over. `9a7cd42` fix(guard): take over a Repair Guard store lock left by an exited process
 - UTF-16 contract, manifest and reviewer input files get exit 2 with a hint to save them as UTF-8. `4ab1005` fix(rewa): name UTF-16 contract, manifest and reviewer input files
 - `parseExact` refuses JSON nested deeper than 1000 levels. `1c51530` fix(rewa): refuse JSON nested deeper than 1000 levels in parseExact
+- Go review returns incomplete (`uncovered-code`) instead of passed when a candidate statement never ran in any scheduled call. It builds the runner with `go build -cover` and names the blocks. A fault that fires only on call 5000 or only on an input no case contains no longer passes. `a36b55b` fix(review): return incomplete, not passed, when a Go candidate statement never ran
 - `rewa check --repo .` works from inside the source checkout. `c8ee980` fix(check): accept --repo . from inside the source checkout
 
 ### MCP server
@@ -71,7 +72,7 @@ Also: `3f3566d` fix: load the TypeScript compiler lazily in the package planner;
 - typescript and zod pinned exactly. `6f530c7` build: pin typescript 5.9.3 and zod 3.25.76 exactly; test tarball budget and local paths
 - The release check installs under a path with a space and non-ASCII characters. `114083e` chore: release-check installs under a path with a space and non-ASCII, runs the bin shim and a size budget
 - CI tests fail instead of skipping when Go or Python is missing. `7ee6553` chore: require toolchains in CI tests and list the final MCP tools in the skills
-- Offline gate-accuracy benchmark (`npm run benchmark:gate`) with committed results and a CI regression gate. On 67 labeled items: 59 expected decisions, 2 of 42 wrong candidates passed (documented limits), 0 of 22 correct candidates failed, 6 Rust items incomplete without a linker. `5737f6f` feat(bench): add the offline gate-accuracy benchmark (npm run benchmark:gate); `7f9a2c3` chore(bench): commit the measured gate-accuracy results and gate CI on them
+- Offline gate-accuracy benchmark (`npm run benchmark:gate`) with committed results and a CI regression gate. On 67 labeled items at a36b55b: 59 expected decisions, 0 of 42 wrong candidates passed, 0 of 22 correct candidates failed, 2 Go items incomplete because a faulty statement never ran, 6 Rust items incomplete without a linker. At fc377b2, before the coverage check, 2 of 42 wrong candidates passed. `5737f6f` feat(bench): add the offline gate-accuracy benchmark (npm run benchmark:gate); `7f9a2c3` chore(bench): commit the measured gate-accuracy results and gate CI on them
 
 ### Open decisions
 

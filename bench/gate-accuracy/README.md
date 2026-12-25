@@ -6,7 +6,7 @@ Does REWA fail wrong candidates, pass correct ones and refuse what it cannot dec
 npm run build
 npm run benchmark:gate
 npm run benchmark:gate -- --out results.json
-npm run benchmark:gate -- --compare bench/gate-accuracy/results/2026-12-25-fc377b2.json
+npm run benchmark:gate -- --compare bench/gate-accuracy/results/2026-12-25-a36b55b.json
 npm run benchmark:gate -- --holdout <dir>
 ```
 
@@ -32,26 +32,32 @@ npm run benchmark:gate -- --holdout <dir>
 
 ## Result on 2026-12-25
 
-Commit fc377b2, Windows 11 x64, Node 22.23.5, Go 1.27.4, Python 3.15.2, rustc 1.100.1 without a working linker. File: `results/2026-12-25-fc377b2.json`.
+Commit a36b55b, Windows 11 x64, Node 22.23.5, Go 1.27.4, Python 3.15.2, rustc 1.100.1 without a working linker. File: `results/2026-12-25-a36b55b.json`.
 
 | Measure | Value |
 | --- | ---: |
 | Items with the expected decision | 59 of 67 |
-| False PASS (a wrong candidate passed) | 2 of 42 |
+| False PASS (a wrong candidate passed) | 0 of 42 |
 | False FAIL (a correct candidate failed) | 0 of 22 |
-| Incomplete where a decision was expected | 6 |
+| Incomplete where a decision was expected | 8 |
 | Expected refusals that were refused | 3 of 3 |
-| Median time per item | 6.7 s |
-| 95th percentile time per item | 14.1 s |
-| Total time | 445 s |
+| Median time per item | 7.1 s |
+| 95th percentile time per item | 16.2 s |
+| Total time | 475 s |
 | Model calls and cost | none, 0 USD |
 
-The two false PASS results are limits that `bench/fixed-candidates/README.md` already lists:
+Two of the incomplete items are wrong Go candidates that no default schedule reaches. `bench/fixed-candidates/README.md` lists both as misses:
 
-- `fixed-lifecycle-call-5000` is wrong only on call 5000. The default warm stream is shorter. Raise `--random-calls` or add a required sequence to reach it.
-- `fixed-hidden-only-private-value` is wrong only on an input that no default case contains. Only reviewer data finds it.
+- `fixed-lifecycle-call-5000` is wrong only on call 5000. The default warm stream is shorter.
+- `fixed-hidden-only-private-value` is wrong only on an input that no default case contains.
 
-The six incomplete items are the Rust review candidates. rustc on this machine cannot link a program (no MSVC `link.exe`), so REWA reports them as incomplete instead of passing or failing them. On a machine where `rewa doctor --task review-rust` exits 0 they are decided.
+Review builds Go candidates with statement coverage (`go build -cover`). In both candidates the faulty statement never ran, so review reports `uncovered-code` (exit 3) and names the block instead of passing. A challenge file that reaches the statement decides the candidate: the private input fails it.
+
+The other six incomplete items are the Rust review candidates. rustc on this machine cannot link a program (no MSVC `link.exe`), so REWA reports them as incomplete instead of passing or failing them. On a machine where `rewa doctor --task review-rust` exits 0 they are decided.
+
+The earlier run at fc377b2 (`results/2026-12-25-fc377b2.json`), before the coverage check, passed the two Go candidates above: 2 false PASS of 42.
+
+Statement coverage only shows that each statement ran at least once. A statement that ran can still be wrong on an input or history the schedule did not try, and Python and Rust candidates are not checked for coverage.
 
 ## Limits
 

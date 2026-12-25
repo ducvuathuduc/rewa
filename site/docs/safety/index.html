@@ -75,7 +75,7 @@
 <h2 id="receipts">Receipts</h2>
 <p>A receipt identifies the code, contract, runtime and schedule used in a review. Replay it on the files you plan to merge. A match covers the observations in that run. Keep the full receipt private if inputs contain customer data.</p>
 <h2 id="refuse-path">Refuse path</h2>
-<p>When REWA cannot build a candidate or reproduce the inputs, it reports <code>incomplete</code> (exit 3), never a pass. Inspect the reason before approving the change. A changed source or toolchain needs a new review.</p>
+<p>When REWA cannot build a candidate or reproduce the inputs, it reports <code>incomplete</code> (exit 3), never a pass. A Go candidate with a statement that no scheduled call ran is also <code>incomplete</code> (<code>uncovered-code</code>), because review cannot vouch for code it never ran: add a challenge case that reaches the named block, or remove the block. Inspect the reason before approving the change. A changed source or toolchain needs a new review.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../benchmark/"><span class="pager-label">Previous</span><span class="pager-title">Benchmarks</span><span class="pager-desc">A port matched every recorded example. Two calls in the same process exposed a cache bug. Here is how to reproduce it.</span></a>

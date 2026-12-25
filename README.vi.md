@@ -83,7 +83,7 @@ REWA tìm lỗi, chạy bài kiểm thử vừa tạo rồi xác minh lại bả
 
 Trên cùng **31 bản Go**, lịch kiểm tra thích ứng đưa ra cùng kết luận với lịch đầy đủ và giảm **11.312 lượt gọi**. Cả sáu bản đối chứng đúng đều qua.
 
-Trên bộ đo độ chính xác của cổng kiểm tra (67 bản có nhãn, không dùng mô hình), REWA cho đúng kết luận ở 59 bản. REWA cho qua 2 trên 42 bản sai, cả hai là giới hạn đã ghi trong tài liệu, và không đánh trượt bản đúng nào trong 22 bản. 6 bản Rust bị báo `incomplete` vì máy đo không liên kết được rustc. [Chi tiết](bench/gate-accuracy/README.md)
+Trên bộ đo độ chính xác của cổng kiểm tra (67 bản có nhãn, không dùng mô hình), REWA cho đúng kết luận ở 59 bản. REWA không cho qua bản sai nào trong 42 bản sai và không đánh trượt bản đúng nào trong 22 bản. Hai bản Go sai có câu lệnh lỗi mà không lời gọi nào trong lịch kiểm chạy tới bị báo `incomplete` thay vì cho qua, và 6 bản Rust bị báo `incomplete` vì máy đo không liên kết được rustc. [Chi tiết](bench/gate-accuracy/README.md)
 
 [Xem cách đo và kết quả](https://rewriteanything.tech/docs/benchmark/) · [Hướng dẫn lệnh](https://rewriteanything.tech/docs/parity-engine/) · [Danh sách agent](https://rewriteanything.tech/docs/catalog/)
 

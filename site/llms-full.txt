@@ -463,17 +463,17 @@ In a Go replay, the replacement changed 87 results on the challenge schedule. Re
 
 ## Gate accuracy
 
-`npm run benchmark:gate` runs 67 labeled candidates from this repository through every gate command: `check`, `review`, `repo`, `app`, `guard` and `selftest`. No model is involved. On Windows with Go, Python and a rustc that could not link, on commit fc377b2:
+`npm run benchmark:gate` runs 67 labeled candidates from this repository through every gate command: `check`, `review`, `repo`, `app`, `guard` and `selftest`. No model is involved. On Windows with Go, Python and a rustc that could not link, on commit a36b55b:
 
 | Measure | Result |
 | --- | ---: |
 | Expected decision | 59 of 67 |
-| Wrong candidates passed | 2 of 42 |
+| Wrong candidates passed | 0 of 42 |
 | Correct candidates failed | 0 of 22 |
-| Incomplete where a decision was expected | 6 |
-| Median time per item | 6.7 s |
+| Incomplete where a decision was expected | 8 |
+| Median time per item | 7.1 s |
 
-The two passed wrong candidates fail only on call 5000 or on a private input; the default schedule reaches neither. The six incomplete items are Rust reviews, refused because rustc could not link. A judge can run held-out candidates with `--holdout <dir>`. Comparing agents with and without REWA under one model and budget was not run for this release.
+Two wrong Go candidates fail only on call 5000 or on a private input, and the default schedule reaches neither. Review saw that their faulty statement never ran and reported them incomplete instead of passed. The other six incomplete items are Rust reviews, refused because rustc could not link. A judge can run held-out candidates with `--holdout <dir>`. Comparing agents with and without REWA under one model and budget was not run for this release.
 
 ## How to read the results
 
@@ -515,4 +515,4 @@ A receipt identifies the code, contract, runtime and schedule used in a review. 
 
 ## Refuse path
 
-When REWA cannot build a candidate or reproduce the inputs, it reports `incomplete` (exit 3), never a pass. Inspect the reason before approving the change. A changed source or toolchain needs a new review.
+When REWA cannot build a candidate or reproduce the inputs, it reports `incomplete` (exit 3), never a pass. A Go candidate with a statement that no scheduled call ran is also `incomplete` (`uncovered-code`), because review cannot vouch for code it never ran: add a challenge case that reaches the named block, or remove the block. Inspect the reason before approving the change. A changed source or toolchain needs a new review.

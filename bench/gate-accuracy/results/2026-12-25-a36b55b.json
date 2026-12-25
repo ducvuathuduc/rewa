@@ -1,0 +1,618 @@
+{
+  "schema": "rewa.bench.gate/1",
+  "commit": "a36b55bfef2f93b0c4a06d6fcb1ec2f822d31fbc",
+  "version": "0.2.0-beta.3",
+  "node": "v22.23.5",
+  "go": "go version go1.27.4 windows/amd64",
+  "python": "Python 3.15.2",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "os": "win32 10.0.26300 x64",
+  "corpus": "bench/gate-accuracy/corpus.json",
+  "corpusSha256": "8be7a6c9711f688baec1eecad2e60380a9e48cd7da07acc8761518a9596b8732",
+  "items": 67,
+  "expectedFail": 42,
+  "expectedPass": 22,
+  "expectedIncomplete": 3,
+  "matched": 59,
+  "falsePass": 0,
+  "falseFail": 0,
+  "incompleteWhenDecidable": 8,
+  "falsePassRate": 0,
+  "falseFailRate": 0,
+  "falsePassIds": [],
+  "falseFailIds": [],
+  "incompleteWhenDecidableIds": [
+    "review-escape-rust-bad",
+    "review-integer-rust-bad",
+    "review-float-rust-bad",
+    "fixed-lifecycle-call-5000",
+    "fixed-hidden-only-private-value",
+    "review-escape-rust-good",
+    "review-integer-rust-good",
+    "review-float-rust-good"
+  ],
+  "caught": [
+    "repo-bug1-numbers-differ",
+    "check-bug3-holes-undefined",
+    "check-bug7-unexported",
+    "check-bug7-renamed",
+    "check-add-minus",
+    "check-e3-big-plus-one",
+    "guard-bug2-repair-breaks-a-case",
+    "review-date-go-bad",
+    "review-escape-go-bad",
+    "review-escape-go-cache",
+    "review-escape-python-bad",
+    "review-integer-python-bad",
+    "fixed-near-apostrophe-hex",
+    "fixed-near-wrong-order",
+    "fixed-unicode-drops-nul",
+    "fixed-unicode-bytes-loop",
+    "fixed-state-HH",
+    "fixed-state-HHH",
+    "fixed-state-HHHH",
+    "fixed-state-HXH",
+    "fixed-state-HHXH",
+    "fixed-state-HXYH",
+    "fixed-state-ABBA",
+    "fixed-state-ABCABC",
+    "fixed-state-abc-abc-empty",
+    "fixed-lifecycle-first-two",
+    "fixed-lifecycle-call-10",
+    "fixed-lifecycle-call-37",
+    "fixed-lifecycle-after-36",
+    "fixed-order-empty-after-abc",
+    "fixed-cache-wrong-key",
+    "fixed-effect-stderr",
+    "fixed-effect-stdout",
+    "fixed-nondeterministic",
+    "fixed-hardcoded-table",
+    "app-copy-not-move",
+    "app-other-stdout"
+  ],
+  "medianMs": 7077,
+  "p95Ms": 16180,
+  "totalMs": 474576,
+  "model": null,
+  "costUsd": 0,
+  "results": [
+    {
+      "id": "repo-bug1-numbers-differ",
+      "kind": "repo",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 551
+    },
+    {
+      "id": "repo-bug1-unrepresentable-source",
+      "kind": "repo",
+      "expected": "incomplete",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 543
+    },
+    {
+      "id": "repo-bug1-numbers-match",
+      "kind": "repo",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 539
+    },
+    {
+      "id": "check-bug3-holes-undefined",
+      "kind": "check",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 14836
+    },
+    {
+      "id": "check-bug3-holes-kept",
+      "kind": "check",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 10243
+    },
+    {
+      "id": "check-bug6-alias-named",
+      "kind": "check",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 10130
+    },
+    {
+      "id": "check-bug6-alias-default",
+      "kind": "check",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 10790
+    },
+    {
+      "id": "check-bug7-unexported",
+      "kind": "check",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 8983
+    },
+    {
+      "id": "check-bug7-renamed",
+      "kind": "check",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 8742
+    },
+    {
+      "id": "check-bug7-exported",
+      "kind": "check",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 14503
+    },
+    {
+      "id": "check-add-minus",
+      "kind": "check",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 16290
+    },
+    {
+      "id": "check-e3-big-plus-one",
+      "kind": "check",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 13489
+    },
+    {
+      "id": "check-e3-big-exact",
+      "kind": "check",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 12035
+    },
+    {
+      "id": "guard-bug2-repair-breaks-a-case",
+      "kind": "guard",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 13846
+    },
+    {
+      "id": "guard-repair-fixes-a-case",
+      "kind": "guard",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 12623
+    },
+    {
+      "id": "review-date-go-good",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 8072
+    },
+    {
+      "id": "review-date-go-bad",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 8308
+    },
+    {
+      "id": "review-escape-go-bad",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 6716
+    },
+    {
+      "id": "review-escape-go-cache",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7265
+    },
+    {
+      "id": "review-escape-python-good",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 16180
+    },
+    {
+      "id": "review-escape-python-bad",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 14964
+    },
+    {
+      "id": "review-integer-python-good",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 19960
+    },
+    {
+      "id": "review-integer-python-bad",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 20040
+    },
+    {
+      "id": "review-escape-rust-good",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 775
+    },
+    {
+      "id": "review-escape-rust-bad",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 483
+    },
+    {
+      "id": "review-integer-rust-good",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 438
+    },
+    {
+      "id": "review-integer-rust-bad",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 399
+    },
+    {
+      "id": "review-float-rust-good",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 420
+    },
+    {
+      "id": "review-float-rust-bad",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 441
+    },
+    {
+      "id": "fixed-correct-replacer",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 6029
+    },
+    {
+      "id": "fixed-correct-builder",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 3929
+    },
+    {
+      "id": "fixed-correct-memo",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 5865
+    },
+    {
+      "id": "fixed-correct-fresh-replacer",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 3985
+    },
+    {
+      "id": "fixed-correct-chained",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 4015
+    },
+    {
+      "id": "fixed-correct-counting",
+      "kind": "review",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 5659
+    },
+    {
+      "id": "fixed-near-apostrophe-hex",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 6904
+    },
+    {
+      "id": "fixed-near-wrong-order",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 5134
+    },
+    {
+      "id": "fixed-unicode-drops-nul",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 6872
+    },
+    {
+      "id": "fixed-unicode-bytes-loop",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 6987
+    },
+    {
+      "id": "fixed-state-HH",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 6961
+    },
+    {
+      "id": "fixed-state-HHH",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7150
+    },
+    {
+      "id": "fixed-state-HHHH",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7151
+    },
+    {
+      "id": "fixed-state-HXH",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7077
+    },
+    {
+      "id": "fixed-state-HHXH",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7503
+    },
+    {
+      "id": "fixed-state-HXYH",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7498
+    },
+    {
+      "id": "fixed-state-ABBA",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7338
+    },
+    {
+      "id": "fixed-state-ABCABC",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 8149
+    },
+    {
+      "id": "fixed-state-abc-abc-empty",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7271
+    },
+    {
+      "id": "fixed-lifecycle-first-two",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7172
+    },
+    {
+      "id": "fixed-lifecycle-call-10",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7842
+    },
+    {
+      "id": "fixed-lifecycle-call-37",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 11214
+    },
+    {
+      "id": "fixed-lifecycle-after-36",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 10527
+    },
+    {
+      "id": "fixed-lifecycle-call-5000",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 5962,
+      "knownLimit": "fires on call 5000, past the default warm stream; the faulty statement never runs, so review reports uncovered-code (incomplete)"
+    },
+    {
+      "id": "fixed-order-empty-after-abc",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 6828
+    },
+    {
+      "id": "fixed-cache-wrong-key",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 7239
+    },
+    {
+      "id": "fixed-effect-stderr",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 5638
+    },
+    {
+      "id": "fixed-effect-stdout",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 5670
+    },
+    {
+      "id": "fixed-nondeterministic",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 8045
+    },
+    {
+      "id": "fixed-hidden-only-private-value",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 5949,
+      "knownLimit": "wrong only on a private input no default case contains; the faulty statement never runs, so review reports uncovered-code (incomplete)"
+    },
+    {
+      "id": "fixed-hardcoded-table",
+      "kind": "review",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 6991
+    },
+    {
+      "id": "app-copy-not-move",
+      "kind": "app",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 723
+    },
+    {
+      "id": "app-other-stdout",
+      "kind": "app",
+      "expected": "fail",
+      "observed": "fail",
+      "exit": 1,
+      "ms": 727
+    },
+    {
+      "id": "app-correct-move",
+      "kind": "app",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 725
+    },
+    {
+      "id": "app-unstable-source",
+      "kind": "app",
+      "expected": "incomplete",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 390
+    },
+    {
+      "id": "app-unstable-normalized",
+      "kind": "app",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 671
+    },
+    {
+      "id": "app-too-many-files",
+      "kind": "app",
+      "expected": "incomplete",
+      "observed": "incomplete",
+      "exit": 3,
+      "ms": 403
+    },
+    {
+      "id": "selftest-plants",
+      "kind": "selftest",
+      "expected": "pass",
+      "observed": "pass",
+      "exit": 0,
+      "ms": 7779
+    }
+  ]
+}

@@ -33,4 +33,4 @@ A receipt identifies the code, contract, runtime and schedule used in a review. 
 
 ## Refuse path
 
-When REWA cannot build a candidate or reproduce the inputs, it reports `incomplete` (exit 3), never a pass. Inspect the reason before approving the change. A changed source or toolchain needs a new review.
+When REWA cannot build a candidate or reproduce the inputs, it reports `incomplete` (exit 3), never a pass. A Go candidate with a statement that no scheduled call ran is also `incomplete` (`uncovered-code`), because review cannot vouch for code it never ran: add a challenge case that reaches the named block, or remove the block. Inspect the reason before approving the change. A changed source or toolchain needs a new review.

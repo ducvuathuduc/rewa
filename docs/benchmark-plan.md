@@ -41,18 +41,18 @@ One repair per side yielded eight of twelve tasks on both sides. The two arms di
 
 `npm run benchmark:gate` runs 67 labeled candidates through the built CLI: `check`, `review`, `repo`, `app`, `guard` and `selftest` items built from fixtures in this repository. Each item gets a fresh folder. The summary (`rewa.bench.gate/1`) counts false PASS, false FAIL, incomplete results where a decision was expected, and time per item. `--holdout <dir>` runs an external corpus with the same item shape, so held-out candidates never have to enter the repository. `--compare <summary>` exits 1 when false PASS grew or a previously caught item is no longer caught; CI runs it against the committed results file.
 
-Result on 2026-12-25, commit fc377b2, Windows 11 x64, Node 22.23.5, Go 1.27.4, Python 3.15.2, rustc without a working linker ([results file](../bench/gate-accuracy/results/2026-12-25-fc377b2.json)):
+Result on 2026-12-25, commit a36b55b, Windows 11 x64, Node 22.23.5, Go 1.27.4, Python 3.15.2, rustc without a working linker ([results file](../bench/gate-accuracy/results/2026-12-25-a36b55b.json)):
 
 | Measure | Value |
 | --- | ---: |
 | Items with the expected decision | 59 of 67 |
-| False PASS | 2 of 42 wrong candidates |
+| False PASS | 0 of 42 wrong candidates |
 | False FAIL | 0 of 22 correct candidates |
-| Incomplete where a decision was expected | 6 (the Rust review items; rustc could not link) |
-| Median and 95th percentile time per item | 6.7 s and 14.1 s |
-| Total time | 445 s |
+| Incomplete where a decision was expected | 8 (2 Go candidates with a statement no call ran; 6 Rust review items, rustc could not link) |
+| Median and 95th percentile time per item | 7.1 s and 16.2 s |
+| Total time | 475 s |
 
-The two false PASS items are the documented misses of Benchmark 1: a fault on call 5000 and a fault on a private input. These items are dev and regression data, not a holdout.
+At fc377b2 two wrong candidates passed: the documented misses of Benchmark 1, a fault on call 5000 and a fault on a private input. Since a36b55b, review builds Go candidates with statement coverage and reports a candidate statement that no scheduled call ran as incomplete (`uncovered-code`). Both are now incomplete. These items are dev and regression data, not a holdout.
 
 ## Model arm protocol (not run in this release)
 

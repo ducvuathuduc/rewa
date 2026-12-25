@@ -76,20 +76,20 @@ Second      &lt;b&gt;A&amp;B&lt;/b&gt;</code></pre></div>
 <h2 id="keep-the-working-version">Keep the working version</h2>
 <p>In a Go replay, the replacement changed 87 results on the challenge schedule. Repair Guard kept the earlier implementation. The retained copy stayed available by its content digest.</p>
 <h2 id="gate-accuracy">Gate accuracy</h2>
-<p><code>npm run benchmark:gate</code> runs 67 labeled candidates from this repository through every gate command: <code>check</code>, <code>review</code>, <code>repo</code>, <code>app</code>, <code>guard</code> and <code>selftest</code>. No model is involved. On Windows with Go, Python and a rustc that could not link, on commit fc377b2:</p>
+<p><code>npm run benchmark:gate</code> runs 67 labeled candidates from this repository through every gate command: <code>check</code>, <code>review</code>, <code>repo</code>, <code>app</code>, <code>guard</code> and <code>selftest</code>. No model is involved. On Windows with Go, Python and a rustc that could not link, on commit a36b55b:</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Measure</th><th scope="col" class="num">Result</th></tr></thead>
 <tbody>
 <tr><td>Expected decision</td><td class="num">59 of 67</td></tr>
-<tr><td>Wrong candidates passed</td><td class="num">2 of 42</td></tr>
+<tr><td>Wrong candidates passed</td><td class="num">0 of 42</td></tr>
 <tr><td>Correct candidates failed</td><td class="num">0 of 22</td></tr>
-<tr><td>Incomplete where a decision was expected</td><td class="num">6</td></tr>
-<tr><td>Median time per item</td><td class="num">6.7 s</td></tr>
+<tr><td>Incomplete where a decision was expected</td><td class="num">8</td></tr>
+<tr><td>Median time per item</td><td class="num">7.1 s</td></tr>
 </tbody>
 </table>
 </div>
-<p>The two passed wrong candidates fail only on call 5000 or on a private input; the default schedule reaches neither. The six incomplete items are Rust reviews, refused because rustc could not link. A judge can run held-out candidates with <code>--holdout &lt;dir&gt;</code>. Comparing agents with and without REWA under one model and budget was not run for this release.</p>
+<p>Two wrong Go candidates fail only on call 5000 or on a private input, and the default schedule reaches neither. Review saw that their faulty statement never ran and reported them incomplete instead of passed. The other six incomplete items are Rust reviews, refused because rustc could not link. A judge can run held-out candidates with <code>--holdout &lt;dir&gt;</code>. Comparing agents with and without REWA under one model and budget was not run for this release.</p>
 <h2 id="how-to-read-the-results">How to read the results</h2>
 <p>These experiments measure detection on specific functions and planted bugs. The Rust tools used different reference implementations and schedules. Compare them on your own inputs by adding a reviewer challenge.</p>
 <p><a href="../../evidence/rust-hh.json">Inspect the Rust gate and candidate</a> · <a href="../../evidence/results.json">Read the run data</a></p>

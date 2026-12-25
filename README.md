@@ -119,7 +119,7 @@ The MCP server (`npx rewa-agents mcp`) has 19 tools, including `check`, `verify`
 
 The adaptive schedule reached the same decisions as the full schedule on **31 Go candidates** with **11,312 fewer calls**. Both accepted all six correct controls. [Methods and full results](https://rewriteanything.tech/docs/benchmark/)
 
-On the offline gate-accuracy corpus of 67 labeled candidates, REWA gave the expected decision on 59. It passed 2 of 42 wrong candidates, both documented limits, and failed none of 22 correct ones. The 6 Rust items were incomplete because rustc could not link on the test machine. [Gate accuracy](bench/gate-accuracy/README.md)
+On the offline gate-accuracy corpus of 67 labeled candidates, REWA gave the expected decision on 59. It passed none of 42 wrong candidates and failed none of 22 correct ones. Two wrong Go candidates whose faulty statement no scheduled call ran were reported incomplete instead of passed, and the 6 Rust items were incomplete because rustc could not link on the test machine. [Gate accuracy](bench/gate-accuracy/README.md)
 
 <details>
 <summary>Explore four cases</summary>

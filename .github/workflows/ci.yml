@@ -74,7 +74,7 @@ jobs:
       - name: Replay frozen Rust submissions
         run: npm run benchmark:agents
       - name: Gate accuracy, no regression against the committed results
-        run: npm run benchmark:gate -- --compare bench/gate-accuracy/results/2026-12-25-fc377b2.json
+        run: npm run benchmark:gate -- --compare bench/gate-accuracy/results/2026-12-25-a36b55b.json
       - name: Install and run the actual tarball
         run: |
           package=$(npm pack --silent --ignore-scripts)

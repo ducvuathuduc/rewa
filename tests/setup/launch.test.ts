@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { expect, test } from "vitest";
-import { mcpLaunch } from "../../src/setup/launch.js";
+import { mcpLaunch, toolchainDirs, withLocalPaths } from "../../src/setup/launch.js";
 
 test("npm cache setup records a release tarball instead of a temporary binary path", () => {
   const root = mkdtempSync(join(tmpdir(), "rewa-npx-"));
@@ -56,5 +56,33 @@ test("npx rewa-agents setup pins the public package and ignores unrelated cached
     expect(() => mcpLaunch({npm_execpath:cli},installed)).toThrow();
   } finally {
     rmSync(root,{recursive:true,force:true});
+  }
+});
+
+test("toolchain directories follow the documented order and keep only existing ones", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-toolchains-"));
+  try {
+    const home = join(root, "home");
+    const programFiles = join(root, "Program Files");
+    const goBin = join(root, "custom-go", "bin");
+    for (const dir of [join(home, ".local", "go", "bin"), join(home, "go", "bin"), join(home, ".cargo", "bin"), join(programFiles, "Go", "bin"), goBin]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    expect(toolchainDirs({ home, env: { GO_BIN: goBin, ProgramFiles: programFiles }, platform: "win32" })).toEqual([
+      goBin, join(home, ".local", "go", "bin"), join(programFiles, "Go", "bin"), join(home, "go", "bin"), join(home, ".cargo", "bin"),
+    ]);
+    // GO_BIN may name the go executable; its directory is used.
+    expect(toolchainDirs({ home, env: { GO_BIN: join(goBin, "go.exe") }, platform: "win32" })[0]).toBe(goBin);
+    // macOS and Linux add the system install directories that exist, never Program Files.
+    const present = new Set(["/usr/local/go/bin", "/opt/homebrew/bin", join(home, ".cargo", "bin")]);
+    expect(toolchainDirs({ home, env: { ProgramFiles: programFiles }, platform: "darwin", exists: (dir) => present.has(dir) })).toEqual([
+      "/usr/local/go/bin", "/opt/homebrew/bin", join(home, ".cargo", "bin"),
+    ]);
+    expect(toolchainDirs({ home: join(root, "empty"), env: {}, platform: "linux", exists: () => false })).toEqual([]);
+    const env = withLocalPaths({ home, env: { Path: "inherited" }, platform: "win32" });
+    expect(env.PATH!.split(delimiter)).toEqual([join(home, ".local", "go", "bin"), join(home, "go", "bin"), join(home, ".cargo", "bin"), "inherited"]);
+    expect(Object.keys(env).filter((key) => key.toLowerCase() === "path")).toEqual(["PATH"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

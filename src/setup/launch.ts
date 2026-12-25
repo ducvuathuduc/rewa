@@ -47,12 +47,44 @@ export function rewaLaunch(env: NodeJS.ProcessEnv): Launch {
   return { command: launch.command, args };
 }
 
-export function withLocalPaths(ctx: { home: string; env: NodeJS.ProcessEnv }): NodeJS.ProcessEnv {
-  const folders = [join(ctx.home, ".local", "go", "bin"), join(ctx.home, ".cargo", "bin")].filter(existsSync);
-  if (process.platform === "win32" && ctx.env.ProgramFiles) {
-    const system = join(ctx.env.ProgramFiles, "Go", "bin");
-    if (existsSync(join(system, "go.exe"))) folders.push(system);
-  }
+/** What the toolchain resolver reads. `exists` is injectable for tests. */
+export interface ToolchainContext {
+  home: string;
+  env: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  exists?: (path: string) => boolean;
+}
+
+/**
+ * Directories that may hold Go or Cargo, in the order REWA tries them:
+ * `GO_BIN` (a directory, or the go executable itself), `~/.local/go/bin`,
+ * `/usr/local/go/bin`, `/opt/homebrew/bin` and `/usr/lib/go/bin` (macOS and
+ * Linux), `%ProgramFiles%\Go\bin` (Windows), `~/go/bin` for installed Go tools,
+ * then `~/.cargo/bin`. Only directories that exist are returned, each once.
+ */
+export function toolchainDirs(ctx: ToolchainContext): string[] {
+  const platform = ctx.platform ?? process.platform;
+  const exists = ctx.exists ?? existsSync;
+  const candidates: string[] = [];
+  const goBin = (ctx.env.GO_BIN ?? "").trim();
+  if (goBin) candidates.push(/^go(?:\.exe)?$/i.test(basename(goBin)) ? dirname(goBin) : goBin);
+  candidates.push(join(ctx.home, ".local", "go", "bin"));
+  if (platform !== "win32") candidates.push("/usr/local/go/bin", "/opt/homebrew/bin", "/usr/lib/go/bin");
+  const programFiles = Object.entries(ctx.env).find(([key]) => key.toLowerCase() === "programfiles")?.[1];
+  if (platform === "win32" && programFiles) candidates.push(join(programFiles, "Go", "bin"));
+  candidates.push(join(ctx.home, "go", "bin"), join(ctx.home, ".cargo", "bin"));
+  const seen = new Set<string>();
+  return candidates.filter((dir) => {
+    const key = platform === "win32" ? dir.toLowerCase() : dir;
+    if (seen.has(key) || !exists(dir)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** `env` with the toolchain directories put in front of PATH. */
+export function withLocalPaths(ctx: ToolchainContext): NodeJS.ProcessEnv {
+  const folders = toolchainDirs(ctx);
   if (!folders.length) return ctx.env;
   const inherited = Object.entries(ctx.env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
   const env = Object.fromEntries(Object.entries(ctx.env).filter(([key]) => key.toLowerCase() !== "path"));

@@ -7,6 +7,26 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach } from "vitest";
+import { toolchainDirs, withLocalPaths } from "../../src/setup/launch.js";
+
+/**
+ * The environment the product gives its child processes: PATH with the
+ * toolchain directories `rewa doctor` and the hooks use put in front. Tests
+ * that spawn `go` or `cargo` pass it so they find Go exactly like the product.
+ */
+export function toolchainEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return withLocalPaths({ home: homedir(), env });
+}
+
+/** True when a working `go` is found on PATH or in a product toolchain directory. */
+export function goAvailable(): boolean {
+  try {
+    findGo();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Thrown when a toolchain a test needs cannot be found. */
 export class MissingToolchainError extends Error {
@@ -53,17 +73,19 @@ export function findPython(): string {
 }
 
 /**
- * Path of a working Go toolchain. Tries `GO_BIN` from the environment, the
- * per-user install under `~/.local/go/bin`, then `go` on PATH.
+ * Path of a working Go toolchain, found like the product finds it
+ * (src/setup/launch.ts toolchainDirs): `GO_BIN`, `~/.local/go/bin`, the
+ * system install directories, `%ProgramFiles%\Go\bin`, then `go` on PATH.
  */
 export function findGo(): string {
   if (go === undefined) {
     const exe = process.platform === "win32" ? "go.exe" : "go";
     const candidates: string[] = [];
     const configured = (process.env.GO_BIN ?? "").trim();
-    if (configured !== "") candidates.push(configured);
-    const local = join(homedir(), ".local", "go", "bin", exe);
-    if (existsSync(local)) candidates.push(local);
+    if (configured !== "" && !existsSync(join(configured, exe))) candidates.push(configured);
+    for (const dir of toolchainDirs({ home: homedir(), env: process.env })) {
+      if (existsSync(join(dir, exe))) candidates.push(join(dir, exe));
+    }
     candidates.push("go");
     for (const cmd of candidates) {
       const res = spawnSync(cmd, ["version"], { encoding: "utf8", windowsHide: true, timeout: 30_000 });

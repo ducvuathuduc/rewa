@@ -1,0 +1,76 @@
+/**
+ * GitHub Actions workflows: every action is pinned to a full commit SHA, the
+ * default token is read-only, and write scopes appear only on the jobs that
+ * need them. CI runs the repo checks; the release workflow publishes only from
+ * a v* tag after the full verification.
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
+
+const DIR = join(dirname(fileURLToPath(import.meta.url)), "..", ".github", "workflows");
+type Step = { uses?: string; run?: string; name?: string; env?: Record<string, string> };
+type Job = { permissions?: Record<string, string>; needs?: string | string[]; steps: Step[]; strategy?: { matrix?: { os?: string[] } } };
+type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
+
+const files = readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f));
+const load = (f: string) => parse(readFileSync(join(DIR, f), "utf8")) as Workflow;
+const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
+
+/** Write scopes each workflow's jobs may hold. */
+const ALLOWED_WRITES: Record<string, Record<string, string[]>> = {
+  "pages.yml": { deploy: ["pages", "id-token"] },
+  "release.yml": { publish: ["contents", "id-token"] },
+};
+
+describe("workflows", () => {
+  it("includes ci, pages and release", () => {
+    expect(files.sort()).toEqual(["ci.yml", "pages.yml", "release.yml"]);
+  });
+
+  it.each(files)("%s pins every action to a 40-hex commit SHA", (f) => {
+    const uses = Object.values(load(f).jobs).flatMap((j) => j.steps.map((s) => s.uses).filter((u): u is string => !!u));
+    expect(uses.length).toBeGreaterThan(0);
+    for (const u of uses) expect(u, u).toMatch(/^[\w.-]+\/[\w.-]+(?:\/[\w./-]+)?@[0-9a-f]{40}$/);
+  });
+
+  it.each(files)("%s defaults to a read-only token and grants writes only where listed", (f) => {
+    const w = load(f);
+    expect(w.permissions).toEqual({ contents: "read" });
+    for (const [name, job] of Object.entries(w.jobs)) {
+      const writes = Object.entries(job.permissions ?? {}).filter(([, v]) => v === "write").map(([k]) => k).sort();
+      expect(writes, `${f} ${name}`).toEqual([...(ALLOWED_WRITES[f]?.[name] ?? [])].sort());
+    }
+  });
+
+  it("ci runs the repo checks on three OSes and requires the toolchains in the test step", () => {
+    const job = load("ci.yml").jobs.review;
+    expect(job.strategy?.matrix?.os).toEqual(["ubuntu-latest", "windows-latest", "macos-latest"]);
+    for (const check of ["catalog-check", "claim-check", "readme-check", "bench-leak-check", "hygiene-check"]) {
+      expect(runs(job), check).toContain(`npm run ${check}`);
+    }
+    const test = job.steps.find((s) => s.run?.startsWith("npm test"));
+    expect(test?.env?.REWA_REQUIRE_TOOLCHAINS).toBe("1");
+  });
+
+  it("release publishes only from v* tags after verify, with provenance and checksums", () => {
+    const w = load("release.yml");
+    expect(Object.keys(w.on)).toEqual(["push"]);
+    expect(w.on.push).toEqual({ tags: ["v*"] });
+    const verify = runs(w.jobs.verify);
+    for (const cmd of ["npm ci", "npm run typecheck", "npm run build", "npx vitest run", "node scripts/release-check.mjs"]) {
+      expect(verify, cmd).toContain(cmd);
+    }
+    expect(w.jobs.verify.permissions).toBeUndefined();
+    const publish = w.jobs.publish;
+    expect(publish.needs).toBe("verify");
+    const steps = runs(publish);
+    expect(steps).toMatch(/"\$TAG" != "v\$version"/);
+    expect(steps).toContain("npm publish ./rewa-agents-*.tgz --provenance --access public");
+    expect(steps).toContain("sha256sum rewa-agents-*.tgz > SHA256SUMS");
+    expect(steps).toContain("gh release upload");
+    expect(steps).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN/);
+  });
+});

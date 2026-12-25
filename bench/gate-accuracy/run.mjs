@@ -59,7 +59,8 @@ export function loadCorpus(file) {
     if (!KINDS.includes(item.kind)) throw new Error(`${item.id}: kind must be one of ${KINDS.join(", ")}`);
     if (!EXPECTED.includes(item.expected)) throw new Error(`${item.id}: expected must be one of ${EXPECTED.join(", ")}`);
   }
-  return { items: corpus.items, base: dirname(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex") };
+  // Hash the text with LF line ends, so a CRLF checkout gives the same digest.
+  return { items: corpus.items, base: dirname(file), sha256: createHash("sha256").update(readFileSync(file, "utf8").replace(/\r\n/g, "\n")).digest("hex") };
 }
 
 const inside = (base, rel) => {

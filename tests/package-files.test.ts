@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
+import { LOCAL_PATH_PATTERNS } from "../scripts/hygiene-check.js";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -27,13 +28,15 @@ const comparison = [
 ];
 
 let files: string[] = [];
+let tarballBytes = 0;
 
 beforeAll(() => {
   // A clean checkout runs the tests before the build; the package lists dist/ only once it exists.
   if (!existsSync(join(REPO, "dist", "toolkit-cli.js"))) npm(["run", "build"]);
   const out = npm(["pack", "--dry-run", "--json", "--ignore-scripts"]);
-  const [pack] = JSON.parse(out.slice(out.indexOf("["))) as Array<{ files: Array<{ path: string }> }>;
+  const [pack] = JSON.parse(out.slice(out.indexOf("["))) as Array<{ size: number; files: Array<{ path: string }> }>;
   files = pack.files.map((f) => f.path.replace(/\\/g, "/"));
+  tarballBytes = pack.size;
 }, 180_000);
 
 describe("npm package contents", () => {
@@ -114,5 +117,22 @@ describe("release provenance (bug 8)", () => {
     const text = /\.(?:[cm]?js|ts|md|json|tmpl|go|py|rs|toml|txt)$/i;
     const withCr = files.filter((f) => text.test(f) && !/^(?:review|examples)\//.test(f) && readFileSync(join(REPO, f)).includes(13));
     expect(withCr).toEqual([]);
+  });
+});
+describe("package budget and pins", () => {
+  it("pins every runtime dependency to an exact version", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { dependencies: Record<string, string> };
+    expect(Object.entries(pkg.dependencies).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v))).toEqual([]);
+    expect(pkg.dependencies.typescript).toBe("5.9.3");
+    expect(pkg.dependencies.zod).toBe("3.25.76");
+  });
+
+  it("keeps the tarball under 2 MB and packs no .agents path or local path", () => {
+    expect(tarballBytes).toBeGreaterThan(0);
+    expect(tarballBytes).toBeLessThan(2 * 1024 * 1024);
+    expect(files.filter((f) => f.includes(".agents"))).toEqual([]);
+    // AppData is code (agent config directories), not a recorded path; the other patterns are.
+    const patterns = LOCAL_PATH_PATTERNS.filter(([kind]) => kind !== "appdata").map(([, re]) => re);
+    expect(files.filter((f) => patterns.some((re) => re.test(readFileSync(join(REPO, f)).toString("latin1"))))).toEqual([]);
   });
 });

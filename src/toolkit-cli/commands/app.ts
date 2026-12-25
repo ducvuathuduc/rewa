@@ -9,6 +9,7 @@ import { appSarif, writeCiFiles } from "../../rewa/sarif.js";
 import { recordApp } from "../../rewa/app/record.js";
 import { verifyAppReceipt } from "../../rewa/app/receipt.js";
 import { replayApp } from "../../rewa/app/replay.js";
+import { driftApp } from "../../rewa/app/drift.js";
 import { AppRefusal } from "../../rewa/app/snapshot.js";
 import type { CommandContext, CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
@@ -156,4 +157,36 @@ export const appVerifyCommand: CommandSpec = {
   },
 };
 
-export const APP_COMMANDS: readonly CommandSpec[] = [appRecordCommand, appReplayCommand, appVerifyCommand];
+export const appDriftCommand: CommandSpec = {
+  name: "app drift",
+  summary: "run the source and the candidate on every recorded case and list the cases whose answers changed since recording; exit 0 no drift, 1 drift, 3 incomplete",
+  usesLlm: false,
+  flags: [
+    configFlag,
+    { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from app record. Default: .rewa/app-record next to the configuration.", example: "--recorded .rewa/app-record" },
+    { name: "source-only", kind: "boolean", description: "Run only the source, not the candidate." },
+    jsonFlag,
+  ],
+  examples: ["app drift --config rewa.app.json", "app drift --config rewa.app.json --source-only --json"],
+  async run(flags, ctx) {
+    const r = await guarded(() => driftApp({
+      configPath: flags.config as string,
+      ...(flags.recorded === undefined ? {} : { recorded: flags.recorded as string }),
+      sourceOnly: flags["source-only"] === true,
+      log: (l) => ctx.io.err(l + "\n"),
+    }));
+    if (flags.json) {
+      ctx.io.out(JSON.stringify(r, null, 2) + "\n");
+      return r.exitCode;
+    }
+    const items = [...r.changed.map((d) => `changed   ${d.case}   ${d.verdict}   ${d.witness}`), ...r.failing.filter((d) => d.verdict === "candidate regression").map((d) => `failing   ${d.case}   ${d.verdict}   ${d.witness}`)];
+    ctx.io.out(boundedSummary(
+      [`REWA app drift   ${r.decision === "passed" ? "NO DRIFT" : r.decision.toUpperCase()}   ${r.changed.length} of ${r.cases} cases changed in the source${r.candidateChecked ? `, ${r.failing.length} differ in the candidate` : ""}`, ...(r.reason ? [r.reason] : []), ...(r.stale ? ["The record is stale: replay and verify refuse it until you record again."] : [])],
+      items,
+      r.changed.length > 0 ? ["If the source change is intended, record again (rewa app record) and port it."] : [],
+    ));
+    return r.exitCode;
+  },
+};
+
+export const APP_COMMANDS: readonly CommandSpec[] = [appRecordCommand, appReplayCommand, appVerifyCommand, appDriftCommand];

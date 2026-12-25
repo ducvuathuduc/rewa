@@ -110,7 +110,13 @@ export async function verifyAppReceipt(receiptPath: string, log?: (line: string)
   } catch (e) {
     fields.push({ field: "config", expected: "a readable rewa.app/1 configuration", actual: e instanceof Error ? e.message.slice(0, 200) : String(e) });
   }
-  if (fields.length > 0) return invalid("The receipt does not match the files on disk.", fields);
+  if (fields.length > 0) {
+    // Same decision and exit code; the reason says when the source moved on, and where to see what changed.
+    const sourceMoved = fields.some((f) => f.field === "inputs" || f.field === "source.files");
+    return invalid(sourceMoved
+      ? `The receipt is stale: the source changed since it was recorded. Run rewa app drift --config ${r.config.file} to see which recorded answers changed.`
+      : "The receipt does not match the files on disk.", fields);
+  }
   if (r.decision === "failed") return { ...base, decision: "failed", exitCode: 1, invalid: [], reason: "The receipt records a failed replay; its digests match the files on disk." };
 
   const { replayApp } = await import("./replay.js");

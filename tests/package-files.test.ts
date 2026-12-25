@@ -131,7 +131,7 @@ describe("package budget and pins", () => {
     expect(tarballBytes).toBeGreaterThan(0);
     expect(tarballBytes).toBeLessThan(2 * 1024 * 1024);
     expect(files.filter((f) => f.includes(".agents"))).toEqual([]);
-    // AppData is code (agent config directories), not a recorded path; the other patterns are.
+    // The appdata pattern matches code (agent config directories), not a recorded path; the other patterns do.
     const patterns = LOCAL_PATH_PATTERNS.filter(([kind]) => kind !== "appdata").map(([, re]) => re);
     expect(files.filter((f) => patterns.some((re) => re.test(readFileSync(join(REPO, f)).toString("latin1"))))).toEqual([]);
   });

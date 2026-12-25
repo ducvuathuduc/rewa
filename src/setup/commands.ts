@@ -11,6 +11,7 @@ import { setup, type SetupContext, type Target } from "./installer.js";
 import { mcpLaunch, rewaLaunch, withLocalPaths } from "./launch.js";
 import { hookTargets, projectManifest, supportsHooks, type HookMode } from "./hooks.js";
 import { chooseAgents, firstTask, terminalPrompt, type SetupPrompt } from "./guided.js";
+import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, type DoctorTask } from "./doctor.js";
 
 function context(ctx: CommandContext): SetupContext {
   const home = process.platform === "win32" ? ctx.env.USERPROFILE || ctx.env.HOME : ctx.env.HOME;
@@ -183,10 +184,23 @@ export const doctorCommand: CommandSpec = {
   name: "doctor",
   summary: "check Node, Go and Cargo and print installation guidance",
   usesLlm: false,
-  flags: [],
-  examples: ["doctor"],
-  async run(_flags, ctx) {
+  flags: [
+    { name: "task", kind: "string", value: "<" + DOCTOR_TASKS.join("|") + ">", description: "Check only what this task needs. Exit 0 ready, 5 a toolchain is missing." },
+    { name: "json", kind: "boolean", description: "Print one JSON document {ok, checks:[{name, ok, version?, fix?}]}. Exit 0 ready, 5 a toolchain is missing." },
+  ],
+  examples: ["doctor", "doctor --task review-go --json"],
+  async run(flags, ctx) {
     const setupCtx = context(ctx);
+    const task = flags.task;
+    if (task !== undefined && !(DOCTOR_TASKS as readonly unknown[]).includes(task)) {
+      throw new CliStop(2, "Choose --task from " + DOCTOR_TASKS.join(", ") + ".", true);
+    }
+    if (task !== undefined || flags.json === true) {
+      const report = await doctorReport({ task: task as DoctorTask | undefined, home: setupCtx.home, env: setupCtx.env, platform: setupCtx.platform });
+      if (flags.json === true) ctx.io.out(JSON.stringify(report, null, 2) + "\n");
+      else for (const check of report.checks) ctx.io.out(check.name + "  " + (check.ok ? check.version : "missing. " + check.fix) + "\n");
+      return report.ok ? 0 : DOCTOR_MISSING;
+    }
     const env = withLocalPaths(setupCtx);
     const nodeMajor = Number(process.versions.node.split(".")[0]);
     const results = [nodeMajor >= 22 ? process.version : undefined, version("go", ["version"], setupCtx, env), version("cargo", ["--version"], setupCtx, env)];

@@ -1,0 +1,103 @@
+name: Release rewa-agents
+# Publishes only from a pushed v* tag whose name equals "v" + package.json version.
+# npm trusted publishing (OIDC): no npm token is stored; the npm package settings
+# must name this repository, this workflow file and the "release" environment.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Fetch the pinned date-fns source used by the port fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: date-fns/date-fns
+          ref: a9739fb3e5384a810e90d7376446f6d84ecc5029
+          path: vendor/date-fns
+          persist-credentials: false
+      - name: Set up native test dependencies
+        run: |
+          echo "RUSTUP_HOME=$(rustup show home)" >> "$GITHUB_ENV"
+          sudo locale-gen vi_VN.UTF-8
+      - name: Install, typecheck and build
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm run build
+      - name: Full test suite
+        env:
+          REWA_REQUIRE_TOOLCHAINS: '1'
+        run: npx vitest run
+      - name: Release provenance check (clean tree, reproducible tarball, installed demo)
+        run: node scripts/release-check.mjs
+
+  publish:
+    name: Publish to npm and attach the tarball
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+      - name: The tag must name the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v$version" ]; then
+            echo "tag $TAG does not match package.json version $version" >&2
+            exit 1
+          fi
+      - name: Build and pack
+        run: |
+          npm install -g npm@11.5.1
+          npm ci --ignore-scripts
+          npm run build
+          npm pack --ignore-scripts
+          sha256sum rewa-agents-*.tgz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish with provenance
+        # The latest dist-tag keeps `npx rewa-agents` resolving the new version, prereleases included.
+        run: npm publish ./rewa-agents-*.tgz --provenance --access public --tag latest --ignore-scripts
+      - name: Attach the tarball and SHA256SUMS to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "rewa-agents $TAG"
+          gh release upload "$TAG" rewa-agents-*.tgz SHA256SUMS --clobber

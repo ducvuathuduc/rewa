@@ -16,9 +16,9 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "jsonc-parser": "3.3.1",
     "smol-toml": "1.6.0",
-    "typescript": "^5.9.3",
+    "typescript": "5.9.3",
     "yaml": "2.8.2",
-    "zod": "^3.25"
+    "zod": "3.25.76"
   },
   "description": "Review Go, Rust and Python ports against pinned JavaScript behavior. Reproduce failures and replay the exact candidate through CLI or MCP.",
   "devDependencies": {
@@ -119,6 +119,7 @@
     "catalog-gen": "node dist-scripts/scripts/catalog-gen.js",
     "catalog-check": "node dist-scripts/scripts/catalog-check.js",
     "bench-leak-check": "node dist-scripts/scripts/bench-leak-check.js",
+    "hygiene-check": "node dist-scripts/scripts/hygiene-check.js",
     "merge-gate": "node dist-scripts/scripts/merge-gate.js",
     "prepublishOnly": "npm run typecheck && npm run build && node scripts/release-check.mjs --quick",
     "release-check": "node scripts/release-check.mjs",

@@ -63,7 +63,11 @@ jobs:
           npm ci --ignore-scripts
           npm run build
           npm run build:scripts
+      - name: Check catalog, claims, README, benchmark leaks and repo hygiene
+        run: npm run build:scripts && npm run catalog-check && npm run claim-check && npm run readme-check && npm run bench-leak-check && npm run hygiene-check
       - name: Test CLI, MCP, contracts and npm contents
+        env:
+          REWA_REQUIRE_TOOLCHAINS: '1'
         run: npm test -- --maxWorkers=3 --minWorkers=1
       - name: Check all three escape targets
         run: npm run benchmark

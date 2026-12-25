@@ -30,6 +30,7 @@ import { z } from "zod";
 import type { CaseEnv } from "../adapters/types.js";
 import { type Canonical, floatText, parseFloatText } from "./canonical.js";
 import { SEED_MAX, isValidInstant } from "./pinned-env.js";
+import { canonicalNumber } from "../rewa/exact-json.js";
 import type { Case, MutatedArg, ObservationView, UnitSignature } from "./types.js";
 
 export const PROTOCOL_VERSION = 1;
@@ -55,16 +56,36 @@ const intPayload = z
   .regex(INT_TEXT, "int payload must be decimal digits with an optional leading -")
   .transform((v) => BigInt(v).toString());
 
+const FLOAT_DECIMAL_TEXT = /^-?\d+(\.\d+)?(e[+-]?\d+)?$/;
+
+/** Canonical decimal of float text; leading zeros of the integer part are allowed on the wire. */
+function canonicalDecimal(text: string): string {
+  return canonicalNumber(text.replace(/^(-?)0+(?=\d)/, "$1"));
+}
+
 const floatPayload = z.string().transform((v, ctx) => {
   const n = parseFloatText(v);
+  // A decimal that does not survive the trip through binary64 means the target
+  // holds more precision (or range) than a JavaScript number; rounding it here
+  // would let two different values compare equal.
+  const notBinary64 = () => {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `float payload ${v.slice(0, 40)} is not a binary64 value (the target holds more precision than a JavaScript number)`,
+    });
+    return z.NEVER;
+  };
   if (n === undefined) {
+    if (FLOAT_DECIMAL_TEXT.test(v)) return notBinary64();
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message: 'float payload must be "nan", "inf", "-inf" or a finite decimal',
     });
     return z.NEVER;
   }
-  return floatText(n);
+  const text = floatText(n);
+  if (Number.isFinite(n) && canonicalDecimal(v) !== canonicalDecimal(text)) return notBinary64();
+  return text;
 });
 
 const bytesPayload = z

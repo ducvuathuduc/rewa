@@ -86,21 +86,24 @@ describe("Property 16: audit chain integrity", () => {
     );
   });
 
+  const changeOneByte = fc.property(events(1), fc.nat(), fc.nat(), printable, (evs, li, pi, ch) => {
+    const { path, lines } = writeChain(evs);
+    const i = li % lines.length;
+    const p = pi % lines[i].length;
+    fc.pre(lines[i][p] !== ch);
+    const changed = [...lines];
+    changed[i] = lines[i].slice(0, p) + ch + lines[i].slice(p + 1);
+    const v = verify(path, changed);
+    expect(v.ok).toBe(false);
+    expect(v.brokenLine).toBe(i + 1);
+  });
+
   it("changing one byte of any line breaks the chain at that line", () => {
-    fc.assert(
-      fc.property(events(1), fc.nat(), fc.nat(), printable, (evs, li, pi, ch) => {
-        const { path, lines } = writeChain(evs);
-        const i = li % lines.length;
-        const p = pi % lines[i].length;
-        fc.pre(lines[i][p] !== ch);
-        const changed = [...lines];
-        changed[i] = lines[i].slice(0, p) + ch + lines[i].slice(p + 1);
-        const v = verify(path, changed);
-        expect(v.ok).toBe(false);
-        expect(v.brokenLine).toBe(i + 1);
-      }),
-      RUNS,
-    );
+    fc.assert(changeOneByte, RUNS);
+  });
+
+  it("changing one byte breaks the chain at the seed that once passed a changed exponent (seed 1084486819)", () => {
+    fc.assert(changeOneByte, { ...RUNS, seed: 1084486819 });
   });
 
   it("removing any line before the last breaks the chain at the first non-matching line", () => {
@@ -156,5 +159,44 @@ describe("Property 16: audit chain integrity", () => {
       }),
       RUNS,
     );
+  });
+});
+
+describe("audit chain verification is byte-exact", () => {
+  /** One honest line, then a tamper of its text that still parses to an equal value. */
+  function tampered(detail: Record<string, unknown>, change: (line: string) => string) {
+    const { path, lines } = writeChain([{ engine: "guard", type: "llm_call", detail }]);
+    const changed = change(lines[0]);
+    expect(changed).not.toBe(lines[0]);
+    writeFileSync(path, changed + "\n");
+    return AuditLog.verifyChain(path);
+  }
+
+  it("refuses an exponent written as E+206 instead of e+206", () => {
+    expect(tampered({ x: 2.179331004835182e206 }, (l) => l.replace("e+206", "E+206"))).toEqual({ ok: false, brokenLine: 1, lines: 1 });
+  });
+
+  it("refuses a changed digit that rounds to the same double", () => {
+    expect(tampered({ x: 0.1 }, (l) => l.replace('"x":0.1', '"x":0.10000000000000001'))).toEqual({ ok: false, brokenLine: 1, lines: 1 });
+  });
+
+  it("refuses leading or trailing whitespace on a line, and blank lines", () => {
+    expect(tampered({ x: 1 }, (l) => " " + l)).toEqual({ ok: false, brokenLine: 1, lines: 1 });
+    expect(tampered({ x: 1 }, (l) => l + " ")).toEqual({ ok: false, brokenLine: 1, lines: 1 });
+    expect(tampered({ x: 1 }, (l) => "\n" + l)).toMatchObject({ ok: false, brokenLine: 1 });
+    expect(tampered({ x: 1 }, (l) => l.replace('{"ts"', '{ "ts"'))).toEqual({ ok: false, brokenLine: 1, lines: 1 });
+  });
+
+  it("accepts a CRLF checkout of an honest chain and a file without a final newline", () => {
+    const { path, lines } = writeChain([
+      { engine: "cli", type: "run_start", detail: { a: 1 } },
+      { engine: "cli", type: "run_done", detail: { b: "x" } },
+    ]);
+    writeFileSync(path, lines.join("\r\n") + "\r\n");
+    expect(AuditLog.verifyChain(path)).toEqual({ ok: true, brokenLine: null, lines: 2 });
+    writeFileSync(path, lines.join("\n"));
+    expect(AuditLog.verifyChain(path)).toEqual({ ok: true, brokenLine: null, lines: 2 });
+    writeFileSync(path, lines.join("\n") + "\n\n");
+    expect(AuditLog.verifyChain(path).ok).toBe(false);
   });
 });

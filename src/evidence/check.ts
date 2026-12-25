@@ -134,10 +134,11 @@ function findAuditLogs(dir: string): string[] {
 
 /** 1-based number of the first line (as verifyChain counts them) that is not valid JSON. */
 function firstUnparsableLine(path: string): number | null {
-  const lines = readFileSync(path, "utf-8").trim().split("\n");
+  const lines = readFileSync(path, "utf-8").split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
   for (let i = 0; i < lines.length; i++) {
     try {
-      JSON.parse(lines[i]!);
+      JSON.parse(lines[i]!.endsWith("\r") ? lines[i]!.slice(0, -1) : lines[i]!);
     } catch {
       return i + 1;
     }

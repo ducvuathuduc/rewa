@@ -3,12 +3,16 @@
 // and the client's own output-schema validation accepts real results.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
 import { type TwinportMcp, createTwinportMcp } from "../../src/mcp/server.js";
 import { TOOL_NAMES } from "../../src/mcp/tools.js";
+
+const DiscoverResult = z.object({ supportedVersions: z.array(z.string()), resultType: z.string(), serverInfo: z.object({ name: z.string(), version: z.string() }) });
 
 const WRITE_TOOLS = ["record", "replay", "fuzz", "gate", "review", "guard", "project", "check"];
 
@@ -60,6 +64,14 @@ describe("tool metadata", () => {
     const missing = await client.callTool({ name: "audit_verify", arguments: { auditPath: join(dir, "none.jsonl") } });
     expect(missing.isError).toBe(true);
     expect(missing.structuredContent).toMatchObject({ status: "not found", tool: "audit_verify" });
+  });
+
+  it("answers server/discover with only the revisions the SDK speaks, and initialize still works", async () => {
+    const r = await client.request({ method: "server/discover", params: {} } as never, DiscoverResult);
+    expect(r).toMatchObject({ resultType: "complete", serverInfo: { name: "rewa-mcp" } });
+    expect(r.supportedVersions).toEqual([...SUPPORTED_PROTOCOL_VERSIONS]);
+    expect(r.supportedVersions).not.toContain("2026-07-28");
+    expect(client.getServerVersion()?.name).toBe("rewa-mcp");
   });
 
   it("tells agents that recording is how the gate learns source behavior", async () => {

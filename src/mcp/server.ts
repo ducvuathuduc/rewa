@@ -28,7 +28,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, type CallToolResult, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import { type ChildProcess, fork, spawn } from "node:child_process";
 import { availableParallelism, homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -59,6 +59,9 @@ export function defaultMaxParallel(cpus: number = availableParallelism()): numbe
 
 /** Interval of notifications/progress while a call runs, when the client asked for progress. */
 const PROGRESS_MS = 5_000;
+
+/** The server/discover request of protocol revision 2026-07-28; any params are accepted. */
+export const DiscoverRequestSchema = z.object({ method: z.literal("server/discover"), params: z.object({}).passthrough().optional() });
 
 /**
  * Windows npm shims pass the shared script as argv[1]. Use the REWA name
@@ -185,6 +188,14 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
       annotations: WRITES,
     }, async () => handleCall(TEST_SLOW_TOOL, {}));
   }
+
+  // server/discover (the 2026-07-28 discovery request): answered with the protocol revisions this SDK
+  // speaks, so a client never assumes 2026-07-28 support this server does not have.
+  server.server.setRequestHandler(DiscoverRequestSchema, async () => ({
+    supportedVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+    resultType: "complete",
+    serverInfo: { name: serverName, version: opts.version ?? "0.0.0" },
+  }) as never);
 
   const inlineOutcome = async (name: string, args: unknown): Promise<ToolOutcome> =>
     project && projectTools.some(k=>k===name)

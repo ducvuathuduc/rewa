@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { canonicalDigest } from "./canonical.js";
+import { utf8Text } from "./text-file.js";
 
 export const CONTRACT_SCHEMA = "rewa.contract/1";
 
@@ -186,15 +187,21 @@ export function policyDigest(c: Contract): string {
 
 /** Reads, parses and validates a Contract file; throws ContractError (exit 2) with JSON pointers. */
 export function loadContract(path: string): { contract: Contract; digest: string; raw: unknown } {
-  let text: string;
+  let bytes: Buffer;
   try {
-    text = readFileSync(path, "utf8");
+    bytes = readFileSync(path);
   } catch (e) {
     throw new ContractError(path, [{ pointer: "", message: `cannot read: ${(e as Error).message}` }]);
   }
+  let text: string;
+  try {
+    text = utf8Text(bytes, "The Contract file");
+  } catch (e) {
+    throw new ContractError(path, [{ pointer: "", message: (e as Error).message }]);
+  }
   let raw: unknown;
   try {
-    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    raw = JSON.parse(text);
   } catch (e) {
     throw new ContractError(path, [{ pointer: "", message: `not valid JSON: ${(e as Error).message}` }]);
   }

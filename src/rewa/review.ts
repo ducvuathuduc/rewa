@@ -8,6 +8,7 @@ import { type CompilerDiagnostic, CargoError, buildCargo, cargoVersion, formatCa
 import * as escape from "./escape-targets.js";
 import { rustRequiresFullSchedule } from "./cargo-state.js";
 import { type Call, type ScheduleMode, PATTERNS, ddmin, planSequences, scheduleOptions } from "./sequence.js";
+import { TextFileError, assertNotUtf16 } from "./text-file.js";
 
 const root = fileURLToPath(new URL("../../review/", import.meta.url));
 const assets = ["contract.json", "oracle.cjs", "main.go"];
@@ -273,9 +274,11 @@ function challenges(file: string, suite: Suite): { cases: Sample[]; sequences: C
   try {
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.size > 262144) throw Error();
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file)).replace(/^\uFEFF/, ""));
-  } catch {
-    throw new Stop("usage", "invalid-input", "Expected a JSON file of reviewer inputs under 256 KiB.");
+    const bytes = readFileSync(file);
+    assertNotUtf16(bytes, "The reviewer inputs file");
+    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/, ""));
+  } catch (e) {
+    throw new Stop("usage", "invalid-input", e instanceof TextFileError ? e.message : "Expected a JSON file of reviewer inputs under 256 KiB.");
   }
   if (Array.isArray(data)) {
     if (!data.length || data.length > 256) throw new Stop("usage", "invalid-input", "Supply 1 to 256 extra inputs.");

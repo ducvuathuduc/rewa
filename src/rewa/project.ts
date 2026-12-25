@@ -9,6 +9,7 @@ import { type CheckOptions, type CheckResult, runCheck } from "./check.js";
 import { type Decision, runVerify } from "./verify.js";
 import { EXIT, rollUp } from "./status.js";
 import { preflightProject } from "./preflight.js";
+import { utf8Text } from "./text-file.js";
 
 const text = z.string().trim().min(1);
 const manifest = z.object({
@@ -25,7 +26,7 @@ export function projectPin(bytes: Buffer, expected: string): Pin[] {
   // Hex is case-insensitive; PowerShell's Get-FileHash prints uppercase.
   if (!/^[0-9a-fA-F]{64}$/.test(expected)) throw new Error("The pin must be 64 hexadecimal characters");
   if (sha256Hex(bytes) !== expected.toLowerCase()) throw new Error("Project digest differs from the owner's pin");
-  const { contracts } = manifest.parse(JSON.parse(bytes.toString("utf8")));
+  const { contracts } = manifest.parse(JSON.parse(utf8Text(bytes, "The project manifest")));
   if (new Set(contracts.map(c => c.digest)).size !== contracts.length) throw new Error("Duplicate contract digest");
   return contracts;
 }

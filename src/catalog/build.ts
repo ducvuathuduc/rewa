@@ -2,10 +2,11 @@
 // 15.3, 15.5, 16.1, 16.4, 17.6, 17.9, 32.6).
 //
 // Renders the three Plugin_Packages from one Catalog plus the plugin shells,
-// and the Docs_Site Skills and agents page. Everything is rendered and checked
-// in memory first, so a failure writes nothing. `writeCatalogTree` then writes
-// only changed bytes and removes files the build no longer produces, but only
-// under the three plugin directories.
+// the agent-neutral Skills under `skills/`, and the Docs_Site Skills and
+// agents page. Everything is rendered and checked in memory first, so a
+// failure writes nothing. `writeCatalogTree` then writes only changed bytes and
+// removes files the build no longer produces, but only under the output
+// directories (`OUTPUT_DIRS`).
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, userInfo } from "node:os";
@@ -27,6 +28,12 @@ export const PLUGIN_DIRS = {
   codex: "plugins/codex",
   cursor: "plugins/cursor",
 } as const;
+
+/** The agent-neutral Skills at the repository root, for `npx skills add <repo>`. */
+export const SKILLS_DIR = "skills";
+
+/** Every directory the build owns: it writes there and removes files it no longer produces. */
+export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SKILLS_DIR];
 
 /** The Docs_Site Skills and agents page (Requirement 17.6). */
 export const DOCS_PAGE = "site/docs-src/skills-and-agents.md";
@@ -259,9 +266,10 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   const catalogs = {} as Record<AgentTarget, Catalog>;
   const shells = {} as Record<AgentTarget, ReturnType<typeof renderShells>>;
   for (const agent of AGENT_TARGETS) {
-    catalogs[agent] = generateCatalog({ templatesDir, agent, product });
+    catalogs[agent] = generateCatalog({ templatesDir, agent, product, packageName });
     shells[agent] = renderShells(agent, { templatesDir, product, version, packageName });
   }
+  const standalone = generateCatalog({ templatesDir, agent: "skills", product, packageName });
 
   sameNames("Skill", catalogs.claude, catalogs.codex, "codex");
   sameNames("Skill", catalogs.claude, catalogs.cursor, "cursor");
@@ -272,9 +280,14 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
     const dir = PLUGIN_DIRS[agent];
     for (const shell of shells[agent]) drafts.push({ path: `${dir}/${shell.path}`, content: shell.content, template: shell.template });
     for (const entry of catalogs[agent].skills) drafts.push({ path: `${dir}/${entry.path}`, content: entry.content, template: entry.template });
+    for (const entry of catalogs[agent].references) drafts.push({ path: `${dir}/${entry.path}`, content: entry.content, template: entry.template });
     if (agent !== "codex") {
       for (const entry of catalogs[agent].agents) drafts.push({ path: `${dir}/${entry.path}`, content: entry.content, template: entry.template });
     }
+  }
+
+  for (const entry of [...standalone.skills, ...standalone.references]) {
+    drafts.push({ path: entry.path, content: entry.content, template: entry.template });
   }
 
   const byPath = new Map<string, DraftFile>();
@@ -375,7 +388,7 @@ function pruneEmptyDirs(absDir: string): void {
 /**
  * Writes the tree under `root`. Call only after `buildCatalogTree` returned.
  * Writes a file only when its bytes differ, deletes files the build does not
- * produce under the three plugin directories, and removes empty directories.
+ * produce under the output directories, and removes empty directories.
  */
 export function writeCatalogTree(
   root: string,
@@ -398,7 +411,7 @@ export function writeCatalogTree(
   }
 
   const produced = new Set(build.files.map((file) => file.path));
-  for (const dir of Object.values(PLUGIN_DIRS)) {
+  for (const dir of OUTPUT_DIRS) {
     const absDir = join(rootDir, ...dir.split("/"));
     if (!existsSync(absDir)) continue;
     for (const rel of listFilesUnder(absDir, "")) {

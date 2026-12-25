@@ -1,44 +1,66 @@
-// Catalog source data: the task kinds, the Subagent roles, the pair-agnostic
-// `port` Skill and the per-pair template parameters (Requirement 14.5, 17.1,
-// 17.2). The Catalog_Generator renders one Skill per (pair x task kind), one
-// `port` Skill and one Subagent per role from this data and `templates/`.
+// Catalog source data: the four gate Skills, the Subagent roles and the
+// per-pair template parameters (Requirement 14.5, 17.1, 17.2). The
+// Catalog_Generator renders one Skill per gate Skill, one reference page per
+// Language_Pair under the gate Skill, and one Subagent per role from this data
+// and `templates/`.
 
-/** One Skill task kind (Requirement 17.1). */
-export interface TaskKind {
-  /** Name suffix: the Skill name is `<pair slug>-<slug>`. */
+/** One gate Skill. */
+export interface GateSkill {
+  /** Name suffix: the Skill name is `<cli>-<slug>`, for example `rewa-gate`. */
   readonly slug: string;
-  /** Task kind in words, as Requirement 17.1 names it. */
+  /** What the Skill does, in words. */
   readonly title: string;
   /** Template file under `templates/skills/`. */
   readonly template: string;
   /**
    * True when the Skill tells the agent to create, edit or delete a file other
-   * than a Trace_File, a Parity_Report or an Audit_Log entry. Such a Skill must
-   * carry the Parity_Gate rule (Requirement 17.7).
+   * than a Trace_File, a receipt or an Audit_Log entry. Such a Skill must carry
+   * the gate rule (Requirement 17.7).
    */
   readonly editsFiles: boolean;
+  /** The agentskills.io `compatibility` field: what the Skill needs installed. */
+  readonly compatibility: string;
 }
 
-/** The 9 task kinds of Requirement 17.1, in the order it lists them. */
-export const TASK_KINDS: readonly TaskKind[] = Object.freeze([
-  { slug: "plan-module", title: "plan a module", template: "plan-module.md.tmpl", editsFiles: false },
-  { slug: "record-behavior", title: "record behavior", template: "record-behavior.md.tmpl", editsFiles: false },
-  { slug: "port-unit", title: "port one unit", template: "port-unit.md.tmpl", editsFiles: true },
-  { slug: "replay-fix", title: "replay and fix divergences", template: "replay-fix.md.tmpl", editsFiles: true },
-  { slug: "fuzz-numeric", title: "fuzz numeric edges", template: "fuzz-numeric.md.tmpl", editsFiles: true },
-  { slug: "pin-clock-locale", title: "pin clock and locale", template: "pin-clock-locale.md.tmpl", editsFiles: true },
-  { slug: "map-errors", title: "map errors", template: "map-errors.md.tmpl", editsFiles: true },
-  { slug: "review-port", title: "review a port", template: "review-port.md.tmpl", editsFiles: false },
-  { slug: "write-patch", title: "write the Patch_Artifact", template: "write-patch.md.tmpl", editsFiles: true },
+/**
+ * The four gate Skills. They replace the former pair x task Skills; pair
+ * details live in `references/<pair>.md` under the gate Skill.
+ */
+export const GATE_SKILLS: readonly GateSkill[] = Object.freeze([
+  {
+    slug: "gate",
+    title: "gate a port",
+    template: "rewa-gate.md.tmpl",
+    editsFiles: true,
+    compatibility: "Requires Node.js 22 or later and the toolchain of the language pair: Go for Go targets, Node.js and tsc for TypeScript targets, rustc for Rust targets, Python 3 for Python sources.",
+  },
+  {
+    slug: "review",
+    title: "review a port with a bundled suite",
+    template: "rewa-review.md.tmpl",
+    editsFiles: false,
+    compatibility: "Requires Node.js 22 or later, plus Go for target go, rustc or Cargo for target rust or cargo, and Python 3 for target python.",
+  },
+  {
+    slug: "repair-guard",
+    title: "accept a repair only when it breaks no passing case",
+    template: "rewa-repair-guard.md.tmpl",
+    editsFiles: true,
+    compatibility: "Requires Node.js 22 or later, plus Go for target go, rustc or Cargo for target rust or cargo, and Python 3 for target python.",
+  },
+  {
+    slug: "package-port",
+    title: "port a TypeScript package to Go",
+    template: "rewa-package-port.md.tmpl",
+    editsFiles: true,
+    compatibility: "Requires Node.js 22 or later and Go 1.23 or later. Package scope covers TypeScript to Go only.",
+  },
 ].map((k) => Object.freeze(k)));
 
-/** The pair-agnostic `port` Skill (Requirement 14.5, 14.6). */
-export const PORT_SKILL: TaskKind = Object.freeze({
-  slug: "port",
-  title: "port one unit end to end",
-  template: "port.md.tmpl",
-  editsFiles: true,
-});
+/** The gate Skill slug whose directory holds the per-pair reference pages. */
+export const REFERENCE_SKILL = "gate";
+/** Template of one per-pair reference page, under `templates/skills/`. */
+export const PAIR_REFERENCE_TEMPLATE = "pair-reference.md.tmpl";
 
 /** One Subagent role (Requirement 17.2). */
 export interface Role {
@@ -78,7 +100,7 @@ export interface CatalogPair {
 
 /**
  * The four P0 Language_Pairs in the order Requirement 11 ships them. The
- * Deadline cut drops the last one; the generator renders whatever list it gets.
+ * Docs_Site counts these; the gate Skill references cover `REFERENCE_PAIRS`.
  */
 export const CATALOG_PAIRS: readonly CatalogPair[] = Object.freeze([
   {
@@ -158,3 +180,58 @@ export const CATALOG_PAIRS: readonly CatalogPair[] = Object.freeze([
     },
   },
 ].map((p) => Object.freeze({ ...p, params: Object.freeze(p.params) })));
+
+/** The P1 Rust pairs. Registered and listed by `pairs`, not counted on the Docs_Site. */
+export const RUST_PAIRS: readonly CatalogPair[] = Object.freeze([
+  {
+    id: "typescript->rust",
+    slug: "typescript-to-rust",
+    params: {
+      source: "TypeScript",
+      target: "Rust",
+      sourceFile: "`.ts` file",
+      targetFile: "`.rs` file",
+      targetBuild: "cargo build",
+      targetTest: "cargo test",
+      numericHazards:
+        "TypeScript `number` is a 64-bit float. Rust integer arithmetic panics on overflow in debug builds and wraps in release builds.",
+      clockHazards:
+        "`new Date()` and `Date.now()` read the wall clock. `Intl` and `toLocaleString` read the host locale and zone.",
+      sourceErrors: "a thrown `Error` or subclass",
+      targetErrors: "a returned `Err` value or a panic",
+      stubMarkers: "`todo!()`, `unimplemented!()` and functions that return only `Default::default()`",
+    },
+  },
+  {
+    id: "python->rust",
+    slug: "python-to-rust",
+    params: {
+      source: "Python",
+      target: "Rust",
+      sourceFile: "`.py` module",
+      targetFile: "`.rs` file",
+      targetBuild: "cargo build",
+      targetTest: "cargo test",
+      numericHazards:
+        "Python `int` has no size limit and `//` floors toward negative infinity. Rust `i64` overflows and `/` truncates toward zero.",
+      clockHazards:
+        "`datetime.now()` and `time.time()` read the wall clock. `locale` and `strftime` read the host locale.",
+      sourceErrors: "a raised exception, such as `ValueError`",
+      targetErrors: "a returned `Err` value or a panic",
+      stubMarkers: "`todo!()`, `unimplemented!()` and functions that return only `Default::default()`",
+    },
+  },
+].map((p) => Object.freeze({ ...p, params: Object.freeze(p.params) })));
+
+/** Toolchains each registered pair needs, as `pairs` lists them. */
+export const PAIR_TOOLCHAINS: Readonly<Record<string, string>> = Object.freeze({
+  "typescript->go": "Node.js 22 or later and Go",
+  "python->go": "Python 3 and Go",
+  "javascript->typescript": "Node.js 22 or later and tsc",
+  "python->typescript": "Python 3, Node.js 22 or later and tsc",
+  "typescript->rust": "Node.js 22 or later and rustc",
+  "python->rust": "Python 3 and rustc",
+});
+
+/** Every registered Language_Pair; each gets a reference page under the gate Skill. */
+export const REFERENCE_PAIRS: readonly CatalogPair[] = Object.freeze([...CATALOG_PAIRS, ...RUST_PAIRS]);

@@ -1,0 +1,21 @@
+# {{source}} to {{target}} (`{{pair}}`)
+
+Needs {{toolchains}}. Run `{{cli}} doctor` to check them.
+
+## Commands
+
+```sh
+{{cli}} record --pair "{{pair}}" --unit "<file>#<symbol>" --repo source --approve
+{{cli}} check --pair "{{pair}}" --unit "<file>#<symbol>" --repo source --trace <trace file> --candidate port --json
+{{cli}} verify --receipt runs/<check run>/receipt.json --contract runs/<check run>/contract.json --candidate port --json
+{{cli}} pairs --pair "{{pair}}"
+```
+
+The unit is a {{sourceFile}} path relative to `--repo`, then `#` and the exported symbol. Build the port with `{{targetBuild}}` and run its native tests with `{{targetTest}}`.
+
+## Hazards
+
+- Numbers: {{numericHazards}}
+- Clock and locale: {{clockHazards}}
+- Errors: the source signals {{sourceErrors}}. The port signals {{targetErrors}}. Follow the error map that `{{cli}} pairs --pair "{{pair}}"` prints.
+- Stubs: {{stubMarkers}} do not count as a port.

@@ -9,7 +9,7 @@
  *   differs        a committed file under plugins/{claude,codex,cursor} or the
  *                  Docs_Site Skills and agents page differs from the fresh run
  *   missing        a generated file is not in the working tree
- *   stray          a file under the plugin directories is not generated
+ *   stray          a file under the plugin directories or skills/ is not generated
  *   name / description / duplicate-name
  *                  frontmatter rules of Requirement 17.8 on every committed
  *                  Skill and Subagent
@@ -28,7 +28,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildCatalogTree, DOCS_PAGE, PLUGIN_DIRS, type CatalogBuild } from "../src/catalog/build.js";
+import { buildCatalogTree, DOCS_PAGE, OUTPUT_DIRS, PLUGIN_DIRS, SKILLS_DIR, type CatalogBuild } from "../src/catalog/build.js";
 import {
   CatalogRenderError,
   GATE_RULE_TEMPLATE,
@@ -282,7 +282,7 @@ export function checkCatalog(rootArg: string, product: Product = REWA): CatalogC
   }
 
   const committed = new Map<string, string[]>();
-  for (const dir of Object.values(PLUGIN_DIRS)) {
+  for (const dir of OUTPUT_DIRS) {
     const absDir = abs(root, dir);
     committed.set(dir, existsSync(absDir) ? listFiles(absDir, dir).sort() : []);
   }
@@ -314,6 +314,7 @@ export function checkCatalog(rootArg: string, product: Product = REWA): CatalogC
     claude: entriesOf(root, PLUGIN_DIRS.claude, committed.get(PLUGIN_DIRS.claude)!),
     codex: entriesOf(root, PLUGIN_DIRS.codex, committed.get(PLUGIN_DIRS.codex)!),
     cursor: entriesOf(root, PLUGIN_DIRS.cursor, committed.get(PLUGIN_DIRS.cursor)!),
+    skills: entriesOf(root, SKILLS_DIR, committed.get(SKILLS_DIR)!),
   };
   const skillMaps: Record<string, Map<string, Entry>> = {};
   for (const [agent, list] of Object.entries(entries)) {

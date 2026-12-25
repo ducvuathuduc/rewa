@@ -7,13 +7,12 @@
 import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { REWA, type Product } from "../product.js";
-import { type AgentTarget, CatalogRenderError, renderTemplate } from "./generator.js";
+import { type AgentTarget, CatalogRenderError, DEFAULT_PACKAGE_NAME, renderTemplate } from "./generator.js";
+
+export { DEFAULT_PACKAGE_NAME };
 
 /** Shell templates live under `<templatesDir>/plugins/<agent>/`. */
 export const PLUGIN_TEMPLATES_SUBDIR = "plugins";
-
-/** The npm package the plugins launch with `npx -y <package>@<version> mcp`. */
-export const DEFAULT_PACKAGE_NAME = "rewa-agents";
 
 /** The one template whose output name carries the plugin name. */
 const CURSOR_RULE_TEMPLATE = "rules/gate.mdc";

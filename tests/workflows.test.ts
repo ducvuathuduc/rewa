@@ -15,9 +15,12 @@ type Step = { uses?: string; run?: string; name?: string; env?: Record<string, s
 type Job = { permissions?: Record<string, string>; needs?: string | string[]; steps: Step[]; strategy?: { matrix?: { os?: string[] } } };
 type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
+/** The steps every job shares: compilers, fixtures, the test browser and a fresh build. */
+const PREPARE = "./.github/actions/prepare";
+const prepare = (parse(readFileSync(join(DIR, "..", "actions", "prepare", "action.yml"), "utf8")) as { runs: { steps: Step[] } }).runs;
 const files = readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f));
 const load = (f: string) => parse(readFileSync(join(DIR, f), "utf8")) as Workflow;
-const runs = (job: Job) => job.steps.map((s) => s.run ?? "").join("\n");
+const runs = (job: Job) => job.steps.flatMap((s) => (s.uses === PREPARE ? prepare.steps : [s])).map((s) => s.run ?? "").join("\n");
 
 /** Write scopes each workflow's jobs may hold. */
 const ALLOWED_WRITES: Record<string, Record<string, string[]>> = {
@@ -31,8 +34,8 @@ describe("workflows", () => {
   });
 
   it.each(files)("%s pins every action to a 40-hex commit SHA", (f) => {
-    const uses = Object.values(load(f).jobs).flatMap((j) => j.steps.map((s) => s.uses).filter((u): u is string => !!u));
-    expect(uses.length).toBeGreaterThan(0);
+    const uses = [...prepare.steps, ...Object.values(load(f).jobs).flatMap((j) => j.steps)].map((s) => s.uses).filter((u): u is string => !!u && u !== PREPARE);
+    expect(uses.length).toBeGreaterThan(prepare.steps.filter((s) => s.uses).length);
     for (const u of uses) expect(u, u).toMatch(/^[\w.-]+\/[\w.-]+(?:\/[\w./-]+)?@[0-9a-f]{40}$/);
   });
 
@@ -46,13 +49,17 @@ describe("workflows", () => {
   });
 
   it("ci runs the repo checks on three OSes and requires the toolchains in the test step", () => {
-    const job = load("ci.yml").jobs.review;
-    expect(job.strategy?.matrix?.os).toEqual(["ubuntu-latest", "windows-latest", "macos-latest"]);
+    const { test: tests, package: job } = load("ci.yml").jobs;
+    for (const j of [tests, job]) expect(j.strategy?.matrix?.os).toEqual(["ubuntu-latest", "windows-latest", "macos-latest"]);
     for (const check of ["catalog-check", "claim-check", "readme-check", "bench-leak-check", "hygiene-check"]) {
       expect(runs(job), check).toContain(`npm run ${check}`);
     }
-    const test = job.steps.find((s) => s.run?.startsWith("npm test"));
+    const test = tests.steps.find((s) => s.run?.startsWith("npm test"));
     expect(test?.env?.REWA_REQUIRE_TOOLCHAINS).toBe("1");
+    // Every part of the suite runs: the shards of the matrix are all there are.
+    const parts = (tests.strategy?.matrix as { part?: number[] }).part ?? [];
+    expect(test?.run).toContain(`--shard=\${{ matrix.part }}/${parts.length}`);
+    expect(parts).toEqual(parts.map((_, i) => i + 1));
   });
 
   it("release publishes only from v* tags after verify, with provenance and checksums", () => {

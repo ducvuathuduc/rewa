@@ -23,33 +23,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.25.x'
-          cache: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - name: Fetch the pinned date-fns source used by the port fixtures
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: date-fns/date-fns
-          ref: a9739fb3e5384a810e90d7376446f6d84ecc5029
-          path: vendor/date-fns
-          persist-credentials: false
-      - name: Set up native test dependencies
-        run: |
-          echo "RUSTUP_HOME=$(rustup show home)" >> "$GITHUB_ENV"
-          sudo locale-gen vi_VN.UTF-8
-      - name: Install, typecheck and build
-        run: |
-          npm ci --ignore-scripts
-          npm run typecheck
-          npm run build
+      - uses: ./.github/actions/prepare
+      - name: Typecheck
+        run: npm run typecheck
       - name: Full test suite
         env:
           REWA_REQUIRE_TOOLCHAINS: '1'

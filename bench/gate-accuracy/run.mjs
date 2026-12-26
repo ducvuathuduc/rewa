@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // Gate accuracy benchmark: run labeled candidates through the built REWA CLI
 // and count false PASS, false FAIL and incomplete decisions. No model is
 // involved. Each item gets a fresh work folder and runs directory.

@@ -47,7 +47,7 @@ test("setup dry run writes nothing and doctor reports the current Node", () => {
     mkdirSync(dir, {recursive: true});
     writeFileSync(join(dir, "mode"), "off\n");
   }
-  expect(run(ctx, ["doctor"], [0, 3])).toContain(process.version);
+  expect(run(ctx, ["doctor"], [0, 3])).toContain(process.versions.node);
 });
 
 for (const agent of agents.filter(x => x.available !== false)) {

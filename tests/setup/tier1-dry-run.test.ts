@@ -37,7 +37,8 @@ describe("setup --dry-run for every tier-1 agent", () => {
       const entries = result.stdout.split(/\r?\n/).filter((line) => line.startsWith("+ ") && line.includes(" = "));
       expect(entries.length, result.stdout).toBe(1);
       expect(entries[0]).toMatch(/ -> rewa = \{/);
-      expect(result.stdout.toLowerCase()).not.toContain("twinport");
+      // The folder this repository is checked out in may have any name.
+      expect(result.stdout.replace(/"[^"]*[\\/]dist[\\/]/g, "").toLowerCase()).not.toContain("twinport");
       expect(readdirSync(home)).toEqual([]);
       expect(readdirSync(cwd)).toEqual([]);
     }, 70000);

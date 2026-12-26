@@ -12,10 +12,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  review:
-    name: Review and package · ${{ matrix.os }}
+  test:
+    name: Tests · ${{ matrix.os }} · part ${{ matrix.part }} of 3
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+      - name: Test CLI, MCP, contracts and npm contents
+        env:
+          REWA_REQUIRE_TOOLCHAINS: '1'
+        run: npm test -- --shard=${{ matrix.part }}/3 --maxWorkers=3 --minWorkers=1
+
+  package:
+    name: Checks, benchmark and package · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -27,48 +49,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.25.x'
-          cache: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - name: Fetch the pinned date-fns source used by the port fixtures
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: date-fns/date-fns
-          ref: a9739fb3e5384a810e90d7376446f6d84ecc5029
-          path: vendor/date-fns
-          persist-credentials: false
-      - name: Set up native test dependencies
-        run: |
-          echo "RUSTUP_HOME=$(rustup show home)" >> "$GITHUB_ENV"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo locale-gen vi_VN.UTF-8
-          elif [[ "$RUNNER_OS" == macOS ]]; then
-            echo "TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
-          fi
-      - name: Check compilers and build the CLI
-        run: |
-          node --version
-          go version
-          python --version
-          rustc -vV
-          cargo --version
-          npm ci --ignore-scripts
-          npm run build
-          npm run build:scripts
+      - uses: ./.github/actions/prepare
       - name: Check catalog, claims, README, benchmark leaks and repo hygiene
-        run: npm run build:scripts && npm run catalog-check && npm run claim-check && npm run readme-check && npm run bench-leak-check && npm run hygiene-check
-      - name: Test CLI, MCP, contracts and npm contents
-        env:
-          REWA_REQUIRE_TOOLCHAINS: '1'
-        run: npm test -- --maxWorkers=3 --minWorkers=1
+        run: npm run catalog-check && npm run claim-check && npm run readme-check && npm run bench-leak-check && npm run hygiene-check
       - name: Check all three escape targets
         run: npm run benchmark
       - name: Replay frozen Rust submissions
@@ -89,5 +72,5 @@ jobs:
         if: always()
         run: |
           echo '### REWA · ${{ matrix.os }}' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Build, tests, port benchmark and npm smoke · **${{ job.status }}**' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Checks, port benchmark and npm smoke · **${{ job.status }}**' >> "$GITHUB_STEP_SUMMARY"
           echo 'A passing run covers the bundled examples on this runner.' >> "$GITHUB_STEP_SUMMARY"

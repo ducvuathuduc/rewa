@@ -3,7 +3,7 @@
 // --approve start option; evidence_show pages are bounded.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -51,7 +51,8 @@ function receiptDigest(path: string): string {
 }
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "rewa-mcp-gate-"));
+  // Its long name: Windows may give the temporary folder a short one (RUNNER~1), which git does not use.
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "rewa-mcp-gate-")));
   repo = join(root, "js-src");
   const config = join(root, "rewa.config.json");
   writeFileSync(config, JSON.stringify({ caseBudget: 12, fuzzSeed: 1 }));

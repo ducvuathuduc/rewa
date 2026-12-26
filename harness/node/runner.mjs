@@ -167,7 +167,7 @@ function encode(v, depth = 1) {
     case "object":
       break;
     default:
-      throw new HarnessError(`a ${typeof v} has no Canonical_Value form`);
+      throw new HarnessError(`a ${typeof v} cannot be compared across languages`);
   }
   if (v instanceof Uint8Array) return { t: "bytes", v: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64") };
   if (Array.isArray(v)) {
@@ -180,11 +180,11 @@ function encode(v, depth = 1) {
   if (v instanceof Map) return { t: "map", v: [...v].map(([k, x]) => [encode(k, depth + 1), encode(x, depth + 1)]) };
   if (v instanceof Date) {
     const ms = v.getTime();
-    if (Number.isNaN(ms)) throw new HarnessError("an invalid Date has no Canonical_Value form");
+    if (Number.isNaN(ms)) throw new HarnessError("an invalid Date cannot be compared across languages");
     return { t: "datetime", v: { ms: String(ms) } };
   }
   if (isData(v)) return { t: "map", v: Object.keys(v).map((k) => [{ t: "str", v: k }, encode(v[k], depth + 1)]), object: true };
-  throw new HarnessError(`a ${describe(v)} has no Canonical_Value form`);
+  throw new HarnessError(`a ${describe(v)} cannot be compared across languages`);
 }
 
 /** A plain object, or an instance of a class the program declares: its own properties are its value. */
@@ -246,6 +246,8 @@ async function loadUnit(root, unit) {
   let owner;
   let fn = mod;
   for (const part of unit.symbol.split(".")) {
+    // Node does not see every name of a CommonJS file: all of them are in its default export.
+    if (fn === mod && !(part in mod) && mod.default) fn = mod.default;
     if (fn === null || fn === undefined || !(part in Object(fn))) throw new HarnessError(`${unit.file} has no symbol ${unit.symbol}`);
     owner = fn;
     fn = fn[part];

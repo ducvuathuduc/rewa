@@ -60,7 +60,7 @@ export const recordCommand: CommandSpec = {
       name: "fixture",
       kind: "file",
       value: "<file>",
-      description: "Fixture file of Real_Inputs for the Unit.",
+      description: "File with inputs for the function.",
       example: "--fixture fixtures/addDays.json",
     },
     {

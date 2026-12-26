@@ -636,7 +636,7 @@ func encode(v reflect.Value, depth int) (any, error) {
 		}
 		return object{"map", out, true}, nil
 	}
-	return nil, fmt.Errorf("a %s has no Canonical_Value form", t)
+	return nil, fmt.Errorf("a %s cannot be compared across languages", t)
 }
 
 // errName: the name of an error, or of the first named one inside it.

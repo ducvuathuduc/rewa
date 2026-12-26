@@ -287,7 +287,7 @@ describe("record: zero recorded Cases (Requirement 3.10)", () => {
     const r = await record(o);
     expect(r).toMatchObject({ status: "no recordable cases", unrecordable: [] });
     expect(r.exitCode).not.toBe(0);
-    if (r.status === "no recordable cases") expect(r.message).toBe("src/math.fx#none: no recordable cases (no Real_Inputs and no Generated_Inputs); no Trace_File written");
+    if (r.status === "no recordable cases") expect(r.message).toBe("src/math.fx#none: no recordable cases (no test calls it with plain values and no input could be made for it); no Trace_File written");
     expect(log.count()).toBe(0);
     expect(noTraces(o.sandbox)).toBe(true);
     expect(auditOf(o.sandbox).map((e) => [e.type, e.detail.reason, e.detail.cases])).toEqual([["refusal", "no recordable cases", 0]]);

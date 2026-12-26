@@ -416,7 +416,7 @@ def encode(x, depth: int = 1) -> dict:
         return {"t": "bytes", "v": _b64.b64encode(bytes(x)).decode("ascii")}
     if isinstance(x, _decimal.Decimal):
         if not x.is_finite():
-            raise HarnessError(f"Decimal {x} has no Canonical_Value form")
+            raise HarnessError(f"Decimal {x} cannot be compared across languages")
         return {"t": "decimal", "v": format(x, "f")}
     if isinstance(x, _dt.datetime):
         return _datetime(x)
@@ -429,7 +429,7 @@ def encode(x, depth: int = 1) -> dict:
         return {"t": "map", "v": [[encode(k, depth + 1), encode(m, depth + 1)] for k, m in x.items()]}
     if isinstance(x, _abc.Set):
         return {"t": "set", "v": [encode(m, depth + 1) for m in x]}
-    raise HarnessError(f"a {type(x).__name__} has no Canonical_Value form")
+    raise HarnessError(f"a {type(x).__name__} cannot be compared across languages")
 
 
 # --- Case line and Unit loading -------------------------------------------------------

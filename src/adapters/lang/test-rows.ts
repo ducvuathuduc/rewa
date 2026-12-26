@@ -82,6 +82,10 @@ export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => 
     return undefined;
   };
 
+  /** `require("./f")` and `require("./f").g`: the name that holds it is an import. */
+  const loads = (e: ts.Expression): boolean =>
+    ts.isPropertyAccessExpression(e) ? loads(strip(e.expression)) : ts.isCallExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === "require";
+
   /** The expression an identifier, property or element access stands for; `e` itself when unknown. */
   const lookup = (raw: ts.Expression, env: Env, depth = 0): ts.Expression => {
     const e = strip(raw);
@@ -90,7 +94,7 @@ export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => 
       const bound = env.get(e.text);
       if (bound !== undefined) return bound;
       const c = declared(e);
-      return c === undefined || isFn(c) ? e : lookup(c, new Map(), depth + 1);
+      return c === undefined || isFn(c) || loads(c) ? e : lookup(c, new Map(), depth + 1);
     }
     if (ts.isPropertyAccessExpression(e)) {
       const base = lookup(e.expression, env, depth + 1);

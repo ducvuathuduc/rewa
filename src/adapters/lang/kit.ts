@@ -168,17 +168,27 @@ interface KitFunction {
 const plainName = (s: string): string => s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 const lastPart = (s: string): string => s.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-1)!;
 
+/** What a function without a name is called: like its file, or like the folder of an index file. */
+export function nameOfFile(file: string): string {
+  const parts = file.replace(/\.\w+$/, "").split("/");
+  const name = /^(?:index|__init__|mod|main)$/.test(parts.at(-1)!) && parts.length > 1 ? parts.at(-2)! : parts.at(-1)!;
+  return name.replace(/[^\p{L}\p{N}]+(\p{L}?)/gu, (_, first: string) => first.toUpperCase()).replace(/^(?=\d)/, "_");
+}
+
+/** The name the port gives a function: its own, or that of its file for a default export without a name. */
+export const nameInPort = (unit: UnitRef): string => (unit.symbol === "default" ? nameOfFile(unit.file) : lastPart(unit.symbol));
+
 /** The function of a program that stands for `unit`, or why there is none. */
 export function matchFunction<F extends { file: string; name: string; owner: string; symbol: string; params: readonly unknown[] }>(functions: readonly F[], unit: UnitRef, params: number, language: string): F | string {
   const exact = functions.find((f) => f.symbol === unit.symbol && f.file === unit.file);
   if (exact !== undefined) return exact;
-  const name = lastPart(unit.symbol);
+  const name = nameInPort(unit);
   let hits = functions.filter((f) => plainName(f.name) === plainName(name));
   // `isValid` is `valid?` in Ruby.
   if (hits.length === 0) hits = functions.filter((f) => plainName(f.name).replace(/^is/, "") === plainName(name).replace(/^is/, ""));
   if (hits.length === 0) {
     const known = functions.map((f) => f.symbol).slice(0, 12).join(", ");
-    return `the ${language} port has no public function for ${unit.symbol}${known === "" ? "" : `; it has ${known}`}`;
+    return `the ${language} port has no public function for ${unit.symbol === "default" ? `the default export of ${unit.file}: name it ${name}` : unit.symbol}${known === "" ? "" : `; it has ${known}`}`;
   }
   // Same owner (class, module or file) as the original first, then the same number of parameters.
   const owners = unit.symbol.split(/[.:\\#]+/).slice(0, -1).at(-1) ?? basename(unit.file).replace(/\..*$/, "");
@@ -646,7 +656,7 @@ export function kitStyle(kit: LanguageKit): PortStyle {
     signatures: () => {
       const types = new KitTypes(kit);
       return (sig) => {
-        const symbol = lastPart(sig.unit.symbol);
+        const symbol = nameInPort(sig.unit);
         types.begin(symbol);
         const names = portNames(sig.params, kit.paramWords ?? kit.words, (name) => inCase(name, kit.naming === "snake" ? "snake" : "camel"));
         const params = sig.params.map((p, i) => ({ name: names[i]!, type: types.type(p.type, p.name), optional: sig.params.slice(i).every(left) }));

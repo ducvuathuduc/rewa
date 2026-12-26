@@ -490,7 +490,7 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   const recorded = entries.length - unrecordable.length;
   if (recorded === 0) {
     const why = entries.length > 0 ? `all ${entries.length} Case run(s) unrecordable`
-      : summary.unansweredGenerated > 0 ? `the source did not answer any of the ${summary.unansweredGenerated} generated Case run(s) in time` : summary.oversizedGenerated > 0 ? `the answers to all ${summary.oversizedGenerated} generated Case run(s) are too large to keep` : "no Real_Inputs and no Generated_Inputs";
+      : summary.unansweredGenerated > 0 ? `the source did not answer any of the ${summary.unansweredGenerated} generated Case run(s) in time` : summary.oversizedGenerated > 0 ? `the answers to all ${summary.oversizedGenerated} generated Case run(s) are too large to keep` : "no test calls it with plain values and no input could be made for it";
     const message = `${id}: no recordable cases (${why}); no Trace_File written`;
     audit("refusal", { reason: "no recordable cases", cases: entries.length, unrecordable: unrecordable.length });
     return { ...summary, status: "no recordable cases", exitCode: 1, unrecordable, message };

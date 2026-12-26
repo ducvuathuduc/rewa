@@ -130,7 +130,7 @@ describe("runEngine", () => {
     expect(body).toContain(rep.traceDigest);
     expect(body).toContain("- Divergences: 0");
     expect(body).toContain("- Fuzzer seed: 7");
-    expect(body).toContain("4 Real_Input, 58 Generated_Input");
+    expect(body).toContain("4 from tests, 58 made by REWA");
     expect(readFileSync(r.files.patch!.patchPath, "utf8")).toContain("+fn add(a, b) = a + b");
 
     const cost = JSON.parse(readFileSync(r.files.costLedger, "utf8"));

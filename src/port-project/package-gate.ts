@@ -366,14 +366,19 @@ export function nearDifference(a: string, b: string, max: number): [string, stri
   return [a, b].map((s) => `${verb}...${cut(s.slice(from), max)}`) as [string, string];
 }
 
-/** Each call once, short ones first within the original's own tests and within the generated calls. */
+/**
+ * Each call once, short ones first within the original's own tests and within the generated calls.
+ * A zero with another sign says the least about a mistake, so it comes last.
+ */
 function simplestFirst(calls: readonly (GateExample & { real?: boolean })[]): GateExample[] {
   const seen = new Set<string>();
   return calls
     .filter((c) => !seen.has(c.call) && seen.add(c.call))
-    .sort((a, b) => Number(b.real ?? false) - Number(a.real ?? false) || a.call.length - b.call.length)
+    .sort((a, b) => Number(b.real ?? false) - Number(a.real ?? false) || Number(signOnly(a)) - Number(signOnly(b)) || a.call.length - b.call.length)
     .map(({ call, original, port }) => ({ call, original, port }));
 }
+
+const signOnly = (c: GateExample): boolean => c.original !== c.port && c.original.replace(/-0(?![\d.])/g, "0") === c.port.replace(/-0(?![\d.])/g, "0");
 
 /** A recorded value as code. `js` marks what only JavaScript tells apart: a bigint from a number, a Map from an object. */
 function valueText(c: Canonical, js: boolean): string {

@@ -48,6 +48,7 @@ import { compiler } from "../../compiler.js";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { UnitRef } from "../../engine/types.js";
+import { functionOf, offeredBy } from "../lang/node.js";
 import { normalizeSignals, ScanError, type NondeterminismSignal, type SignalKind } from "./signal.js";
 
 export { ScanError };
@@ -217,12 +218,10 @@ export function scanNodeUnit(repoRoot: string, unit: UnitRef, opts: NodeScanOpti
   // export through the checker so the scan reads the function body.
   const tsc = compiler();
   if (!unit.symbol.includes(".") && (start === undefined || (tsc.isExportAssignment(start) && tsc.isIdentifier(start.expression)))) {
-    const moduleSym = checker.getSymbolAtLocation(entrySf);
-    let sym = moduleSym && checker.getExportsOfModule(moduleSym).find((s) => s.getName() === unit.symbol);
-    if (sym !== undefined && (sym.flags & tsc.SymbolFlags.Alias) !== 0) sym = checker.getAliasedSymbol(sym);
-    const decl = sym?.declarations?.find((d) =>
+    const declarations = offeredBy(checker, entrySf).find((o) => o.name === unit.symbol)?.sym.declarations;
+    const decl = declarations?.find((d) =>
       (tsc.isFunctionDeclaration(d) && d.body !== undefined) || tsc.isClassDeclaration(d) ||
-      (tsc.isVariableDeclaration(d) && d.initializer !== undefined) || tsc.isExportAssignment(d));
+      (tsc.isVariableDeclaration(d) && d.initializer !== undefined) || tsc.isExportAssignment(d)) ?? functionOf(checker, entrySf, unit.symbol);
     if (decl !== undefined) {
       if (!inRepo(decl.getSourceFile())) {
         throw new ScanError(`unit ${unit.symbol} in ${unit.file} is re-exported from outside the repository: ${decl.getSourceFile().fileName}`);
@@ -264,7 +263,9 @@ export function scanNodeUnit(repoRoot: string, unit: UnitRef, opts: NodeScanOpti
         return;
       }
     }
-    for (const d of sym.declarations ?? []) {
+    for (const named of sym.declarations ?? []) {
+      // `exports.f = function ...` declares f by the left side of the assignment.
+      const d = ts.isBinaryExpression(named.parent) && (named.parent.left as ts.Node) === named ? named.parent : named;
       if (!inRepo(d.getSourceFile()) || visited.has(d) || !isFollowable(d)) continue;
       queue.push(d);
     }

@@ -507,7 +507,7 @@ def literal_type(node, scope: Scope) -> dict:
         return {"t": "bool"}
     if isinstance(v, (int, str)):
         return {"t": "int" if isinstance(v, int) else "str", "values": [str(v)]}
-    raise Unsupported(f"Literal[{ast.unparse(node)}] has no Canonical_Value type")
+    raise Unsupported(f"Literal[{ast.unparse(node)}] cannot be compared across languages")
 
 
 class Place(NamedTuple):
@@ -586,9 +586,9 @@ def convert(node, untyped: list, name: str, at: Place) -> dict:
                 return {"t": "map", "key": of(args[0]), "value": of(args[1])}
             except Recursive:
                 return {"t": "map", "key": of(args[0]), "value": {"t": "null"}, "object": True, "fields": []}
-        raise Unsupported(f"{ast.unparse(node)} has no Canonical_Value type")
+        raise Unsupported(f"{ast.unparse(node)} cannot be compared across languages")
     if last is None:
-        raise Unsupported(f"{ast.unparse(node)} has no Canonical_Value type")
+        raise Unsupported(f"{ast.unparse(node)} cannot be compared across languages")
     if last in SCALARS and (last != "datetime" or found in ("datetime", "datetime.datetime", "dt.datetime")):
         return {"t": SCALARS[last]}
     if last in ANY_NAMES:
@@ -600,7 +600,7 @@ def convert(node, untyped: list, name: str, at: Place) -> dict:
         return {"t": "set", "of": ANY}
     if last in MAP_NAMES:
         return {"t": "map", "key": ANY, "value": ANY}
-    raise Unsupported(f"{base} has no Canonical_Value type")
+    raise Unsupported(f"{base} cannot be compared across languages")
 
 
 def literals(members: list) -> dict:
@@ -637,7 +637,7 @@ def named_type(found: tuple, untyped: list, name: str, at: Place) -> dict:
         if record_kind(scope, node) == "enum":
             tag, members = enum_values(scope, node)
             return values_type(tag, members.values())
-        raise Unsupported(f"{node.name} has no Canonical_Value type: it is no dataclass, NamedTuple, TypedDict or Enum, and no annotated __init__ says what it is made from")
+        raise Unsupported(f"{node.name} cannot be compared across languages: it is no dataclass, NamedTuple, TypedDict or Enum, and no annotated __init__ says what it is made from")
     if isinstance(node, ast.Call):
         kind = last_name(scope, node)
         if kind == "NewType" and len(node.args) == 2:

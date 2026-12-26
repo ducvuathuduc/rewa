@@ -5,7 +5,7 @@ import type { CanonicalType, UnitSignature } from "../../engine/types.js";
 import type { PortStyle } from "../types.js";
 import { go } from "../lang/go-kit.js";
 import { goName } from "../lang/go.js";
-import { NamedTypes, inCase, notWord, portNames } from "../lang/kit.js";
+import { NamedTypes, inCase, nameInPort, notWord, portNames } from "../lang/kit.js";
 import { snakeCase } from "../lang/rust.js";
 import { rust } from "../lang/rust-kit.js";
 
@@ -92,7 +92,7 @@ export const goStyle: PortStyle = {
   signatures: () => {
     const types = new GoTypes();
     return (sig, throws) => {
-      const name = goName(last(sig.unit.symbol));
+      const name = goName(nameInPort(sig.unit));
       types.begin(name);
       const names = portNames(sig.params, go.words, (n) => (/[_$]/.test(n) ? inCase(n, "camel") : n));
       const params = sig.params.map((p, i) => `${names[i]} ${types.type(p.type, p.name)}`);
@@ -159,7 +159,7 @@ export const rustStyle: PortStyle = {
   signatures: () => {
     const types = new RustTypes();
     return (sig, throws) => {
-      const name = last(sig.unit.symbol);
+      const name = nameInPort(sig.unit);
       types.begin(name);
       const names = portNames(sig.params, "", snakeCase);
       const params = sig.params.map((p, i) => `${rustName(names[i]!)}: ${types.borrowed(p.type, p.name, sig.returns.t === "null" || sig.returns.t === "undefined")}`);
@@ -176,7 +176,7 @@ const TS_WORDS = "arguments await break case catch class const continue debugger
 export const typescriptStyle: PortStyle = {
   signatures: () => (sig) => {
     const names = portNames(sig.params, TS_WORDS, (n) => n);
-    return `export function ${last(sig.unit.symbol)}(${sig.params.map((p, i) => tsParam(p, names[i])).join(", ")}): ${tsType(sig.returns)}`;
+    return `export ${sig.access === "default" || sig.access === "module" || sig.unit.symbol === "default" ? "default " : ""}function ${nameInPort(sig.unit)}(${sig.params.map((p, i) => tsParam(p, names[i])).join(", ")}): ${tsType(sig.returns)}`;
   },
   rules: [
     "Write each module at the same relative path as the original with a .ts extension, or as <name>.ts at the root of the port directory.",

@@ -444,7 +444,7 @@ describe("Node source: Unit shapes", () => {
       const obs = await a.runCase(root, withDate, { origin: "real", args: [{ t: "datetime", v: { ms: "0" } }] }, ENV);
       expect(obs).toMatchObject({ kind: "return", value: { t: "bool", v: true } });
       expect(await a.runCase(root, withDate, { origin: "real", args: [float(Number.NaN)] }, ENV)).toMatchObject({ kind: "return", value: { t: "bool", v: false } });
-      await expect(a.readSignature(root, { file: "src/check.ts", symbol: "untouched" })).rejects.toThrow(/no Real_Input value shows one/);
+      await expect(a.readSignature(root, { file: "src/check.ts", symbol: "untouched" })).rejects.toThrow(/nothing in the code or its tests shows what/);
     } finally {
       a.dispose();
     }

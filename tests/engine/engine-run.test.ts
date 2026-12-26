@@ -161,7 +161,7 @@ describe("correct port -> parity with exactly one Patch_Artifact (Requirements 5
     const body = readFileSync(r.files.patch!.prBodyPath, "utf8");
     expect(body).toBe(r.files.patch!.prBody);
     expect(body).toContain("- Verdict: parity");
-    expect(body).toContain(`- Cases recorded: ${r.report.counts.real} Real_Input, ${r.report.counts.generated} Generated_Input`);
+    expect(body).toContain(`- Cases recorded: ${r.report.counts.real} from tests, ${r.report.counts.generated} made by REWA`);
     expect(body).toContain("- Fuzzer seed: 7");
     expect(body).toContain("- Divergences: 0");
     expect(body).toContain(r.report.traceDigest);
@@ -227,7 +227,7 @@ describe("mutant -> failed with the diverging Case named (Requirements 5.3, 10.1
     expect(md).toContain("Verdict: **failed (check: divergence)**");
     // Values print in Trace_Codec text form.
     expect(md).toContain('- Input: `({"t":"int","v":"1"}, {"t":"int","v":"2"})`');
-    expect(md).toContain("- Origin: Real_Input");
+    expect(md).toContain("- Origin: a test of the original");
     expect(md).toContain("- Zone / locale: Asia/Ho_Chi_Minh / vi-VN");
 
     expect(gateVerdicts()[0].detail).toMatchObject({ verdict: "failed", failingCheck: "divergence", divergences: ds.length });

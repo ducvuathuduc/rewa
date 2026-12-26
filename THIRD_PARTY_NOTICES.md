@@ -96,7 +96,7 @@ Upstream: [boracomet/go-anything](https://github.com/boracomet/go-anything) at `
 
 | Package | Version | License | Link | How REWA uses it |
 | --- | --- | --- | --- | --- |
-| playwright-core | 1.59.1 | Apache-2.0 | [microsoft/playwright](https://github.com/microsoft/playwright) | Drives headless Chromium for `rewa web`: runs the flows, takes aria snapshots and reads network events (`src/rewa/web/browser.ts`, `flow.ts`, `capture.ts`) |
+| playwright-core | 1.66.1 | Apache-2.0 | [microsoft/playwright](https://github.com/microsoft/playwright) | Drives headless Chromium for `rewa web`: runs the flows, takes aria snapshots and reads network events (`src/rewa/web/browser.ts`, `flow.ts`, `capture.ts`) |
 | parse5 | 8.1.1 | MIT | [inikulin/parse5](https://github.com/inikulin/parse5) | Parses page HTML for the canonical DOM (`src/rewa/web/dom.ts`) |
 
 ## Parsers for C++ and Rust

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PLAYWRIGHT_VERSION, type Playwright, openBrowser } from "../../src/rewa/web/browser.js";
 import { checkWeb } from "../../src/rewa/web/check.js";
 import { WebUsageError, loadWebConfig } from "../../src/rewa/web/config.js";
 import { canonicalDom } from "../../src/rewa/web/dom.js";
@@ -113,6 +114,27 @@ describe.sequential("web record and check (to-do app)", () => {
     expect(existsSync(join(r.runDir, "receipt.json"))).toBe(false);
   }, BROWSER);
 
+  it("uses the Chrome or Edge of the computer when Chromium was never downloaded, and says so when there is none", async () => {
+    const asked: (string | undefined)[] = [];
+    const loader = (has?: string) => async () => ({
+      chromium: {
+        launch: async ({ channel }: { channel?: string }) => {
+          asked.push(channel);
+          if (channel !== has || has === undefined) throw new Error(`no ${channel ?? "chromium"}`);
+          return { version: () => "1.2.3" };
+        },
+      },
+    }) as unknown as Playwright;
+    expect((await openBrowser(loader("msedge"))).version).toBe("1.2.3");
+    expect(asked).toEqual([undefined, "chrome", "msedge"]);
+    await expect(openBrowser(loader())).rejects.toThrow(/cannot launch Chromium, Chrome or Edge: no chromium\. Run npx playwright-core install/);
+  });
+
+  it("names the version of playwright-core that package.json asks for", () => {
+    const { optionalDependencies } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { optionalDependencies: Record<string, string> };
+    expect(optionalDependencies["playwright-core"]).toBe(PLAYWRIGHT_VERSION);
+  });
+
   it("returns incomplete when playwright-core cannot be loaded", async () => {
     const loader = async (): Promise<never> => {
       throw new Error("Cannot find package 'playwright-core'");
@@ -122,11 +144,11 @@ describe.sequential("web record and check (to-do app)", () => {
     expect(rec).toMatchObject({ status: "incomplete", exitCode: 3, recorded: 0 });
     expect(rec.refused).toHaveLength(1);
     expect(rec.refused[0].flow).toBe("*");
-    expect(rec.refused[0].reason).toContain("npm i playwright-core@1.59.1");
+    expect(rec.refused[0].reason).toContain(`npm i playwright-core@${PLAYWRIGHT_VERSION}`);
     expect((await recordWeb({ configPath: p.config })).exitCode).toBe(0);
     const r = await check(p.config, { loader });
     expect(r).toMatchObject({ decision: "incomplete", exitCode: 3 });
-    expect(r.reason).toContain("npm i playwright-core@1.59.1");
+    expect(r.reason).toContain(`npm i playwright-core@${PLAYWRIGHT_VERSION}`);
     expect(r.receiptFile).toBeUndefined();
   }, BROWSER);
 

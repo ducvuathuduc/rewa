@@ -175,7 +175,7 @@ describe("Relate and flat backends answer byte-identically", () => {
         timeout: TIMEOUT,
       });
       if (r.error !== undefined) throw r.error;
-      expect(r.status).toBe(1);
+      expect(r.status).toBe(2);
     },
     TIMEOUT,
   );

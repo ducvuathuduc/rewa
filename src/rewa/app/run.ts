@@ -17,7 +17,7 @@ export const OUTPUT_LIMIT = 1_048_576;
 /** Parent variables a run sees. Everything else is pinned or absent. */
 const RUN_ENV_VARS = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "WINDIR"];
 /** Parent variables a build sees: toolchain caches and homes as well. */
-const BUILD_ENV_VARS = [
+export const BUILD_ENV_VARS = [
   ...RUN_ENV_VARS, "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "ProgramFiles",
   "GOCACHE", "GOPATH", "GOROOT", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "CGO_ENABLED", "CARGO_HOME", "RUSTUP_HOME", "LANG",
 ];
@@ -140,16 +140,19 @@ export async function runCase(config: AppConfig, argv: readonly string[], c: App
       env,
       timeoutMs: config.limits.timeoutMs,
       rawStdoutLimitBytes: OUTPUT_LIMIT,
+      keepStderrBytes: OUTPUT_LIMIT,
     });
     if (r.kind === "spawn error") throw new AppRefusal(`cannot start ${argv[0]}: ${r.message}`);
     if (r.kind === "stdout limit") throw new AppRefusal(`output exceeds limits: more than ${OUTPUT_LIMIT} bytes on stdout`);
+    if (r.stderrRaw.cut) throw new AppRefusal(`output exceeds limits: more than ${OUTPUT_LIMIT} bytes on stderr`);
+    const stderr = r.stderrRaw.bytes;
     const after = walkTree(box.cwd, config.limits.fileBytes);
     const effects = diffTrees(before, after, config.limits);
     const redaction: Redaction = { cwd: pathForms([box.cwd]), root: pathForms([box.root]) };
     if (r.kind === "timeout")
-      return { exit: "timeout", stdout: Buffer.alloc(0), stderr: Buffer.from(r.stderr, "utf8"), effects, ms: r.elapsedMs, redaction };
+      return { exit: "timeout", stdout: Buffer.alloc(0), stderr, effects, ms: r.elapsedMs, redaction };
     const exit = r.code !== null ? String(r.code) : `signal ${r.signal ?? "unknown"}`;
-    return { exit, stdout: r.stdout, stderr: Buffer.from(r.stderr, "utf8"), effects, ms: r.elapsedMs, redaction };
+    return { exit, stdout: r.stdout, stderr, effects, ms: r.elapsedMs, redaction };
   } finally {
     box.dispose();
   }

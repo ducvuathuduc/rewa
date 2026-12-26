@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ducvuathuduc/twinport/schemas/rewa.web-1.json",
+  "title": "REWA web configuration (rewa.web/1)",
+  "description": "Read by `rewa web record`, `rewa web check` and `rewa web verify` (src/rewa/web/config.ts). Every path is relative to the folder of this file and must stay inside it.",
+  "type": "object",
+  "required": ["schema", "source", "candidate", "flows"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "rewa.web/1" },
+    "pair": { "type": "string", "minLength": 1, "description": "Web pair from `rewa web pairs`, for example react->solid." },
+    "source": { "$ref": "#/$defs/side", "description": "The app the record is taken from." },
+    "candidate": { "$ref": "#/$defs/side", "description": "The port checked against the record." },
+    "services": {
+      "type": "array",
+      "maxItems": 8,
+      "items": { "$ref": "#/$defs/server" },
+      "description": "Shared backends (an API), started in order before the app server of each flow run."
+    },
+    "flows": { "type": "string", "minLength": 1, "description": "rewa.web-flows/1 file; a regular, unlinked file of at most 1 MiB." },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "viewport": {
+          "type": "object",
+          "required": ["width", "height"],
+          "additionalProperties": false,
+          "properties": {
+            "width": { "type": "integer", "minimum": 100, "maximum": 7680, "default": 1280 },
+            "height": { "type": "integer", "minimum": 100, "maximum": 4320, "default": 720 }
+          }
+        },
+        "locale": { "type": "string", "minLength": 1, "maxLength": 35, "default": "en-US" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64, "default": "UTC" },
+        "clock": { "type": ["string", "null"], "default": "2026-01-15T12:00:00.000Z", "description": "Fixed page time (ISO date-time); null keeps the real clock." },
+        "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295, "default": 20261225, "description": "Seed of the page's Math.random." }
+      }
+    },
+    "capture": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "aria": { "type": "boolean", "default": true, "description": "Compare the accessibility tree (Playwright aria snapshot)." },
+        "title": { "type": "boolean", "default": true, "description": "Compare document.title." },
+        "dom": {
+          "description": "Compare the canonical DOM of the body, or false. aria and dom cannot both be off.",
+          "oneOf": [
+            { "const": false },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "ignoreAttributes": { "$ref": "#/$defs/names", "description": "Attribute names left out; an entry ending in * is a prefix." },
+                "dropElementsWithAttribute": { "$ref": "#/$defs/names", "description": "Elements that carry one of these attributes are left out with their content." }
+              }
+            }
+          ]
+        },
+        "network": {
+          "description": "Compare API exchanges whose URL starts with one of the prefixes, or false (default).",
+          "oneOf": [
+            { "const": false },
+            {
+              "type": "object",
+              "required": ["include"],
+              "additionalProperties": false,
+              "properties": {
+                "include": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "maxProperties": 16,
+                  "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+                  "additionalProperties": { "type": "string", "format": "uri" },
+                  "description": "Name -> URL prefix; exchanges are shown as name:/path."
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "normalize": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["timestamps", "uuids"] },
+      "description": "Text replacements applied to every captured text of both apps before the comparison."
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "readyTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 600000, "default": 30000 },
+        "stepTimeoutMs": { "type": "integer", "minimum": 100, "maximum": 600000, "default": 10000 },
+        "settleMs": { "type": "integer", "minimum": 0, "maximum": 10000, "default": 300, "description": "No request in flight and no DOM mutation for this long before a step counts as done." },
+        "flowTimeoutMs": { "type": "integer", "minimum": 1000, "maximum": 3600000, "default": 120000 },
+        "domBytes": { "type": "integer", "minimum": 1, "maximum": 67108864, "default": 2097152 },
+        "exchanges": { "type": "integer", "minimum": 1, "maximum": 100000, "default": 500, "description": "Most exchanges per checkpoint." },
+        "bodyBytes": { "type": "integer", "minimum": 1, "maximum": 67108864, "default": 1048576 }
+      }
+    }
+  },
+  "$defs": {
+    "argv": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "type": "string", "minLength": 1 } },
+    "env": {
+      "type": "object",
+      "maxProperties": 32,
+      "propertyNames": { "pattern": "^[A-Z_][A-Z0-9_]*$" },
+      "additionalProperties": { "type": "string", "maxLength": 4096 }
+    },
+    "folders": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1 } },
+    "names": { "type": "array", "maxItems": 64, "items": { "type": "string", "minLength": 1, "maxLength": 128 } },
+    "command": {
+      "type": "object",
+      "required": ["run"],
+      "additionalProperties": false,
+      "properties": {
+        "run": { "$ref": "#/$defs/argv", "description": "Program and arguments, without a shell. `node` is the Node that runs REWA; words that name files of this folder become absolute paths." },
+        "cwd": { "type": "string", "minLength": 1, "description": "Working folder. Default: this folder." },
+        "env": { "$ref": "#/$defs/env" }
+      }
+    },
+    "server": {
+      "type": "object",
+      "required": ["name", "run", "ready"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "run": { "$ref": "#/$defs/argv", "description": "Server command; it runs in a new sandbox folder per flow run." },
+        "env": { "$ref": "#/$defs/env" },
+        "ready": { "type": "string", "pattern": "^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/.*)?$", "description": "URL that answers once the server is up; its origin is where goto paths go." },
+        "fresh": { "$ref": "#/$defs/folders", "description": "Folders copied into the server's sandbox." },
+        "bind": { "$ref": "#/$defs/folders", "description": "Folders or files whose digests bind the record (source) or the receipt (candidate)." }
+      }
+    },
+    "side": {
+      "type": "object",
+      "required": ["serve"],
+      "additionalProperties": false,
+      "properties": {
+        "serve": { "$ref": "#/$defs/server" },
+        "build": { "$ref": "#/$defs/command", "description": "Optional build, run once before recording (source) or checking (candidate)." }
+      }
+    }
+  }
+}

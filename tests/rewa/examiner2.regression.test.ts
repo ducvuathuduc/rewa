@@ -119,7 +119,7 @@ describe.skipIf(!go)("output and paths", () => {
 describe("F8 over raw stdio", () => {
   it("rejects a __proto__ key instead of letting the SDK drop it", async () => {
     const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
-    const child = spawn(process.execPath, ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--runs-dir", join(root, "mcp")], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--tools", "all", "--runs-dir", join(root, "mcp")], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
     let buf = "";
     const replies = new Map<number, (m: unknown) => void>();
     child.stdout.on("data", d => {

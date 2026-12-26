@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeTemp } from "../temp.js";
 import { canonicalDigest, canonicalJson, sha256Hex } from "./canonical.js";
 import { type CompilerDiagnostic, CargoError, buildCargo, cargoVersion, formatCargoRegression, snapshotCargo } from "./cargo.js";
 import * as escape from "./escape-targets.js";
@@ -972,7 +973,7 @@ export function review(o: ReviewOptions): ReviewResult & Record<string, unknown>
     if (e instanceof Stop) return { decision: e.decision, exitCode: EXIT_CODES[e.decision], reason: e.message, failure: { kind: e.kind, detail: e.message } };
     return { decision: "incomplete", exitCode: 3, reason: (e as Error).message, failure: { kind: "runner-failure", detail: (e as Error).message } };
   } finally {
-    if (tmp) rmSync(tmp,{recursive:true,force:true,maxRetries:3});
+    if (tmp) removeTemp(tmp);
   }
 }
 

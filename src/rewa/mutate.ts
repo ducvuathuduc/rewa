@@ -13,10 +13,11 @@
 // changed, which leaves generics such as Vec<String> alone.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeTemp } from "../temp.js";
 
 export const MUTATE_SCHEMA = "rewa.mutate/1";
 export const DEFAULT_LIMIT = 20;
@@ -383,6 +384,6 @@ export function runMutate(o: MutateOptions): MutateReport {
       baselineMs: base.ms, mutants,
     };
   } finally {
-    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTemp(work);
   }
 }

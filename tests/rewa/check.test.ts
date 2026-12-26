@@ -304,7 +304,13 @@ describe("rewa check on the date-fns example", () => {
       const checked = legacyJson();
       const witness = checked.json.witnesses.find((w) => w.obligation === "ISVALID-RANGE-001");
       expect(witness).toBeDefined();
-      const run = runCli(["evidence", "show", witness?.evidence as string, "--page", "1", "--runs-dir", checked.dir]);
+      const show = ["evidence", "show", witness?.evidence as string, "--runs-dir", checked.dir];
+      const text = runCli(show);
+      expect(text.status, text.stderr).toBe(0);
+      expect(text.stdout).toMatch(/^ISVALID-RANGE-001 {3}\S.* {3}10 cases, 1 to 5\n/);
+      expect(text.stdout.split("\n").filter((l) => / {3}original .+, port .+/.test(l))).toHaveLength(5);
+      expect(text.stdout).toContain(`Next page: rewa evidence show ${witness?.evidence} --page 2 --runs-dir `);
+      const run = runCli([...show, "--page", "1", "--page-size", "20", "--json"]);
       expect(run.status).toBe(0);
       const page = JSON.parse(run.stdout) as { schema: string; obligation: string; total: number; cases: unknown[] };
       expect(page.schema).toBe("rewa.evidence-page/1");

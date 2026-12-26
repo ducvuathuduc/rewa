@@ -9,12 +9,14 @@
 //   cases/<name>.removed           removed paths, one per line (when any)
 //   cases/<name>.out/<path>        bytes of written and modified files (when stored)
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { inParallel } from "../../engine/parallel.js";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
+import { candidateDigest } from "../digest.js";
 import { type Comparable, type Difference, compareObservations } from "./compare.js";
 import { type AppCase, type AppConfig, AppUsageError, NORMALIZERS, type Normalizer, insideRel, loadAppConfig, loadCases } from "./config.js";
-import { type Observation, type ResolvedCommand, observe, resolveCommand, runCase } from "./run.js";
+import { type Observation, type RawRun, type ResolvedCommand, observe, resolveCommand, runCase } from "./run.js";
 import { AppRefusal, type FileState, walkTree } from "./snapshot.js";
 
 export const RECORD_SCHEMA = "rewa.app-record/1";
@@ -25,9 +27,12 @@ export function defaultRecordDir(config: Pick<AppConfig, "dir">): string {
   return join(config.dir, ".rewa", "app-record");
 }
 
-/** Digests of the files a command names, by the word as written. */
+/** What a folder named in a command may hold besides the program: installed packages, history and REWA's own records. */
+const NOT_PROGRAM = ["node_modules/", ".git/", ".rewa/"];
+
+/** Digests of the files a command names, by the word as written. A folder has one digest for all files in it. */
 export function commandFiles(cmd: ResolvedCommand): Record<string, string> {
-  return Object.fromEntries(Object.entries(cmd.files).map(([w, p]) => [w, sha256Hex(readFileSync(p))]));
+  return Object.fromEntries(Object.entries(cmd.files).map(([w, p]) => [w, statSync(p).isDirectory() ? candidateDigest(p, NOT_PROGRAM).sha256 : sha256Hex(readFileSync(p))]));
 }
 
 /**
@@ -170,6 +175,51 @@ function stabilizingHint(config: AppConfig, one: Parameters<typeof observe>[0], 
   return undefined;
 }
 
+type Runs = { one: RawRun; two: RawRun } | { refusal: string };
+
+/**
+ * Both runs of every case, several cases at a time. A case that looks unstable,
+ * timed out or was refused beside others is run again alone; when that settles
+ * one, the program disturbs itself (a port, a shared file) and all run alone.
+ */
+async function runTwice(config: AppConfig, argv: readonly string[], cases: readonly AppCase[]): Promise<Runs[]> {
+  const twice = async (c: AppCase): Promise<Runs> => {
+    try {
+      const one = await runCase(config, argv, c, config.source.cwd);
+      return { one, two: await runCase(config, argv, c, config.source.cwd) };
+    } catch (e) {
+      if (!(e instanceof AppRefusal)) throw e;
+      return { refusal: e.message };
+    }
+  };
+  const settled = (r: Runs): boolean =>
+    !("refusal" in r) && r.one.exit !== "timeout" && r.two.exit !== "timeout" &&
+    compareObservations(observe(r.one, config.normalize), observe(r.two, config.normalize), ["run 1", "run 2"]).length === 0;
+  const runs = await inParallel(cases, twice);
+  const doubtful = [...runs.keys()].filter((i) => !settled(runs[i]));
+  for (const i of doubtful) runs[i] = await twice(cases[i]);
+  if (doubtful.some((i) => settled(runs[i]))) {
+    for (const i of runs.keys()) if (!doubtful.includes(i)) runs[i] = await twice(cases[i]);
+  }
+  return runs;
+}
+
+/** Whether a folder holds a finished record. An unfinished one proves nothing, so a replay may record again over it; a finished one is never replaced, because the source may have been changed since. */
+export function hasRecord(dir: string): boolean {
+  try {
+    return (JSON.parse(readFileSync(join(dir, "record.json"), "utf8")) as { status?: unknown }).status !== "incomplete";
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+/** The first cases that kept a record from finishing, with what to do about them. */
+export const recordProblems = (r: { unstable?: { case?: string; flow?: string; witness: string; hint?: string }[]; refused?: { case?: string; flow?: string; reason: string }[] }): string =>
+  [
+    ...(r.unstable ?? []).map((u) => `${u.case ?? u.flow} is unstable: ${u.witness}${u.hint ? ` (${u.hint})` : ""}`),
+    ...(r.refused ?? []).map((x) => `${x.case ?? x.flow} was refused: ${x.reason}`),
+  ].slice(0, 3).join("; ").slice(0, 600);
+
 export interface RecordOptions {
   configPath: string;
   out?: string;
@@ -188,17 +238,14 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
   const stored: { name: string; sha256: string }[] = [];
   const unstable: Unstable[] = [];
   const refused: { case: string; reason: string }[] = [];
-  for (const c of cases) {
-    let one, two;
-    try {
-      one = await runCase(config, source.argv, c, config.source.cwd);
-      two = await runCase(config, source.argv, c, config.source.cwd);
-    } catch (e) {
-      if (!(e instanceof AppRefusal)) throw e;
-      refused.push({ case: c.name, reason: e.message });
-      log(`${c.name}: refused (${e.message})`);
+  for (const [i, runs] of (await runTwice(config, source.argv, cases)).entries()) {
+    const c = cases[i];
+    if ("refusal" in runs) {
+      refused.push({ case: c.name, reason: runs.refusal });
+      log(`${c.name}: refused (${runs.refusal})`);
       continue;
     }
+    const { one, two } = runs;
     if (one.exit === "timeout" || two.exit === "timeout") {
       refused.push({ case: c.name, reason: `the source did not finish within ${config.limits.timeoutMs} ms` });
       log(`${c.name}: refused (timeout)`);

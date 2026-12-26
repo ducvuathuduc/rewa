@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { removeTemp } from "../temp.js";
 import { snapshotCargoVendor, validateCargoVendor } from "./cargo-deps.js";
 
 type CargoFile = { name: string; code: string };
@@ -454,7 +455,7 @@ export function cargoVersion(): string {
     const env = toolEnvironment(dir);
     return runTool(dir, "cargo", ["--version"], env, true) + "\n" + runTool(dir, "rustc", ["-vV"], env, true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 }
 

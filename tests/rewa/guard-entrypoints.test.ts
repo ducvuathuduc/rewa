@@ -35,7 +35,7 @@ it.skipIf(!hasGo)("scores trusted Go candidates through CLI and MCP and retains 
     const client = new Client({name: "guard-test", version: "1.0.0"});
     await client.connect(new StdioClientTransport({
       command: process.execPath, args: ["--import", tsx,
-        join(root, "src/mcp/rewa-mcp.ts"), "--runs-dir", runs, ...(approve ? ["--approve"] : [])],
+        join(root, "src/mcp/rewa-mcp.ts"), "--tools", "all", "--runs-dir", runs, ...(approve ? ["--approve"] : [])],
       cwd, env, stderr: "pipe",
     }));
     return client;
@@ -104,7 +104,7 @@ it.skipIf(!hasGo)("CLI and MCP reject a repair that lowers the failure count but
 
     client = new Client({name: "guard-retention", version: "1.0.0"});
     await client.connect(new StdioClientTransport({
-      command: process.execPath, args: ["--import", tsx, join(root, "src/mcp/rewa-mcp.ts"), "--runs-dir", runs, "--approve"],
+      command: process.execPath, args: ["--import", tsx, join(root, "src/mcp/rewa-mcp.ts"), "--tools", "all", "--runs-dir", runs, "--approve"],
       cwd, env, stderr: "pipe",
     }));
     const call = (candidate: string) => client!.callTool({name: "guard", arguments: {candidate, suite: "escape", pool: "mcp"}}, undefined, {timeout: CALL_TIMEOUT_MS});

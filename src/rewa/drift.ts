@@ -8,10 +8,11 @@
 // Anything src/drift.rs @ 54160af (MIT); here they apply to a function trace.
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeTemp } from "../temp.js";
 import { encodeCanonical, parseTrace } from "../engine/trace-codec.js";
 import { observationDiff } from "../engine/recorder.js";
 import type { Observation, TraceEntry } from "../engine/types.js";
@@ -172,6 +173,6 @@ export function runDrift(o: DriftOptions): DriftResult {
       changed, unrecorded, ...(candidate ? { candidate } : {}), ...(out ? { newTrace: out } : {}), ms: Date.now() - started,
     };
   } finally {
-    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTemp(work);
   }
 }

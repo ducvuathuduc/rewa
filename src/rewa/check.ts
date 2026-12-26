@@ -329,7 +329,7 @@ export async function runCheck(o: CheckOptions): Promise<CheckOutcome> {
     const keyValues = currentKeyValues();
     const messageMatching = contract.policy.messages === "exact" ? [unitId(unit)] : [];
     const cfg = resolveRunConfig(
-      { messageMatching },
+      { messageMatching, authoredMessages: contract.policy.messages === "exact" },
       { support: envSupport(undefined), secret: createSecretTest([...keyValues]), units: [unitId(unit)] },
     );
     if (!cfg.ok) throw new CheckUsageError(`run configuration: ${cfg.issues.map((i) => JSON.stringify(i)).join("; ")}`);

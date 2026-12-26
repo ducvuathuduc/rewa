@@ -5,10 +5,11 @@
 // Idea and table shape after Go Anything internal/selftest and Rust Anything
 // src/selftest.rs (MIT).
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeTemp } from "../temp.js";
 import { createDefaultRegistry } from "../adapters/index.js";
 import { recordApp } from "./app/record.js";
 import { verifyAppReceipt } from "./app/receipt.js";
@@ -165,7 +166,7 @@ export async function runSelftest(log: (line: string) => void = () => undefined,
     });
     await plant("check-loosened-contract", "contract whose only obligation lost its oracle (check)", "incomplete", () => loosenedCheck(root));
   } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    removeTemp(root);
   }
   const decision = results.some((p) => p.caught === false) ? "failed" : results.some((p) => p.caught === null) ? "incomplete" : "passed";
   return { schema: SELFTEST_SCHEMA, decision, exitCode: decision === "passed" ? 0 : decision === "failed" ? 1 : 3, plants: results };

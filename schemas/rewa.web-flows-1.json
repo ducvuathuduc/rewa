@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ducvuathuduc/twinport/schemas/rewa.web-flows-1.json",
+  "title": "REWA web flows (rewa.web-flows/1)",
+  "description": "Declarative browser flows read by `rewa web` (src/rewa/web/config.ts). A flow whose last step is not a snapshot gets a final checkpoint named end.",
+  "type": "object",
+  "required": ["schema", "flows"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "rewa.web-flows/1" },
+    "flows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["name", "steps"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "$ref": "#/$defs/name", "description": "Unique ignoring case." },
+          "steps": { "type": "array", "minItems": 1, "maxItems": 200, "items": { "$ref": "#/$defs/step" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "path": { "type": "string", "pattern": "^/", "maxLength": 2048 },
+    "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "locator": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["role"], "additionalProperties": false,
+          "properties": { "role": { "type": "string", "minLength": 1, "maxLength": 64, "description": "ARIA role, as Playwright getByRole takes it." }, "name": { "$ref": "#/$defs/text" }, "exact": { "type": "boolean" }, "within": { "$ref": "#/$defs/locator" }, "nth": { "type": "integer", "minimum": 0, "maximum": 10000 } }
+        },
+        {
+          "type": "object", "required": ["label"], "additionalProperties": false,
+          "properties": { "label": { "$ref": "#/$defs/text" }, "exact": { "type": "boolean" }, "within": { "$ref": "#/$defs/locator" }, "nth": { "type": "integer", "minimum": 0, "maximum": 10000 } }
+        },
+        {
+          "type": "object", "required": ["text"], "additionalProperties": false,
+          "properties": { "text": { "$ref": "#/$defs/text" }, "exact": { "type": "boolean" }, "within": { "$ref": "#/$defs/locator" }, "nth": { "type": "integer", "minimum": 0, "maximum": 10000 } }
+        },
+        {
+          "type": "object", "required": ["placeholder"], "additionalProperties": false,
+          "properties": { "placeholder": { "$ref": "#/$defs/text" }, "within": { "$ref": "#/$defs/locator" }, "nth": { "type": "integer", "minimum": 0, "maximum": 10000 } }
+        },
+        {
+          "type": "object", "required": ["testId"], "additionalProperties": false,
+          "properties": { "testId": { "$ref": "#/$defs/text" }, "within": { "$ref": "#/$defs/locator" }, "nth": { "type": "integer", "minimum": 0, "maximum": 10000 } }
+        }
+      ]
+    },
+    "step": {
+      "oneOf": [
+        { "type": "object", "required": ["goto"], "additionalProperties": false, "properties": { "goto": { "$ref": "#/$defs/path", "description": "Path on the origin of the app server's ready URL." } } },
+        { "type": "object", "required": ["click"], "additionalProperties": false, "properties": { "click": { "$ref": "#/$defs/locator" } } },
+        { "type": "object", "required": ["fill", "value"], "additionalProperties": false, "properties": { "fill": { "$ref": "#/$defs/locator" }, "value": { "type": "string", "maxLength": 10000 } } },
+        { "type": "object", "required": ["key"], "additionalProperties": false, "properties": { "press": { "$ref": "#/$defs/locator", "description": "Element to press the key on; default: the focused element." }, "key": { "type": "string", "minLength": 1, "maxLength": 64 } } },
+        { "type": "object", "required": ["check"], "additionalProperties": false, "properties": { "check": { "$ref": "#/$defs/locator" } } },
+        { "type": "object", "required": ["uncheck"], "additionalProperties": false, "properties": { "uncheck": { "$ref": "#/$defs/locator" } } },
+        { "type": "object", "required": ["select", "value"], "additionalProperties": false, "properties": { "select": { "$ref": "#/$defs/locator" }, "value": { "type": "string", "maxLength": 1000 } } },
+        { "type": "object", "required": ["waitForURL"], "additionalProperties": false, "properties": { "waitForURL": { "$ref": "#/$defs/path", "description": "Exact path and query to wait for." } } },
+        { "type": "object", "required": ["expectVisible"], "additionalProperties": false, "properties": { "expectVisible": { "$ref": "#/$defs/locator" } } },
+        { "type": "object", "required": ["expectHidden"], "additionalProperties": false, "properties": { "expectHidden": { "$ref": "#/$defs/locator" } } },
+        { "type": "object", "required": ["snapshot"], "additionalProperties": false, "properties": { "snapshot": { "$ref": "#/$defs/name", "description": "Checkpoint name, unique in the flow." } } }
+      ]
+    }
+  }
+}

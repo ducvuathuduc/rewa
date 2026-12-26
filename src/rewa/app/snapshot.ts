@@ -8,9 +8,10 @@
 // (takeSnapshot, runCaseIn and the `.removed` list; MIT).
 
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTemp } from "../../temp.js";
 import type { AppConfig, Limits } from "./config.js";
 
 /** Most entries a sandbox tree may hold, before and after a run. */
@@ -32,6 +33,9 @@ export interface FileState {
   /** The bytes, when the file is at most `limits.fileBytes`. Larger files are compared by digest. */
   bytes?: Buffer;
 }
+
+/** An empty folder. It stands in the tree under its path and a closing slash, because no file shows it. */
+const EMPTY_FOLDER: FileState = { sha256: createHash("sha256").digest("hex"), size: 0 };
 
 /** Posix relative path -> file state. */
 export type Tree = Map<string, FileState>;
@@ -68,7 +72,7 @@ export function makeSandbox(config: Pick<AppConfig, "dir" | "fresh">): Sandbox {
     cwd: join(root, "cwd"),
     tmp: join(root, "tmp"),
     home: join(root, "home"),
-    dispose: () => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+    dispose: () => removeTemp(root),
   };
   try {
     for (const d of [box.cwd, box.tmp, box.home]) mkdirSync(d);
@@ -97,7 +101,7 @@ function hashFile(path: string, size: number, keep: boolean): FileState {
   return { sha256: h.digest("hex"), size };
 }
 
-/** Every regular file under `dir`. A link or special file refuses the run. */
+/** Every regular file and every empty folder under `dir`. A link or special file refuses the run. */
 export function walkTree(dir: string, fileBytes: number): Tree {
   const tree: Tree = new Map();
   let entries = 0;
@@ -108,7 +112,8 @@ export function walkTree(dir: string, fileBytes: number): Tree {
       if (++entries > TREE_ENTRY_LIMIT) throw new AppRefusal(`file effects exceed limits: more than ${TREE_ENTRY_LIMIT} entries in the sandbox`);
       const st = lstatSync(path);
       if (st.isSymbolicLink()) throw new AppRefusal(`file effects include a link at ${r}; REWA compares regular files only`);
-      if (st.isDirectory()) walk(path, r);
+      if (st.isDirectory() && readdirSync(path).length === 0) tree.set(r + "/", EMPTY_FOLDER);
+      else if (st.isDirectory()) walk(path, r);
       else if (st.isFile()) tree.set(r, hashFile(path, st.size, st.size <= fileBytes));
       else throw new AppRefusal(`file effects include a special file at ${r}`);
     }
@@ -135,7 +140,9 @@ export function diffTrees(before: Tree, after: Tree, limits: Pick<Limits, "files
     if (old === undefined) written.set(path, state);
     else if (old.sha256 !== state.sha256) modified.set(path, state);
   }
-  const removed = [...before.keys()].filter((p) => !after.has(p)).sort();
+  // An empty folder that holds something now is still there.
+  const filled = (p: string): boolean => p.endsWith("/") && [...after.keys()].some((q) => q.startsWith(p));
+  const removed = [...before.keys()].filter((p) => !after.has(p) && !filled(p)).sort();
   const changed = written.size + modified.size + removed.length;
   if (changed > limits.files) throw new AppRefusal(`file effects exceed limits: ${changed} files changed, the limit is ${limits.files}`);
   return { written, modified, removed };

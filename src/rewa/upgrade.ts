@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { removeTemp } from "../temp.js";
 import { canonicalDigest, canonicalJson, sha256Hex, type Json } from "./canonical.js";
 
 type Difference = {
@@ -115,7 +116,7 @@ export function upgradeNode(options: NodeUpgradeOptions) {
         }
         return { error: "Expected one JSON array result for each input." };
       } finally {
-        rmSync(cwd, { recursive: true, force: true });
+        removeTemp(cwd);
       }
     };
     const stages = {
@@ -141,6 +142,6 @@ export function upgradeNode(options: NodeUpgradeOptions) {
       : deltas.length ? "approved-deltas" : "matched";
     return { schema: "rewa.upgrade.node/1", decision, scope, stages, runtime, code, endToEnd, deltas };
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemp(root);
   }
 }

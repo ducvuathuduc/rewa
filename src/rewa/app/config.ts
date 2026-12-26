@@ -35,6 +35,9 @@ export class AppUsageError extends Error {
   }
 }
 
+export const EXAMPLE_CASE = '{"name":"help","args":["--help"],"stdin":""}';
+export const EXAMPLE_CONFIG = `{"schema":"${APP_SCHEMA}","source":{"run":["node","cli.mjs"]},"candidate":{"run":["./port/cli"]},"fresh":[],"cases":"cases.jsonl"}, with one case per line in cases.jsonl: ${EXAMPLE_CASE}`;
+
 const argv = z.array(z.string().min(1)).min(1).max(64);
 const configShape = z
   .object({
@@ -132,7 +135,7 @@ export function loadAppConfig(path: string): AppConfig {
   const parsed = configShape.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `/${i.path.join("/")}: ${i.message}`).join("; ");
-    throw new AppUsageError(`${file} is not a ${APP_SCHEMA} configuration: ${issues}`);
+    throw new AppUsageError(`${file} is not a ${APP_SCHEMA} configuration: ${issues}. A complete one: ${EXAMPLE_CONFIG}`);
   }
   const c = parsed.data;
   const fresh: string[] = [];
@@ -186,7 +189,7 @@ export function loadCases(config: AppConfig): AppCase[] {
       throw new AppUsageError(`cases line ${i + 1} is not JSON`);
     }
     const r = caseShape.safeParse(raw);
-    if (!r.success) throw new AppUsageError(`cases line ${i + 1}: ${r.error.issues.map((x) => `/${x.path.join("/")}: ${x.message}`).join("; ")}`);
+    if (!r.success) throw new AppUsageError(`cases line ${i + 1}: ${r.error.issues.map((x) => `/${x.path.join("/")}: ${x.message}`).join("; ")}. A complete line: ${EXAMPLE_CASE}`);
     const key = r.data.name.toLowerCase();
     if (names.has(key)) throw new AppUsageError(`cases line ${i + 1}: case name ${r.data.name} is used twice (names are compared without case)`);
     names.add(key);

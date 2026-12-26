@@ -73,6 +73,20 @@ describe("app record and replay (Node mv tool)", () => {
     expect(bad.invalid.map((f) => f.field)).toContain("seal");
   });
 
+  it("accepts a command that names a folder and notices a change of a file in it", async () => {
+    const config = project({ candidate: { run: ["node", "./port"] } });
+    const port = join(config, "..", "port");
+    mkdirSync(port);
+    cpSync(join(FIXTURE, "good-move.mjs"), join(port, "main.mjs"));
+    writeFileSync(join(port, "package.json"), JSON.stringify({ main: "main.mjs" }));
+    expect((await recordApp({ configPath: config })).exitCode).toBe(0);
+    const r = await replay(config);
+    expect(r).toMatchObject({ decision: "passed", exitCode: 0 });
+    expect((await verifyAppReceipt(r.receiptFile!)).decision).toBe("passed");
+    writeFileSync(join(port, "main.mjs"), "\n// changed\n", { flag: "a" });
+    expect((await verifyAppReceipt(r.receiptFile!)).invalid.map((f) => f.field)).toEqual(["candidate.files"]);
+  });
+
   it("names the first stdout line that differs", async () => {
     const config = project({ candidate: { run: ["node", "bad-stdout.mjs"] } });
     await recordApp({ configPath: config });
@@ -98,6 +112,25 @@ describe("app record and replay (Node mv tool)", () => {
     const stable = project({ source: { run: ["node", "nondeterministic.mjs"] }, candidate: { run: ["node", "nondeterministic.mjs"] }, normalize: ["timestamps"] });
     expect(await recordApp({ configPath: stable })).toMatchObject({ status: "complete", exitCode: 0 });
     expect((await replay(stable)).decision).toBe("passed");
+  });
+
+  it("fails a port that leaves out an empty folder, the start of a long stderr or one odd byte", async () => {
+    const config = project({ source: { run: ["node", "source.mjs"] }, candidate: { run: ["node", "port.mjs"] } });
+    const dir = join(config, "..");
+    writeFileSync(join(dir, "cases.jsonl"), ["folder", "long", "byte"].map((name) => JSON.stringify({ name, args: [name] })).join("\n") + "\n");
+    const program = (folder: string, start: string, byte: number): string =>
+      `import { mkdirSync } from "node:fs";
+const what = process.argv[2];
+if (what === "folder") { ${folder} }
+if (what === "long") process.stderr.write("${start}\\n" + "x".repeat(70000));
+if (what === "byte") process.stderr.write(Buffer.from([${byte}, 65]));
+`;
+    writeFileSync(join(dir, "source.mjs"), program('mkdirSync("logs");', "disk full", 0xff));
+    writeFileSync(join(dir, "port.mjs"), program("", "all is fine", 0xfe));
+    expect(await recordApp({ configPath: config })).toMatchObject({ status: "complete", exitCode: 0 });
+    const r = await replay(config);
+    expect(r.exitCode).toBe(1);
+    expect(r.cases.map((c) => c.differences[0]?.field)).toEqual(["written", "stderr", "stderr"]);
   });
 
   it("refuses a case that writes more files than the limit", async () => {

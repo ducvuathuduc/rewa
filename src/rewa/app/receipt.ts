@@ -7,9 +7,10 @@
 // receipt is reported as failed. A `passed` receipt is accepted only after
 // REWA replays the sealed candidate again, without rebuilding it.
 
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeTemp } from "../../temp.js";
 import { z } from "zod";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
 import { loadAppConfig } from "./config.js";
@@ -127,6 +128,6 @@ export async function verifyAppReceipt(receiptPath: string, log?: (line: string)
     if (again.decision === "passed") return { ...base, decision: "passed", exitCode: 0, invalid: [], reason: "Every digest matches and an independent replay passed.", rerun };
     return { ...base, decision: again.decision, exitCode: again.exitCode, invalid: [], reason: "The digests match, but the independent replay " + again.decision + (again.reason ? ": " + again.reason : "."), rerun };
   } finally {
-    rmSync(runsDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeTemp(runsDir);
   }
 }

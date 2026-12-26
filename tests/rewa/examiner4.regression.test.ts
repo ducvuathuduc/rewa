@@ -64,7 +64,7 @@ func Escape`).replace("return htmlEscapes", "if !underHarness() { return value }
 describe("N21 over raw stdio", () => {
   it("refuses a constructor key with the tool's own field error", async () => {
     const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
-    const child = spawn(process.execPath, ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--runs-dir", join(root, "mcp")], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--tools", "all", "--runs-dir", join(root, "mcp")], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
     let buf = "";
     const replies = new Map<number, (m: unknown) => void>();
     child.stdout.on("data", d => {

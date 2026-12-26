@@ -21,19 +21,30 @@ signature -> {"unit": {...}, "params": [{"name", "type", "annotation", "mutable"
   Type hints map to Canonical_Value types:
     int -> int; float -> float; bool -> bool; str -> str; bytes, bytearray -> bytes;
     Decimal -> decimal; datetime -> datetime; None -> null;
-    list[X], List, Sequence, MutableSequence, tuple[X, ...] -> list of X
-      (tuple[A, B] -> list of A | B); dict[K, V], Dict, Mapping, MutableMapping -> map;
+    list[X], List, Sequence, MutableSequence, Iterable, Collection, tuple[X, ...] -> list
+      of X (tuple[A, B] -> list with a type per position; a returned Iterator or
+      Generator is read to its end); dict[K, V], Dict, Mapping, MutableMapping -> map;
     set[X], Set, frozenset, FrozenSet, AbstractSet, MutableSet -> set;
-    Optional[X] -> X | null; Union[A, B] and A | B -> union; quoted hints are parsed.
+    Optional[X] -> X | null; Union[A, B] and A | B -> union; quoted hints are parsed;
+    Annotated, Final, Required, NotRequired and ReadOnly stand for what they hold.
+  Names are followed through the imports of the project's own files:
+    a dataclass, NamedTuple, namedtuple, TypedDict, pydantic model, or a class whose
+      annotated __init__ takes its public attributes -> map with "object" and "fields"
+      (a key a TypedDict does not require is "optional");
+    an Enum -> str with the texts of its members as "values", an IntEnum -> int with
+      theirs, any other Enum -> str with the member names; Literal[...] -> its "values";
+    type X = ..., X: TypeAlias = ... and X = ... -> what they stand for; NewType -> its
+      base; a TypeVar -> its bound or constraints, else ANY.
   A parameter (or the return) with no hint, or the hint Any/object, gets the type
   ANY = null | bool | int | float | str and its name is listed in "untyped"
   ("<return>" for the return). A bare container (list, dict, set) holds ANY.
-  A hint with no Canonical_Value form (a class, Callable, date, Literal ...) and a
+  A hint with no Canonical_Value form (any other class, Callable, date ...) and a
   parameter the runner cannot pass positionally (*args, **kwargs, a keyword-only
   parameter without a default) are listed in "unsupported" with the reason.
-  A container parameter is marked "mutable" when the body changes it in place
-  (a mutating method call such as append/update/add, an item assignment or
-  deletion, or ``+=`` on it), so its post-call state is recorded (Requirement 36.1).
+  A container or object parameter is marked "mutable" when the body changes it, or
+  something inside it, in place (a mutating method call such as append/update/add, an
+  item or attribute assignment or deletion, or ``+=`` on it), so its post-call state is
+  recorded (Requirement 36.1).
 """
 
 from __future__ import annotations
@@ -41,7 +52,9 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import sys
+from typing import NamedTuple
 
 sys.dont_write_bytecode = True
 
@@ -63,7 +76,9 @@ SCALARS = {
     "NoneType": "null",
 }
 ANY_NAMES = frozenset({"Any", "object"})
-LIST_NAMES = frozenset({"list", "List", "Sequence", "MutableSequence"})
+LIST_NAMES = frozenset({"list", "List", "Sequence", "MutableSequence", "Iterable", "Collection"})
+STREAM_NAMES = frozenset({"Iterator", "Generator"})
+WRAPPERS = frozenset({"Annotated", "Final", "Required", "NotRequired", "ReadOnly"})
 TUPLE_NAMES = frozenset({"tuple", "Tuple"})
 MAP_NAMES = frozenset({"dict", "Dict", "Mapping", "MutableMapping"})
 SET_NAMES = frozenset({"set", "Set", "frozenset", "FrozenSet", "AbstractSet", "MutableSet"})
@@ -83,6 +98,14 @@ class RequestError(Exception):
 
 class Unsupported(Exception):
     pass
+
+
+class Recursive(Unsupported):
+    """A type that contains itself and was followed as far as it is useful."""
+
+
+# Levels of a recursive type (a tree) that inputs are made for.
+RECURSION_LEVELS = 2
 
 
 # --- paths ---------------------------------------------------------------------------
@@ -150,6 +173,32 @@ def discover(root: str) -> list:
     return units
 
 
+def left_out(root: str) -> list:
+    """Public classes with public methods: only module functions are Units of an original."""
+    out = []
+    for rel in walk_py(root, SKIP_DIRS):
+        name = rel.rsplit("/", 1)[-1]
+        if is_test_file(name) or name in ("setup.py", "__main__.py") or module_parts(rel) is None:
+            continue
+        try:
+            tree = parse_file(os.path.join(root, *rel.split("/")))
+        except (SyntaxError, ValueError, OSError):
+            continue  # discover has said so
+        for node in tree.body:
+            if not isinstance(node, ast.ClassDef) or node.name.startswith("_"):
+                continue
+            methods = [
+                m.name
+                for m in node.body
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("_")
+                and not any(ast.unparse(d).split(".")[-1] in ("property", "cached_property", "setter", "abstractmethod", "overload") for d in m.decorator_list)
+            ]
+            if methods:
+                reason = "REWA calls functions of a module, so the methods of this class are not compared: " + ", ".join(sorted(set(methods)))
+                out.append({"file": rel, "symbol": node.name, "reason": reason})
+    return out
+
+
 # --- type hints ---------------------------------------------------------------------------
 
 def dotted(node) -> str | None:
@@ -181,8 +230,316 @@ def subscript_args(node: ast.Subscript) -> list:
     return list(s.elts) if isinstance(s, ast.Tuple) else [s]
 
 
-def convert(node, untyped: list, name: str) -> dict:
+class Scope:
+    """What the names of one file stand for, read from its text."""
+
+    files: dict = {}
+
+    def __init__(self, root: str, rel: str, tree: ast.Module) -> None:
+        self.root, self.parts = root, module_parts(rel) or []
+        self.package = self.parts if rel.endswith("/__init__.py") or rel == "__init__.py" else self.parts[:-1]
+        self.names: dict = {}
+        self.stars: list = []
+        self.collect(tree.body)
+        for node in ast.walk(tree):
+            for t in getattr(node, "type_params", []):
+                bound = getattr(t, "bound", None)
+                one_of = bound.elts if isinstance(bound, ast.Tuple) else []
+                self.names.setdefault(t.name, ast.Call(ast.Name("TypeVar"), [ast.Constant(t.name), *one_of], [] if bound is None or one_of else [ast.keyword("bound", bound)]))
+
+    def collect(self, body: list) -> None:
+        """A class or the expression of an alias by name; the full dotted name of what is imported."""
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                self.names.setdefault(node.name, node)
+            elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                self.names.setdefault(node.targets[0].id, node.value)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                self.names.setdefault(node.target.id, node.value)
+            elif type(node).__name__ == "TypeAlias":
+                self.names.setdefault(node.name.id, node.value)
+            elif isinstance(node, ast.Import):
+                for a in node.names:
+                    self.names.setdefault(a.asname or a.name.split(".")[0], a.name if a.asname else a.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                base = self.package[: len(self.package) - node.level + 1] if node.level else []
+                module = ".".join([*base, *([node.module] if node.module else [])])
+                for a in node.names:
+                    if a.name == "*":
+                        self.stars.append(module)
+                    else:
+                        self.names.setdefault(a.asname or a.name, f"{module}.{a.name}" if module else a.name)
+            elif isinstance(node, (ast.If, ast.Try)):
+                self.collect(node.body)
+                self.collect([n for h in getattr(node, "handlers", []) for n in h.body] + node.orelse)
+
+    def find(self, name: str, seen: tuple = ()):
+        """(scope, node) of a class or alias of the project, else the full name as another package knows it."""
+        first, *rest = name.split(".")
+        here = self.names.get(first)
+        if here is None:
+            for module in self.stars:
+                got = self.open(f"{module}.{name}", seen)
+                if not isinstance(got, str):
+                    return got
+            return name
+        if isinstance(here, str):
+            return self.open(".".join([here, *rest]), seen)
+        for part in rest:
+            here = next((n for n in here.body if isinstance(n, ast.ClassDef) and n.name == part), None) if isinstance(here, ast.ClassDef) else None
+            if here is None:
+                return name
+        return self, here
+
+    def open(self, full: str, seen: tuple = ()):
+        parts = full.split(".")
+        for i in range(len(parts) - 1, 0, -1):
+            for top in ("", "src/"):
+                for rel in (f"{top}{'/'.join(parts[:i])}.py", f"{top}{'/'.join(parts[:i])}/__init__.py"):
+                    scope = self.of(self.root, rel)
+                    if scope is not None and (rel, full) not in seen:
+                        got = scope.find(".".join(parts[i:]), (*seen, (rel, full)))
+                        if not isinstance(got, str) or got != ".".join(parts[i:]):
+                            return got
+        return full
+
+    @classmethod
+    def of(cls, root: str, rel: str):
+        key = root, rel
+        if key not in cls.files:
+            path = os.path.join(root, *rel.split("/"))
+            try:
+                cls.files[key] = cls(root, rel, parse_file(path)) if os.path.isfile(path) else None
+            except (SyntaxError, ValueError, OSError):
+                cls.files[key] = None
+        return cls.files[key]
+
+
+def last_name(scope: Scope, node) -> str | None:
+    """The last part of the name a class, decorator or special form has where it is defined."""
+    base = dotted(node.func if isinstance(node, ast.Call) else node.value if isinstance(node, ast.Subscript) else node)
+    if base is None:
+        return None
+    got = scope.find(base)
+    return got.rsplit(".", 1)[-1] if isinstance(got, str) else None
+
+
+class Field:
+    def __init__(self, name: str, scope: Scope, hint, default=None, optional: bool = False) -> None:
+        self.name, self.scope, self.hint, self.default, self.optional = name, scope, hint, default, optional
+
+
+def strings(node) -> list | None:
+    """The texts of a list of names, or of one text with spaces or commas between them."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value.replace(",", " ").split()
+    if isinstance(node, (ast.List, ast.Tuple)) and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
+        return [e.value for e in node.elts]
+    return None
+
+
+def called_record(scope: Scope, node) -> list | None:
+    """The fields of ``namedtuple("P", "x y")``, ``NamedTuple("P", [("x", int)])`` or ``TypedDict("P", {"x": int})``."""
+    if not isinstance(node, ast.Call) or len(node.args) < 2:
+        return None
+    kind, given = last_name(scope, node), node.args[1]
+    if kind == "namedtuple":
+        names = strings(given)
+        return None if names is None else [Field(n, scope, None) for n in names]
+    if kind == "NamedTuple" and isinstance(given, (ast.List, ast.Tuple)):
+        return [Field(e.elts[0].value, scope, e.elts[1]) for e in given.elts]
+    if kind == "TypedDict" and isinstance(given, ast.Dict):
+        total = not any(k.arg == "total" and isinstance(k.value, ast.Constant) and k.value.value is False for k in node.keywords)
+        return [Field(k.value, scope, v, optional=not_required(scope, v, total)) for k, v in zip(given.keys, given.values)]
+    return None
+
+
+def not_required(scope: Scope, hint, total: bool) -> bool:
+    kinds = set()
+    while isinstance(hint, ast.Subscript):
+        kinds.add(last_name(scope, hint))
+        hint = subscript_args(hint)[0]
+    return "NotRequired" in kinds or not total and "Required" not in kinds
+
+
+def record_kind(scope: Scope, cls: ast.ClassDef, seen: tuple = ()) -> str | None:
+    """What makes a class a record: "tuple", "dict", "model", "dataclass" or "enum", through its bases."""
+    if any(last_name(scope, d) == "dataclass" for d in cls.decorator_list):
+        return "dataclass"
+    for b in cls.bases:
+        got = scope.find(dotted(b)) if dotted(b) else None
+        if isinstance(got, tuple) and isinstance(got[1], ast.ClassDef) and got[1] not in seen:
+            kind = record_kind(*got, (*seen, cls))
+        else:
+            where, node = got if isinstance(got, tuple) else (scope, b)
+            last = last_name(where, node)
+            kind = "enum" if last in ("Enum", "IntEnum", "StrEnum") else {"NamedTuple": "tuple", "namedtuple": "tuple", "TypedDict": "dict", "BaseModel": "model"}.get(last)
+        if kind is not None and kind != "dataclass":
+            return kind
+    return None
+
+
+def bases(scope: Scope, cls: ast.ClassDef) -> list:
+    """The project's own base classes, and the base a call makes."""
+    out = []
+    for b in cls.bases:
+        got = scope.find(dotted(b)) if dotted(b) else (scope, b)
+        if isinstance(got, tuple):
+            out.append(got)
+    return out
+
+
+def record_fields(scope: Scope, cls, seen: tuple = ()) -> list | None:
+    """What an object of the class is made from, or None when the class is no record. Raises Unsupported with the reason."""
+    if not isinstance(cls, ast.ClassDef):
+        return called_record(scope, cls)
+    kind = record_kind(scope, cls)
+    if kind == "enum" or cls in seen:
+        return None
+    if kind is None or kind == "dataclass" and not any(last_name(scope, d) == "dataclass" for d in cls.decorator_list):
+        return init_fields(scope, cls)
+    total = not any(k.arg == "total" and isinstance(k.value, ast.Constant) and k.value.value is False for k in cls.keywords)
+    out: dict = {}
+    for at, base in reversed(bases(scope, cls)):
+        inherits = not isinstance(base, ast.ClassDef) or kind != "dataclass" or record_kind(at, base) == "dataclass"
+        for f in (record_fields(at, base, (*seen, cls)) or []) if inherits else []:
+            out[f.name] = f
+    for node in cls.body:
+        if not isinstance(node, ast.AnnAssign) or not isinstance(node.target, ast.Name):
+            continue
+        name, hint, default = node.target.id, node.annotation, node.value
+        if isinstance(hint, ast.Constant) and isinstance(hint.value, str) and re.match(r"(\w+\.)*(ClassVar|InitVar|KW_ONLY)\b", hint.value):
+            hint = ast.parse(hint.value, mode="eval").body
+        last = last_name(scope, hint)
+        if last in ("ClassVar", "KW_ONLY"):
+            continue
+        if last == "InitVar":
+            raise Unsupported(f"{cls.name}.{name} is an InitVar, which an object does not keep")
+        if isinstance(default, ast.Call) and last_name(scope, default) in ("field", "Field"):
+            if any(k.arg == "init" and isinstance(k.value, ast.Constant) and k.value.value is False for k in default.keywords):
+                continue
+            given = {k.arg: k.value for k in default.keywords}
+            made = given.get("default_factory")
+            empty = {"list": ast.List([]), "dict": ast.Dict([], []), "set": ast.Call(ast.Name("set"), [], []), "tuple": ast.Tuple([])}
+            default = given.get("default", empty.get(made.id) if isinstance(made, ast.Name) else made.body if isinstance(made, ast.Lambda) else made)
+        out[name] = Field(name, scope, hint, default, kind == "dict" and not_required(scope, hint, total))
+    return list(out.values())
+
+
+def init_fields(scope: Scope, cls: ast.ClassDef) -> list | None:
+    """The parameters of an annotated ``__init__`` when each of them is a public attribute of the object."""
+    init = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"), None)
+    if init is None:
+        found = [record_fields(at, base, (cls,)) for at, base in bases(scope, cls) if isinstance(base, ast.ClassDef)]
+        return found[0] if found else None
+    a = init.args
+    params = [*getattr(a, "posonlyargs", []), *a.args][1:]
+    if a.vararg or a.kwarg or getattr(a, "posonlyargs", [])[1:] or not params + a.kwonlyargs:
+        return None
+    kept = {n.attr for n in ast.walk(init) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store) and dotted(n.value) == [*getattr(a, "posonlyargs", []), *a.args][0].arg}
+    kept |= {n.name for n in cls.body if isinstance(n, ast.FunctionDef) and any(last_name(scope, d) in ("property", "cached_property") for d in n.decorator_list)}
+    out = []
+    defaults = [None] * (len(params) - len(a.defaults)) + a.defaults
+    for p, default in [*zip(params, defaults), *zip(a.kwonlyargs, a.kw_defaults)]:
+        if p.annotation is None:
+            raise Unsupported(f"{cls.name}.__init__ does not say the type of {p.arg}")
+        if p.arg not in kept or p.arg.startswith("_"):
+            raise Unsupported(f"{cls.name} does not keep {p.arg} as a public attribute")
+        out.append(Field(p.arg, scope, p.annotation, default))
+    return out
+
+
+def enum_values(scope: Scope, cls: ast.ClassDef) -> tuple:
+    """("str" or "int", {member name: payload text}) of an Enum; twinport_runner.encode writes members the same way."""
+    kinds, todo = set(), [(scope, cls)]
+    members: dict = {}
+    while todo:
+        at, node = todo.pop()
+        kinds |= {last_name(at, b) for b in node.bases}
+        todo += [b for b in bases(at, node) if isinstance(b[1], ast.ClassDef)]
+    if kinds & {"Flag", "IntFlag"}:
+        raise Unsupported(f"{cls.name} is a Flag, whose members combine")
+    for node in cls.body:
+        to = node.targets[0] if isinstance(node, ast.Assign) else node.target if isinstance(node, ast.AnnAssign) and node.value is not None else None
+        if not isinstance(to, ast.Name) or to.id.startswith("_"):
+            continue
+        name = to.id
+        if isinstance(node.value, ast.Call) and last_name(scope, node.value) == "auto":
+            numbers = [v for v in members.values() if isinstance(v, int)]
+            members[name] = name.lower() if "StrEnum" in kinds else max(numbers, default=0) + 1
+            continue
+        try:
+            members[name] = ast.literal_eval(node.value)
+        except (ValueError, TypeError):
+            raise Unsupported(f"the value of {cls.name}.{name} is not written as a literal") from None
+    if not members:
+        raise Unsupported(f"{cls.name} has no members")
+    kind = "int" if kinds & {"IntEnum", "int"} else "str" if kinds & {"StrEnum", "str"} else None
+    if kind is not None and not all(type(v).__name__ == kind for v in members.values()):
+        raise Unsupported(f"{cls.name} makes its values from something else")
+    if kind == "int":
+        return "int", {n: str(v) for n, v in members.items()}
+    if all(isinstance(v, str) for v in members.values()):
+        return "str", members
+    first: dict = {}  # a second name for a value is an alias of the first
+    return "str", {n: first.setdefault(repr(v), n) for n, v in members.items()}
+
+
+def values_type(tag: str, values) -> dict:
+    return {"t": tag, "values": list(dict.fromkeys(values))}
+
+
+def literal_type(node, scope: Scope) -> dict:
+    """The type of one member of ``Literal[...]``."""
+    if isinstance(node, ast.Attribute) and dotted(node.value):
+        got = scope.find(dotted(node.value))
+        if isinstance(got, tuple) and isinstance(got[1], ast.ClassDef) and record_kind(*got) == "enum":
+            tag, members = enum_values(*got)
+            if node.attr in members:
+                return {"t": tag, "values": [members[node.attr]]}
+    try:
+        v = ast.literal_eval(node)
+    except (ValueError, TypeError):
+        v = ...
+    if v is None:
+        return {"t": "null"}
+    if isinstance(v, bool):
+        return {"t": "bool"}
+    if isinstance(v, (int, str)):
+        return {"t": "int" if isinstance(v, int) else "str", "values": [str(v)]}
+    raise Unsupported(f"Literal[{ast.unparse(node)}] has no Canonical_Value type")
+
+
+class Place(NamedTuple):
+    """Where a hint is written: its file, the classes around it, and whether it is a returned value."""
+
+    scope: Scope
+    path: tuple = ()
+    returned: bool = False
+
+
+def convert(node, untyped: list, name: str, at: Place) -> dict:
     """The Canonical type of a hint; raises Unsupported with the reason."""
+    def of(n) -> dict:
+        return convert(n, untyped, name, at)
+
+    def any_of(nodes: list) -> dict:
+        members, deep = [], None
+        for n in nodes:
+            try:
+                members.append(of(n))
+            except Recursive as e:
+                deep = e  # the finite members of a tree type are enough
+        if not members and deep is not None:
+            raise deep
+        return union(members)
+
+    def list_of(n) -> dict:
+        try:
+            return {"t": "list", "of": of(n)}
+        except Recursive:
+            return {"t": "list", "of": {"t": "null"}, "items": []}
+
     if node is None:
         untyped.append(name)
         return ANY
@@ -191,50 +548,109 @@ def convert(node, untyped: list, name: str) -> dict:
             return {"t": "null"}
         if isinstance(node.value, str):
             try:
-                inner = ast.parse(node.value, mode="eval").body
+                inner = ast.parse(node.value.strip(), mode="eval").body
             except SyntaxError:
                 raise Unsupported(f"the quoted hint {node.value!r} does not parse") from None
-            return convert(inner, untyped, name)
+            return of(inner)
         raise Unsupported("a constant is not a type")
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        return union([convert(node.left, untyped, name), convert(node.right, untyped, name)])
+        return any_of([node.left, node.right])
+    base = dotted(node.value if isinstance(node, ast.Subscript) else node)
+    found = at.scope.find(base) if base else None
+    if isinstance(found, tuple):
+        return named_type(found, untyped, name, at)
+    last = found.rsplit(".", 1)[-1] if found else None
     if isinstance(node, ast.Subscript):
-        base = dotted(node.value)
-        last = base.rsplit(".", 1)[-1] if base else None
         args = subscript_args(node)
+        if last in WRAPPERS:
+            return of(args[0])
+        if last == "Literal":
+            return literals([literal_type(a, at.scope) for a in args])
         if last == "Optional" and len(args) == 1:
-            return union([convert(args[0], untyped, name), {"t": "null"}])
+            return any_of([args[0], ast.Constant(None)])
         if last == "Union":
-            return union([convert(a, untyped, name) for a in args])
-        if last in LIST_NAMES and len(args) == 1:
-            return {"t": "list", "of": convert(args[0], untyped, name)}
+            return any_of(args)
+        if last in LIST_NAMES and len(args) == 1 or last in STREAM_NAMES and at.returned:
+            return list_of(args[0])
         if last in TUPLE_NAMES:
             if len(args) == 2 and isinstance(args[1], ast.Constant) and args[1].value is Ellipsis:
-                return {"t": "list", "of": convert(args[0], untyped, name)}
+                return list_of(args[0])
             if len(args) == 1 and isinstance(args[0], ast.Tuple) and not args[0].elts:
                 return {"t": "list", "of": ANY}
-            return {"t": "list", "of": union([convert(a, untyped, name) for a in args])}
+            items = [of(a) for a in args]
+            return {"t": "list", "of": union(items), "items": items}
         if last in SET_NAMES and len(args) == 1:
-            return {"t": "set", "of": convert(args[0], untyped, name)}
+            return {"t": "set", "of": of(args[0])}
         if last in MAP_NAMES and len(args) == 2:
-            return {"t": "map", "key": convert(args[0], untyped, name), "value": convert(args[1], untyped, name)}
+            try:
+                return {"t": "map", "key": of(args[0]), "value": of(args[1])}
+            except Recursive:
+                return {"t": "map", "key": of(args[0]), "value": {"t": "null"}, "object": True, "fields": []}
         raise Unsupported(f"{ast.unparse(node)} has no Canonical_Value type")
-    base = dotted(node)
-    if base is None:
+    if last is None:
         raise Unsupported(f"{ast.unparse(node)} has no Canonical_Value type")
-    last = base.rsplit(".", 1)[-1]
-    if last in SCALARS and (last != "datetime" or base in ("datetime", "datetime.datetime", "dt.datetime")):
+    if last in SCALARS and (last != "datetime" or found in ("datetime", "datetime.datetime", "dt.datetime")):
         return {"t": SCALARS[last]}
     if last in ANY_NAMES:
         untyped.append(name)
         return ANY
-    if last in LIST_NAMES or last in TUPLE_NAMES:
+    if last in LIST_NAMES or last in TUPLE_NAMES or last in STREAM_NAMES and at.returned:
         return {"t": "list", "of": ANY}
     if last in SET_NAMES:
         return {"t": "set", "of": ANY}
     if last in MAP_NAMES:
         return {"t": "map", "key": ANY, "value": ANY}
     raise Unsupported(f"{base} has no Canonical_Value type")
+
+
+def literals(members: list) -> dict:
+    """A union with the values of one kind in one member."""
+    out = []
+    for tag in ("str", "int"):
+        values = [v for m in members if m["t"] == tag for v in m["values"]]
+        if values:
+            out.append(values_type(tag, values))
+    return union([m for m in members if "values" not in m] + out)
+
+
+def named_type(found: tuple, untyped: list, name: str, at: Place) -> dict:
+    """The type of a class or an alias of the project."""
+    scope, node = found
+    if at.path.count(node) >= RECURSION_LEVELS:
+        raise Recursive(f"{getattr(node, 'name', name)} contains itself")
+    here = Place(scope, (*at.path, node), at.returned)
+    fields = record_fields(scope, node)
+    if fields is not None:
+        if not fields:
+            raise Unsupported(f"{getattr(node, 'name', name)} has no fields")
+        out = []
+        for f in fields:
+            try:
+                out.append({"name": f.name, "type": convert(f.hint, untyped, f"{name}.{f.name}", here._replace(scope=f.scope)), **({"optional": True} if f.optional else {})})
+            except Recursive:
+                if not f.optional:
+                    raise
+            except Unsupported as e:
+                raise Unsupported(f"{f.name}: {e}") from None
+        return {"t": "map", "key": {"t": "str"}, "value": union([f["type"] for f in out]) if out else {"t": "null"}, "object": True, "fields": out}
+    if isinstance(node, ast.ClassDef):
+        if record_kind(scope, node) == "enum":
+            tag, members = enum_values(scope, node)
+            return values_type(tag, members.values())
+        raise Unsupported(f"{node.name} has no Canonical_Value type: it is no dataclass, NamedTuple, TypedDict or Enum, and no annotated __init__ says what it is made from")
+    if isinstance(node, ast.Call):
+        kind = last_name(scope, node)
+        if kind == "NewType" and len(node.args) == 2:
+            return convert(node.args[1], untyped, name, here)
+        if kind == "TypeVar":
+            bound = next((k.value for k in node.keywords if k.arg == "bound"), None)
+            if bound is not None:
+                return convert(bound, untyped, name, here)
+            if node.args[1:]:
+                return union([convert(a, untyped, name, here) for a in node.args[1:]])
+            untyped.append(name)
+            return ANY
+    return convert(node, untyped, name, here)
 
 
 def is_container(t: dict) -> bool:
@@ -244,31 +660,50 @@ def is_container(t: dict) -> bool:
 
 
 def mutated_names(fn) -> set:
-    """Parameter names the body changes in place."""
+    """Parameter names the body changes in place, themselves or something inside them."""
     out = set()
+    inside: dict = {}  # what a loop variable or a second name was taken from
 
-    def target_name(node) -> str | None:
-        if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
-            return node.value.id
-        return None
+    def root_name(node) -> str | None:
+        while isinstance(node, (ast.Subscript, ast.Attribute)):
+            node = node.value
+        return node.id if isinstance(node, ast.Name) else None
+
+    def changed(node) -> None:
+        todo = [root_name(node)]
+        while todo:
+            name = todo.pop()
+            if name is not None and name not in out:
+                out.add(name)
+                todo += inside.get(name, [])
 
     for node in ast.walk(fn):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            into, source = node.target, node.iter
+        elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            into, source = node.targets[0], node.value
+        else:
+            continue
+        # enumerate(xs), zip(xs, ys) and d.items() walk through what they are given.
+        parts = [*source.args, source.func] if isinstance(source, ast.Call) and not isinstance(node, ast.Assign) else [source]
+        for t in ast.walk(into):
+            if isinstance(t, ast.Name):
+                inside.setdefault(t.id, []).extend(root_name(x) for x in parts)
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr in MUTATORS:
-                out.add(node.func.value.id)
+                changed(node.func.value)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("setattr", "delattr") and node.args:
+            changed(node.args[0])
         elif isinstance(node, (ast.Assign, ast.Delete)):
             for t in node.targets:
-                n = target_name(t)
-                if n:
-                    out.add(n)
+                for x in t.elts if isinstance(t, (ast.Tuple, ast.List)) else [t]:
+                    if isinstance(x, (ast.Subscript, ast.Attribute)):
+                        changed(x)
         elif isinstance(node, ast.AugAssign):
-            n = target_name(node.target) or (node.target.id if isinstance(node.target, ast.Name) else None)
-            if n:
-                out.add(n)
-        elif isinstance(node, ast.AnnAssign):
-            n = target_name(node.target)
-            if n:
-                out.add(n)
+            changed(node.target)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, (ast.Subscript, ast.Attribute)):
+            changed(node.target)
     return out
 
 
@@ -290,13 +725,14 @@ def signature(root: str, rel: str, symbol: str) -> dict:
     untyped: list = []
     unsupported: list = []
     params: list = []
+    at = Place(Scope(root, rel.replace("\\", "/"), tree))
     a = fn.args
     positional = list(getattr(a, "posonlyargs", [])) + list(a.args)
     changed = mutated_names(fn)
     for p in positional:
         hint = ast.unparse(p.annotation) if p.annotation is not None else None
         try:
-            t = convert(p.annotation, untyped, p.arg)
+            t = convert(p.annotation, untyped, p.arg, at)
         except Unsupported as e:
             unsupported.append({"name": p.arg, "annotation": hint, "reason": str(e)})
             continue
@@ -315,7 +751,7 @@ def signature(root: str, rel: str, symbol: str) -> dict:
                 "reason": "a keyword-only parameter without a default cannot be passed positionally",
             })
     try:
-        returns = convert(fn.returns, untyped, "<return>")
+        returns = convert(fn.returns, untyped, "<return>", at._replace(returned=True))
     except Unsupported as e:
         unsupported.append({"name": "<return>", "annotation": ast.unparse(fn.returns), "reason": str(e)})
         returns = ANY
@@ -332,6 +768,8 @@ def main(argv: list) -> int:
     try:
         if len(argv) == 3 and argv[1] == "discover":
             out = discover(os.path.abspath(argv[2]))
+        elif len(argv) == 3 and argv[1] == "left-out":
+            out = left_out(os.path.abspath(argv[2]))
         elif len(argv) == 5 and argv[1] == "signature":
             out = signature(os.path.abspath(argv[2]), argv[3], argv[4])
         else:

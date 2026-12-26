@@ -90,6 +90,34 @@ Upstream: [boracomet/go-anything](https://github.com/boracomet/go-anything) at `
 | `src/rewa/drift.ts` | `internal/drift/drift.go` | The drift verdicts, applied to a function trace |
 | `src/rewa/app/drift.ts` | `internal/drift/drift.go` | The drift verdicts (source changed, candidate still old, both differ, candidate regression) |
 
+## Libraries the web check loads
+
+`rewa web` uses these npm packages. They are installed from npm with REWA, not bundled into its files; playwright-core is an optional dependency, and without it `rewa web` reports `incomplete`.
+
+| Package | Version | License | Link | How REWA uses it |
+| --- | --- | --- | --- | --- |
+| playwright-core | 1.59.1 | Apache-2.0 | [microsoft/playwright](https://github.com/microsoft/playwright) | Drives headless Chromium for `rewa web`: runs the flows, takes aria snapshots and reads network events (`src/rewa/web/browser.ts`, `flow.ts`, `capture.ts`) |
+| parse5 | 8.1.1 | MIT | [inikulin/parse5](https://github.com/inikulin/parse5) | Parses page HTML for the canonical DOM (`src/rewa/web/dom.ts`) |
+
+## Parsers for C++ and Rust
+
+REWA reads C++ and Rust programs with these npm packages. They are installed from npm with REWA, not bundled into its files.
+
+| Package | Version | License | Link | How REWA uses it |
+| --- | --- | --- | --- | --- |
+| @lezer/cpp | 1.1.6 | MIT | [lezer/cpp](https://code.haverbeke.berlin/lezer/cpp) | Finds the functions, structs and enums of a C++ program (`src/adapters/lang/cpp-kit.ts`) |
+| @lezer/rust | 1.0.3 | MIT | [lezer/rust](https://code.haverbeke.berlin/lezer/rust) | Finds the functions, structs and enums of a Rust program (`src/adapters/lang/rust-kit.ts`, `rust.ts`, `src/rewa/cargo-state.ts`) |
+
+## Packages used as benchmark data
+
+The benchmarks hold a copy of the source and tests of these npm packages, each with its license file. The copies are in the repository only, not in the npm package.
+
+| Package | Version | License | Copyright | Where |
+| --- | --- | --- | --- | --- |
+| [compare-versions](https://www.npmjs.com/package/compare-versions) | 6.1.1 | MIT | 2015-2021 Ole Michelsen | `bench/rust-mutants/original` |
+| [case-anything](https://www.npmjs.com/package/case-anything) | 3.1.7 | MIT | 2019 Luca Ban - Mesqueeb | `bench/gate-accuracy/originals/case-anything` |
+| [ms](https://www.npmjs.com/package/ms) | 4.0.0 | MIT | 2025 Vercel, Inc. | `bench/gate-accuracy/originals/ms` |
+
 ## Design references
 
 These projects informed a design. REWA contains no code or text copied from them, so no license text is reproduced.
@@ -101,3 +129,6 @@ These projects informed a design. REWA contains no code or text copied from them
 | [kalil0321/reverse-api-engineer](https://github.com/kalil0321/reverse-api-engineer) | `67a4d47` | A comparison point for agent tool surfaces; no design was adopted from it |
 | [anthropics/skills](https://github.com/anthropics/skills) | `719bc4d` | Skill folder layout and frontmatter |
 | [Agent Skills specification](https://agentskills.io/specification) | n/a | Skill `name`, `description`, `license` and `compatibility` fields and the body length limit checked in `tests/catalog/skills-spec.test.ts` |
+| [Playwright aria snapshots](https://playwright.dev/docs/aria-snapshots) | n/a | Comparing pages by the YAML of their accessibility tree in `rewa web` |
+| [open-wc semantic-dom-diff](https://github.com/open-wc/open-wc) (`packages/semantic-dom-diff`) | n/a | DOM canonicalisation ideas for `src/rewa/web/dom.ts`: sorted attributes and ignore lists; no code copied |
+| [nolanlawson/agent-framework-benchmark](https://github.com/nolanlawson/agent-framework-benchmark) | n/a | Gating framework ports on the accessibility tree; the repository has no license, so nothing was copied |

@@ -27,14 +27,18 @@
 // underscore-insensitive match, so `isValid` and `is_valid` both reach `IsValid`)
 // and runs one Case through the built binary with runCaseInChild.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { removeTemp } from "../../temp.js";
 import { PROJECT_ROOT, currentKeyValues, goBin } from "../../config.js";
-import { childEnv, runCaseInChild, runChild } from "../../engine/child-runner.js";
+import { type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import type { Case, ObservationView, UnitSignature } from "../../engine/types.js";
 import type { BuildResult, CaseEnv, ErrorMapRow, TargetAdapter, ToolchainReq } from "../types.js";
+import { type Shared, shaped } from "./kit.js";
 
+/** Go writes a decimal as text. */
+const SHARED: Shared = { text: ["decimal"] };
 /** Lines of build output kept on a failed build (Requirement 5.9). */
 export const BUILD_LOG_LINES = 50;
 /** Wall-clock limit of one `go build`. */
@@ -307,8 +311,8 @@ export function renderRunnerTemplate(template: string, fields: Readonly<Record<s
 export function runnerFields(scan: GoPortScan, errorMap: readonly ErrorMapRow[]): Record<string, string> {
   const units = [...scan.functions.keys()].map((f) => `${JSON.stringify(f)}: ${PORT_ALIAS}.${f},`);
   const sentinelNames: string[] = [];
-  for (const row of errorMap) {
-    const name = row.target.replace(/^panic\s+/, "");
+  for (const target of errorMap.flatMap((row) => [row.target, ...(row.accepts ?? [])])) {
+    const name = target.replace(/^panic\s+/, "");
     if (/^\p{Lu}[\p{L}\p{N}_]*$/u.test(name) && scan.vars.has(name) && !sentinelNames.includes(name)) sentinelNames.push(name);
   }
   const pins = PIN_SEAMS.filter((seam) => scan.vars.has(seam)).map((seam) => `${PORT_ALIAS}.${seam} = pinned.${seam}`);
@@ -343,7 +347,8 @@ const goPath = (p: string): string => JSON.stringify(p.replace(/\\/g, "/"));
 /** Maps a recorded Unit symbol to a Go function of the port, or undefined. */
 export function resolveGoSymbol(symbol: string, functions: Iterable<string>): string | undefined {
   const names = [...functions];
-  const base = symbol.slice(symbol.lastIndexOf(".") + 1);
+  // Money.round, Money::round and Money#round are names of one function.
+  const base = symbol.split(/[.:#\\]+/).at(-1)!;
   if (names.includes(base)) return base;
   const upper = base.charAt(0).toUpperCase() + base.slice(1);
   if (names.includes(upper)) return upper;
@@ -363,14 +368,22 @@ function trackTempDir(dir: string): void {
   if (!exitHookInstalled) {
     exitHookInstalled = true;
     process.once("exit", () => {
-      for (const d of liveTempDirs) rmSync(d, { recursive: true, force: true });
+      for (const d of liveTempDirs) removeTemp(d);
     });
   }
 }
 
 function removeTempDir(dir: string): void {
   liveTempDirs.delete(dir);
-  rmSync(dir, { recursive: true, force: true });
+  removeTemp(dir);
+}
+
+/** Writes the go.mod of the runner in `dir`/runner and a workspace of runner, program and harness; returns the go.work. */
+export function writeRunnerModule(dir: string, program: string, harnessDir: string, goVersion: string): string {
+  writeFileSync(join(dir, "runner", "go.mod"), `module ${RUNNER_MODULE}\n\ngo ${goVersion}\n`);
+  const goWork = join(dir, "go.work");
+  writeFileSync(goWork, `go ${goVersion}\n\nuse (\n\t./runner\n\t${goPath(program)}\n\t${goPath(harnessDir)}\n)\n`);
+  return goWork;
 }
 
 function lastLines(text: string, count: number): string {
@@ -423,6 +436,17 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
     }
   };
 
+  /** The built runner of a port and the Unit as the port names it, or why there is none. */
+  const runnerFor = (portDirIn: string, signature: UnitSignature): { cmd: ChildCommand; signature: UnitSignature } | { reason: string } => {
+    const portDir = resolve(portDirIn);
+    const port = built.get(portDir);
+    if (port === undefined) return { reason: `the Go port in ${portDir} is not built` };
+    const symbol = resolveGoSymbol(signature.unit.symbol, port.functions.keys());
+    if (symbol === undefined) return { reason: `the Go port has no exported function for ${signature.unit.symbol}` };
+    return { cmd: { command: port.exe, args: [], cwd: port.dir }, signature: { ...signature, unit: { file: port.functions.get(symbol)!, symbol } } };
+  };
+  const caseOptions = (): RunCaseOptions => ({ toolchainVars: GO_CASE_ENV_VARS, parentEnv: opts.parentEnv, keyValues: keyValues(), timeoutMs: opts.caseTimeoutMs });
+
   return {
     async build(portDirIn: string): Promise<BuildResult> {
       const portDir = resolve(portDirIn);
@@ -444,10 +468,8 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
       trackTempDir(dir);
       const runnerDir = join(dir, "runner");
       mkdirSync(runnerDir);
-      writeFileSync(join(runnerDir, "go.mod"), `module ${RUNNER_MODULE}\n\ngo ${goVersion}\n`);
       writeFileSync(join(runnerDir, "main.go"), renderRunnerTemplate(template, runnerFields(scan, opts.errorMap)));
-      const goWork = join(dir, "go.work");
-      writeFileSync(goWork, `go ${goVersion}\n\nuse (\n\t./runner\n\t${goPath(portDir)}\n\t${goPath(harnessDir)}\n)\n`);
+      const goWork = writeRunnerModule(dir, portDir, harnessDir, goVersion);
       const exe = join(dir, process.platform === "win32" ? "runner.exe" : "runner.bin");
 
       const env = childEnv({
@@ -486,20 +508,14 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
     },
 
     async runCase(portDirIn: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<ObservationView> {
-      const portDir = resolve(portDirIn);
-      const port = built.get(portDir);
-      if (port === undefined) return { kind: "missing", reason: `the Go port in ${portDir} is not built` };
-      const goName = resolveGoSymbol(signature.unit.symbol, port.functions.keys());
-      if (goName === undefined) {
-        return { kind: "missing", reason: `the Go port has no exported function for ${signature.unit.symbol}` };
-      }
-      const goSignature: UnitSignature = { ...signature, unit: { file: port.functions.get(goName)!, symbol: goName } };
-      return runCaseInChild({ command: port.exe, args: [], cwd: port.dir }, goSignature, cs, env, {
-        toolchainVars: GO_CASE_ENV_VARS,
-        parentEnv: opts.parentEnv,
-        keyValues: keyValues(),
-        timeoutMs: opts.caseTimeoutMs,
-      });
+      const port = runnerFor(portDirIn, signature);
+      return "reason" in port ? { kind: "missing", reason: port.reason } : shaped(await runCaseInChild(port.cmd, port.signature, cs, env, caseOptions()), signature, SHARED);
+    },
+
+    async runCases(portDirIn: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(ObservationView | undefined)[]> {
+      const port = runnerFor(portDirIn, signature);
+      if ("reason" in port) return cases.map(() => ({ kind: "missing", reason: port.reason }));
+      return (await runCasesInChild(port.cmd, port.signature, cases, env, caseOptions())).map((o) => (o === undefined ? undefined : shaped(o, signature, SHARED)));
     },
 
     dispose(): void {

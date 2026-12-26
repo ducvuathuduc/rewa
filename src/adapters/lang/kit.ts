@@ -1,0 +1,645 @@
+// One adapter for every language that has a small runner program under
+// harness/. The runner is written in that language and does what only the
+// language can do: list the public functions with their types, build argument
+// values, call a function and write down what it did. Everything else is here
+// and the same for all of them: building once, matching names, reading test
+// files for inputs, and turning answers into Observations.
+//
+// Runner contract (`<command> list` and `<command> run`):
+//   list  prints one JSON line per public function:
+//         {"owner":"com.acme.Money","name":"round","symbol":"Money.round","file"?:"src/...",
+//          "params":[{"name":"x","type":<CanonicalType>|null,"mutable"?:true}],"returns":<CanonicalType>|null,"error"?:"why it cannot be called"}
+//         `symbol` is unique in the program and is what `run` receives. A null type is one
+//         the program does not declare; "loose":true on a parameter marks one it declares
+//         only roughly (an array of anything), where values in tests say more.
+//         "whole":true with "error" is a public class whose methods cannot be called.
+//   run   reads Case lines and writes one Observation line each, as in
+//         src/engine/harness-protocol.ts.
+
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, delimiter, join, relative, resolve } from "node:path";
+import { removeTemp } from "../../temp.js";
+import { PROJECT_ROOT, currentKeyValues } from "../../config.js";
+import { type Canonical, entriesOf, float } from "../../engine/canonical.js";
+import { type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
+import type { Case, CanonicalType, MutatedArg, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
+import type { BuildResult, CaseEnv, HarvestResult, InputDictionary, IntRange, PortStyle, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
+import { bodyOf, caseLetters, literalCalls, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
+import { typeShown } from "./node.js";
+
+/** What an error stands for, so an idiomatic port may use its own language's class. */
+export type ErrorConcept = "general" | "value" | "range" | "type" | "index" | "key" | "zero" | "syntax" | "unsupported";
+
+/** A property of an object: `type` allows for a missing one, `given` is the type of one that is there. */
+export interface PortField {
+  name: string;
+  type: string;
+  given: string;
+  optional: boolean;
+}
+
+export interface LanguageKit {
+  /** Name used in pair names, for example "java". */
+  id: string;
+  /** Name for people, for example "Java". */
+  title: string;
+  /** Files that hold the program; tests are told apart by `test`. */
+  file: RegExp;
+  /** Path of a test file, relative to the checkout. */
+  test: RegExp;
+  /** File at the root of a project in this language. */
+  manifest?: RegExp;
+  /** The test code inside a source file, in a language that keeps unit tests there. */
+  testsIn?(code: string): string;
+  /** Only a target: another adapter reads originals in this language. */
+  targetOnly?: true;
+  /** The types of this language do not say that null may come: a pattern for code that checks parameter `name` for it. */
+  nullCheck?(name: string): RegExp;
+  /** The runner loads the files to list their functions, which runs code in them. */
+  listingRuns?: true;
+  /** Only a source: another adapter builds ports in this language. */
+  sourceOnly?: true;
+  toolchain(): Omit<ToolchainReq, "adapter">;
+  /** Compiles `root` together with the runner into `out` and returns the runner's command. Throws KitBuildError. */
+  prepare(o: { root: string; out: string; files: string[]; sh: Shell }): Promise<ChildCommand>;
+  /** Type names, in CANONICAL_TAGS order of meaning; T, K and V stand for member types. */
+  types: Record<Exclude<Canonical["t"], "undefined">, string>;
+  /** Names of `types` in a declaration, where it says more than the type itself does. */
+  spelled?: Readonly<Partial<Record<Canonical["t"], string>>>;
+  /** Names of `types` inside another type and for a value that may be missing. */
+  boxed?: Readonly<Partial<Record<Canonical["t"], string>>>;
+  /** Type of a value that may be missing; T stands for the type. */
+  optional: string;
+  /** Type that holds any value. */
+  any: string;
+  /** Type of a value of several types, in a language that names them. Without it the type is `any`. */
+  anyOf?(types: readonly string[]): string;
+  /** Declaration of the type of an object. Without it and `shape` an object is a dictionary. */
+  record?(name: string, fields: readonly PortField[]): string;
+  /** Type of an object, in a language that writes its fields down in place. */
+  shape?(fields: readonly PortField[]): string;
+  /** Words that cannot be a name; `paramWords` when a parameter may have more names than a function. */
+  words: string;
+  paramWords?: string;
+  int: IntRange | "unbounded";
+  /** `AdapterPair.utf8Text`. */
+  utf8Text?: true;
+  /** An error's message ends at its first zero byte, so no pair with this language compares what follows. */
+  zeroEndsMessage?: true;
+  /** Lists and maps are one type: the keys 0, 1, 2 make a list. */
+  oneArray?: true;
+  /** Error names this language reports, by meaning. The first is what a port should throw. */
+  errors: Record<ErrorConcept, readonly string[]>;
+  naming: "camel" | "pascal" | "snake";
+  /** Declaration of a function in this language. A call may leave out an `optional` parameter. */
+  declare(name: string, params: readonly { name: string; type: string; optional: boolean }[], returns: string): string;
+  rules: readonly string[];
+}
+
+export type Shell = (command: string, args: readonly string[], cwd: string, vars?: Record<string, string>) => Promise<string>;
+
+/** The compiler refused the program; `output` is the end of what it printed, `log` all of it. */
+export class KitBuildError extends Error {
+  constructor(readonly exitCode: number, readonly output: string, readonly log?: string) {
+    super(output);
+    this.name = "KitBuildError";
+  }
+}
+
+/** Parent variables compilers and runtimes need. */
+export const KIT_ENV_VARS = [
+  "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA",
+  "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "NUMBER_OF_PROCESSORS", "LD_LIBRARY_PATH", "LANG",
+  "JAVA_HOME", "DOTNET_ROOT", "KOTLIN_HOME", "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE",
+  "PHPRC", "PHP_INI_SCAN_DIR", "GEM_HOME", "GEM_PATH", "BUNDLE_GEMFILE", "VIRTUAL_ENV", "PYTHONPATH",
+  "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_HOME", "DART_SDK", "PUB_CACHE", "LIB", "LIBPATH", "INCLUDE", "SDKROOT",
+];
+const BUILD_TIMEOUT_MS = 300_000;
+const BUILD_LOG_LINES = 50;
+const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "target", "vendor", "coverage", "bin", "obj", "__pycache__", "venv", "zig-out", "zig-cache"]);
+const MAX_FILES = 20_000;
+
+/** An executable: `<home variable>/<sub>/<name>` when set, else the first one on PATH, else the plain name. */
+export function findTool(name: string, home?: { variable: string; sub?: string }): string {
+  const exe = process.platform === "win32" ? `${name}.exe` : name;
+  const base = home === undefined ? undefined : process.env[home.variable];
+  if (home !== undefined && base) {
+    const path = join(base, home.sub ?? "", exe);
+    if (existsSync(path)) return path;
+  }
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir !== "" && existsSync(join(dir, exe))) return join(dir, exe);
+  }
+  return name;
+}
+
+/** Files under `root` with "/" separators, sorted; dot folders and build output are left out. */
+export function filesUnder(root: string, wanted: RegExp): string[] {
+  const out: string[] = [];
+  let left = MAX_FILES;
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (left-- <= 0) return;
+      if (e.isDirectory()) {
+        if (!e.name.startsWith(".") && !SKIP_DIRS.has(e.name)) walk(join(dir, e.name));
+      } else if (e.isFile() && wanted.test(e.name)) out.push(relative(root, join(dir, e.name)).replaceAll("\\", "/"));
+    }
+  };
+  walk(root);
+  return out.sort();
+}
+
+interface KitFunction {
+  params: { name: string; type: CanonicalType | null; mutable?: true; loose?: true }[];
+  returns: CanonicalType | null;
+  file: string;
+  name: string;
+  owner: string;
+  symbol: string;
+  error?: string;
+  /** A class with public methods the runner cannot call: an original lists it, so a run says it was not compared. */
+  whole?: true;
+}
+
+/** A name without what naming styles change: case, "_", and the "?" or "!" of Ruby. */
+const plainName = (s: string): string => s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+const lastPart = (s: string): string => s.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-1)!;
+
+/** The function of a program that stands for `unit`, or why there is none. */
+export function matchFunction<F extends { file: string; name: string; owner: string; symbol: string; params: readonly unknown[] }>(functions: readonly F[], unit: UnitRef, params: number, language: string): F | string {
+  const exact = functions.find((f) => f.symbol === unit.symbol && f.file === unit.file);
+  if (exact !== undefined) return exact;
+  const name = lastPart(unit.symbol);
+  let hits = functions.filter((f) => plainName(f.name) === plainName(name));
+  // `isValid` is `valid?` in Ruby.
+  if (hits.length === 0) hits = functions.filter((f) => plainName(f.name).replace(/^is/, "") === plainName(name).replace(/^is/, ""));
+  if (hits.length === 0) {
+    const known = functions.map((f) => f.symbol).slice(0, 12).join(", ");
+    return `the ${language} port has no public function for ${unit.symbol}${known === "" ? "" : `; it has ${known}`}`;
+  }
+  // Same owner (class, module or file) as the original first, then the same number of parameters.
+  const owners = unit.symbol.split(/[.:\\#]+/).slice(0, -1).at(-1) ?? basename(unit.file).replace(/\..*$/, "");
+  const narrow = (keep: (f: F) => boolean): void => {
+    const kept = hits.filter(keep);
+    if (kept.length > 0) hits = kept;
+  };
+  narrow((f) => f.params.length === params);
+  narrow((f) => plainName(lastPart(f.owner)) === plainName(owners) || plainName(basename(f.file).replace(/\..*$/, "")) === plainName(owners));
+  narrow((f) => f.name === name);
+  if (hits.length === 1) return hits[0]!;
+  return `the ${language} port has ${hits.length} functions for ${unit.symbol}: ${hits.map((f) => f.symbol).slice(0, 5).join(", ")}; keep one of them public`;
+}
+
+/** A program built with its runner, in a temporary folder of its own. */
+class Prepared {
+  constructor(readonly out: string, readonly command: ChildCommand, readonly functions: readonly KitFunction[]) {}
+}
+
+const live = new Set<string>();
+process.once("exit", () => {
+  for (const d of live) removeTemp(d);
+});
+
+/** Programs by language and folder, for the life of this process: every function of a program shares one build. */
+const programs = new Map<string, { digest: string; ready: Promise<Prepared> }>();
+
+export class KitProject {
+  constructor(readonly kit: LanguageKit) {}
+
+  /** The program in `rootIn`, built again when a source file changed. */
+  prepare(rootIn: string, again = true): Promise<Prepared> {
+    const root = resolve(rootIn);
+    const key = `${this.kit.id}|${root}`;
+    const old = programs.get(key);
+    if (old !== undefined && !again) return old.ready;
+    const files = filesUnder(root, this.kit.file).filter((f) => !this.kit.test.test(f));
+    const hash = createHash("sha256");
+    for (const f of files) hash.update(`${f}\0`).update(readFileSync(join(root, f))).update("\0");
+    const digest = hash.digest("hex");
+    if (old?.digest === digest) return old.ready;
+    const ready = this.build(root, files);
+    programs.set(key, { digest, ready });
+    ready.catch((e: unknown) => {
+      // The same source gives the same compiler errors; a missing tool may be there next time.
+      if (!(e instanceof KitBuildError && e.exitCode < 124) && programs.get(key)?.ready === ready) programs.delete(key);
+    });
+    return ready;
+  }
+
+  private async build(root: string, files: string[]): Promise<Prepared> {
+    const kit = this.kit;
+    const out = mkdtempSync(join(tmpdir(), `rewa-${kit.id}-`));
+    live.add(out);
+    try {
+      if (files.length === 0) throw new KitBuildError(1, `no ${kit.title} source file in ${root}`);
+      const command = await kit.prepare({ root, out, files, sh: (c, a, cwd, vars) => this.sh(c, a, cwd, vars) });
+      const listed = await this.sh(command.command, [...command.args, "list"], command.cwd);
+      const functions = listed.split("\n").filter((l) => l.trim() !== "").map((l) => {
+        const f = JSON.parse(l) as Omit<KitFunction, "file"> & { file?: string };
+        return { ...f, file: f.file ?? fileOf(root, files, f.owner) };
+      });
+      return new Prepared(out, command, functions);
+    } catch (e) {
+      live.delete(out);
+      removeTemp(out);
+      throw e;
+    }
+  }
+
+  private async sh(command: string, args: readonly string[], cwd: string, vars: Record<string, string> = {}): Promise<string> {
+    const env = childEnv({ toolchainVars: KIT_ENV_VARS, vars: { ...KIT_FIXED_VARS, ...vars }, keyValues: currentKeyValues() });
+    const run = await runChild({ command, args, cwd }, { stdin: "", env, timeoutMs: BUILD_TIMEOUT_MS, rawStdoutLimitBytes: 64 * 1024 * 1024 });
+    if (run.kind === "spawn error") throw new KitBuildError(127, `"${command}" did not start: ${run.message}. ${this.kit.toolchain().installHint}`);
+    if (run.kind !== "exited") throw new KitBuildError(124, `${basename(command)} did not finish within ${BUILD_TIMEOUT_MS / 1000} s`);
+    const text = run.stdout.toString("utf8");
+    if (run.code !== 0) {
+      const log = `${text}${run.stderr}`.replace(/\r\n/g, "\n").trimEnd();
+      throw new KitBuildError(run.code ?? 1, log.split("\n").slice(-BUILD_LOG_LINES).join("\n"), log);
+    }
+    return text;
+  }
+}
+
+/** Fixed output encoding for runtimes that take it from the environment. */
+const KIT_FIXED_VARS: Record<string, string> = { DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_NOLOGO: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1", PYTHONHASHSEED: "0", PYTHONIOENCODING: "utf-8" };
+
+/** The file that declares `owner`: by name and by its declaration. */
+function fileOf(root: string, files: readonly string[], owner: string): string {
+  const name = lastPart(owner);
+  // The functions of a Kotlin file Money.kt are in a class MoneyKt.
+  const byName = files.filter((f) => basename(f).replace(/\..*$/, "") === name || `${basename(f, ".kt")}Kt` === name);
+  if (byName.length === 1) return byName[0]!;
+  const declares = new RegExp(`\\b(?:class|record|object|interface|enum|struct|module|namespace|mixin|trait)\\s+(?:[\\w.:\\\\]*[.:\\\\])?${name}\\b`);
+  return (byName.length > 1 ? byName : files).find((f) => declares.test(readFileSync(join(root, f), "utf8"))) ?? byName[0] ?? files[0]!;
+}
+
+const caseOptions = (): RunCaseOptions => ({ toolchainVars: KIT_ENV_VARS, keyValues: currentKeyValues() });
+const pinned = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...KIT_FIXED_VARS, ...env.vars } });
+const runner = (c: ChildCommand): ChildCommand => ({ ...c, args: [...c.args, "run"] });
+
+// ---------------------------------------------------------------------------
+// The language as the original
+
+const ANY_VALUE: CanonicalType = { t: "union", of: [{ t: "null" }, { t: "bool" }, { t: "int" }, { t: "float" }, { t: "str" }] };
+
+/** Parameter types as the values in test calls show them. */
+function shownTypes(tests: readonly string[], f: KitFunction): (CanonicalType | undefined)[] {
+  const calls = tests.flatMap((text) => literalCalls(text, f.name, f.params.map((p) => (p.loose ? undefined : (p.type ?? undefined))), f.params.map((p) => p.name)).calls);
+  return f.params.map((_, i) => typeShown(calls.map((args) => args[i]!)));
+}
+
+const orNull = (type: CanonicalType): CanonicalType => (type.t === "null" || (type.t === "union" && type.of.some((m) => m.t === "null")) ? type : { t: "union", of: [...(type.t === "union" ? type.of : [type]), { t: "null" }] });
+
+/** Whether the function gives an answer for null in parameter `name`. */
+function takesNull(kit: LanguageKit, code: string, name: string): boolean {
+  const check = kit.nullCheck?.(name);
+  if (check === undefined) return false;
+  // A check that only throws asks nothing of a port whose types keep null out.
+  const guards = new RegExp(`\\bif\\b[^{};]*?(?:${check.source})[^{};]*\\{?\\s*throw\\b|\\braise\\b[^\\n]*?(?:${check.source})|\\bif\\b[^\\n]*?(?:${check.source})[^\\n]*\\n\\s*raise\\b`, "g");
+  return check.test(code.replace(guards, ""));
+}
+
+export function createKitSource(kit: LanguageKit): SourceAdapter {
+  const project = new KitProject(kit);
+  const shared = sharedBy(kit);
+  const find = async (root: string, unit: UnitRef): Promise<KitFunction> => {
+    const { functions } = await project.prepare(root);
+    const f = functions.find((x) => x.symbol === unit.symbol && x.file === unit.file) ?? functions.find((x) => x.symbol === unit.symbol || (x.file === unit.file && x.name === unit.symbol));
+    if (f === undefined) throw new Error(`${unit.file}#${unit.symbol}: no such public ${kit.title} function`);
+    if (f.error !== undefined) throw new Error(`${unit.file}#${unit.symbol}: ${f.error}`);
+    return f;
+  };
+  /** Where a panic happened helps to repair a port; it is no part of what an original does. */
+  const own = (o: ObservationView, signature: UnitSignature): ObservationView => {
+    const s = shaped(o, signature, shared);
+    return s.kind === "throw" && s.error.kind === "panic" ? { ...s, error: { ...s.error, message: s.error.message.replace(/ at \S+:\d+$/, "") } } : s;
+  };
+  const tests = (root: string): string[] => filesUnder(resolve(root), kit.file).flatMap((f) => {
+    const inside = kit.test.test(f) ? (code: string) => code : kit.testsIn;
+    const code = inside?.(readFileSync(join(resolve(root), f), "utf8")) ?? "";
+    return code === "" ? [] : [code];
+  });
+  const harvest = (root: string, signature: UnitSignature): HarvestResult => {
+    const name = lastPart(signature.unit.symbol);
+    const cases: Case[] = [];
+    let skipped = 0;
+    for (const text of tests(root)) {
+      const found = literalCalls(text, name, signature.params.map((p) => p.type), signature.params.map((p) => p.name));
+      skipped += found.skipped;
+      cases.push(...found.calls.map((args): Case => ({ origin: "real", args })));
+    }
+    return { cases, skipped };
+  };
+  return {
+    ...(kit.listingRuns ? { listingRuns: true as const } : {}),
+    async discoverUnits(root) {
+      return (await project.prepare(root)).functions.filter((f) => !f.whole).map((f) => ({ file: f.file, symbol: f.symbol }));
+    },
+    async leftOut(root) {
+      return (await project.prepare(root)).functions.filter((f) => f.whole).map((f) => ({ file: f.file, symbol: f.symbol, reason: f.error ?? "not a function" }));
+    },
+    async readSignature(root, unit) {
+      const f = await find(root, unit);
+      const shown = f.params.some((p) => p.type === null || p.loose) ? shownTypes(tests(root), f) : [];
+      const code = kit.nullCheck === undefined ? "" : (bodyOf(readFileSync(join(resolve(root), f.file), "utf8"), f.name) ?? "");
+      const params = f.params.map(({ loose, ...p }, i): ParamSignature => {
+        const type = (loose ? shown[i] : undefined) ?? p.type ?? shown[i];
+        if (type === undefined) throw new Error(`${unit.file}#${unit.symbol}: parameter ${p.name} has no declared type and no test calls ${f.name} with plain values`);
+        return { ...p, type: takesNull(kit, code, p.name) ? orNull(type) : type };
+      });
+      return { unit: { file: f.file, symbol: f.symbol }, params, returns: f.returns ?? ANY_VALUE };
+    },
+    harvestRealInputs: async (root, signature) => harvest(root, signature),
+    async harvestDictionary(root, signature): Promise<InputDictionary> {
+      const own = readFileSync(join(resolve(root), signature.unit.file), "utf8");
+      const { cases } = harvest(root, signature);
+      const params = signature.params.map((_, i) => {
+        const seen = new Set<string>();
+        for (const c of cases) if (c.args[i] !== undefined) stringsIn(c.args[i], seen);
+        return [...seen];
+      });
+      return { params, strings: [...new Set([...tests(root).flatMap(stringLiterals), ...stringLiterals(own)])].filter((s) => s.length <= 200).slice(0, 200), edges: caseLetters(own), numbers: numberLiterals(own) };
+    },
+    async runCase(root, signature, cs, env): Promise<ObservationView> {
+      const { command } = await project.prepare(root, false);
+      return own(await runCaseInChild(runner(command), signature, cs, pinned(env), caseOptions()), signature);
+    },
+    async runCases(root, signature, cases, env) {
+      const { command } = await project.prepare(root, false);
+      return (await runCasesInChild(runner(command), signature, cases, pinned(env), caseOptions())).map((o) => (o === undefined ? undefined : own(o, signature)));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The language as the port
+
+/** Kinds of value a language has no type of its own for. */
+export interface Shared {
+  /** Lists, maps and sets are one type. */
+  oneArray?: true;
+  /** What is written as text. */
+  text?: readonly ("bytes" | "decimal")[];
+}
+
+const sharedBy = (kit: LanguageKit): Shared => ({ ...(kit.oneArray ? { oneArray: true } : {}), text: (["bytes", "decimal"] as const).filter((t) => kit.types[t] === kit.types.str) });
+
+/**
+ * A port's value in the shape the original declares, where both mean the same:
+ * a language with one kind of array (`oneArray`) has no separate map or set, and
+ * one without `undefined` answers null for it. A language that has both types
+ * and returns the other one gave a wrong answer.
+ */
+export function inShapeOf(value: Canonical, type: CanonicalType, shared: Shared = {}): Canonical {
+  const { oneArray = false, text = [] } = shared;
+  const to = (v: Canonical, t: CanonicalType): Canonical => inShapeOf(v, t, shared);
+  switch (type.t) {
+    case "str": {
+      if (value.t !== "str" || value.name === undefined) return value;
+      // The name of an enum member follows the naming style of its language: Ascending is "ascending".
+      return { t: "str", v: type.values?.find((v) => plainName(v) === plainName(value.v)) ?? value.v };
+    }
+    case "union": {
+      const maps = value.t === "map" ? type.of.filter((m) => m.t === "map") : [];
+      const fits = maps.find((m) => variantOf(value, m) !== undefined) ?? type.of.find((m) => m.t === value.t);
+      if (fits !== undefined) return to(value, fits);
+      const number = value.t === "int" ? type.of.find((m) => m.t === "float") : undefined;
+      if (number !== undefined) return to(value, number);
+      if (value.t === "null" && type.of.some((m) => m.t === "undefined")) return { t: "undefined" };
+      const map = type.of.find((m) => m.t === "map");
+      return map === undefined || type.of.some((m) => m.t === "list") ? value : to(value, map);
+    }
+    case "undefined":
+      return value.t === "null" ? { t: "undefined" } : value;
+    case "float":
+      // A count returned as an integer type is the same number, when a double holds it exactly.
+      if (value.t === "int" && BigInt(Number(value.v)) === BigInt(value.v)) return float(Number(value.v));
+      return value.t === "decimal" ? float(Number(value.v)) : value;
+    case "decimal":
+      return value.t === "str" && text.includes("decimal") && /^-?\d+(\.\d+)?$/.test(value.v) ? { t: "decimal", v: value.v } : value;
+    case "bytes":
+      return value.t === "str" && text.includes("bytes") ? { t: "bytes", v: Buffer.from(value.v, "utf8").toString("base64") } : value;
+    case "map": {
+      if (value.t === "list" && oneArray) return to({ t: "map", v: value.v.map((x, i): [Canonical, Canonical] => [{ t: "int", v: String(i) }, x]) }, type);
+      if (value.t !== "map") return value;
+      if (value.v[0]?.[0].t === "str" && value.v[0][0].v === "" && value.object) return to({ ...value, v: [...(variantOf(value, type) ?? []), ...value.v.slice(1)] }, type);
+      const field = new Map(type.fields?.map((f) => [f.name, f]));
+      // A property of a declared type follows the naming style of its language: unit_price is unitPrice.
+      const styled = value.object ? new Map(type.fields?.map((f) => [plainName(f.name), f.name])) : new Map<string, string>();
+      const entries = value.v.flatMap(([own, v]): [Canonical, Canonical][] => {
+        // PHP turns the text key "1" into the number 1.
+        const text = own.t === "int" && type.key.t === "str" ? { t: "str" as const, v: own.v } : own;
+        const k = text.t === "str" && !field.has(text.v) && styled.has(plainName(text.v)) ? { t: "str" as const, v: styled.get(plainName(text.v))! } : text;
+        const f = k.t === "str" ? field.get(k.v) : undefined;
+        // A record has a place for every property: null there is a property that was left out.
+        if (f?.optional && v.t === "null" && !(f.type.t === "union" && f.type.of.some((m) => m.t === "null"))) return [];
+        return [[to(k, type.key), to(v, f?.type ?? type.value)]];
+      });
+      return entriesOf(entries, value);
+    }
+    case "list":
+      if (value.t === "map" && value.v.length === 0 && oneArray) return { t: "list", v: [] };
+      // A tuple written as a small record, such as a NamedTuple.
+      if (value.t === "map" && value.object && type.items?.length === value.v.length) return to({ t: "list", v: value.v.map(([, x]) => x) }, type);
+      if (value.t === "bytes") return { t: "list", v: [...Buffer.from(value.v, "base64")].map((b) => to({ t: "int", v: String(b) }, type.of)) };
+      return value.t === "list" ? { ...value, v: value.v.map((x, i) => to(x, type.items?.[i] ?? type.of)) } : value;
+    case "set":
+      // PHP has no set: a list without repeats is one.
+      if (oneArray && value.t === "list" && new Set(value.v.map((x) => JSON.stringify(x))).size === value.v.length) return to({ t: "set", v: value.v }, type);
+      return value.t === "set" ? { t: "set", v: value.v.map((x) => to(x, type.of)) } : value;
+    default:
+      return value;
+  }
+}
+
+/**
+ * The property of the original that says which variant an object is, for an
+ * object of an enum: its runner puts the variant under a property without a name.
+ */
+function variantOf(value: Canonical, type: CanonicalType): [Canonical, Canonical][] | undefined {
+  const first = value.t === "map" ? value.v[0] : undefined;
+  if (type.t !== "map" || first?.[0].t !== "str" || first[0].v !== "" || first[1].t !== "str") return undefined;
+  const name = plainName(first[1].v);
+  for (const f of type.fields ?? []) {
+    const v = f.type.t === "str" ? f.type.values?.find((x) => plainName(x) === name) : undefined;
+    if (v !== undefined) return [[{ t: "str", v: f.name }, { t: "str", v }]];
+  }
+  return undefined;
+}
+
+/** A port's Observation in the shape of the original's signature. */
+export function shaped(o: ObservationView, signature: UnitSignature, shared: Shared = {}): ObservationView {
+  if (o.kind === "missing") return o;
+  const mutated: MutatedArg[] = o.mutated.map((m) => ({ ...m, value: signature.params[m.position] === undefined ? m.value : inShapeOf(m.value, signature.params[m.position]!.type, shared) }));
+  return o.kind === "return" ? { ...o, value: inShapeOf(o.value, signature.returns, shared), mutated } : { ...o, mutated };
+}
+
+/** An argument with its records marked, so a runner can tell a record from a dictionary. */
+export function marked(value: Canonical, type: CanonicalType): Canonical {
+  const t = type.t === "union" ? type.of.find((m) => m.t === value.t) : type;
+  if (value.t === "list" && t?.t === "list") return { ...value, v: value.v.map((x, i) => marked(x, t.items?.[i] ?? t.of)) };
+  if (value.t !== "map" || t?.t !== "map") return value;
+  const entries = value.v.map(([k, x]): [Canonical, Canonical] => [k, marked(x, t.fields?.find((f) => k.t === "str" && f.name === k.v)?.type ?? t.value)]);
+  return t.fields === undefined ? { t: "map", v: entries } : { t: "map", v: entries, object: true };
+}
+
+export function createKitTarget(kit: LanguageKit): TargetAdapter {
+  const project = new KitProject(kit);
+  const shared = sharedBy(kit);
+  const ready = new Set<string>();
+  const sent = (signature: UnitSignature, c: Case): Case => ({ ...c, args: c.args.map((a, i) => (signature.params[i] === undefined ? a : marked(a, signature.params[i]!.type))) });
+  const portOf = async (portDir: string, signature: UnitSignature): Promise<{ command: ChildCommand; signature: UnitSignature } | string> => {
+    if (!ready.has(resolve(portDir))) return `the ${kit.title} port in ${portDir} is not built`;
+    const { command, functions } = await project.prepare(portDir, false);
+    const f = matchFunction(functions.filter((x) => !x.whole), signature.unit, signature.params.length, kit.title);
+    if (typeof f === "string") return f;
+    if (f.error !== undefined) return `${f.symbol}: ${f.error}`;
+    return { command: runner(command), signature: { ...signature, unit: { file: f.file, symbol: f.symbol } } };
+  };
+  return {
+    portFiles: (portDir) => filesUnder(resolve(portDir), kit.file).filter((f) => !kit.test.test(f)),
+    async build(portDir, signature): Promise<BuildResult> {
+      ready.delete(resolve(portDir));
+      try {
+        const { functions } = await project.prepare(portDir);
+        const f = signature === undefined ? undefined : matchFunction(functions.filter((x) => !x.whole), signature.unit, signature.params.length, kit.title);
+        const problem = typeof f === "string" ? f : f?.error === undefined ? undefined : `${f.symbol}: ${f.error}`;
+        if (problem !== undefined) return { exitCode: 1, output: problem };
+      } catch (e) {
+        if (e instanceof KitBuildError) return { exitCode: e.exitCode || 1, output: e.output };
+        return { exitCode: 1, output: (e as Error).message };
+      }
+      ready.add(resolve(portDir));
+      return { exitCode: 0, output: "" };
+    },
+    async runCase(portDir, signature, cs, env): Promise<ObservationView> {
+      const p = await portOf(portDir, signature);
+      return typeof p === "string" ? { kind: "missing", reason: p } : shaped(await runCaseInChild(p.command, p.signature, sent(signature, cs), pinned(env), caseOptions()), signature, shared);
+    },
+    async runCases(portDir, signature, cases, env) {
+      const p = await portOf(portDir, signature);
+      if (typeof p === "string") return cases.map((): ObservationView => ({ kind: "missing", reason: p }));
+      return (await runCasesInChild(p.command, p.signature, cases.map((c) => sent(signature, c)), pinned(env), caseOptions())).map((o) => (o === undefined ? undefined : shaped(o, signature, shared)));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// How a port has to look
+
+/** Type names every language or its library already has. */
+const TAKEN = new Set(["Array", "Boolean", "Date", "Error", "Function", "List", "Map", "Number", "Object", "Option", "Record", "Result", "Set", "String", "Type", "Vec"]);
+
+/** The types of a port that need a declaration of their own, each under a name that says where it was seen first. */
+export class NamedTypes {
+  private readonly names = new Map<string, string>();
+  private declared: string[] = [];
+  private owner = "";
+
+  /** The types that follow belong to this function. */
+  begin(owner: string): void {
+    this.owner = inCase(owner, "pascal");
+  }
+
+  /** The types declared since the last call. */
+  take(): string[] {
+    return this.declared.splice(0);
+  }
+
+  /** `members` are names of the type's own parts, which it must not share in some languages. */
+  protected named(hint: string, t: CanonicalType, body: (name: string) => string, members: readonly string[] = []): string {
+    const key = JSON.stringify(t);
+    const known = this.names.get(key);
+    if (known !== undefined) return known;
+    const word = inCase(hint, "pascal");
+    const used = new Set([...TAKEN, ...this.names.values(), ...members]);
+    let name = used.has(word) || !/^[A-Z]/.test(word) ? `${this.owner}${word}` : word;
+    for (let n = 2; used.has(name); n++) name = `${this.owner}${word}${n}`;
+    this.names.set(key, name);
+    this.declared.push(body(name));
+    return name;
+  }
+}
+
+/** The types of a port as `kit` spells them. */
+class KitTypes extends NamedTypes {
+  constructor(private readonly kit: LanguageKit) {
+    super();
+  }
+
+  /** `inside` is set for a member of another type and for a value that may be missing. */
+  type(t: CanonicalType, hint: string, inside = false): string {
+    const { kit } = this;
+    if (t.t === "undefined") return kit.types.null;
+    if (t.t === "union") {
+      const rest = t.of.filter((m) => m.t !== "null" && m.t !== "undefined");
+      const missing = rest.length < t.of.length;
+      if (rest.length === 0) return kit.types.null;
+      if (rest.length > 1 && kit.anyOf === undefined) return kit.any;
+      const type = rest.length === 1 ? this.type(rest[0]!, hint, inside || missing) : kit.anyOf!([...new Set(rest.map((m) => this.type(m, hint, true)))]);
+      return missing ? kit.optional.replace("T", () => type) : type;
+    }
+    const words = kit.words.split(" ");
+    if (t.t === "map" && t.fields?.every((f) => /^[A-Za-z]\w*$/.test(f.name) && !words.includes(f.name))) {
+      const fields = (): PortField[] =>
+        t.fields!.map((f) => ({
+          name: f.name,
+          type: this.type(f.optional && f.type.t !== "union" ? { t: "union", of: [f.type, { t: "undefined" }] } : f.type, f.name),
+          given: this.type(f.type, f.name, true),
+          optional: f.optional === true,
+        }));
+      if (kit.shape !== undefined) return kit.shape(fields());
+      if (kit.record !== undefined) return this.named(hint, t, (name) => kit.record!(name, fields()), t.fields.map((f) => inCase(f.name, "pascal")));
+    }
+    const name = kit.spelled?.[t.t] ?? kit.types[t.t];
+    if (t.t === "list" || t.t === "set") return name.replace("T", () => this.type(t.of, hint, true));
+    if (t.t === "map") return name.replace("K", () => this.type(t.key, hint, true)).replace(/V(?=\W*$)/, () => this.type(t.value, hint, true));
+    return (inside ? kit.boxed?.[t.t] : undefined) ?? name;
+  }
+}
+
+export function inCase(name: string, style: LanguageKit["naming"]): string {
+  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/).filter((w) => w !== "");
+  if (words.length === 0) return name;
+  if (style === "snake") return words.map((w) => w.toLowerCase()).join("_");
+  const title = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join("");
+  return style === "pascal" ? title : title.charAt(0).toLowerCase() + title.slice(1);
+}
+
+/** `name`, or `name_` when it is a word of the language. */
+export const notWord = (name: string, words: string): string => (words.split(" ").includes(name) ? `${name}_` : name);
+
+/** Names a port can give these parameters: no word of its language, and none twice. */
+export function portNames(params: readonly ParamSignature[], words: string, spelled: (name: string) => string): string[] {
+  const used = new Set<string>();
+  return params.map((p, i) => {
+    const own = spelled(p.name);
+    let name = /^[A-Za-z]\w*$/.test(own) ? notWord(own, words) : `arg${i + 1}`;
+    while (used.has(name)) name += "_";
+    used.add(name);
+    return name;
+  });
+}
+
+export function kitStyle(kit: LanguageKit): PortStyle {
+  const left = (p: ParamSignature): boolean => p.type.t === "union" && p.type.of.some((m) => m.t === "undefined");
+  return {
+    signatures: () => {
+      const types = new KitTypes(kit);
+      return (sig) => {
+        const symbol = lastPart(sig.unit.symbol);
+        types.begin(symbol);
+        const names = portNames(sig.params, kit.paramWords ?? kit.words, (name) => inCase(name, kit.naming === "snake" ? "snake" : "camel"));
+        const params = sig.params.map((p, i) => ({ name: names[i]!, type: types.type(p.type, p.name), optional: sig.params.slice(i).every(left) }));
+        const declared = kit.declare(notWord(inCase(symbol, kit.naming), kit.words), params, types.type(sig.returns, `${symbol}Result`));
+        return [...types.take(), declared].join("\n");
+      };
+    },
+    rules: kit.rules,
+  };
+}
+
+/** Folder of a runner program inside the package. */
+export const harnessDir = (id: string): string => join(PROJECT_ROOT, "harness", id);

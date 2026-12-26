@@ -68,10 +68,10 @@ describe("adapter registry", () => {
     expect(reg.get("alpha->beta").targetLang).toBe("beta");
   });
 
-  it("stops on an unknown pair, listing every registered pair, before any toolchain query", async () => {
+  it("stops on an unknown pair, naming the languages a port can be in, before any toolchain query", async () => {
     const reg = createRegistry([pair("alpha", "beta"), pair("gamma", "beta")]);
     expect(() => reg.get("alpha->delta")).toThrow(UnknownPairError);
-    expect(() => reg.tables("alpha->delta")).toThrow(/alpha->beta, gamma->beta/);
+    expect(() => reg.tables("alpha->delta")).toThrow('unknown language pair "alpha->delta". From alpha, a port can be in: beta.');
     const { audit, path } = tmpAudit();
     const err = await reg.checkToolchains("alpha->delta", { audit }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnknownPairError);

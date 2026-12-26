@@ -19,7 +19,9 @@ Canonical_Value type. One JSON line goes to stdout:
   suffix of it ("mod" and "pkg.mod" both match "src/pkg/mod.py").
 - Literals: None, bool, int, float, str, bytes, negative numbers, list, tuple
   (as list), set, dict of literals, ``Decimal("1.5")`` and ``float("nan")``/
-  ``float("inf")``/``float("-inf")``.
+  ``float("inf")``/``float("-inf")``; a call of a record class of the project
+  (dataclass, NamedTuple, TypedDict ...) with literals, as an object with its
+  defaults filled in; a member of an Enum of the project (``Color.RED``).
 - A call to the Unit with any other argument, a keyword or ``*``/``**`` argument, or
   more than ``max_args`` arguments is skipped and counted in "skipped". Duplicate
   calls are kept (the Recorder drops them).
@@ -37,6 +39,8 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import twinport_signature as _sig  # noqa: E402
+
 SKIP_DIRS = frozenset({"__pycache__", "node_modules", "venv", "env", "site-packages", "build", "dist"})
 MAX_DEPTH = 64
 
@@ -47,6 +51,14 @@ class RequestError(Exception):
 
 class NotLiteral(Exception):
     pass
+
+
+class Record(list):
+    """(name, value) pairs of an object."""
+
+
+class Member(tuple):
+    """(tag, payload text) of an Enum member."""
 
 
 def module_name(rel: str) -> str:
@@ -85,10 +97,42 @@ def dotted(node) -> str | None:
     return None
 
 
-def literal(node, depth: int = 1):
+def of_project(node, scope):
+    """The object or Enum member an expression makes from a class of the project; None when it is neither."""
+    name = dotted(node.func if isinstance(node, ast.Call) else node.value if isinstance(node, ast.Attribute) else None)
+    found = scope.find(name) if scope is not None and name else None
+    if not isinstance(found, tuple):
+        return None
+    at, cls = found
+    try:
+        if isinstance(node, ast.Attribute):
+            if not isinstance(cls, ast.ClassDef) or _sig.record_kind(at, cls) != "enum":
+                return None
+            tag, members = _sig.enum_values(at, cls)
+            return Member((tag, members[node.attr])) if node.attr in members else None
+        fields = _sig.record_fields(at, cls)
+    except _sig.Unsupported:
+        return None
+    if fields is None or len(node.args) > len(fields) or any(k.arg is None for k in node.keywords):
+        return None
+    given = {f.name: (v, scope) for f, v in zip(fields, node.args)}
+    given.update({k.arg: (k.value, scope) for k in node.keywords})
+    for f in fields:
+        if f.name not in given and f.default is not None:
+            given[f.name] = (f.default, f.scope)
+        elif f.name not in given and not f.optional:
+            raise NotLiteral(f"{f.name} has no value")
+    return Record((f.name, literal(*given[f.name][:1], scope=given[f.name][1])) for f in fields if f.name in given)
+
+
+def literal(node, depth: int = 1, scope=None):
     """The Python value of a literal argument; raises NotLiteral."""
     if depth > MAX_DEPTH:
         raise NotLiteral("nests too deep")
+    if isinstance(node, (ast.Call, ast.Attribute)):
+        made = of_project(node, scope)
+        if made is not None:
+            return made
     if isinstance(node, ast.Constant):
         v = node.value
         if v is None or isinstance(v, (bool, int, float, str, bytes)):
@@ -100,9 +144,9 @@ def literal(node, depth: int = 1):
             raise NotLiteral("sign on a non-number")
         return -v if isinstance(node.op, ast.USub) else v
     if isinstance(node, (ast.List, ast.Tuple)):
-        return [literal(e, depth + 1) for e in node.elts]
+        return [literal(e, depth + 1, scope) for e in node.elts]
     if isinstance(node, ast.Set):
-        members = [literal(e, depth + 1) for e in node.elts]
+        members = [literal(e, depth + 1, scope) for e in node.elts]
         try:
             return set(members)
         except TypeError:
@@ -112,9 +156,9 @@ def literal(node, depth: int = 1):
         for k, v in zip(node.keys, node.values):
             if k is None:
                 raise NotLiteral("** in a dict")
-            key = literal(k, depth + 1)
+            key = literal(k, depth + 1, scope)
             try:
-                out[key] = literal(v, depth + 1)
+                out[key] = literal(v, depth + 1, scope)
             except TypeError:
                 raise NotLiteral("unhashable dict key") from None
         return out
@@ -158,6 +202,10 @@ def encode(x) -> dict:
         return {"t": "bytes", "v": base64.b64encode(x).decode("ascii")}
     if isinstance(x, decimal.Decimal):
         return {"t": "decimal", "v": format(x, "f")}
+    if isinstance(x, Record):
+        return {"t": "map", "v": [[encode(k), encode(v)] for k, v in x], "object": True}
+    if isinstance(x, Member):
+        return {"t": x[0], "v": x[1]}
     if isinstance(x, list):
         return {"t": "list", "v": [encode(m) for m in x]}
     if isinstance(x, set):
@@ -204,9 +252,35 @@ def is_unit_call(node: ast.Call, symbol: str, names: set, prefixes: set) -> bool
     return name[: -len(symbol) - 1] in prefixes
 
 
+def defaults_of(root: str, own: str, symbol: str) -> list:
+    """The default of each positional parameter of a function of the module; None where there is none."""
+    try:
+        with open(os.path.join(root, *own.split("/")), "rb") as fh:
+            body = ast.parse(fh.read()).body
+    except (SyntaxError, ValueError, OSError):
+        return []
+    for fn in body:
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == symbol:
+            count = len(fn.args.posonlyargs) + len(fn.args.args)
+            return [None] * (count - len(fn.args.defaults)) + fn.args.defaults
+    return []
+
+
+def filled(args: list, defaults: list, scope) -> list:
+    """The arguments with the defaults the call relies on: a port may have no defaults of its own."""
+    rest = defaults[len(args):]
+    if any(d is None for d in rest):
+        return args
+    try:
+        return args + [encode(literal(d, scope=scope)) for d in rest]
+    except NotLiteral:
+        return args
+
+
 def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
     unit_module = module_name(rel)
     own = rel.replace("\\", "/")
+    defaults = defaults_of(root, own, symbol)[:max_args]
     cases, skipped, files = [], 0, []
     for test in test_files(root, own):
         path = os.path.join(root, *test.split("/"))
@@ -224,12 +298,13 @@ def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
             continue
         files.append(test)
         calls.sort(key=lambda n: (n.lineno, n.col_offset))
+        scope = _sig.Scope(root, test, tree)
         for call in calls:
             if call.keywords or len(call.args) > max_args or any(isinstance(a, ast.Starred) for a in call.args):
                 skipped += 1
                 continue
             try:
-                cases.append([encode(literal(a)) for a in call.args])
+                cases.append(filled([encode(literal(a, scope=scope)) for a in call.args], defaults, _sig.Scope.of(root, own)))
             except NotLiteral:
                 skipped += 1
     return {"cases": cases, "skipped": skipped, "files": files}

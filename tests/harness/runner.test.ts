@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CaseEnv } from "../../src/adapters/types.js";
 import type { Canonical } from "../../src/engine/canonical.js";
-import { type ChildCommand, runCaseInChild } from "../../src/engine/child-runner.js";
+import { type ChildCommand, runCaseInChild, runCasesInChild } from "../../src/engine/child-runner.js";
 import type { CanonicalType, MutatedArg, ObservationView, ParamSignature } from "../../src/engine/types.js";
 import { findGo, findPython, requireToolchain } from "../helpers/toolchains.js";
 
@@ -41,6 +41,20 @@ function run(r: Runner, file: string, symbol: string, args: Canonical[], opts: {
     { ...env, ...opts.env, vars: { ...env.vars, ...r.vars } },
     { toolchainVars: r.toolchainVars, timeoutMs: opts.timeoutMs },
   );
+}
+
+/** The same Cases in one process; checks that each gives what a process of its own gives. */
+async function together(r: Runner, file: string, symbol: string, argLists: Canonical[][], opts: { mutable?: number[] } = {}): Promise<void> {
+  const params: ParamSignature[] = argLists[0].map((_, i) => ({ name: `p${i}`, type: ANY, mutable: opts.mutable?.includes(i) }));
+  const seen = await runCasesInChild(
+    r.cmd,
+    { unit: { file, symbol }, params, returns: ANY },
+    argLists.map((args) => ({ origin: "generated", seed: env.seed, args })),
+    { ...env, vars: { ...env.vars, ...r.vars } },
+    { toolchainVars: r.toolchainVars },
+  );
+  expect(seen).toEqual(await Promise.all(argLists.map((args) => run(r, file, symbol, args, opts))));
+  expect(seen).not.toContain(undefined);
 }
 
 const returns = (value: Canonical, stdout = "", mutated: MutatedArg[] = []): ObservationView => ({ kind: "return", value, stdout, mutated });
@@ -105,6 +119,14 @@ describe("Node runner (harness/node/runner.mjs)", () => {
       { t: "bool", v: true },
     );
     expect(await run(node, F, "echo", [value])).toEqual(returns(value));
+  });
+
+  it("gives the same Observations for several Cases in one process", async () => {
+    await together(node, F, "shout", [[str("an")], [str("bo")], [str("an")]]);
+    await together(node, F, "push", [[list(int(1))], [list()], [list(int(1), int(2))]], { mutable: [0] });
+    await together(node, F, "stamp", [[], [], []]);
+    await together(node, F, "rejectLater", [[str("x")], [str("y")]]);
+    await together(node, F, "add", [[int(1), int(2)], [int(1), { t: "undefined" }], [str("a"), str("b")]]);
   });
 
   it("reports a missing symbol as a missing Observation", async () => {
@@ -172,6 +194,14 @@ describe("Python runner (harness/python/twinport_runner.py)", () => {
     const r = await run(py, F, "echo", [{ t: "map", v: [[list(int(1)), int(2)]] }]);
     expect(r).toEqual({ kind: "missing", reason: expect.stringMatching(/^input cannot be built: map key of type list/) });
     expect((await run(py, F, "echo", [{ t: "undefined" }])).kind).toBe("missing");
+  });
+
+  it("gives the same Observations for several Cases in one process", async () => {
+    await together(py, F, "shout", [[str("an")], [str("bo")], [str("an")]]);
+    await together(py, F, "push", [[list(int(1))], [list()], [list(int(1), int(2))]], { mutable: [0] });
+    await together(py, F, "stamp", [[], [], []]);
+    await together(py, F, "fail", [[str("x")], [str("y")]]);
+    await together(py, F, "echo", [[int(1)], [{ t: "undefined" }], [str("a")]]);
   });
 });
 
@@ -245,5 +275,13 @@ describe("Go runner (harness/go/runner/main.go.tmpl)", () => {
 
   it("hands the pinned clock to the port through the PinHook", async () => {
     expect(await run(gor, F, "Stamp", [])).toEqual(returns(int(Date.parse(INSTANT))));
+  });
+
+  it("gives the same Observations for several Cases in one process", async () => {
+    await together(gor, F, "Shout", [[str("an")], [str("bo")], [str("an")]]);
+    await together(gor, F, "Push", [[list(int(1))], [list()], [list(int(1), int(2))]], { mutable: [0] });
+    await together(gor, F, "Stamp", [[], [], []]);
+    await together(gor, F, "Boom", [[int(1)], [int(-1)], [int(0)]]);
+    await together(gor, F, "Small", [[int(1)], [int(300)], [int(2)]]);
   });
 });

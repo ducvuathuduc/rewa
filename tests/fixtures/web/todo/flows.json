@@ -1,0 +1,23 @@
+{
+  "schema": "rewa.web-flows/1",
+  "flows": [
+    {
+      "name": "list",
+      "steps": [
+        { "goto": "/" },
+        { "expectVisible": { "role": "heading", "name": "Việc cần làm" } },
+        { "snapshot": "list" }
+      ]
+    },
+    {
+      "name": "add",
+      "steps": [
+        { "goto": "/" },
+        { "fill": { "label": "Việc mới" }, "value": "Học Solid" },
+        { "click": { "role": "button", "name": "Thêm" } },
+        { "expectVisible": { "text": "Học Solid" } },
+        { "snapshot": "added" }
+      ]
+    }
+  ]
+}

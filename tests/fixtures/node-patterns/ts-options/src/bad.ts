@@ -1,7 +1,5 @@
-export interface Opts {
-  k?: number;
-}
+export type Count = () => number;
 
-export function mid(options: Opts = {}, n: number): number {
-  return n + (options.k ?? 0);
+export function mid(options: Count = () => 0, n: number): number {
+  return n + options();
 }

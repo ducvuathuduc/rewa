@@ -28,6 +28,13 @@ Values on the wire (Canonical_Value):
           bytes/bytearray/memoryview, Decimal, list/tuple -> list, dict -> map,
           set/frozenset -> set, datetime -> datetime (a naive value is read in the
           pinned zone; the zone is the ZoneInfo key, omitted for UTC).
+
+The annotations of the Unit say more than the wire does. A map is built into the
+dataclass, NamedTuple, TypedDict or class with an annotated ``__init__`` the parameter
+declares, a text or an integer into the member of its Enum, a list into its tuple,
+at every depth. An object is written back as a map of its public data (``object``),
+an Enum member as twinport_signature.py declares it: its text, the integer of an
+IntEnum, else its name. rewa_port.py uses the same functions for a port.
 """
 
 from __future__ import annotations
@@ -44,13 +51,20 @@ _STDERR = sys.stderr
 import twinport_preamble as _pre  # noqa: E402  (must precede the Unit's import)
 
 import base64 as _b64  # noqa: E402
+import collections.abc as _abc  # noqa: E402
+import dataclasses as _dc  # noqa: E402
 import datetime as _dt  # noqa: E402
 import decimal as _decimal  # noqa: E402
+import enum as _enum  # noqa: E402
+import functools as _functools  # noqa: E402
 import importlib as _importlib  # noqa: E402
+import inspect as _inspect  # noqa: E402
 import io as _io  # noqa: E402
 import json as _json  # noqa: E402
 import math as _math  # noqa: E402
 import os as _os  # noqa: E402
+import types as _types  # noqa: E402
+import typing as _t  # noqa: E402
 
 PROTOCOL_VERSION = 1
 STDOUT_CAP_BYTES = 1_048_576
@@ -58,6 +72,7 @@ MAX_VALUE_DEPTH = 64
 
 _UTC = _dt.timezone.utc
 _EPOCH = _dt.datetime(1970, 1, 1, tzinfo=_UTC)
+_REAL_DATETIME = _dt.datetime
 
 
 class HarnessError(Exception):
@@ -166,6 +181,195 @@ def decode(c, depth: int = 1):
     raise Unbuildable(f"unknown Canonical tag {t!r}")
 
 
+# --- Declared types ---------------------------------------------------------------------
+
+def _typing_only(module) -> dict:
+    """The names a module imports for type checkers only, under ``if TYPE_CHECKING``."""
+    import ast
+
+    out: dict = {}
+    try:
+        body = ast.parse(_inspect.getsource(module)).body
+    except (OSError, TypeError, SyntaxError):
+        return out
+    for node in body:
+        if isinstance(node, ast.If) and ast.unparse(node.test).rsplit(".", 1)[-1] == "TYPE_CHECKING":
+            for line in node.body:
+                try:
+                    exec(compile(ast.Module([line], []), "<types>", "exec"), {"__package__": module.__package__, "__name__": module.__name__}, out)
+                except Exception:  # noqa: BLE001  (a name nobody can import stays unknown)
+                    pass
+    return out
+
+
+def hints_of(x) -> dict:
+    """The resolved annotations of a function or a class; empty when a name in them cannot be found."""
+    try:
+        return _t.get_type_hints(x)
+    except Exception:  # noqa: BLE001
+        pass
+    module = sys.modules.get(getattr(x, "__module__", None) or "")
+    if module is None:
+        return {}
+    added = {n: v for n, v in _typing_only(module).items() if n not in vars(module)}
+    vars(module).update(added)
+    try:
+        return _t.get_type_hints(x)
+    except Exception:  # noqa: BLE001
+        return {}
+    finally:
+        for n in added:
+            vars(module).pop(n, None)
+
+
+def options(hint) -> list:
+    """The members of a union, or the hint alone; None stands for "not declared"."""
+    if hint is _t.Any or hint is object or isinstance(hint, _t.TypeVar) or hint is _inspect.Parameter.empty:
+        return [None]
+    if isinstance(hint, str):
+        return [None]
+    if type(hint).__name__ == "TypeAliasType":
+        return options(hint.__value__)
+    origin = _t.get_origin(hint)
+    if type(origin).__name__ == "TypeAliasType":
+        return options(origin.__value__)
+    if origin is _t.Union or origin is getattr(_types, "UnionType", _t.Union):
+        return [m for a in _t.get_args(hint) for m in options(a)]
+    if origin is _t.Annotated or origin is _t.Final:
+        return options(_t.get_args(hint)[0])
+    if origin is _t.Literal:
+        return [type(v) for v in _t.get_args(hint)]
+    if hasattr(hint, "__supertype__"):
+        return options(hint.__supertype__)
+    return [hint]
+
+
+def is_typeddict(cls) -> bool:
+    return isinstance(cls, type) and issubclass(cls, dict) and hasattr(cls, "__total__")
+
+
+@_functools.lru_cache(maxsize=None)
+def fields_of(cls) -> dict | None:
+    """Names and types of a record type: dataclass, NamedTuple or TypedDict."""
+    if not isinstance(cls, type):
+        return None
+    if _dc.is_dataclass(cls):
+        names = [f.name for f in _dc.fields(cls) if f.init]
+    elif issubclass(cls, tuple) and hasattr(cls, "_fields"):
+        names = list(cls._fields)
+    elif is_typeddict(cls):
+        names = list(cls.__annotations__)
+    else:
+        return None
+    hints = hints_of(cls)
+    return {n: hints.get(n, _t.Any) for n in names}
+
+
+@_functools.lru_cache(maxsize=None)
+def made_from(cls) -> dict | None:
+    """Names and types of a record type, or of what the constructor of any other class takes when all of it is annotated."""
+    fields = fields_of(cls)
+    if fields is not None or not isinstance(cls, type) or issubclass(cls, (str, int, float, bytes, list, tuple, dict, set, frozenset, _enum.Enum)):
+        return fields
+    try:
+        params = list(_inspect.signature(cls).parameters.values())
+    except (TypeError, ValueError):
+        return None
+    if not params or any(p.annotation is p.empty or p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in params):
+        return None
+    hints = {**hints_of(cls), **hints_of(cls.__init__)}
+    return {p.name: hints.get(p.name, p.annotation) for p in params}
+
+
+@_functools.lru_cache(maxsize=None)
+def required(cls) -> set:
+    """The fields a record cannot be made without."""
+    if is_typeddict(cls):
+        return set(cls.__required_keys__)
+    if _dc.is_dataclass(cls):
+        return {f.name for f in _dc.fields(cls) if f.init and f.default is _dc.MISSING and f.default_factory is _dc.MISSING}
+    if issubclass(cls, tuple):
+        return set(cls._fields) - set(getattr(cls, "_field_defaults", {}))
+    return {p.name for p in _inspect.signature(cls).parameters.values() if p.default is p.empty}
+
+
+def is_a(hint, *kinds) -> bool:
+    base = _t.get_origin(hint) or hint
+    return isinstance(base, type) and issubclass(base, kinds)
+
+
+def build(c, hint, depth: int = 1):
+    """The value of ``c`` as an argument annotated ``hint``; without a class in the hint it is what the wire says."""
+    if not isinstance(c, dict) or depth > MAX_VALUE_DEPTH + 1:
+        return decode(c, depth)
+    t, v = c.get("t"), c.get("v")
+    if _t.get_origin(hint) is _t.Literal:
+        x = decode(c, depth)
+        for m in _t.get_args(hint):
+            if m == x and type(m) is type(x) or isinstance(m, _enum.Enum) and encode(m).get("v") == v:
+                return m
+        raise Unbuildable(f"{x!r} is none of {_t.get_args(hint)}")
+    named = [o for o in options(hint) if o is not None]
+    if t in ("str", "int"):
+        for o in named:
+            for m in o if is_a(o, _enum.Enum) else ():
+                if encode(m) == {"t": t, "v": v}:
+                    return m
+        if named and all(is_a(o, _enum.Enum, type(None)) for o in named):
+            raise Unbuildable(f"no {named[0].__name__} for {v!r}")
+    elif t in ("list", "set"):
+        for o in named:
+            args = _t.get_args(o)
+            if is_a(o, tuple) and t == "list" and fields_of(o) is None:
+                many = len(args) == 2 and args[1] is Ellipsis
+                if args and not many and len(args) != len(v):
+                    continue
+                return tuple(build(x, args[0] if many else args[i] if args else _t.Any, depth + 1) for i, x in enumerate(v))
+            if is_a(o, set, frozenset, _abc.Set) and t == "set":
+                made = {_hashable(build(x, args[0] if args else _t.Any, depth + 1), "set member") for x in v}
+                return frozenset(made) if is_a(o, frozenset) else made
+            if is_a(o, list, _abc.Iterable) and t == "list" and not is_a(o, str, bytes, dict, _abc.Mapping, _abc.Set, tuple):
+                return [build(x, args[0] if args else _t.Any, depth + 1) for x in v]
+    elif t == "map":
+        why = None
+        names = {k["v"] for k, _ in v if k.get("t") == "str"}
+        for o in (_t.get_origin(o) or o for o in named):
+            fields = made_from(o)
+            if fields is None:
+                continue
+            if len(names) < len(v) or not required(o) <= names <= set(fields):
+                why = f"{o.__name__} is made from {', '.join(fields)}, not from {', '.join(sorted(names)) or 'these keys'}"
+                continue
+            try:
+                given = {k["v"]: build(x, fields[k["v"]], depth + 1) for k, x in v}
+                return given if is_typeddict(o) else o(**given)
+            except Unbuildable as e:
+                why = str(e)
+            except Exception as e:  # noqa: BLE001  (a class may refuse a value)
+                why = f"{o.__name__} refuses the values: {type(e).__name__}: {e}"
+        for o in named:
+            if is_a(o, dict, _abc.Mapping) and not is_typeddict(o):
+                k, x = (*_t.get_args(o), _t.Any, _t.Any)[:2]
+                return {_hashable(build(a, k, depth + 1), "map key"): build(b, x, depth + 1) for a, b in v}
+        if why is not None:
+            raise Unbuildable(why)
+        if c.get("object") and named:
+            raise Unbuildable(f"no class of {hint} takes an object")
+    return decode(c, depth)
+
+
+def data_of(x) -> list | None:
+    """The names of the public data of an object; None for a value that is no record."""
+    if _dc.is_dataclass(x) and not isinstance(x, type):
+        return [f.name for f in _dc.fields(x)]
+    if isinstance(x, tuple) and hasattr(x, "_fields"):
+        return list(x._fields)
+    if isinstance(x, (type, str, bytes, bytearray, memoryview, int, float, list, tuple, dict, set, frozenset, _decimal.Decimal, _dt.datetime, _REAL_DATETIME, type(None), _abc.Iterator)) or callable(x):
+        return None
+    slots = [n for n in made_from(type(x)) or {} if hasattr(x, n)]
+    return [n for n in dict.fromkeys([*slots, *getattr(x, "__dict__", {})]) if not n.startswith("_")] or None
+
+
 # --- Canonical_Value encoding ---------------------------------------------------------
 
 def _float_text(f: float) -> str:
@@ -198,6 +402,8 @@ def encode(x, depth: int = 1) -> dict:
         raise HarnessError(f"result nests deeper than {MAX_VALUE_DEPTH} levels (or is cyclic)")
     if x is None:
         return {"t": "null"}
+    if isinstance(x, _enum.Enum) and not isinstance(x, (str, int)):
+        return {"t": "str", "v": x.value if all(isinstance(m.value, str) for m in type(x)) else x.name}
     if isinstance(x, bool):
         return {"t": "bool", "v": x}
     if isinstance(x, int):
@@ -205,7 +411,7 @@ def encode(x, depth: int = 1) -> dict:
     if isinstance(x, float):
         return {"t": "float", "v": _float_text(x)}
     if isinstance(x, str):
-        return {"t": "str", "v": x}
+        return {"t": "str", "v": str.__str__(x)}
     if isinstance(x, (bytes, bytearray, memoryview)):
         return {"t": "bytes", "v": _b64.b64encode(bytes(x)).decode("ascii")}
     if isinstance(x, _decimal.Decimal):
@@ -214,11 +420,14 @@ def encode(x, depth: int = 1) -> dict:
         return {"t": "decimal", "v": format(x, "f")}
     if isinstance(x, _dt.datetime):
         return _datetime(x)
+    names = data_of(x)
+    if names is not None:
+        return {"t": "map", "v": [[encode(n), encode(getattr(x, n), depth + 1)] for n in names], "object": True}
     if isinstance(x, (list, tuple)):
         return {"t": "list", "v": [encode(m, depth + 1) for m in x]}
-    if isinstance(x, dict):
+    if isinstance(x, _abc.Mapping):
         return {"t": "map", "v": [[encode(k, depth + 1), encode(m, depth + 1)] for k, m in x.items()]}
-    if isinstance(x, (set, frozenset)):
+    if isinstance(x, _abc.Set):
         return {"t": "set", "v": [encode(m, depth + 1) for m in x]}
     raise HarnessError(f"a {type(x).__name__} has no Canonical_Value form")
 
@@ -283,13 +492,18 @@ def _emit(obs: dict) -> None:
     _PROTO_OUT.flush()
 
 
-def run(root: str) -> dict:
-    c = parse_case(sys.stdin.buffer.read())
-    # Pin before the import so module-level clock and random reads are pinned too.
-    _pre.apply_pinned(c["env"])
-    fn = load_unit(root, c["unit"])
+def annotations(fn) -> list:
+    """The annotation of each parameter a Case line gives a value for."""
+    hints = hints_of(fn)
     try:
-        args = [decode(a) for a in c["args"]]
+        return [hints.get(p, _t.Any) for p in _inspect.signature(fn).parameters]
+    except (TypeError, ValueError):
+        return []
+
+
+def run(c: dict, fn, hints: list) -> dict:
+    try:
+        args = [build(a, hints[i] if i < len(hints) else _t.Any) for i, a in enumerate(c["args"])]
     except Unbuildable as e:
         return {"v": PROTOCOL_VERSION, "kind": "unbuildable", "reason": str(e)}
 
@@ -305,6 +519,8 @@ def run(root: str) -> dict:
             import asyncio
 
             result = asyncio.run(result)
+        if isinstance(result, _abc.Iterator):
+            result = list(result)  # a generator runs, prints and may raise while it is read
         outcome = {"kind": "return", "value": None, "result": result}
     except BaseException as e:  # noqa: BLE001  (every Unit exception is an outcome)
         outcome = {"kind": "throw", "error": {"kind": type(e).__name__, "message": str(e)}}
@@ -325,13 +541,25 @@ def run(root: str) -> dict:
 
 def main() -> None:
     root = sys.argv[1] if len(sys.argv) > 1 else _os.getcwd()
+    fn = None
+    hints: list = []
     try:
-        obs = run(root)
+        # One line is one Case. Several Cases of one Unit share this process and the imported module.
+        lines = sys.stdin.buffer.read().split(b"\n")
+        if len(lines) > 1 and lines[-1] == b"":
+            lines.pop()
+        for line in lines:
+            c = parse_case(line)
+            # Pin before the import so module-level clock and random reads are pinned too.
+            _pre.apply_pinned(c["env"])
+            if fn is None:
+                fn = load_unit(root, c["unit"])
+                hints = annotations(fn)
+            _emit(run(c, fn, hints))
     except (HarnessError, ValueError) as e:
         _STDERR.write(f"twinport runner: {e}\n")
         _STDERR.flush()
         _os._exit(2)
-    _emit(obs)
     # Skip interpreter shutdown: threads or atexit hooks left by the Unit must not
     # delay the exit or write after the Observation line.
     _os._exit(0)

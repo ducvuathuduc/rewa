@@ -7,7 +7,7 @@
 //   discoverUnits      twinport_signature.py discover <root>
 //   readSignature      twinport_signature.py signature <root> <file> <symbol>
 //   harvestRealInputs  twinport_harvest.py <root> <file> <symbol> <max_args>
-//   runCase            twinport_runner.py <root>, through runCaseInChild (one fresh child per Case)
+//   runCase, runCases  twinport_runner.py <root>, through runCaseInChild and runCasesInChild
 //
 // The signature and harvest programs read source text with `ast` and import
 // nothing, so the checkout is never executed or written (Requirement 3.8); every
@@ -15,7 +15,9 @@
 //
 // Signature rules (decided here, see twinport_signature.py): a parameter or return
 // with no type hint, or `Any`, gets PYTHON_ANY (null | bool | int | float | str) and
-// is listed in `untyped`; a hint with no Canonical_Value form, `*args`, `**kwargs`
+// is listed in `untyped`; a dataclass, NamedTuple, TypedDict or class with an
+// annotated `__init__` is an object with `fields`, an Enum or Literal a text or
+// integer with `values`; a hint with no Canonical_Value form, `*args`, `**kwargs`
 // or a keyword-only parameter without a default makes readSignature throw
 // PythonSignatureError naming each one.
 //
@@ -23,15 +25,17 @@
 // PYTHONHASHSEED=0 and PYTHONIOENCODING=utf-8 (fixed hash order and stdout
 // encoding), plus the user-declared variables, which win.
 
-import { existsSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { Canonical } from "../../engine/canonical.js";
-import { CASE_TIME_LIMIT_MS, type ChildCommand, childEnv, runCaseInChild, runChild } from "../../engine/child-runner.js";
+import { CASE_TIME_LIMIT_MS, type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import { canonicalSchema } from "../../engine/harness-protocol.js";
 import type { Case, CanonicalType, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
-import type { CaseEnv, CaseResult, HarvestResult, SourceAdapter, ToolchainReq } from "../types.js";
+import type { CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, ToolchainReq } from "../types.js";
+import { marked } from "./kit.js";
+import { caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
 
 /** Directory of the Python harness programs (`<package root>/harness/python`). */
 export const PYTHON_HARNESS_DIR = fileURLToPath(new URL("../../../harness/python/", import.meta.url));
@@ -131,8 +135,16 @@ export interface PythonAdapterOptions {
 const canonicalTypeSchema: z.ZodType<CanonicalType> = z.lazy(() =>
   z.union([
     z.object({ t: z.enum(["null", "undefined", "bool", "int", "float", "str", "bytes", "datetime", "decimal"]) }).strict(),
-    z.object({ t: z.enum(["list", "set"]), of: canonicalTypeSchema }).strict(),
-    z.object({ t: z.literal("map"), key: canonicalTypeSchema, value: canonicalTypeSchema }).strict(),
+    z.object({ t: z.enum(["int", "str"]), values: z.array(z.string()).min(1) }).strict(),
+    z.object({ t: z.literal("list"), of: canonicalTypeSchema, items: z.array(canonicalTypeSchema).optional() }).strict(),
+    z.object({ t: z.literal("set"), of: canonicalTypeSchema }).strict(),
+    z.object({
+      t: z.literal("map"),
+      key: canonicalTypeSchema,
+      value: canonicalTypeSchema,
+      object: z.literal(true).optional(),
+      fields: z.array(z.object({ name: z.string(), type: canonicalTypeSchema, optional: z.literal(true).optional() }).strict()).optional(),
+    }).strict(),
     z.object({ t: z.literal("union"), of: z.array(canonicalTypeSchema).min(1) }).strict(),
   ]),
 ) as z.ZodType<CanonicalType>;
@@ -140,6 +152,7 @@ const canonicalTypeSchema: z.ZodType<CanonicalType> = z.lazy(() =>
 const unitRefSchema = z.object({ file: z.string().min(1), symbol: z.string().min(1) }).strict();
 
 const discoverSchema = z.array(unitRefSchema);
+const leftOutSchema = z.array(z.object({ file: z.string().min(1), symbol: z.string().min(1), reason: z.string() }).strict());
 
 const signatureSchema = z
   .object({
@@ -228,7 +241,15 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     return detail;
   }
 
-  async function harvestDetail(repoRoot: string, signature: UnitSignature): Promise<HarvestResult & { files: string[] }> {
+  const harvested = new WeakMap<UnitSignature, Promise<HarvestResult & { files: string[] }>>();
+  /** The test files are read once for a signature, though a run asks for the Cases and for the words in them. */
+  function harvestDetail(repoRoot: string, signature: UnitSignature): Promise<HarvestResult & { files: string[] }> {
+    const known = harvested.get(signature) ?? harvest(repoRoot, signature);
+    harvested.set(signature, known);
+    return known;
+  }
+
+  async function harvest(repoRoot: string, signature: UnitSignature): Promise<HarvestResult & { files: string[] }> {
     checkUnitRef(signature.unit);
     const out = await tool(
       "harvest",
@@ -237,13 +258,28 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       repoRoot,
       harvestSchema,
     );
-    const cases: Case[] = out.cases.map((args: Canonical[]) => ({ origin: "real", args }));
+    // A TypedDict is written as a dict in a test; only its type tells that it is a record.
+    const cases: Case[] = out.cases.map((args: Canonical[]) => ({ origin: "real", args: args.map((a, i) => (signature.params[i] === undefined ? a : marked(a, signature.params[i]!.type))) }));
     return { cases, skipped: out.skipped, files: out.files };
   }
+
+  const runner = (repoRoot: string): ChildCommand => ({ command: python, args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
+  const pinned = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars } });
+  /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
+  const asRecords = (o: CaseResult, { params, returns }: UnitSignature): CaseResult => {
+    if (o.kind === "missing") return o;
+    const mutated = o.mutated.map((m) => ({ ...m, value: params[m.position] === undefined ? m.value : marked(m.value, params[m.position]!.type) }));
+    return o.kind === "return" ? { ...o, value: marked(o.value, returns), mutated } : { ...o, mutated };
+  };
+  const caseOptions: RunCaseOptions = { toolchainVars: PYTHON_ENV_VARS, parentEnv: opts.parentEnv, keyValues: opts.keyValues, timeoutMs: opts.caseTimeoutMs ?? CASE_TIME_LIMIT_MS };
 
   return {
     async discoverUnits(repoRoot: string): Promise<UnitRef[]> {
       return tool("discover", "twinport_signature.py", ["discover", repoRoot], repoRoot, discoverSchema);
+    },
+
+    async leftOut(repoRoot: string) {
+      return tool("discover", "twinport_signature.py", ["left-out", repoRoot], repoRoot, leftOutSchema);
     },
 
     readSignatureDetail,
@@ -263,18 +299,24 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       return { cases, skipped };
     },
 
-    async runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult> {
-      const cmd: ChildCommand = {
-        command: python,
-        args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot],
-        cwd: repoRoot,
-      };
-      return runCaseInChild(cmd, signature, cs, { ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars } }, {
-        toolchainVars: PYTHON_ENV_VARS,
-        parentEnv: opts.parentEnv,
-        keyValues: opts.keyValues,
-        timeoutMs: opts.caseTimeoutMs ?? CASE_TIME_LIMIT_MS,
+    async harvestDictionary(repoRoot: string, signature: UnitSignature): Promise<InputDictionary> {
+      const { cases, files } = await harvestDetail(repoRoot, signature);
+      const params = signature.params.map((_, i) => {
+        const seen = new Set<string>();
+        for (const c of cases) if (c.args[i] !== undefined) stringsIn(c.args[i], seen);
+        return [...seen].slice(0, 200);
       });
+      const own = readFileSync(join(repoRoot, signature.unit.file), "utf8");
+      const text = [own, ...files.map((f) => readFileSync(join(repoRoot, f), "utf8"))].flatMap(stringLiterals);
+      return { params, strings: [...new Set(text)].filter((s) => s.length <= 64).slice(0, 200), edges: caseLetters(own), numbers: numberLiterals(own) };
+    },
+
+    async runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult> {
+      return asRecords(await runCaseInChild(runner(repoRoot), signature, cs, pinned(env), caseOptions), signature);
+    },
+
+    async runCases(repoRoot: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]> {
+      return (await runCasesInChild(runner(repoRoot), signature, cases, pinned(env), caseOptions)).map((o) => (o === undefined ? undefined : asRecords(o, signature)));
     },
   };
 }

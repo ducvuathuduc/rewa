@@ -34,7 +34,7 @@ export interface StartedServer {
 }
 
 export async function startMcpServer(opts: StartOptions = {}): Promise<StartedServer> {
-  const args = ["--import", "tsx", join(PROJECT_ROOT, "src", "mcp", "main.ts")];
+  const args = ["--import", "tsx", join(PROJECT_ROOT, "src", "mcp", "main.ts"), "--tools", "all"];
   if (opts.approve) args.push("--approve");
   if (opts.runsDir !== undefined) args.push("--runs-dir", opts.runsDir);
 

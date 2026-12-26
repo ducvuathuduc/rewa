@@ -33,7 +33,7 @@ interface PairCase {
   /** Source error kind -> target error kind, from the design Error_Map list. */
   errors: Record<string, string>;
   /** Expected inclusive integer width of the target "int" type. */
-  intRange: { min: bigint; max: bigint };
+  intRange: { min: bigint; max: bigint } | "unbounded";
 }
 
 const GO_TARGETS = {
@@ -72,7 +72,7 @@ const PAIRS: PairCase[] = [
     make: tsGoPair,
     typeMap: TS_GO_TYPE_MAP,
     errorMap: TS_GO_ERROR_MAP,
-    targets: { ...GO_TARGETS, decimal: "shopspring/decimal or string" },
+    targets: { ...GO_TARGETS, undefined: "nil", decimal: "shopspring/decimal or string" },
     errors: { RangeError: "panic ErrRange", TypeError: "panic ErrType", Error: "error", timeout: "timeout" },
     intRange: { min: INT64_MIN, max: INT64_MAX },
   },
@@ -119,7 +119,9 @@ const PAIRS: PairCase[] = [
       ZeroDivisionError: "RangeError",
       timeout: "timeout",
     },
-    intRange: { min: -TS_SAFE_MAX, max: TS_SAFE_MAX },
+    // A Python int has no limit and a port may take a bigint. With the safe range here, every function with an int
+    // parameter failed on the integers of the Edge_Set past 2^53, whatever the port did.
+    intRange: "unbounded",
   },
 ];
 
@@ -169,6 +171,7 @@ describe.each(PAIRS)("$name pair tables (task 13.2)", (pc) => {
     expect(int.target).not.toBe(UNSUPPORTED);
     const range = int.targetIntRange;
     expect(range).toBeDefined();
+    if (pc.intRange === "unbounded") return void expect(range).toBe("unbounded");
     expect(range).not.toBe("unbounded");
     if (range === undefined || range === "unbounded") return;
     expect(BigInt(range.min)).toBe(pc.intRange.min);
@@ -219,7 +222,7 @@ describe.each(PAIRS)("$name pair tables (task 13.2)", (pc) => {
     });
     expect(rows).toEqual(expected);
     const intRow = rows.find((r) => r[0] === "int")!;
-    expect(intRow[3]).toBe(`${pc.intRange.min}..${pc.intRange.max}`);
+    expect(intRow[3]).toBe(pc.intRange === "unbounded" ? "unbounded" : `${pc.intRange.min}..${pc.intRange.max}`);
   });
 
   it("prints every Error_Map row in order", () => {
@@ -232,14 +235,14 @@ describe.each(PAIRS)("$name pair tables (task 13.2)", (pc) => {
 });
 
 describe("integer widths across pairs (task 13.2)", () => {
-  it("Go targets use int64 and TypeScript targets use the safe-integer range", () => {
+  it("Go targets use int64, JavaScript to TypeScript the safe-integer range, and Python to TypeScript any integer", () => {
     expect(BigInt(GO_INT64_RANGE.min)).toBe(INT64_MIN);
     expect(BigInt(GO_INT64_RANGE.max)).toBe(INT64_MAX);
     expect(BigInt(TS_SAFE_INT_RANGE.min)).toBe(BigInt(Number.MIN_SAFE_INTEGER));
     expect(BigInt(TS_SAFE_INT_RANGE.max)).toBe(BigInt(Number.MAX_SAFE_INTEGER));
     for (const pc of PAIRS) {
       const int = pc.make().typeMap.find((r) => r.canonical === "int")!;
-      expect(int.targetIntRange).toEqual(pc.targetLang === "go" ? GO_INT64_RANGE : TS_SAFE_INT_RANGE);
+      expect(int.targetIntRange).toEqual(pc.targetLang === "go" ? GO_INT64_RANGE : pc.sourceLang === "python" ? "unbounded" : TS_SAFE_INT_RANGE);
     }
   });
 

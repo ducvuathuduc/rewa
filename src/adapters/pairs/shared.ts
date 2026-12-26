@@ -10,7 +10,9 @@ import { pythonCommand } from "../lang/python.js";
 import { scanNodeUnit } from "../scan/node.js";
 import { scanPythonUnit } from "../scan/python.js";
 import type { NondeterminismSignal } from "../scan/signal.js";
-import type { IntRange } from "../types.js";
+import type { Canonical } from "../../engine/canonical.js";
+import type { CanonicalType } from "../../engine/types.js";
+import type { IntRange, SourceAdapter } from "../types.js";
 
 /** Go `int64`: -2^63 .. 2^63-1. */
 export const GO_INT64_RANGE: IntRange = { min: "-9223372036854775808", max: "9223372036854775807" };
@@ -31,3 +33,49 @@ export const nodeScanner: Scanner = (repoRoot, signature) => toScanSignals(scanN
 /** Scanner for Python source Units; the interpreter is read when the scan runs (TWINPORT_PYTHON, else python/python3). */
 export const pythonScanner: Scanner = async (repoRoot, signature) =>
   toScanSignals(await scanPythonUnit(repoRoot, signature.unit, { python: pythonCommand() }));
+
+const holdsMembers = (t: CanonicalType): boolean => t.t === "list" || t.t === "set" || t.t === "map" || t.t === "bytes" || (t.t === "union" && t.of.some(holdsMembers));
+
+/** Compares what the call did to every list, set, map, byte buffer and object it was given, not only to those the original is known to change. */
+export function watchArguments(source: SourceAdapter): SourceAdapter {
+  const readSignature = source.readSignature.bind(source);
+  source.readSignature = async (...args) => {
+    const sig = await readSignature(...args);
+    return { ...sig, params: sig.params.map((p) => (holdsMembers(p.type) ? { ...p, mutable: true } : p)) };
+  };
+  return source;
+}
+
+/** True when a value is one the declared type allows, at every depth. */
+export function conforms(value: Canonical, type: CanonicalType): boolean {
+  if (type.t === "union") return type.of.some((m) => conforms(value, m));
+  if (value.t === "list" && type.t === "list") {
+    return type.items === undefined ? value.v.every((x) => conforms(x, type.of)) : value.v.length === type.items.length && value.v.every((x, i) => conforms(x, type.items![i]!));
+  }
+  if ((value.t === "bool" || value.t === "int" || value.t === "str" || value.t === "float") && type.t === value.t && type.values !== undefined) return type.values.includes(String(value.v));
+  if (value.t === "int" && type.t === "int" && type.range !== undefined) return BigInt(value.v) >= BigInt(type.range.min) && BigInt(value.v) <= BigInt(type.range.max);
+  if (value.t === "set" && type.t === "set") return value.v.every((x) => conforms(x, type.of));
+  if (value.t === "map" && type.t === "map") {
+    const names = value.v.map(([k]) => (k.t === "str" ? k.v : ""));
+    const field = new Map(type.fields?.map((f) => [f.name, f]));
+    return value.v.every(([k, x], i) => conforms(k, type.key) && (type.fields === undefined ? conforms(x, type.value) : field.has(names[i]!) && conforms(x, field.get(names[i]!)!.type)))
+      && (type.fields ?? []).every((f) => f.optional === true || names.includes(f.name));
+  }
+  return value.t === type.t;
+}
+
+/**
+ * A source whose test calls feed a statically typed target. Suites cast
+ * (`validate(null as any)`) to test untyped callers; the target's declared
+ * parameter cannot receive that value, so the call is counted as skipped
+ * instead of being reported as a Divergence of the port.
+ */
+export function typedInputs(source: SourceAdapter): SourceAdapter {
+  const harvest = source.harvestRealInputs.bind(source);
+  source.harvestRealInputs = async (repoRoot, signature) => {
+    const h = await harvest(repoRoot, signature);
+    const cases = h.cases.filter((c) => c.args.every((v, i) => signature.params[i] === undefined || conforms(v, signature.params[i].type)));
+    return { cases, skipped: h.skipped + h.cases.length - cases.length };
+  };
+  return source;
+}

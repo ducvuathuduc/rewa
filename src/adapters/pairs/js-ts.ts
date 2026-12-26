@@ -10,7 +10,8 @@
 
 import { NodeSourceAdapter, NodeTargetAdapter, nodeToolchain, tscToolchain } from "../lang/node.js";
 import type { AdapterPair, ErrorMapRow, TypeMapRow } from "../types.js";
-import { TS_SAFE_INT_RANGE, nodeScanner } from "./shared.js";
+import { TS_SAFE_INT_RANGE, nodeScanner, watchArguments } from "./shared.js";
+import { typescriptStyle } from "./style.js";
 
 export const JS_TS_PAIR = "javascript->typescript";
 
@@ -43,11 +44,12 @@ export function jsTsPair(): AdapterPair {
     pair: JS_TS_PAIR,
     sourceLang: "javascript",
     targetLang: "typescript",
-    source: () => new NodeSourceAdapter(),
+    source: () => watchArguments(new NodeSourceAdapter()),
     target: () => new NodeTargetAdapter(),
     typeMap: JS_TS_TYPE_MAP.map((r) => ({ ...r })),
     errorMap: JS_TS_ERROR_MAP.map((r) => ({ ...r })),
     toolchains: [nodeToolchain("source"), nodeToolchain("target"), tscToolchain("target")],
+    style: typescriptStyle,
     scanner: nodeScanner,
   };
 }

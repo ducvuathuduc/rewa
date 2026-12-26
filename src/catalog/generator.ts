@@ -1,12 +1,12 @@
 // Catalog_Generator (Requirement 14.5, 14.6, 17.1, 17.2, 17.4, 17.7, 17.8,
 // 17.9, 23.3).
 //
-// Renders the Catalog from `templates/skills/*.md.tmpl`, `templates/agents/*.md.tmpl`
-// and the Language_Pair list: the four gate Skills, one reference page per
-// Language_Pair under the gate Skill, and one Subagent per role.
+// Renders the Catalog from `templates/skills/**/*.md.tmpl`, `templates/agents/*.md.tmpl`
+// and the adapter registry: the Skills with their reference pages, one page per
+// target language under the main Skill, and one Subagent per role.
 //
-// Determinism (Requirement 17.4): the render reads only the templates, the pair
-// table and the Product constant. It adds no timestamp, path, user name or
+// Determinism (Requirement 17.4): the render reads only the templates, the
+// registry and the Product constant. It adds no timestamp, path, user name or
 // machine name, sorts nothing by locale, and writes LF line endings.
 //
 // Failure (Requirement 17.9): every file is rendered in memory first. A
@@ -19,23 +19,19 @@ import { hostname, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { REWA, type Product } from "../product.js";
-import {
-  GATE_SKILLS,
-  PAIR_REFERENCE_TEMPLATE,
-  PAIR_TOOLCHAINS,
-  REFERENCE_PAIRS,
-  REFERENCE_SKILL,
-  ROLES,
-  type CatalogPair,
-  type GateSkill,
-  type Role,
-} from "./task-kinds.js";
+import type { AdapterPair } from "../adapters/types.js";
+import { type CatalogTarget, catalogPairs, catalogTargets } from "./targets.js";
+import { GATE_SKILLS, ROLES, TARGET_SKILL, TARGET_TEMPLATE, type GateSkill, type Role } from "./task-kinds.js";
 
-/** Coding agents the Catalog renders for. Only the invocation lines differ. */
+/** Coding agents the Catalog renders for. */
 export type AgentTarget = "claude" | "codex" | "cursor";
 export const AGENT_TARGETS: readonly AgentTarget[] = ["claude", "codex", "cursor"];
-/** A plugin, or `skills`: the agent-neutral copy at the repository root for `npx skills add`. */
-export type RenderTarget = AgentTarget | "skills";
+/**
+ * A plugin; `skills`: the agent-neutral copy at the repository root for
+ * `npx skills add`; or `setup`: the single file `rewa setup` installs, which
+ * has no reference pages next to it.
+ */
+export type RenderTarget = AgentTarget | "skills" | "setup";
 
 /** The npm package plugins and Skills launch with `npx -y <package>@<version>`. */
 export const DEFAULT_PACKAGE_NAME = "rewa-agents";
@@ -66,8 +62,6 @@ export interface CatalogEntry {
   readonly kind: "skill" | "agent";
   readonly name: string;
   readonly description: string;
-  /** Language_Pair id, or null for the gate Skills and every Subagent ("all pairs"). */
-  readonly pair: string | null;
   /** Gate Skill title for a Skill, role title for a Subagent. */
   readonly title: string;
   readonly template: string;
@@ -77,9 +71,10 @@ export interface CatalogEntry {
   readonly content: string;
 }
 
-/** A per-pair reference page under the gate Skill: `skills/<cli>-gate/references/<pair slug>.md`. */
+/** A page next to a Skill: `skills/<name>/references/<page>.md`. */
 export interface CatalogReference {
-  readonly pair: string;
+  /** Target language id or page name. */
+  readonly page: string;
   readonly template: string;
   readonly path: string;
   readonly content: string;
@@ -94,28 +89,13 @@ export interface Catalog {
 
 export interface GenerateOptions {
   readonly templatesDir?: string;
-  /** Pairs that get a reference page under the gate Skill. Default: every registered pair. */
-  readonly pairs?: readonly CatalogPair[];
+  /** Pairs the texts name and whose targets get a page. Default: every registered pair that is not experimental. */
+  readonly pairs?: readonly AdapterPair[];
   readonly product?: Product;
   readonly agent?: RenderTarget;
   readonly skills?: readonly GateSkill[];
   readonly roles?: readonly Role[];
   readonly packageName?: string;
-}
-
-/** How a person starts a Skill or Subagent in each coding agent (Requirement 15.3, 17.6). */
-export function invocation(agent: RenderTarget, kind: "skill" | "agent", name: string, product: Product = REWA): string {
-  const plugin = product.cliName;
-  switch (agent) {
-    case "skills":
-      return `\`/${name}\` in clients that list Skills as commands, or by asking for the \`${name}\` Skill`;
-    case "claude":
-      return kind === "skill" ? `\`/${plugin}:${name}\` in Claude Code` : `the \`${plugin}:${name}\` subagent in Claude Code`;
-    case "codex":
-      return `\`$${name}\` in Codex`;
-    case "cursor":
-      return kind === "skill" ? `\`/${name}\` in Cursor` : `the \`${name}\` agent in Cursor`;
-  }
 }
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g;
@@ -148,17 +128,21 @@ function finalNewline(text: string): string {
 
 /** The gate rule every file-editing Skill carries (Requirement 14.6, 17.7). */
 export const GATE_RULE_TEMPLATE = [
-  "## Definition of done",
-  "",
-  "Never report a port as correct unless `check` returns status `passed` and `verify` replays its receipt with decision `passed`.",
-  "At any other status, report each witness and the receipt or run path, and stop.",
-  "Take the result from the `check` and `verify` output only, never from your own reading of the code.",
+  'Call a port correct only after the gate prints PASSED. A pass is strong evidence, not a proof, and "not checked" is not a pass.',
+  "Never change the original's code, the recorded cases or a report to get a pass. Never add a branch for one listed input.",
 ].join("\n");
 
-function readTemplate(templatesDir: string, sub: "skills" | "agents", file: string): { text: string; label: string } {
+/** The last lines of the main Skill: which page or help text holds the rest. */
+const DETAILS = {
+  pages:
+    "Read one page when you need it: `references/<target>.md` (rules and traps of that language), `references/apps.md` (command-line programs), `references/web.md` (web apps). A receipt that another person can replay: the `{{gateSkill}}` Skill.",
+  help: "A command-line program: `{{cli}} app replay --help`. A web app: `{{cli}} web check --help`. A Node.js upgrade: `{{cli}} upgrade --help`.",
+};
+
+function readTemplate(templatesDir: string, sub: "skills" | "skills/references" | "agents", file: string): { text: string; label: string } {
   const label = `templates/${sub}/${file}`;
   try {
-    return { text: readFileSync(join(templatesDir, sub, file), "utf8"), label };
+    return { text: readFileSync(join(templatesDir, ...sub.split("/"), file), "utf8"), label };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code ?? "read error";
     throw new CatalogRenderError(label, "template", `cannot read the template (${code})`);
@@ -245,13 +229,30 @@ function checkClean(content: string, template: string, forbidden: readonly strin
   }
 }
 
+const bullets = (xs: readonly string[]): string => xs.map((x) => `- ${x}`).join("\n");
+
+function targetParams(t: CatalogTarget, product: Product): Record<string, string> {
+  const own = new RegExp(`\\b${REWA.displayName}\\b`, "g");
+  return {
+    target: t.title,
+    targetId: t.id,
+    sources: t.sources.join(", "),
+    toolchains: t.toolchains.map((c) => `\`${c}\``).join(" and "),
+    rules: bullets(t.rules.map((r) => r.replace(own, product.displayName))),
+    types: `${t.types.join(". ")}.`,
+    errors: t.errors.length === 0 ? "Keep the name of the original error." : `${t.errors.join(". ")}.`,
+    traps: t.traps.length === 0 ? "None measured yet." : bullets(t.traps),
+  };
+}
+
 /**
  * Render the whole Catalog in memory. Throws `CatalogRenderError` on the first
  * failure; nothing is written.
  */
 export function generateCatalog(options: GenerateOptions = {}): Catalog {
   const templatesDir = options.templatesDir ?? DEFAULT_TEMPLATES_DIR;
-  const pairs = options.pairs ?? REFERENCE_PAIRS;
+  const pairs = options.pairs ?? catalogPairs();
+  const targets = catalogTargets(pairs);
   const product = options.product ?? REWA;
   const agent = options.agent ?? "claude";
   const gateSkills = options.skills ?? GATE_SKILLS;
@@ -259,62 +260,59 @@ export function generateCatalog(options: GenerateOptions = {}): Catalog {
   const forbidden = forbiddenValues(templatesDir);
 
   const skillName = (slug: string): string => `${product.cliName}-${slug}`;
-  const referencePath = (pair: CatalogPair): string => `references/${pair.slug}.md`;
   const base: Record<string, string> = {
     product: product.displayName,
     cli: product.cliName,
-    plugin: product.cliName,
     npmPackage: options.packageName ?? DEFAULT_PACKAGE_NAME,
+    portSkill: skillName("port"),
     gateSkill: skillName("gate"),
-    reviewSkill: skillName("review"),
-    guardSkill: skillName("repair-guard"),
-    packageSkill: skillName("package-port"),
-    pairList: pairs.map((pair) => `- \`${pair.id}\`: [${referencePath(pair)}](${referencePath(pair)})`).join("\n"),
+    examplePair: pairs[0]?.pair ?? "",
+    sourceIds: [...new Set(pairs.map((p) => p.sourceLang))].join(", "),
+    targetIds: targets.map((t) => t.id).join(", "),
   };
+  base.details = renderTemplate(agent === "setup" ? DETAILS.help : DETAILS.pages, base, "details");
 
   const renderOne = (
     kind: "skill" | "agent",
-    sub: "skills" | "agents",
     file: string,
     name: string,
     title: string,
     editsFiles: boolean,
     compatibility?: string,
   ): CatalogEntry => {
-    const { text, label } = readTemplate(templatesDir, sub, file);
+    const { text, label } = readTemplate(templatesDir, kind === "skill" ? "skills" : "agents", file);
     const params: Record<string, string> = {
       ...base,
       name,
       title,
-      invocation: invocation(agent, kind, name, product),
+      gateRule: GATE_RULE_TEMPLATE,
       ...(compatibility === undefined ? {} : { compatibility }),
     };
-    params.gateRule = renderTemplate(GATE_RULE_TEMPLATE, params, label);
     const content = finalNewline(renderTemplate(text, params, label));
     const fm = parseFrontmatter(content, label);
     checkEntry(fm, name, label);
     if (kind === "skill") checkSkill(fm, content, label);
-    if (editsFiles && !content.includes(params.gateRule)) {
+    if (editsFiles && !content.includes(GATE_RULE_TEMPLATE)) {
       throw new CatalogRenderError(label, "gateRule", "a Skill that edits files must place {{gateRule}}");
     }
     checkClean(content, label, forbidden);
     const path = kind === "skill" ? `skills/${name}/SKILL.md` : `agents/${name}.md`;
-    return { kind, name, description: fm.description, pair: null, title, template: label, editsFiles, path, content };
+    return { kind, name, description: fm.description, title, template: label, editsFiles, path, content };
   };
 
-  const skills = gateSkills.map((s) => renderOne("skill", "skills", s.template, skillName(s.slug), s.title, s.editsFiles, s.compatibility));
-  const agents = roles.map((r) => renderOne("agent", "agents", r.template, r.slug, r.title, false));
+  const skills = gateSkills.map((s) => renderOne("skill", s.template, skillName(s.slug), s.title, s.editsFiles, s.compatibility));
+  const agents = roles.map((r) => renderOne("agent", r.template, r.slug, r.title, false));
 
   const references: CatalogReference[] = [];
-  if (gateSkills.some((s) => s.slug === REFERENCE_SKILL)) {
-    const { text, label } = readTemplate(templatesDir, "skills", PAIR_REFERENCE_TEMPLATE);
-    for (const pair of pairs) {
-      const toolchains = PAIR_TOOLCHAINS[pair.id] ?? `${pair.params.source} and ${pair.params.target} toolchains`;
-      const params = { ...base, ...pair.params, pair: pair.id, pairSlug: pair.slug, toolchains };
-      const content = finalNewline(renderTemplate(text, params, label));
-      checkClean(content, label, forbidden);
-      references.push({ pair: pair.id, template: label, path: `skills/${skillName(REFERENCE_SKILL)}/${referencePath(pair)}`, content });
-    }
+  const page = (slug: string, name: string, sub: "skills" | "skills/references", file: string, params: Record<string, string>): void => {
+    const { text, label } = readTemplate(templatesDir, sub, file);
+    const content = finalNewline(renderTemplate(text, params, label));
+    checkClean(content, label, forbidden);
+    references.push({ page: name, template: label, path: `skills/${skillName(slug)}/references/${name}.md`, content });
+  };
+  for (const s of gateSkills) {
+    if (s.slug === TARGET_SKILL) for (const t of targets) page(s.slug, t.id, "skills", TARGET_TEMPLATE, { ...base, ...targetParams(t, product) });
+    for (const name of s.references) page(s.slug, name, "skills/references", `${name}.md.tmpl`, base);
   }
 
   for (const list of [skills, agents, references.map((r) => ({ name: r.path, template: r.template, kind: "reference" }))]) {
@@ -326,6 +324,7 @@ export function generateCatalog(options: GenerateOptions = {}): Catalog {
   }
   return { agent, skills, references, agents };
 }
+
 /** The counts line every surface copies (Requirement 17.3). */
 export function countsLine(catalog: Catalog): string {
   return `Catalog: ${catalog.skills.length} Skills, ${catalog.agents.length} Subagents`;
@@ -348,7 +347,7 @@ export interface GeneratorIo {
   err(text: string): void;
 }
 
-const USAGE = "Usage: catalog-generator [--out <dir>] [--agent claude|codex|cursor|skills] [--templates <dir>]";
+const USAGE = "Usage: catalog-generator [--out <dir>] [--agent claude|codex|cursor|skills|setup] [--templates <dir>]";
 
 /**
  * Command entry. Prints the counts line. Exit 0 on success, 1 on a render
@@ -368,7 +367,7 @@ export function runGenerator(argv: readonly string[], io: GeneratorIo, product: 
     if (flag === "--out") outDir = value;
     else if (flag === "--templates") templatesDir = value;
     else if (flag === "--agent") {
-      if (!(AGENT_TARGETS as readonly string[]).includes(value) && value !== "skills") {
+      if (![...AGENT_TARGETS, "skills", "setup"].includes(value)) {
         io.err(`catalog: unknown agent: ${value}\n${USAGE}\n`);
         return 2;
       }

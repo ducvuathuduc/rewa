@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   NodeSourceAdapter,
   NodeTargetAdapter,
+  SignatureCache,
   SignatureError,
   isTestPath,
   nodeToolchain,
@@ -171,7 +172,8 @@ describe("TypeScript source", () => {
     expect(greet.params[1]).toEqual({ name: "loud", type: { t: "union", of: [{ t: "undefined" }, { t: "bool" }] } });
     expect((await a.readSignature(tsRoot, { file: "src/math.ts", symbol: "later" })).returns).toEqual({ t: "float" });
     expect((await a.readSignature(tsRoot, { file: "src/math.ts", symbol: "scale" })).params[0].type).toEqual({ t: "list", of: { t: "float" } });
-    await expect(a.readSignature(tsRoot, { file: "src/math.ts", symbol: "bag" })).rejects.toThrow(SignatureError);
+    const bag = await a.readSignature(tsRoot, { file: "src/math.ts", symbol: "bag" });
+    expect(bag.params[0].type).toEqual({ t: "map", key: { t: "str" }, value: { t: "float" }, object: true, fields: [{ name: "a", type: { t: "float" } }] });
     await expect(a.readSignature(tsRoot, { file: "src/math.ts", symbol: "nope" })).rejects.toThrow(/exports no function nope/);
   });
 
@@ -184,9 +186,10 @@ describe("TypeScript source", () => {
       [float(2), float(2)],
       [float(1), float(2)],
       [float(0.5), float(-3)],
+      [float(4), float(1)], // add(x, 1) with const x = 4
     ]);
     expect(r.cases.every((c) => c.origin === "real")).toBe(true);
-    expect(r.skipped).toBe(2);
+    expect(r.skipped).toBe(1);
 
     const greet = await a.readSignature(tsRoot, { file: "src/math.ts", symbol: "greet" });
     const g = await a.harvestRealInputs(tsRoot, greet);
@@ -195,6 +198,32 @@ describe("TypeScript source", () => {
       [str("bo"), { t: "bool", v: true }],
     ]);
     expect(g.skipped).toBe(0);
+  });
+
+  it("reports what the call did to a list with NaN and to values it needs as bigint", async () => {
+    const a = new NodeSourceAdapter({ workDir: work });
+    const root = join(base, "changes");
+    write(root, {
+      "index.ts": [
+        "export function rotate(xs: number[]): void { xs.push(xs.shift()!); }",
+        "export function bump(xs: bigint[]): void { xs.forEach((x, i) => { xs[i] = x + 1n; }); }",
+        "export function tick(row: { id: bigint; seen: string[] }): bigint { row.seen.push(`${row.id}`); return row.id * 2n; }",
+        "",
+      ].join("\n"),
+    });
+    const after = async (symbol: string, arg: Canonical): Promise<unknown> => {
+      const sig = await a.readSignature(root, { file: "index.ts", symbol });
+      const o = await a.runCase(root, { ...sig, params: sig.params.map((p) => ({ ...p, mutable: true })) }, { origin: "generated", args: [arg] }, ENV);
+      return o.kind === "return" ? { value: o.value, argument: o.mutated[0]!.value } : o;
+    };
+    try {
+      expect(await after("rotate", { t: "list", v: [float(1.5), float(NaN)] })).toMatchObject({ argument: { t: "list", v: [float(NaN), float(1.5)] } });
+      expect(await after("bump", { t: "list", v: [int(1), int(2)] })).toMatchObject({ argument: { t: "list", v: [int(2), int(3)] } });
+      const row = (seen: Canonical[]): Canonical => ({ t: "map", v: [[str("id"), int(7)], [str("seen"), { t: "list", v: seen }]], object: true });
+      expect(await after("tick", row([]))).toMatchObject({ value: int(14), argument: row([str("7")]) });
+    } finally {
+      a.dispose();
+    }
   });
 
   it("runs Cases through the Node runner, retags numbers and leaves the checkout unchanged", async () => {
@@ -384,18 +413,18 @@ describe("Node source: Unit shapes", () => {
     expect(snapshot(root)).toEqual(before);
   });
 
-  it("omits an untyped trailing JavaScript parameter that no Real_Input value shows", async () => {
+  it("reads an untyped options object from the object a test passes", async () => {
     const root = pattern("js-options");
     const a = adapter();
     try {
       const sig = await a.readSignature(root, { file: "index.js", symbol: "label" });
-      expect(sig.params).toEqual([{ name: "n", type: { t: "float" } }]);
-      expect(sig.omitted).toEqual(["options"]);
-      expect(sig.inferred).toEqual(["n"]);
+      expect(sig.params[0]).toEqual({ name: "n", type: { t: "float" } });
+      expect(sig.params[1]).toMatchObject({ name: "options", type: { t: "map", object: true, fields: [{ name: "plus", type: { t: "bool" } }] } });
+      expect(sig.inferred).toEqual(["n", "options"]);
       const h = await a.harvestRealInputs(root, sig);
-      expect(h.cases).toEqual([{ origin: "real", args: [float(1)] }]);
-      expect(h.skipped).toBe(1);
-      expect(await a.runCase(root, sig, h.cases[0], ENV)).toMatchObject({ kind: "return", value: str("1") });
+      expect(h.cases.map((c) => c.args.length)).toContain(2);
+      const plus = h.cases.find((c) => c.args.length === 2 && c.args[1].t === "map")!;
+      expect(await a.runCase(root, sig, plus, ENV)).toMatchObject({ kind: "return", value: str("+2") });
     } finally {
       a.dispose();
     }
@@ -509,6 +538,71 @@ describe("Node source: Unit shapes", () => {
     } finally {
       a.dispose();
     }
+  });
+});
+
+describe("literal types", () => {
+  const FILE = "types.ts";
+  let root: string;
+  beforeAll(() => {
+    root = join(base, "literals");
+    write(root, {
+      [FILE]: [
+        'type Id = string & { readonly __brand: "Id" };',
+        "type Named = { name: string } & { size?: 4 | 8 };",
+        'type Shape = { kind: "circle"; r: number } | { kind: "box"; w: number };',
+        "type Flag = { on: true; level: number } | { on: false };",
+        'export function order(way: "asc" | "desc", width: 4 | 8 = 4): string { return way + width; }',
+        'export function wide(way: "asc" | string): string { return way; }',
+        "export function yes(only: true): boolean { return only; }",
+        "export function id(value: Id): string { return value; }",
+        "export function named(value: Named): string { return value.name; }",
+        "export function shape(value: Shape): string { return value.kind; }",
+        "export function flag(value: Flag): boolean { return value.on; }",
+        "export function each(xs: number[], fn: (x: number) => void, ...more: string[]): void { xs.forEach(fn); more.length = 0; }",
+        "",
+      ].join("\n"),
+    });
+  });
+  const params = async (symbol: string): Promise<CanonicalType[]> => (await new NodeSourceAdapter().readSignature(root, { file: FILE, symbol })).params.map((p) => p.type);
+  const fieldsOf = (t: CanonicalType): Record<string, CanonicalType> => Object.fromEntries((t.t === "map" ? t.fields ?? [] : []).map((f) => [f.name, f.type]));
+
+  it("are the only values a parameter takes", async () => {
+    expect(await params("order")).toEqual([
+      { t: "str", values: ["asc", "desc"] },
+      { t: "union", of: [{ t: "undefined" }, { t: "float", values: ["4", "8"] }] },
+    ]);
+    expect(await params("wide")).toEqual([{ t: "str" }]);
+    expect(await params("yes")).toEqual([{ t: "bool", values: ["true"] }]);
+  });
+
+  it("read a branded text as a text and an intersection as one object", async () => {
+    expect(await params("id")).toEqual([{ t: "str" }]);
+    expect(fieldsOf((await params("named"))[0])).toEqual({ name: { t: "str" }, size: { t: "float", values: ["4", "8"] } });
+  });
+
+  it("keep the tag of each member of a union, a text or a boolean", async () => {
+    const members = async (symbol: string, tag: string): Promise<unknown[]> => {
+      const [t] = await params(symbol);
+      return (t.t === "union" ? t.of : []).map((m) => ({ tag: fieldsOf(m)[tag], others: Object.keys(fieldsOf(m)).filter((k) => k !== tag) }));
+    };
+    expect(await members("shape", "kind")).toEqual(expect.arrayContaining([
+      { tag: { t: "str", values: ["circle"] }, others: ["r"] },
+      { tag: { t: "str", values: ["box"] }, others: ["w"] },
+    ]));
+    expect(await members("flag", "on")).toEqual(expect.arrayContaining([
+      { tag: { t: "bool", values: ["true"] }, others: ["level"] },
+      { tag: { t: "bool", values: ["false"] }, others: [] },
+    ]));
+  });
+
+  it("are read parameter by parameter, a function as one without a form", () => {
+    expect(new SignatureCache().parameters(join(root, FILE), "each")).toEqual([
+      { name: "xs", optional: false, rest: false, callback: false, form: { t: "list", of: { t: "float" } } },
+      { name: "fn", optional: false, rest: false, callback: true },
+      { name: "more", optional: false, rest: true, callback: false, form: { t: "list", of: { t: "str" } } },
+    ]);
+    expect(new SignatureCache().parameters(join(root, FILE), "Shape")).toBeUndefined();
   });
 });
 

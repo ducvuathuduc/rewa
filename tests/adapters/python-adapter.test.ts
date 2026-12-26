@@ -18,8 +18,8 @@ import {
   pythonToolchain,
 } from "../../src/adapters/lang/python.js";
 import type { CaseEnv } from "../../src/adapters/types.js";
-import type { Canonical } from "../../src/engine/canonical.js";
-import type { UnitSignature } from "../../src/engine/types.js";
+import { type Canonical, object } from "../../src/engine/canonical.js";
+import type { CanonicalType, UnitSignature } from "../../src/engine/types.js";
 import { findPython, requireToolchain } from "../helpers/toolchains.js";
 
 const root = join(__dirname, "..", "fixtures", "python-adapter");
@@ -106,7 +106,7 @@ describe("Python Source_Adapter", () => {
     expect(h.files).toEqual(["tests/test_ops.py", "tests/test_unit.py"]);
 
     const greet = await py.readSignature(root, { file: OPS, symbol: "greet" });
-    expect(await py.harvestRealInputs(root, greet)).toEqual({ cases: [{ origin: "real", args: [str("Lan")] }], skipped: 0 });
+    expect(await py.harvestRealInputs(root, greet)).toEqual({ cases: [{ origin: "real", args: [str("Lan"), { t: "null" }] }], skipped: 0 });
   });
 
   it("runs a Case and captures the return value and stdout", async () => {
@@ -146,6 +146,83 @@ describe("Python Source_Adapter", () => {
 
   it("leaves the checkout unchanged (no __pycache__, no edits)", () => {
     expect(snapshot(root)).toEqual(before);
+  });
+});
+
+describe("types of Python code (tests/fixtures/python-types)", () => {
+  const types = join(__dirname, "..", "fixtures", "python-types");
+  const TYPES = "shop/ops.py";
+  let py: PythonSourceAdapter;
+  requireToolchain(() => {
+    py = createPythonSource({ python: findPython() });
+  }, 60_000);
+
+  const list = (...v: Canonical[]): Canonical => ({ t: "list", v });
+  const nul: Canonical = { t: "null" };
+  const obj = (o: Record<string, Canonical>): Canonical => object(Object.entries(o));
+  /** An object type with these fields; a name that ends in "?" may be left out. */
+  const record = (fields: Record<string, CanonicalType>): CanonicalType => {
+    const all = Object.entries(fields).map(([name, type]) => (name.endsWith("?") ? { name: name.slice(0, -1), type, optional: true as const } : { name, type }));
+    const kinds = [...new Map(all.flatMap(({ type: t }) => (t.t === "union" ? t.of : [t])).map((t) => [JSON.stringify(t), t])).values()];
+    return { t: "map", key: { t: "str" }, value: kinds.length === 1 ? kinds[0]! : { t: "union", of: kinds }, object: true, fields: all };
+  };
+  const INT: CanonicalType = { t: "int" };
+  const FLOAT: CanonicalType = { t: "float" };
+  const STR: CanonicalType = { t: "str" };
+  const listOf = (of: CanonicalType): CanonicalType => ({ t: "list", of });
+  const orNull = (t: CanonicalType): CanonicalType => ({ t: "union", of: [t, { t: "null" }] });
+  const RANGE = record({ start: INT, end: INT });
+  const PAIR = record({ left: PYTHON_ANY, right: PYTHON_ANY });
+  const SIZE = record({ w: FLOAT, h: FLOAT });
+  const ITEM = record({ sku: STR, count: INT, tags: listOf(STR), size: orNull(SIZE) });
+  const ACCOUNT = record({ owner: STR, cents: INT });
+  const shape = (kind: string): CanonicalType => record({ kind: { t: "str", values: [kind] }, size: FLOAT });
+  const tree = (children: CanonicalType): CanonicalType => record({ value: INT, children });
+  const item = (count: number, ...tags: string[]): Canonical => obj({ sku: str("a"), count: int(count), tags: list(...tags.map(str)), size: nul });
+  const color: CanonicalType = { t: "str", values: ["red", "green"] };
+  const level: CanonicalType = { t: "int", values: ["1", "5"] };
+  const step: CanonicalType = { t: "str", values: ["START", "STOP"] };
+
+  // [kind of type, Unit, parameter types, returned type, arguments, returned value, changed first argument]
+  const KINDS: [string, string, CanonicalType[], CanonicalType, Canonical[], Canonical, Canonical?][] = [
+    ["NamedTuple", "shift", [RANGE, INT], RANGE, [obj({ start: int(1), end: int(4) }), int(2)], obj({ start: int(3), end: int(4) })],
+    ["namedtuple", "flip", [PAIR], PAIR, [obj({ left: int(1), right: str("b") })], obj({ left: str("b"), right: int(1) })],
+    ["TypedDict", "bill", [listOf(record({ name: STR, "price?": FLOAT }))], FLOAT, [list(obj({ name: str("pen"), price: float("1.5") }), obj({ name: str("cap") }))], float("2")],
+    ["dataclass", "restock", [ITEM, INT], INT, [item(1, "old"), int(2)], int(3), item(3, "old", "new")],
+    ["frozen dataclass with slots", "grow", [orNull(SIZE)], orNull(SIZE), [obj({ w: float("1.5"), h: float("2") })], obj({ w: float("3"), h: float("2") })],
+    ["class with an annotated __init__", "pay", [listOf(ACCOUNT), INT], ACCOUNT, [list(obj({ owner: str("An"), cents: int(1) })), int(5)], obj({ owner: str("An"), cents: int(6) }), list(obj({ owner: str("An"), cents: int(6) }))],
+    ["Enum, IntEnum and Literal", "paint", [color, level, { t: "str", values: ["fast", "slow"] }], { t: "map", key: color, value: level }, [str("green"), int(1), str("fast")], { t: "map", v: [[str("green"), int(5)]] }],
+    ["Enum without texts", "follow", [step], step, [str("START")], str("STOP")],
+    ["union of dataclasses", "area", [{ t: "union", of: [shape("circle"), shape("square")] }], FLOAT, [obj({ kind: str("square"), size: float("2") })], float("4")],
+    ["class that holds itself", "deep", [tree(listOf(tree({ t: "list", of: { t: "null" }, items: [] })))], INT, [obj({ value: int(1), children: list(obj({ value: int(2), children: list() })) })], int(2)],
+    ["alias, Mapping and Iterable", "counts", [{ t: "map", key: STR, value: listOf(ITEM) }, listOf(STR)], { t: "map", key: STR, value: INT }, [{ t: "map", v: [[str("k"), list(item(2), item(3))]] }, list(str("k"))], { t: "map", v: [[str("k"), int(5)]] }],
+    ["tuple", "swap", [{ t: "list", of: { t: "union", of: [INT, STR] }, items: [INT, STR] }], { t: "list", of: { t: "union", of: [STR, INT] }, items: [STR, INT] }, [list(int(1), str("a"))], list(str("a"), int(1))],
+    ["TypeVar and a generator", "chunks", [listOf(PYTHON_ANY), INT], listOf(listOf(PYTHON_ANY)), [list(int(1), float("2.5"), nul), int(2)], list(list(int(1), float("2.5")), list(nul))],
+  ];
+
+  it.each(KINDS)("reads, builds and writes back: %s", async (_, symbol, params, returns, args, value, changed) => {
+    const sig = await py.readSignature(types, { file: TYPES, symbol });
+    expect(sig.params.map((p) => p.type)).toEqual(params);
+    expect(sig.returns).toEqual(returns);
+    const watched = { ...sig, params: sig.params.map((p, i) => (i === 0 ? { ...p, mutable: true } : p)) };
+    const obs = await py.runCase(types, watched, { origin: "generated", args }, env);
+    expect(obs).toEqual({ kind: "return", value, stdout: "", mutated: [{ position: 0, name: sig.params[0]!.name, value: changed ?? args[0] }] });
+  });
+
+  it("reads records and enum members from the calls in tests", async () => {
+    const first = async (symbol: string): Promise<Canonical[]> => (await py.harvestRealInputs(types, await py.readSignature(types, { file: TYPES, symbol }))).cases[0]!.args;
+    expect(await first("shift")).toEqual([obj({ start: int(2), end: int(9) }), int(1)]);
+    expect(await first("bill")).toEqual([list(obj({ name: str("pen"), price: float("1.5") }), obj({ name: str("cap") }))]);
+    expect(await first("restock")).toEqual([obj({ sku: str("a"), count: int(1), tags: list(), size: obj({ w: float("1"), h: float("2") }) }), int(2)]);
+    expect(await first("paint")).toEqual([str("red"), int(1), str("slow")]);
+  });
+
+  it("says why a value does not make an object, and leaves other classes out", async () => {
+    const restock = await py.readSignature(types, { file: TYPES, symbol: "restock" });
+    expect(await py.runCase(types, restock, { origin: "generated", args: [obj({ count: int(1) }), int(1)] }, env)).toEqual({ kind: "missing", reason: expect.stringMatching(/Item is made from sku, count, tags, size, not from count/) });
+    const paint = await py.readSignature(types, { file: TYPES, symbol: "paint" });
+    expect(await py.runCase(types, paint, { origin: "generated", args: [str("blue"), int(1), str("fast")] }, env)).toEqual({ kind: "missing", reason: expect.stringMatching(/no Color for 'blue'/) });
+    await expect(py.readSignature(types, { file: TYPES, symbol: "opened" })).rejects.toThrow(/File.__init__ does not say the type of path/);
   });
 });
 

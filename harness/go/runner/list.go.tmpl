@@ -1,0 +1,268 @@
+// Code generated from harness/go/runner/list.go.tmpl by REWA. DO NOT EDIT.
+//
+// Joins main.go when the program is the original: `runner list` prints one line
+// per exported function, as src/adapters/lang/kit.ts describes. The names come
+// from ../scan, the types from reflection.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+
+	{{.ConstantImport}}
+)
+
+type function struct {
+	owner, name, symbol, file string
+	params                    []string
+	// written holds the parameters that may be written through when they are pointers.
+	written []string
+	// problem says why the function cannot be called.
+	problem string
+}
+
+var functions = []function{
+	{{.Functions}}
+}
+
+// constants holds the exported constants of the program's own text and number types.
+var constants = []any{
+	{{.Constants}}
+}
+
+func init() {
+	original = true
+	if len(os.Args) > 1 && os.Args[1] == "list" {
+		for _, f := range functions {
+			b, err := json.Marshal(describe(f))
+			if err != nil {
+				fail("%s: %v", f.symbol, err)
+			}
+			fmt.Println(string(b))
+		}
+		os.Exit(0)
+	}
+}
+
+// asError is nil for an exported ErrX that is no error.
+func asError(v any) error {
+	err, _ := v.(error)
+	return err
+}
+
+// shape is a CanonicalType of src/engine/types.ts.
+type shape map[string]any
+
+var (
+	null     = shape{"t": "null"}
+	anyValue = shape{"t": "union", "of": []shape{null, {"t": "bool"}, {"t": "int"}, {"t": "float"}, {"t": "str"}}}
+)
+
+func either(of ...shape) shape {
+	var once []shape
+	for _, s := range of {
+		if !slices.ContainsFunc(once, func(o shape) bool { return reflect.DeepEqual(o, s) }) {
+			once = append(once, s)
+		}
+	}
+	if len(once) == 1 {
+		return once[0]
+	}
+	return shape{"t": "union", "of": once}
+}
+
+func describe(f function) map[string]any {
+	line := map[string]any{"owner": f.owner, "name": f.name, "symbol": f.symbol, "file": f.file, "returns": nil}
+	params := make([]map[string]any, len(f.params))
+	for i, name := range f.params {
+		params[i] = map[string]any{"name": name, "type": nil}
+	}
+	line["params"] = params
+	if f.problem != "" {
+		line["error"] = f.problem
+		return line
+	}
+	fn := units[f.symbol]
+	if m, ok := fn.(fresh); ok {
+		fn = m()
+	}
+	t := reflect.TypeOf(fn)
+	for i := range params {
+		s, err := shapeOf(t.In(i), nil)
+		if err != nil {
+			line["error"] = fmt.Sprintf("parameter %s: %v", f.params[i], err)
+			return line
+		}
+		params[i]["type"] = s
+		switch t.In(i).Kind() {
+		case reflect.Slice, reflect.Map:
+			params[i]["mutable"] = true
+		case reflect.Pointer:
+			if slices.Contains(f.written, f.params[i]) {
+				params[i]["mutable"] = true
+			}
+		}
+		if open(t.In(i)) {
+			params[i]["loose"] = true
+		}
+	}
+	returns, err := resultOf(t)
+	if err != nil {
+		line["error"] = fmt.Sprintf("result: %v", err)
+	} else {
+		line["returns"] = returns
+	}
+	return line
+}
+
+func resultOf(t reflect.Type) (shape, error) {
+	var items []shape
+	for i := range t.NumOut() {
+		if i == t.NumOut()-1 && t.Out(i) == errorType {
+			break
+		}
+		s, err := shapeOf(t.Out(i), nil)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, s)
+	}
+	switch {
+	case len(items) == 0:
+		return null, nil
+	case len(items) == 1:
+		return items[0], nil
+	case len(items) == 2 && t.Out(1) == reflect.TypeOf(false):
+		return either(items[0], null), nil
+	}
+	return shape{"t": "list", "of": either(items...), "items": items}, nil
+}
+
+// open tells whether a type leaves its members to the caller.
+func open(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.Slice, reflect.Array, reflect.Pointer, reflect.Map:
+		return open(t.Elem())
+	}
+	return false
+}
+
+// shapeOf gives the CanonicalType of a Go type; `around` holds the structs it is part of.
+func shapeOf(t reflect.Type, around []reflect.Type) (shape, error) {
+	switch {
+	case t == timeType:
+		return shape{"t": "datetime"}, nil
+	case t == bigIntType, t == reflect.PointerTo(bigIntType):
+		return shape{"t": "int"}, nil
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		return shape{"t": "bool"}, nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		half := new(big.Int).Lsh(big.NewInt(1), uint(t.Bits()-1))
+		return named(t, shape{"t": "int", "range": shape{"min": new(big.Int).Neg(half).String(), "max": half.Sub(half, big.NewInt(1)).String()}}), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return named(t, shape{"t": "int", "range": shape{"min": "0", "max": strconv.FormatUint(1<<t.Bits()-1, 10)}}), nil
+	case reflect.Float32:
+		return shape{"t": "float", "single": true}, nil
+	case reflect.Float64:
+		return shape{"t": "float"}, nil
+	case reflect.String:
+		return named(t, shape{"t": "str"}), nil
+	case reflect.Interface:
+		if t.NumMethod() == 0 {
+			return anyValue, nil
+		}
+	case reflect.Pointer:
+		s, err := shapeOf(t.Elem(), around)
+		if err != nil {
+			return nil, err
+		}
+		return either(s, null), nil
+	case reflect.Slice, reflect.Array:
+		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
+			return shape{"t": "bytes"}, nil
+		}
+		s, err := shapeOf(t.Elem(), around)
+		if err != nil {
+			return nil, err
+		}
+		if t.Kind() == reflect.Array {
+			return shape{"t": "list", "of": s, "items": slices.Repeat([]shape{s}, t.Len())}, nil
+		}
+		return shape{"t": "list", "of": s}, nil
+	case reflect.Map:
+		key, err := shapeOf(t.Key(), around)
+		if err != nil {
+			return nil, err
+		}
+		if isSetType(t) {
+			return shape{"t": "set", "of": key}, nil
+		}
+		value, err := shapeOf(t.Elem(), around)
+		if err != nil {
+			return nil, err
+		}
+		return shape{"t": "map", "key": key, "value": value}, nil
+	case reflect.Struct:
+		return structShape(t, around)
+	}
+	return nil, cannot("the type %s has no value form", t)
+}
+
+func structShape(t reflect.Type, around []reflect.Type) (shape, error) {
+	if slices.Contains(around, t) {
+		return nil, cannot("%s contains itself", t)
+	}
+	of, members := fields(t), []shape{}
+	if len(of) == 0 && t.NumField() > 0 {
+		return nil, cannot("%s has no exported fields", t)
+	}
+	types := []shape{}
+	for _, f := range of {
+		if len(f.index) > 1 && t.FieldByIndex(f.index[:1]).Type.Kind() == reflect.Pointer {
+			return nil, cannot("%s embeds a pointer", t)
+		}
+		s, err := shapeOf(f.typ, append(slices.Clone(around), t))
+		if err != nil {
+			return nil, err
+		}
+		members, types = append(members, shape{"name": f.name, "type": s}), append(types, s)
+	}
+	if len(types) == 0 {
+		types = []shape{null}
+	}
+	return shape{"t": "map", "key": shape{"t": "str"}, "value": either(types...), "object": true, "fields": members}, nil
+}
+
+// named adds the constants a program declares for its own type.
+func named(t reflect.Type, s shape) shape {
+	var values []string
+	for _, c := range constants {
+		if reflect.TypeOf(c) == t {
+			values = append(values, fmt.Sprint(reflect.ValueOf(c).Convert(plainType(t))))
+		}
+	}
+	if len(values) > 0 {
+		s["values"] = values
+	}
+	return s
+}
+
+// plainType is the built-in type under a named one, without its String method.
+func plainType(t reflect.Type) reflect.Type {
+	switch {
+	case t.Kind() == reflect.String:
+		return reflect.TypeOf("")
+	case t.Kind() >= reflect.Uint && t.Kind() <= reflect.Uintptr:
+		return reflect.TypeOf(uint64(0))
+	}
+	return reflect.TypeOf(int64(0))
+}

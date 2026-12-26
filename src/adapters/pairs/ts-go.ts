@@ -13,14 +13,15 @@
 import { NodeSourceAdapter, nodeToolchain } from "../lang/node.js";
 import { createGoTargetAdapter, goToolchain } from "../lang/go.js";
 import type { AdapterPair, ErrorMapRow, TypeMapRow } from "../types.js";
-import { GO_INT64_RANGE, nodeScanner } from "./shared.js";
+import { GO_INT64_RANGE, nodeScanner, typedInputs, watchArguments } from "./shared.js";
+import { goStyle } from "./style.js";
 
 export const TS_GO_PAIR = "typescript->go";
 
 /** One row per Canonical_Value type, in CANONICAL_TAGS order. */
 export const TS_GO_TYPE_MAP: readonly TypeMapRow[] = [
   { canonical: "null", source: "null", target: "nil" },
-  { canonical: "undefined", source: "undefined", target: "unsupported" },
+  { canonical: "undefined", source: "undefined", target: "nil" },
   { canonical: "bool", source: "boolean", target: "bool" },
   { canonical: "int", source: "bigint", target: "int64", targetIntRange: GO_INT64_RANGE },
   { canonical: "float", source: "number", target: "float64" },
@@ -34,8 +35,8 @@ export const TS_GO_TYPE_MAP: readonly TypeMapRow[] = [
 ];
 
 export const TS_GO_ERROR_MAP: readonly ErrorMapRow[] = [
-  { source: "RangeError", target: "panic ErrRange" },
-  { source: "TypeError", target: "panic ErrType" },
+  { source: "RangeError", target: "panic ErrRange", accepts: ["ErrRange"] },
+  { source: "TypeError", target: "panic ErrType", accepts: ["ErrType"] },
   { source: "Error", target: "error" },
   { source: "timeout", target: "timeout" },
 ];
@@ -47,11 +48,13 @@ export function tsGoPair(): AdapterPair {
     pair: TS_GO_PAIR,
     sourceLang: "typescript",
     targetLang: "go",
-    source: () => new NodeSourceAdapter(),
+    source: () => typedInputs(watchArguments(new NodeSourceAdapter())),
     target: () => createGoTargetAdapter({ errorMap }),
     typeMap: TS_GO_TYPE_MAP.map((r) => ({ ...r })),
+    utf8Text: true,
     errorMap,
     toolchains: [nodeToolchain("source"), goToolchain()],
+    style: goStyle,
     scanner: nodeScanner,
   };
 }

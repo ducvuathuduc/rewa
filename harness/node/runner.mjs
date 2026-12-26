@@ -101,7 +101,7 @@ function decode(c, depth = 1) {
       return c.v;
     case "int": {
       const b = BigInt(c.v);
-      return b >= -MAX_SAFE && b <= MAX_SAFE ? Number(b) : b;
+      return c.big !== true && b >= -MAX_SAFE && b <= MAX_SAFE ? Number(b) : b;
     }
     case "float":
       return decodeFloat(c.v);
@@ -122,8 +122,13 @@ function decode(c, depth = 1) {
     }
     case "set":
       return new Set(c.v.map((m) => decode(m, depth + 1)));
-    case "map":
-      return new Map(c.v.map(([k, x]) => [decode(k, depth + 1), decode(x, depth + 1)]));
+    case "map": {
+      if (c.object !== true) return new Map(c.v.map(([k, x]) => [decode(k, depth + 1), decode(x, depth + 1)]));
+      const o = {};
+      // defineProperty: a key such as __proto__ must become a property, not change the object.
+      for (const [k, x] of c.v) Object.defineProperty(o, k.v, { value: decode(x, depth + 1), writable: true, enumerable: true, configurable: true });
+      return o;
+    }
     case "datetime":
       return new Date(Number(BigInt(c.v.ms)));
     default:
@@ -178,7 +183,16 @@ function encode(v, depth = 1) {
     if (Number.isNaN(ms)) throw new HarnessError("an invalid Date has no Canonical_Value form");
     return { t: "datetime", v: { ms: String(ms) } };
   }
+  if (isData(v)) return { t: "map", v: Object.keys(v).map((k) => [{ t: "str", v: k }, encode(v[k], depth + 1)]), object: true };
   throw new HarnessError(`a ${describe(v)} has no Canonical_Value form`);
+}
+
+/** A plain object, or an instance of a class the program declares: its own properties are its value. */
+function isData(v) {
+  const proto = Object.getPrototypeOf(v);
+  if (proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null) return true;
+  const ctor = proto.constructor;
+  return typeof ctor === "function" && !(v instanceof Error) && !(v instanceof Promise) && /^class\b/.test(Function.prototype.toString.call(ctor));
 }
 
 function errorOf(e) {
@@ -208,9 +222,7 @@ function readStdin() {
   });
 }
 
-function parseCase(text) {
-  const nl = text.indexOf("\n");
-  const line = (nl === -1 ? text : text.slice(0, nl)).replace(/\r$/, "");
+function parseCase(line) {
   let c;
   try {
     c = JSON.parse(line);
@@ -247,23 +259,34 @@ async function loadUnit(root, unit) {
 
 function emit(obs) {
   capture.mode = "stderr";
-  realWrite(`${JSON.stringify(obs)}\n`, () => process.exit(0));
+  return new Promise((done) => realWrite(`${JSON.stringify(obs)}\n`, done));
 }
 
 function finish(kind, payload, args, mutable) {
   const mutated = mutable.map((m) => ({ position: m.position, value: encode(args[m.position]) }));
   const obs = { v: PROTOCOL_VERSION, kind, ...payload, stdout: capture.text, mutated };
   if (capture.overflow) obs.stdoutOverflow = true;
-  emit(obs);
+  return emit(obs);
 }
 
 async function main() {
   const root = process.argv[2] ?? process.cwd();
-  const c = parseCase(await readStdin());
-  // Pin before the import so module-level clock and random reads are pinned too.
-  applyPinned(c.env);
-  const { fn, self } = await loadUnit(root, c.unit);
+  // One line is one Case. Several Cases of one Unit share this process and the imported module.
+  const lines = (await readStdin()).split(/\r?\n/);
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  let unit;
+  for (const line of lines) {
+    const c = parseCase(line);
+    // Pin before the import so module-level clock and random reads are pinned too.
+    applyPinned(c.env);
+    unit ??= await loadUnit(root, c.unit);
+    await runCase(c, unit);
+  }
+  process.exit(0);
+}
 
+async function runCase(c, { fn, self }) {
+  Object.assign(capture, { text: "", bytes: 0, overflow: false });
   let args;
   try {
     args = c.args.map((a) => decode(a));

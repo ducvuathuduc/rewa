@@ -11,6 +11,7 @@ import {
   InvalidPairError,
   ToolchainMissingError,
   UnknownPairError,
+  pairName,
   createRegistry,
 } from "../../src/adapters/registry.js";
 import type { AdapterPair, CaseResult, ToolchainReq } from "../../src/adapters/types.js";
@@ -93,7 +94,7 @@ describe("registry with the fixture Adapter_Pair (Requirement 2.6)", () => {
 });
 
 describe("unknown Language_Pair (Requirement 2.5)", () => {
-  it("lists every registered pair and runs no toolchain query", async () => {
+  it("names what the registry has and runs no toolchain query", async () => {
     const dir = tmpDir();
     const marker = join(dir, "queried.txt");
     const fx = fixturePair(plantedProject(), { toolchains: [markerTool(marker)] });
@@ -105,12 +106,31 @@ describe("unknown Language_Pair (Requirement 2.5)", () => {
     const e = err as UnknownPairError;
     expect(e.exitCode).not.toBe(0);
     expect(e.registered).toEqual([FIXTURE_PAIR, "alpha->beta"]);
-    expect(e.message).toContain(`${FIXTURE_PAIR}, alpha->beta`);
-    expect(() => reg.tables("fixsrc->nowhere")).toThrow(/fixsrc->fixtgt, alpha->beta/);
+    expect(e.message).toBe('unknown language pair "fixsrc->nowhere". From fixsrc, a port can be in: fixtgt.');
+    expect(() => reg.tables("gamma->delta")).toThrow(/Originals: fixsrc, alpha\. Ports: fixtgt, beta\./);
+    expect(() => reg.get("alhpa->beta")).toThrow(/Did you mean "alpha->beta"\?/);
+    expect(() => reg.get("alpha-")).toThrow(/quote the pair, or write it as ts:go/);
 
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(path)).toBe(false);
     expect(fx.log.count()).toBe(0);
+  });
+});
+
+describe("short pair names", () => {
+  it.each([
+    ["ts->go", "typescript->go"], ["ts:go", "typescript->go"], ["TS to Go", "typescript->go"], ["js -> ts", "javascript->typescript"],
+    ["py:rs", "python->rust"], ["cs:kt", "csharp->kotlin"], ["c#->rb", "csharp->ruby"], ["typescript:golang", "typescript->go"],
+    ["typescript->go", "typescript->go"], ["cobol:go", "cobol->go"], ["ts", "ts"],
+  ])("%s is %s", (text, name) => {
+    expect(pairName(text)).toBe(name);
+  });
+
+  it("finds a registered pair by its short name", () => {
+    const reg = createRegistry([otherPair("typescript", "go")]);
+    expect(reg.get("ts:go").pair).toBe("typescript->go");
+    expect(reg.has("ts to golang")).toBe(true);
+    expect(reg.has("go:ts")).toBe(false);
   });
 });
 

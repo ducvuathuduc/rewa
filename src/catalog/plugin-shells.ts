@@ -17,6 +17,9 @@ export const PLUGIN_TEMPLATES_SUBDIR = "plugins";
 /** The one template whose output name carries the plugin name. */
 const CURSOR_RULE_TEMPLATE = "rules/gate.mdc";
 
+/** Agents with a folder under `templates/plugins/`. */
+export type ShellTarget = AgentTarget | "gemini";
+
 export interface RenderedShell {
   /** Output path relative to `plugins/<agent>/`, `/`-separated. */
   path: string;
@@ -45,7 +48,7 @@ export function pluginMcpLaunch(version: string, packageName: string = DEFAULT_P
   return { command: "npx", args: ["-y", `${packageName}@${version}`, "mcp"] };
 }
 
-function outputPath(agent: AgentTarget, rel: string, product: Product): string {
+function outputPath(agent: ShellTarget,rel: string, product: Product): string {
   if (agent === "cursor" && rel === CURSOR_RULE_TEMPLATE) return `rules/${product.cliName}-gate.mdc`;
   return rel;
 }
@@ -75,7 +78,7 @@ function listTemplateFiles(absDir: string, rel: string, template: string): strin
  * output that does not parse throws `CatalogRenderError`.
  */
 export function renderShells(
-  agent: AgentTarget,
+  agent: ShellTarget,
   opts: { templatesDir: string; product?: Product; version: string; packageName?: string },
 ): RenderedShell[] {
   const product = opts.product ?? REWA;

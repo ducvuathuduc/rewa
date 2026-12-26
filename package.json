@@ -9,12 +9,14 @@
     "twinport-mcp": "dist/mcp/main.js"
   },
   "bugs": {
-    "url": "https://github.com/ducvuathuduc/inferathon-migration-agent/issues"
+    "url": "https://github.com/ducvuathuduc/twinport/issues"
   },
   "dependencies": {
+    "@lezer/cpp": "1.1.6",
     "@lezer/rust": "1.0.3",
     "@modelcontextprotocol/sdk": "1.32.2",
     "jsonc-parser": "3.3.1",
+    "parse5": "8.1.1",
     "smol-toml": "1.6.0",
     "typescript": "5.9.3",
     "yaml": "2.8.2",
@@ -51,6 +53,11 @@
     "!examples/second/.cache/**",
     "docs/agents.md",
     "docs/upgrade.md",
+    "docs/usage.md",
+    "bench/agent-ab/README.md",
+    "bench/gate-accuracy/README.md",
+    "bench/language-matrix/README.md",
+    "bench/rust-mutants/README.md",
     "docs/parity-with-upstream.md",
     "THIRD_PARTY_NOTICES.md",
     "server.json",
@@ -95,11 +102,12 @@
   "mcpName": "io.github.ducvuathuduc/rewa",
   "name": "rewa-agents",
   "optionalDependencies": {
-    "@relate/relate": "1.6.0"
+    "@relate/relate": "1.6.0",
+    "playwright-core": "1.59.1"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ducvuathuduc/inferathon-migration-agent.git"
+    "url": "git+https://github.com/ducvuathuduc/twinport.git"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -136,5 +144,5 @@
     "benchmark:paired": "node bench/paired/replay.mjs"
   },
   "type": "module",
-  "version": "0.2.0-beta.3"
+  "version": "0.3.0-beta.1"
 }

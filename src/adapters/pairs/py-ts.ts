@@ -11,7 +11,8 @@
 import { NodeTargetAdapter, nodeToolchain, tscToolchain } from "../lang/node.js";
 import { createPythonSource, pythonToolchain } from "../lang/python.js";
 import type { AdapterPair, ErrorMapRow, TypeMapRow } from "../types.js";
-import { TS_SAFE_INT_RANGE, pythonScanner } from "./shared.js";
+import { TYPESCRIPT_STYLE, byExportName } from "./kits.js";
+import { pythonScanner, watchArguments } from "./shared.js";
 
 export const PY_TS_PAIR = "python->typescript";
 
@@ -20,7 +21,7 @@ export const PY_TS_TYPE_MAP: readonly TypeMapRow[] = [
   { canonical: "null", source: "None", target: "null" },
   { canonical: "undefined", source: "unsupported", target: "unsupported" },
   { canonical: "bool", source: "bool", target: "boolean" },
-  { canonical: "int", source: "int", target: "number/bigint", targetIntRange: TS_SAFE_INT_RANGE },
+  { canonical: "int", source: "int", target: "number/bigint", targetIntRange: "unbounded" },
   { canonical: "float", source: "float", target: "number" },
   { canonical: "decimal", source: "decimal.Decimal", target: "string" },
   { canonical: "str", source: "str", target: "string" },
@@ -32,7 +33,7 @@ export const PY_TS_TYPE_MAP: readonly TypeMapRow[] = [
 ];
 
 export const PY_TS_ERROR_MAP: readonly ErrorMapRow[] = [
-  { source: "ValueError", target: "RangeError" },
+  { source: "ValueError", target: "RangeError", accepts: ["RangeError", "Error", "SyntaxError"] },
   { source: "TypeError", target: "TypeError" },
   { source: "KeyError", target: "KeyError" },
   { source: "ZeroDivisionError", target: "RangeError" },
@@ -45,11 +46,13 @@ export function pyTsPair(): AdapterPair {
     pair: PY_TS_PAIR,
     sourceLang: "python",
     targetLang: "typescript",
-    source: () => createPythonSource(),
-    target: () => new NodeTargetAdapter(),
+    source: () => watchArguments(createPythonSource()),
+    // parse_range in pkg/ranges.py is parseRange in whatever file the port keeps it.
+    target: () => byExportName(new NodeTargetAdapter()),
     typeMap: PY_TS_TYPE_MAP.map((r) => ({ ...r })),
     errorMap: PY_TS_ERROR_MAP.map((r) => ({ ...r })),
     toolchains: [pythonToolchain(), nodeToolchain("target"), tscToolchain("target")],
+    style: TYPESCRIPT_STYLE,
     scanner: pythonScanner,
   };
 }

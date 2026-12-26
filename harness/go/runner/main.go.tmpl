@@ -20,7 +20,7 @@
 // Outcomes: a trailing `error` result that is non-nil gives a throw Observation; a
 // panic gives a throw Observation of kind "panic <name>". The error name is the
 // first ErrorSentinels entry that errors.Is matches, else the value's Kind() string
-// method, else its Go type ("error" for errors.New and fmt.Errorf values).
+// method, else the name of its Go type ("error" for errors.New and fmt.Errorf values).
 // Otherwise the result is a return Observation: no value -> null, one value ->
 // that value, several -> a list.
 //
@@ -29,12 +29,14 @@
 //
 // Values on the wire (Canonical_Value): int -> intN/uintN (out of range is
 // unbuildable); float -> float32/float64; str and decimal -> string; bytes ->
-// []byte; list -> slice or array; map -> map[K]V; set -> map[T]struct{};
+// []byte; list -> slice or array; map -> map[K]V or a struct by field name; set -> map[T]struct{};
 // datetime -> time.Time; null -> nil pointer, slice, map or interface. An `any`
 // parameter takes the natural Go value (int -> int64, list -> []any, map ->
 // map[any]any, set -> map[any]struct{}). Encoding: a nil slice or map is an empty
 // list, map or set; a time.Time carries its zone name unless it is UTC; *big.Int
-// is an int.
+// is an int; a struct is an object with the names encoding/json gives its fields.
+//
+// With list.go.tmpl next to it the binary runs an original written in Go; see `original`.
 package main
 
 import (
@@ -48,9 +50,11 @@ import (
 	"math/big"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"twinport/harness/twinport"
 
@@ -67,6 +71,14 @@ var sentinels = []struct {
 }{
 	{{.ErrorSentinels}}
 }
+
+// original is set for a program that is the original and not a port. Its errors
+// are named as a port would name them, a panic is only a panic, a (T, bool)
+// result is a value or nothing, and a variadic parameter is one list.
+var original bool
+
+// fresh gives a method of a new value, so no Case sees what another one left.
+type fresh func() any
 
 func installPin(pinned *twinport.Pinned) {
 	_ = pinned
@@ -110,6 +122,12 @@ type tagged struct {
 	V any    `json:"v"`
 }
 
+type object struct {
+	T      string `json:"t"`
+	V      any    `json:"v"`
+	Object bool   `json:"object"`
+}
+
 type datetimeV struct {
 	Ms   string `json:"ms"`
 	Zone string `json:"zone,omitempty"`
@@ -121,8 +139,9 @@ type obsError struct {
 }
 
 type mutated struct {
-	Position int `json:"position"`
-	Value    any `json:"value"`
+	Position int  `json:"position"`
+	Value    any  `json:"value"`
+	Same     bool `json:"same,omitempty"`
 }
 
 type observation struct {
@@ -232,10 +251,62 @@ func isSetType(t reflect.Type) bool {
 	return t.Kind() == reflect.Map && t.Elem().Kind() == reflect.Struct && t.Elem().NumField() == 0
 }
 
+type field struct {
+	name  string
+	index []int
+	typ   reflect.Type
+}
+
+// fields lists the exported fields of a struct, those of embedded structs
+// included, under the name in the json tag or their own.
+func fields(t reflect.Type) []field {
+	var out []field
+	for _, f := range reflect.VisibleFields(t) {
+		if !f.IsExported() || f.Anonymous && f.Type.Kind() == reflect.Struct {
+			continue
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" || name == "-" {
+			name = f.Name
+		}
+		out = append(out, field{name, f.Index, f.Type})
+	}
+	return out
+}
+
+// decodeStruct fills the fields the object names; UnitPrice and unit_price are one name.
+func decodeStruct(w wire, t reflect.Type, depth int) (reflect.Value, error) {
+	ps, err := pairs(w)
+	if err != nil {
+		return reflect.Value{}, err
+	}
+	plain := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "_", "")) }
+	out, fs := reflect.New(t).Elem(), fields(t)
+	for _, p := range ps {
+		name, err := payloadString(p[0])
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		i := slices.IndexFunc(fs, func(f field) bool { return f.name == name })
+		if i < 0 {
+			i = slices.IndexFunc(fs, func(f field) bool { return plain(f.name) == plain(name) })
+		}
+		if i < 0 {
+			return reflect.Value{}, cannot("%s has no field for the property %s", t, name)
+		}
+		v, err := decode(p[1], fs[i].typ, depth+1)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		out.FieldByIndex(fs[i].index).Set(v)
+	}
+	return out, nil
+}
+
 // decodeAny builds the natural Go value for an `any` parameter.
 func decodeAny(w wire, depth int) (any, error) {
 	switch w.T {
-	case "null":
+	case "null", "undefined":
 		return nil, nil
 	case "bool", "int", "float", "str", "decimal", "bytes", "datetime":
 		natural := map[string]reflect.Type{
@@ -265,8 +336,6 @@ func decodeAny(w wire, depth int) (any, error) {
 			return nil, err
 		}
 		return v.Interface(), nil
-	case "undefined":
-		return nil, cannot("Go has no undefined value")
 	}
 	return nil, cannot("unknown Canonical tag %q", w.T)
 }
@@ -289,12 +358,12 @@ func decode(w wire, t reflect.Type, depth int) (reflect.Value, error) {
 		}
 		return out, nil
 	}
-	if w.T == "null" {
+	if w.T == "null" || w.T == "undefined" {
 		switch t.Kind() {
 		case reflect.Pointer, reflect.Slice, reflect.Map:
 			return reflect.Zero(t), nil
 		}
-		return reflect.Value{}, cannot("null cannot be built as %s", t)
+		return reflect.Value{}, cannot("%s cannot be built as %s", w.T, t)
 	}
 	if t.Kind() == reflect.Pointer {
 		inner, err := decode(w, t.Elem(), depth)
@@ -423,6 +492,9 @@ func decode(w wire, t reflect.Type, depth int) (reflect.Value, error) {
 			out.SetMapIndex(k, reflect.Zero(t.Elem()))
 		}
 	case "map":
+		if t.Kind() == reflect.Struct && t != timeType && t != bigIntType {
+			return decodeStruct(w, t, depth)
+		}
 		if t.Kind() != reflect.Map || isSetType(t) {
 			return mismatch()
 		}
@@ -454,8 +526,6 @@ func decode(w wire, t reflect.Type, depth int) (reflect.Value, error) {
 			return reflect.Value{}, err
 		}
 		out.Set(reflect.ValueOf(tm))
-	case "undefined":
-		return reflect.Value{}, cannot("Go has no undefined value")
 	default:
 		return reflect.Value{}, cannot("unknown Canonical tag %q", w.T)
 	}
@@ -514,6 +584,10 @@ func encode(v reflect.Value, depth int) (any, error) {
 	case reflect.Float32, reflect.Float64:
 		return tagged{"float", floatText(v.Float())}, nil
 	case reflect.String:
+		// Text cut in the middle of a character is no text any more.
+		if original && !utf8.ValidString(v.String()) {
+			return tagged{"bytes", base64.StdEncoding.EncodeToString([]byte(v.String()))}, nil
+		}
 		return tagged{"str", v.String()}, nil
 	case reflect.Slice, reflect.Array:
 		if v.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
@@ -551,6 +625,16 @@ func encode(v reflect.Value, depth int) (any, error) {
 			return tagged{"set", out}, nil
 		}
 		return tagged{"map", out}, nil
+	case reflect.Struct:
+		out := []any{}
+		for _, f := range fields(t) {
+			x, err := encode(v.FieldByIndex(f.index), depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, []any{tagged{"str", f.name}, x})
+		}
+		return object{"map", out, true}, nil
 	}
 	return nil, fmt.Errorf("a %s has no Canonical_Value form", t)
 }
@@ -568,13 +652,15 @@ func errName(err error) string {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if t.PkgPath() == "errors" || t.PkgPath() == "fmt" {
-		return "error"
-	}
-	if t.PkgPath() == "runtime" {
+	switch {
+	case t.PkgPath() == "runtime":
 		return "runtime.Error"
+	case t.PkgPath() != "errors" && t.PkgPath() != "fmt" && t.Name() != "":
+		return t.Name()
+	case original:
+		return "Error"
 	}
-	return strings.TrimPrefix(reflect.TypeOf(err).String(), "*")
+	return "error"
 }
 
 // ---------------------------------------------------------------------------
@@ -638,12 +724,23 @@ func apply(env twinport.Env) {
 	installPin(pinned)
 }
 
+// One line is one Case. Several Cases of one Unit share this process.
 func main() {
 	protoOut := os.Stdout
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && err != io.EOF {
-		fail("cannot read the Case line: %v", err)
+	in := bufio.NewReader(os.Stdin)
+	for n := 0; ; n++ {
+		line, err := in.ReadString('\n')
+		if err != nil && err != io.EOF {
+			fail("cannot read the Case line: %v", err)
+		}
+		if n > 0 && line == "" {
+			return
+		}
+		runCase(protoOut, line)
 	}
+}
+
+func runCase(protoOut *os.File, line string) {
 	var c caseLine
 	if err := json.Unmarshal([]byte(strings.TrimRight(line, "\r\n")), &c); err != nil {
 		fail("Case line is not valid JSON: %v", err)
@@ -657,6 +754,9 @@ func main() {
 	if !ok {
 		fail("%s has no symbol %s in this runner", c.Unit.File, c.Unit.Symbol)
 	}
+	if f, ok := fn.(fresh); ok {
+		fn = f()
+	}
 	fv := reflect.ValueOf(fn)
 	ft := fv.Type()
 	if ft.Kind() != reflect.Func {
@@ -666,7 +766,8 @@ func main() {
 	// Trailing parameters the Case does not give (an absent optional argument of the source) are
 	// passed as their zero value when that value is nil (pointer, interface, slice, map, func).
 	fixed := ft.NumIn()
-	if ft.IsVariadic() {
+	spread := ft.IsVariadic() && !original
+	if spread {
 		fixed--
 	}
 	nilable := func(t reflect.Type) bool {
@@ -686,14 +787,14 @@ func main() {
 		}
 		missing = fixed - len(c.Args)
 	}
-	if !ft.IsVariadic() && len(c.Args) > fixed {
+	if !spread && len(c.Args) > fixed {
 		writeLine(protoOut, unbuildableLine{protocolVersion, "unbuildable", fmt.Sprintf("%s takes %d arguments, the Case has %d", c.Unit.Symbol, ft.NumIn(), len(c.Args))})
 		return
 	}
 	in := make([]reflect.Value, 0, len(c.Args)+missing)
 	for i, a := range c.Args {
 		pt := ft.In(min(i, ft.NumIn()-1))
-		if ft.IsVariadic() && i >= fixed {
+		if spread && i >= fixed {
 			pt = ft.In(fixed).Elem()
 		}
 		v, err := decode(a, pt, 1)
@@ -705,6 +806,16 @@ func main() {
 	}
 	for i := len(c.Args); i < len(c.Args)+missing; i++ {
 		in = append(in, reflect.Zero(ft.In(i)))
+	}
+
+	// What the port writes for each argument before the call, to know one it leaves alone.
+	before := map[int]any{}
+	for _, m := range c.Mutable {
+		if m.Position >= 0 && m.Position < len(in) {
+			if v, err := encode(in[m.Position], 1); err == nil {
+				before[m.Position] = v
+			}
+		}
 	}
 
 	// Reapply so the random source starts at the seed for the call itself.
@@ -724,7 +835,11 @@ func main() {
 				panicked, panicValue = true, p
 			}
 		}()
-		outs = fv.Call(in)
+		if ft.IsVariadic() && original {
+			outs = fv.CallSlice(in)
+		} else {
+			outs = fv.Call(in)
+		}
 	}()
 	w.Close()
 	<-cp.done
@@ -735,10 +850,9 @@ func main() {
 	switch {
 	case panicked:
 		obs.Kind = "throw"
-		if e, ok := panicValue.(error); ok {
-			obs.Error = &obsError{"panic " + errName(e), e.Error()}
-		} else {
-			obs.Error = &obsError{"panic", fmt.Sprint(panicValue)}
+		obs.Error = &obsError{"panic", fmt.Sprint(panicValue)}
+		if e, ok := panicValue.(error); ok && !original {
+			obs.Error.Kind += " " + errName(e)
 		}
 	case len(outs) > 0 && ft.Out(len(outs)-1) == errorType && !outs[len(outs)-1].IsNil():
 		e := outs[len(outs)-1].Interface().(error)
@@ -747,6 +861,13 @@ func main() {
 	default:
 		if len(outs) > 0 && ft.Out(len(outs)-1) == errorType {
 			values = outs[:len(outs)-1]
+		}
+		if original && len(values) == 2 && values[1].Type() == reflect.TypeOf(false) {
+			if values[1].Bool() {
+				values = values[:1]
+			} else {
+				values = nil
+			}
 		}
 		obs.Kind = "return"
 		var value any
@@ -777,7 +898,8 @@ func main() {
 		if err != nil {
 			fail("argument %d: %v", m.Position, err)
 		}
-		obs.Mutated = append(obs.Mutated, mutated{m.Position, v})
+		was, known := before[m.Position]
+		obs.Mutated = append(obs.Mutated, mutated{m.Position, v, known && reflect.DeepEqual(was, v)})
 	}
 	writeLine(protoOut, obs)
 }

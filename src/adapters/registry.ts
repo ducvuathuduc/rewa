@@ -13,6 +13,7 @@
 import { spawn } from "node:child_process";
 import type { AuditLog } from "../audit.js";
 import { CANONICAL_TAGS } from "../engine/canonical.js";
+import { closest } from "../toolkit-cli/suggest.js";
 import { UNSUPPORTED, type AdapterPair, type IntRange, type ToolchainReq, type TypeMapRow } from "./types.js";
 
 /** Wall-clock limit of one toolchain version query (Requirement 2.4). */
@@ -49,15 +50,38 @@ export class InvalidPairError extends Error {
   }
 }
 
+/** Names people type for a language besides its id. */
+const SHORT_NAMES = new Map([
+  ["ts", "typescript"], ["js", "javascript"], ["py", "python"], ["rs", "rust"], ["golang", "go"],
+  ["cs", "csharp"], ["c#", "csharp"], ["kt", "kotlin"], ["rb", "ruby"],
+]);
+
+/** The registry's spelling of a pair: "ts:go", "TS->Go" and "typescript to golang" are "typescript->go". */
+export function pairName(text: string): string {
+  const sides = text.trim().split(/\s*(?:->|:)\s*|\s+to\s+/i);
+  if (sides.length !== 2) return text;
+  return sides.map((s) => SHORT_NAMES.get(s.toLowerCase()) ?? s.toLowerCase()).join("->");
+}
+
+/** The nearest registered pair, else what goes with the source language, else every language. */
+function pairAdvice(requested: string, registered: readonly string[]): string {
+  if (/^[^\s>]+-$/.test(requested)) return 'The shell read ">" as a redirect: quote the pair, or write it as ts:go.';
+  const split = registered.map((p) => p.split("->") as [string, string]);
+  const [sources, targets] = [0, 1].map((i) => [...new Set(split.map((p) => p[i]!))]) as [string[], string[]];
+  const [from = "", to = ""] = pairName(requested).split("->");
+  const source = sources.includes(from) ? from : closest(from, sources);
+  const target = targets.includes(to) ? to : closest(to, targets);
+  if (registered.includes(`${source}->${target}`)) return `Did you mean "${source}->${target}"?`;
+  if (source !== undefined) return `From ${source}, a port can be in: ${split.filter(([s]) => s === source).map(([, t]) => t).join(", ")}.`;
+  return `Originals: ${sources.join(", ")}. Ports: ${targets.join(", ")}.`;
+}
+
 /** The requested Language_Pair is not registered (Requirement 2.5). */
 export class UnknownPairError extends Error {
-  readonly exitCode = 1;
+  /** A wrong command. */
+  readonly exitCode = 2;
   constructor(readonly requested: string, readonly registered: readonly string[]) {
-    super(
-      `unknown Language_Pair "${requested}". Registered Language_Pairs: ${
-        registered.length > 0 ? registered.join(", ") : "(none)"
-      }`,
-    );
+    super(`unknown language pair "${requested}". ${pairAdvice(requested, registered)}`);
     this.name = "UnknownPairError";
   }
 }
@@ -81,7 +105,8 @@ export interface ToolchainResult {
 
 /** One or more required toolchains are missing or did not answer (Requirement 2.4). */
 export class ToolchainMissingError extends Error {
-  readonly exitCode = 1;
+  /** Nothing can be compared here. */
+  readonly exitCode = 3;
   constructor(readonly failures: readonly ToolchainResult[]) {
     super(
       failures
@@ -311,14 +336,14 @@ export function createRegistry(pairs: readonly AdapterPair[]): Registry {
   }
 
   const get = (name: string): AdapterPair => {
-    const p = byName.get(name);
+    const p = byName.get(name) ?? byName.get(pairName(name));
     if (p === undefined) throw new UnknownPairError(name, [...byName.keys()]);
     return p;
   };
 
   return {
     names: () => [...byName.keys()],
-    has: (name) => byName.has(name),
+    has: (name) => byName.has(name) || byName.has(pairName(name)),
     get,
     tables: (name) => formatTables(get(name)),
     async checkToolchains(name, opts) {

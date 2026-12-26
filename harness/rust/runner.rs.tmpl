@@ -1,7 +1,10 @@
-// One trusted standalone port and one call per process. Stdout belongs to the port.
+// One trusted standalone port. Stdin: the number of Cases, then the arguments of each. Stdout
+// belongs to the port; the word in argv[2] ends the part of each Case. Outcomes go to argv[1].
 mod port;
 use std::io::{self, Read};
 use std::fmt::Write;
+use std::panic;
+use std::sync::Mutex;
 
 trait Wire: Sized {
     fn read(lines: &mut std::str::Lines<'_>) -> Self;
@@ -23,6 +26,7 @@ macro_rules! scalar {
 scalar!(bool);
 scalar!(i64);
 scalar!(u8);
+scalar!(usize);
 
 impl Wire for f64 {
     fn read(lines: &mut std::str::Lines<'_>) -> Self {
@@ -61,30 +65,87 @@ type DomainError = (&'static str, String);
 trait Outcome<T> {
     fn outcome(self) -> Result<T, DomainError>;
 }
-impl<T> Outcome<T> for T {
-    fn outcome(self) -> Result<T, DomainError> { Ok(self) }
+macro_rules! plain {
+    ($($ty:ty),*) => { $(impl<T> Outcome<T> for $ty where $ty: Give<T> {
+        fn outcome(self) -> Result<T, DomainError> { Ok(self.give()) }
+    })* };
 }
-impl<T> Outcome<T> for Result<T, DomainError> {
-    fn outcome(self) -> Result<T, DomainError> { self }
+plain!(bool, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64, String, &'static str);
+impl<T, U: Give<T>> Outcome<Vec<T>> for Vec<U> {
+    fn outcome(self) -> Result<Vec<T>, DomainError> { Ok(self.give()) }
 }
+impl<T, U: Give<T>> Outcome<T> for Result<U, DomainError> {
+    fn outcome(self) -> Result<T, DomainError> { self.map(Give::give) }
+}
+
+// A port may return the natural Rust type: i32 for a comparison, &'static str for a constant.
+trait Give<T> {
+    fn give(self) -> T;
+}
+macro_rules! same {
+    ($($ty:ty),*) => { $(impl Give<$ty> for $ty { fn give(self) -> $ty { self } })* };
+}
+same!(bool, i64, u8, f64, String);
+macro_rules! small {
+    ($($ty:ty),*) => { $(impl Give<f64> for $ty { fn give(self) -> f64 { self.into() } })* };
+}
+small!(i8, i16, i32, u8, u16, u32, f32);
+macro_rules! wide {
+    ($($ty:ty),*) => { $(impl Give<f64> for $ty {
+        fn give(self) -> f64 {
+            // Rounding here could hide a wrong integer behind an equal f64.
+            let n = self as f64;
+            assert!(self as i128 == n as i128, "integer {} has no exact f64 value", self);
+            n
+        }
+    })* };
+}
+wide!(i64, u64, isize, usize);
+impl Give<String> for &'static str {
+    fn give(self) -> String { self.to_owned() }
+}
+impl<T, U: Give<T>> Give<Vec<T>> for Vec<U> {
+    fn give(self) -> Vec<T> { self.into_iter().map(Give::give).collect() }
+}
+
+static PANIC: Mutex<String> = Mutex::new(String::new());
 
 fn main() {
     let mut input = String::new();
     io::stdin().read_to_string(&mut input).unwrap();
     let mut lines = input.lines();
-    {{CALL}}
-    assert!(lines.next().is_none());
-    let mut out = String::new();
-    match result {
-        Ok(value) => {
-            out.push_str("ok\n");
-            value.write(&mut out);
-        }
-        Err((kind, message)) => {
-            out.push_str("err\n");
-            kind.to_owned().write(&mut out);
-            message.write(&mut out);
-        }
+    let count = usize::read(&mut lines);
+    let mut argv = std::env::args_os().skip(1);
+    let mut file = std::fs::File::create(argv.next().unwrap()).unwrap();
+    let end = argv.next().unwrap().into_string().unwrap();
+    panic::set_hook(Box::new(|info| PANIC.lock().unwrap().push_str(&format!("{info}\n"))));
+    for _ in 0..count {
+        let done = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            {{CALL}}
+            let mut out = String::new();
+            match result {
+                Ok(value) => {
+                    out.push_str("ok\n");
+                    value.write(&mut out);
+                }
+                Err((kind, message)) => {
+                    out.push_str("err\n");
+                    kind.to_owned().write(&mut out);
+                    message.write(&mut out);
+                }
+            }
+            out
+        }));
+        let text = std::mem::take(&mut *PANIC.lock().unwrap());
+        let out = done.unwrap_or_else(|_| {
+            let mut out = String::from("panic\n");
+            text.write(&mut out);
+            out
+        });
+        io::Write::write_all(&mut file, format!("{}\n{out}", out.len()).as_bytes()).unwrap();
+        let mut stdout = io::stdout();
+        io::Write::write_all(&mut stdout, end.as_bytes()).unwrap();
+        io::Write::flush(&mut stdout).unwrap();
     }
-    std::fs::write(std::env::args_os().nth(1).unwrap(), out).unwrap();
+    assert!(lines.next().is_none());
 }

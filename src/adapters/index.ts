@@ -14,6 +14,7 @@ import { PY_TS_PAIR, pyTsPair } from "./pairs/py-ts.js";
 import { TS_GO_PAIR, tsGoPair } from "./pairs/ts-go.js";
 import { PY_RUST_PAIR, TS_RUST_PAIR, pyRustPair, tsRustPair } from "./pairs/rust.js";
 import { PY_RATTLE_PAIR, TS_RATTLE_PAIR, pyRattlePair, tsRattlePair } from "./pairs/rattle.js";
+import { kitPairs } from "./pairs/kits.js";
 
 export { PY_RUST_PAIR, TS_RUST_PAIR, pyRustPair, tsRustPair };
 export { PY_RATTLE_PAIR, TS_RATTLE_PAIR, pyRattlePair, tsRattlePair };
@@ -25,7 +26,8 @@ export const P0_PAIR_NAMES: readonly string[] = [TS_GO_PAIR, PY_GO_PAIR, JS_TS_P
 
 /** P0 order stays fixed for the benchmark. Experimental pairs follow; the Rattle pairs are unverified on a real Rattle toolchain. */
 export function defaultPairs(): AdapterPair[] {
-  return [tsGoPair(), pyGoPair(), jsTsPair(), pyTsPair(), tsRustPair(), pyRustPair(), tsRattlePair(), pyRattlePair()];
+  const own = [tsGoPair(), pyGoPair(), jsTsPair(), pyTsPair(), tsRustPair(), pyRustPair(), tsRattlePair(), pyRattlePair()];
+  return [...own, ...kitPairs(new Set(own.map((p) => p.pair)))];
 }
 
 export interface DefaultRegistry extends Registry {

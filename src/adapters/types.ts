@@ -51,10 +51,26 @@ export interface BuildResult {
   output: string;
 }
 
+/** Known text for generated inputs. */
+export interface InputDictionary {
+  /** Per parameter, in order: strings seen at that position. */
+  params: readonly (readonly string[])[];
+  /** Strings with no known position; used where `params` has none. */
+  strings: readonly string[];
+  /** Strings every text parameter gets once, for what this program does with text. */
+  edges?: readonly string[];
+  /** Numbers the program is written with: values, lengths and counts on both sides of them are tried. */
+  numbers?: readonly string[];
+}
+
 /** Runs a Unit in the source language and returns Observations. */
 export interface SourceAdapter {
+  /** Set when listing the functions runs code of the repository, because its files are loaded to read them. A person has to approve that first. */
+  listingRuns?: true;
   /** Units in the source checkout; `UnitRef.file` is relative to `repoRoot`. */
   discoverUnits(repoRoot: string): Promise<UnitRef[]>;
+  /** Public classes whose methods no Case can call: a run names them as not compared instead of passing without them. */
+  leftOut?(repoRoot: string): Promise<(UnitRef & { reason: string })[]>;
   /**
    * Real_Input Cases from outside the checkout (a fixture file); an adapter
    * may use their values to infer an untyped parameter.
@@ -62,10 +78,21 @@ export interface SourceAdapter {
   readSignature(repoRoot: string, unit: UnitRef, evidence?: readonly Case[]): Promise<UnitSignature>;
   harvestRealInputs(repoRoot: string, signature: UnitSignature): Promise<HarvestResult>;
   /**
+   * Text the Unit's tests, declared types and source show, for the Fuzzer.
+   * Random code points almost never form an input a parser accepts.
+   */
+  harvestDictionary?(repoRoot: string, signature: UnitSignature): Promise<InputDictionary>;
+  /**
    * Runs the Unit once on one Case in a child process with a 10 s wall-clock
    * limit (Requirement 2.7). Stdout capture and error mapping happen here.
    */
   runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult>;
+  /**
+   * Runs Cases of the Unit in one process, in the given order. An entry is
+   * undefined when that Case has to go through `runCase`. Optional: without it
+   * every Case gets a process of its own.
+   */
+  runCases?(repoRoot: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]>;
   /** Releases temporary files and caches; the adapter is not used afterwards. */
   dispose?(): void;
 }
@@ -82,6 +109,8 @@ export interface TargetAdapter {
   build(portDir: string, signature?: UnitSignature): Promise<BuildResult>;
   /** Same contract as `SourceAdapter.runCase`, run against the built port in `portDir`. */
   runCase(portDir: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult>;
+  /** Same contract as `SourceAdapter.runCases`. */
+  runCases?(portDir: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]>;
   /** Releases temporary build directories and caches; the adapter is not used afterwards. */
   dispose?(): void;
 }
@@ -113,6 +142,8 @@ export interface TypeMapRow {
 export interface ErrorMapRow {
   source: string;
   target: string;
+  /** Other names that stand for the same error in the target language. */
+  accepts?: readonly string[];
 }
 
 /** A toolchain an adapter needs, with the version query run before any LLM call (Requirement 2.3). */
@@ -142,6 +173,17 @@ export interface ToolchainReq {
 }
 
 /** One registered Language_Pair (glossary "Adapter_Pair"). */
+/** How a port of this pair has to look so the gate can call it; `plan` prints it. */
+export interface PortStyle {
+  /**
+   * Writes the declaration a port needs for each Unit, one after the other. A type stands in front of the first function
+   * that uses it and not again. `throws` when the original throws by itself.
+   */
+  signatures(): (sig: UnitSignature, throws?: boolean) => string;
+  /** Conventions a caller cannot guess: files, errors, missing values. */
+  rules: readonly string[];
+}
+
 export interface AdapterPair {
   /** Language_Pair name, `${sourceLang}->${targetLang}`. */
   pair: string;
@@ -153,7 +195,10 @@ export interface AdapterPair {
   typeMap: TypeMapRow[];
   /** Includes "timeout" -> "timeout". */
   errorMap: ErrorMapRow[];
+  /** The target keeps text as UTF-8, which has no place for half of a surrogate pair: U+FFFD there equals it. */
+  utf8Text?: true;
   toolchains: ToolchainReq[];
+  style?: PortStyle;
   /** Nondeterminism_Signal scan of a source Unit and its callees (Requirement 6.5), when the source language has one. */
   scanner?: Scanner;
   /**

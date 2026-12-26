@@ -11,7 +11,8 @@
 import { createGoTargetAdapter, goToolchain } from "../lang/go.js";
 import { createPythonSource, pythonToolchain } from "../lang/python.js";
 import type { AdapterPair, ErrorMapRow, TypeMapRow } from "../types.js";
-import { GO_INT64_RANGE, pythonScanner } from "./shared.js";
+import { GO_INT64_RANGE, pythonScanner, watchArguments } from "./shared.js";
+import { goStyle } from "./style.js";
 
 export const PY_GO_PAIR = "python->go";
 
@@ -46,11 +47,13 @@ export function pyGoPair(): AdapterPair {
     pair: PY_GO_PAIR,
     sourceLang: "python",
     targetLang: "go",
-    source: () => createPythonSource(),
+    source: () => watchArguments(createPythonSource()),
     target: () => createGoTargetAdapter({ errorMap }),
     typeMap: PY_GO_TYPE_MAP.map((r) => ({ ...r })),
+    utf8Text: true,
     errorMap,
     toolchains: [pythonToolchain(), goToolchain()],
+    style: goStyle,
     scanner: pythonScanner,
   };
 }

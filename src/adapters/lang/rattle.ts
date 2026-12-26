@@ -13,9 +13,10 @@
 // HashMap::new() has a fixed seed, and library methods win lookup over a
 // trait's. Replay runs on the Rattle binary; nothing is inferred from rustc.
 
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { removeTemp } from "../../temp.js";
 import { currentKeyValues } from "../../config.js";
 import { childEnv, runChild, timeoutObservation } from "../../engine/child-runner.js";
 import { STDOUT_CAP_BYTES, stdoutLimitReason } from "../../engine/harness-protocol.js";
@@ -113,7 +114,7 @@ export function rattleProbe(env: NodeJS.ProcessEnv = process.env): Promise<strin
         if (started.kind !== "exited" || started.code !== 0) return "a program that rattle built did not run";
         return undefined;
       } finally {
-        rmSync(dir, { recursive: true, force: true });
+        removeTemp(dir);
       }
     })();
     probes.set(key, p);
@@ -147,7 +148,7 @@ export function createRattleTarget(): TargetAdapter {
   function forget(path: string) {
     const old = built.get(path);
     built.delete(path);
-    if (old) rmSync(old.dir, { recursive: true, force: true });
+    if (old) removeTemp(old.dir);
   }
   return {
     requiresCompleteTrace: true,
@@ -176,7 +177,7 @@ export function createRattleTarget(): TargetAdapter {
       } catch (e) {
         return { exitCode: 1, output: "Rattle build: " + message(e) };
       } finally {
-        if (!built.has(root)) rmSync(dir, { recursive: true, force: true });
+        if (!built.has(root)) removeTemp(dir);
       }
     },
     async runCase(path, sig, cs, pinned) {
@@ -204,7 +205,7 @@ export function createRattleTarget(): TargetAdapter {
       } catch (e) {
         return missing(message(e));
       } finally {
-        rmSync(file, { force: true });
+        removeTemp(file);
       }
     },
     dispose() {

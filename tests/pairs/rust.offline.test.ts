@@ -82,7 +82,7 @@ describe("TypeScript -> Rust, offline", () => {
     const flags = ["--pair", pair, "--repo", repoRoot];
     const plan = await cli("plan", ...flags, "--json");
     expect(plan.code, plan.err).toBe(0);
-    expect(JSON.parse(plan.out).units).toContainEqual(expect.objectContaining({ unit, signature: expect.any(Object) }));
+    expect(JSON.parse(plan.out).units).toContainEqual(expect.objectContaining({ unit, port: expect.stringContaining("pub fn") }));
     flags.push("--unit", unit, "--config", configPath, "--approve");
     const record = await cli("record", ...flags);
     expect(record.code, record.err).toBe(0);
@@ -91,7 +91,7 @@ describe("TypeScript -> Rust, offline", () => {
     const args = { pair, repoRoot, unit, tracePath, configPath };
     const good = await call("replay", { ...args, portDir: correct });
     expect(good, JSON.stringify(good)).toMatchObject({ verdict: "parity", accepted: true, counts: { real: 3 }, divergenceCount: 0 });
-    expect(good.counts).toMatchObject({ generated: 16, replayed: 19, unrecordable: 0 });
+    expect(good.counts).toMatchObject({ generated: 40, replayed: 43, unrecordable: 0 });
     expect(good.patchPath).toBeTruthy();
     const bad = await call("gate", { ...args, portDir: mutant });
     expect(bad).toMatchObject({ verdict: "failed", accepted: false, failingCheck: "divergence", traceDigest: good.traceDigest });
@@ -135,21 +135,21 @@ describe("TypeScript -> Rust, offline", () => {
     expect(text).not.toContain('"failingCheck":"build"');
     const result = await cli("gate", "--repo", repoRoot, "--pair", pair, "--unit", unit,
       "--port-dir", correct, "--approve", "--config", configPath);
-    expect(result.code).toBe(1);
+    expect(result.code).toBe(3);
     expect(result.err).toContain("cannot link");
     expect(result.out + result.err).not.toContain("failed (build)");
   });
 
-  it("marks unsupported declarations in plan and refuses them before a gate can pass", async () => {
+  it("plans a Date as SystemTime and refuses a port without the function before a gate can pass", async () => {
     const repo = join(root, "dates");
     mkdirSync(repo);
     writeFileSync(join(repo, "date.ts"), "export function epoch(d: Date): number { return d.getTime(); }");
     const plan = await call("plan", { repoRoot: repo, pair });
-    expect(plan.units).toMatchObject([{ error: expect.stringContaining("unsupported Rust type: datetime") }]);
+    expect(plan.units).toMatchObject([{ port: "pub fn epoch(d: std::time::SystemTime) -> f64" }]);
     const result = await cli("gate", "--repo", repo, "--pair", pair, "--unit", "date.ts#epoch",
       "--port-dir", correct, "--approve", "--config", configPath);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain(links ? "unsupported Rust type: datetime" : "cannot link");
+    expect(result.code).toBe(links ? 1 : 3);
+    expect(result.out + result.err).toContain(links ? "no public function for epoch; it has to_fahrenheit" : "cannot link");
   });
 
   it.runIf(links)("rejects compile errors, panics, missing outcomes and missing symbols", async () => {
@@ -159,7 +159,7 @@ describe("TypeScript -> Rust, offline", () => {
       ["compile", "pub fn to_fahrenheit(v: f64) -> f64 { v + false }", "build", "error[E"],
       ["symbol", "pub fn other() {}", "build", "toFahrenheit"],
       ["panic", 'pub fn to_fahrenheit(_: f64) -> f64 { panic!("broken") }', "divergence", "broken"],
-      ["exit", "pub fn to_fahrenheit(_: f64) -> f64 { std::process::exit(0) }", "divergence", "without an outcome"],
+      ["exit", "pub fn to_fahrenheit(_: f64) -> f64 { std::process::exit(0) }", "divergence", "without reporting an outcome"],
     ]) {
       const bad = await call("gate", { ...base, tracePath, portDir: candidate(name, code) });
       expect(bad).toMatchObject({ verdict: "failed", accepted: false, failingCheck });
@@ -196,13 +196,13 @@ it.runIf(links)("Python -> Rust preserves floor division, including a mapped zer
   const repoRoot = join(fixtures, "py-go", "source");
   const unit = "pricing/buckets.py#bucket";
   const plan = await call("plan", { pair, repoRoot });
-  expect(plan.units).toContainEqual(expect.objectContaining({ unit, signature: expect.any(Object) }));
+  expect(plan.units).toContainEqual(expect.objectContaining({ unit, port: expect.stringContaining("pub fn") }));
   const base = { pair, repoRoot, unit, configPath };
   const { tracePath } = await call("record", base);
   expect(artifact(tracePath)).toContain("ZeroDivisionError");
   const good = await call("gate", { ...base, tracePath, portDir: join(fixtures, "py-rust", "correct") });
   expect(good, artifact(good.reportPath).slice(0, 3000)).toMatchObject({
-    verdict: "parity", counts: { real: 7, generated: 26, replayed: 33, unrecordable: 0 }, divergenceCount: 0,
+    verdict: "parity", counts: { real: 7, generated: 45, replayed: 52, unrecordable: 0 }, divergenceCount: 0,
   });
   const bad = await call("replay", { ...base, tracePath, portDir: join(fixtures, "py-rust", "mutant") });
   expect(bad).toMatchObject({ verdict: "failed", failingCheck: "divergence", traceDigest: good.traceDigest });

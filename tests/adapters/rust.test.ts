@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { rustLinks } from "../helpers/toolchains.js";
 import { createRustTarget } from "../../src/adapters/lang/rust.js";
@@ -56,6 +56,33 @@ it.runIf(rustLinks())("preserves -0 and subnormals, refuses stale executables on
   expect(await run()).toMatchObject({ kind: "missing" });
 });
 
+it.runIf(rustLinks())("answers several Cases from one process and leaves out the one that ends it", async () => {
+  const dir = port(`pub fn check(s: &str) -> Result<String, (&'static str, String)> {
+    println!("saw {s}");
+    match s {
+      "panic" => panic!("no {s} here"),
+      "exit" => std::process::exit(0),
+      "err" => Err(("RangeError", s.to_uppercase())),
+      _ => Ok(format!("{s}!")),
+    }
+  }`);
+  const sig = signature([{ t: "str" }], { t: "str" });
+  const build = await target.build(dir, sig);
+  expect(build.exitCode, build.output).toBe(0);
+  const cases = ["a", "err", "panic", "b", "exit", "\ud800", "c"].map((s) => ({ origin: "real" as const, args: [str(s)] }));
+  const together = await target.runCases!(dir, sig, cases, env);
+  expect(together[0]).toEqual({ kind: "return", value: str("a!"), stdout: "saw a\n", mutated: [] });
+  expect(together[1]).toEqual({ kind: "throw", error: { kind: "RangeError", message: "ERR" }, stdout: "saw err\n", mutated: [] });
+  expect(together[2]).toEqual({ kind: "missing", reason: expect.stringMatching(/^Rust port panicked at port\.rs:4:\d+:\nno panic here$/) });
+  expect(together[4]).toBeUndefined();
+  for (const i of [0, 1, 2, 3, 5, 6]) expect(together[i], String(i)).toEqual(await target.runCase(dir, sig, cases[i], env));
+  expect(await target.runCase(dir, sig, cases[4], env)).toEqual({ kind: "missing", reason: "Rust exited without an outcome" });
+  const none = signature([], { t: "str" });
+  writeFileSync(join(dir, "port.rs"), 'pub fn check() -> &\'static str { "x" }');
+  expect((await target.build(dir, none)).exitCode).toBe(0);
+  expect(await target.runCases!(dir, none, [{ origin: "real", args: [] }, { origin: "real", args: [] }], env)).toHaveLength(2);
+});
+
 it("rejects invalid wire values, oversized integers, mismatched types and unrepresentable strings", () => {
   for (const [t, v] of [["int", int("9223372036854775808")], ["int", int("-9223372036854775809")],
     ["str", str("\ud800")], ["float", int(0)]] as const) {
@@ -71,10 +98,59 @@ it("rejects invalid wire values, oversized integers, mismatched types and unrepr
   }
 });
 
-it("refuses a Cargo project instead of silently compiling a different port.rs", async () => {
+it("refuses a directory with both port.rs and Cargo.toml, and one with neither", async () => {
   const dir = port("pub fn check() -> bool { true }");
   writeFileSync(join(dir, "Cargo.toml"), "[workspace]\n");
   expect(await target.build(dir, signature([], { t: "bool" }))).toMatchObject({
-    exitCode: 1, output: expect.stringContaining("Cargo projects unsupported"),
+    exitCode: 1, output: expect.stringContaining("both port.rs and Cargo.toml"),
   });
+  rmSync(join(dir, "port.rs"));
+  expect(await target.build(dir, signature([], { t: "bool" }))).toMatchObject({
+    exitCode: 1, output: expect.stringContaining("needs src/lib.rs"),
+  });
+  rmSync(join(dir, "Cargo.toml"));
+  expect(await target.build(dir, signature([], { t: "bool" }))).toMatchObject({
+    exitCode: 1, output: expect.stringContaining("expected port.rs"),
+  });
+});
+
+function crate(files: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), "rewa-rust-crate-"));
+  dirs.push(dir);
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), text);
+  }
+  return dir;
+}
+
+it.runIf(rustLinks())("checks the library of a Cargo package: modules, crate paths, re-exports and an integer result", async () => {
+  const dir = crate({
+    "Cargo.toml": '[package]\nname = "p"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nserde_json = "1"\n',
+    "src/lib.rs": "#![forbid(unsafe_code)]\nmod order;\nmod util;\npub use order::check;\n",
+    "src/order.rs": "use crate::util::rank;\npub fn check(a: &str, b: &str) -> Result<i32, (&'static str, String)> {\n" +
+      '  if a.is_empty() { return Err(("TypeError", "empty".into())); }\n  Ok(rank(a, b))\n}\n',
+    "src/util.rs": "pub fn rank(a: &str, b: &str) -> i32 { a.cmp(b) as i32 }\n",
+    // The binary needs a dependency; the library alone is compiled.
+    "src/bin/calls.rs": "fn main() { let _: serde_json::Value = serde_json::Value::Null; }\n",
+  });
+  const sig = signature([{ t: "str" }, { t: "str" }], { t: "float" });
+  expect(target.portFiles?.(dir)).toEqual(["Cargo.toml", "src/lib.rs", "src/order.rs", "src/util.rs"]);
+  const build = await target.build(dir, sig);
+  expect(build.exitCode, build.output).toBe(0);
+  const run = (...args: string[]) => target.runCase(dir, sig, { origin: "real", args: args.map(str) }, env);
+  expect(await run("a", "b")).toMatchObject({ kind: "return", value: float(-1) });
+  expect(await run("", "b")).toMatchObject({ kind: "throw", error: { kind: "TypeError", message: "empty" } });
+  // A changed module is compiled again, not taken from the library built before.
+  writeFileSync(join(dir, "src/util.rs"), "pub fn rank(a: &str, b: &str) -> i32 { b.cmp(a) as i32 }\n");
+  expect((await target.build(dir, sig)).exitCode).toBe(0);
+  expect(await run("a", "b")).toMatchObject({ kind: "return", value: float(1) });
+});
+
+it.runIf(rustLinks())("does not round a wide integer result to an equal float", async () => {
+  const dir = port("pub fn check() -> i64 { 9007199254740993 }");
+  const sig = signature([], { t: "float" });
+  const build = await target.build(dir, sig);
+  expect(build.exitCode, build.output).toBe(0);
+  expect(await target.runCase(dir, sig, { origin: "real", args: [] }, env)).toMatchObject({ kind: "missing" });
 });

@@ -1,0 +1,1 @@
+{ "name": "sample", "type": "module", "exports": "./src/sample.ts" }

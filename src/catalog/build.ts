@@ -2,8 +2,9 @@
 // 15.3, 15.5, 16.1, 16.4, 17.6, 17.9, 32.6).
 //
 // Renders the three Plugin_Packages from one Catalog plus the plugin shells,
-// the agent-neutral Skills under `skills/`, and the Docs_Site Skills and
-// agents page. Everything is rendered and checked in memory first, so a
+// the agent-neutral Skills under `skills/`, the one Skill file `rewa setup`
+// installs, the Gemini CLI extension and the Docs_Site Skills and agents page.
+// Everything is rendered and checked in memory first, so a
 // failure writes nothing. `writeCatalogTree` then writes only changed bytes and
 // removes files the build no longer produces, but only under the output
 // directories (`OUTPUT_DIRS`).
@@ -21,6 +22,7 @@ import {
   generateCatalog,
 } from "./generator.js";
 import { DEFAULT_PACKAGE_NAME, pluginMcpLaunch, renderShells } from "./plugin-shells.js";
+import { GATE_SKILLS, TARGET_SKILL } from "./task-kinds.js";
 
 /** Output directories of the three Plugin_Packages, relative to the repo root. */
 export const PLUGIN_DIRS = {
@@ -32,8 +34,15 @@ export const PLUGIN_DIRS = {
 /** The agent-neutral Skills at the repository root, for `npx skills add <repo>`. */
 export const SKILLS_DIR = "skills";
 
+/** The main Skill as one file: what `rewa setup` installs. */
+export const SETUP_DIR = `plugins/${REWA.cliName}-${TARGET_SKILL}`;
+
+/** Text of the Gemini CLI extension. Its manifest has to be at the repository root. */
+export const GEMINI_DIR = "plugins/gemini";
+export const GEMINI_MANIFEST = "gemini-extension.json";
+
 /** Every directory the build owns: it writes there and removes files it no longer produces. */
-export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SKILLS_DIR];
+export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SETUP_DIR, GEMINI_DIR, SKILLS_DIR];
 
 /** The Docs_Site Skills and agents page (Requirement 17.6). */
 export const DOCS_PAGE = "site/docs-src/skills-and-agents.md";
@@ -93,7 +102,7 @@ function readPackage(root: string): { name: string; version: string } {
 function renderDocsPage(catalog: Catalog, product: Product): string {
   const plugin = product.cliName;
   const cell = (text: string): string => text.replace(/\|/g, "\\|");
-  const pairCell = (pair: string | null): string => (pair === null ? "all pairs" : `\`${pair}\``);
+  const head = ["", "| Name | Description | Claude Code | Codex | Cursor |", "| --- | --- | --- | --- | --- |"];
   const lines: string[] = [
     "# Skills and agents",
     "",
@@ -102,27 +111,13 @@ function renderDocsPage(catalog: Catalog, product: Product): string {
     "Every Skill and Subagent below is generated from the same templates for Claude Code, Codex and Cursor.",
     "",
     "## Skills",
-    "",
-    "| Name | Description | Language pair | Claude Code | Codex | Cursor |",
-    "| --- | --- | --- | --- | --- | --- |",
-  ];
-  for (const skill of catalog.skills) {
-    lines.push(
-      `| \`${skill.name}\` | ${cell(skill.description)} | ${pairCell(skill.pair)} | \`/${plugin}:${skill.name}\` | \`$${skill.name}\` | \`/${skill.name}\` |`,
-    );
-  }
-  lines.push(
+    ...head,
+    ...catalog.skills.map((s) => `| \`${s.name}\` | ${cell(s.description)} | \`/${plugin}:${s.name}\` | \`$${s.name}\` | \`/${s.name}\` |`),
     "",
     "## Subagents",
-    "",
-    "| Name | Description | Language pair | Claude Code | Codex | Cursor |",
-    "| --- | --- | --- | --- | --- | --- |",
-  );
-  for (const agent of catalog.agents) {
-    lines.push(
-      `| \`${agent.name}\` | ${cell(agent.description)} | all pairs | \`${plugin}:${agent.name}\` | Skills only in the Codex plugin | \`${agent.name}\` |`,
-    );
-  }
+    ...head,
+    ...catalog.agents.map((a) => `| \`${a.name}\` | ${cell(a.description)} | \`${plugin}:${a.name}\` | Skills only in the Codex plugin | \`${a.name}\` |`),
+  ];
   return `${lines.join("\n")}\n`;
 }
 
@@ -270,6 +265,7 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
     shells[agent] = renderShells(agent, { templatesDir, product, version, packageName });
   }
   const standalone = generateCatalog({ templatesDir, agent: "skills", product, packageName });
+  const single = generateCatalog({ templatesDir, agent: "setup", product, packageName, skills: GATE_SKILLS.filter((s) => s.slug === TARGET_SKILL) }).skills[0]!;
 
   sameNames("Skill", catalogs.claude, catalogs.codex, "codex");
   sameNames("Skill", catalogs.claude, catalogs.cursor, "cursor");
@@ -288,6 +284,10 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
 
   for (const entry of [...standalone.skills, ...standalone.references]) {
     drafts.push({ path: entry.path, content: entry.content, template: entry.template });
+  }
+  drafts.push({ path: `plugins/${single.name}/SKILL.md`, content: single.content, template: single.template });
+  for (const shell of renderShells("gemini", { templatesDir, product, version, packageName })) {
+    drafts.push({ path: shell.path === GEMINI_MANIFEST ? shell.path : `${GEMINI_DIR}/${shell.path}`, content: shell.content, template: shell.template });
   }
 
   const byPath = new Map<string, DraftFile>();
@@ -348,6 +348,18 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(cursorMcpFile, "mcpServers"), cursorMcpFile))) {
     checkServer(cursorMcpFile, name, entry, launch, product.cliName);
+  }
+
+  const geminiFile = byPath.get(GEMINI_MANIFEST);
+  if (!geminiFile) {
+    throw new CatalogRenderError(`templates/plugins/gemini/${GEMINI_MANIFEST}`, "manifest", "the Gemini CLI manifest is missing");
+  }
+  const gemini = parseJsonObject(geminiFile, "manifest");
+  for (const [name, entry] of Object.entries(serversOf(gemini, geminiFile))) {
+    checkServer(geminiFile, name, entry, launch, product.cliName);
+  }
+  if (typeof gemini.contextFileName !== "string" || !byPath.has(gemini.contextFileName)) {
+    throw new CatalogRenderError(geminiFile.template, "contextFileName", "must name a generated file");
   }
 
   const docs: DraftFile = { path: DOCS_PAGE, content: renderDocsPage(catalogs.claude, product), template: DOCS_PAGE };

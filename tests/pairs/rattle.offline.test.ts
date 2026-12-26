@@ -85,10 +85,10 @@ describe("Rattle pairs are listed and planned as experimental", () => {
     for (const { pair, repoRoot, unit } of cases) {
       const plan = await cli(["plan", "--pair", pair, "--repo", repoRoot, "--json"]);
       expect(plan.code, plan.err).toBe(0);
-      expect(JSON.parse(plan.out).units).toContainEqual(expect.objectContaining({ unit, signature: expect.any(Object) }));
+      expect(JSON.parse(plan.out).units).toContainEqual(expect.objectContaining({ unit, original: expect.any(String) }));
       const m = await body("plan", { pair, repoRoot });
       expect(m.status).toBe("ok");
-      expect(m.units).toContainEqual(expect.objectContaining({ unit, signature: expect.any(Object) }));
+      expect(m.units).toContainEqual(expect.objectContaining({ unit, original: expect.any(String) }));
     }
     const repo = join(root, "dates");
     mkdirSync(repo);
@@ -130,7 +130,7 @@ describe.runIf(!ready)("without a Rattle toolchain every gate stops on the missi
         ["gate", ...base, "--trace", tracePath, "--port-dir", port],
       ]) {
         const r = await cli(argv);
-        expect(r.code, `${argv[0]} ${pair}: ${r.out}${r.err}`).toBe(1);
+        expect(r.code, `${argv[0]} ${pair}: ${r.out}${r.err}`).toBe(3);
         expect(r.err).toContain('missing toolchain "rattle" (target rattle): toolchain probe failed: unsupported here');
         expect(r.out + r.err).not.toContain("verdict: parity");
       }
@@ -143,7 +143,7 @@ describe.runIf(!ready)("without a Rattle toolchain every gate stops on the missi
       [PORT_LLM_SERVICE]: () => ({ client: llm, label: "fixture" }),
       [PORT_SIE_SERVICE]: () => undefined,
     });
-    expect(r.code, r.out + r.err).toBe(1);
+    expect(r.code, r.out + r.err).toBe(3);
     expect(r.out + r.err).toContain('missing toolchain "rattle"');
     expect(r.out + r.err).not.toContain("verdict: parity");
     expect(llm.calls).toBe(0);

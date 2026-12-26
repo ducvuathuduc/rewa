@@ -1,8 +1,6 @@
-export interface PadOptions {
-  width?: number;
-}
+export type Width = () => number;
 
-export function pad(s: string, options?: PadOptions): string {
-  const width = options?.width ?? 4;
+export function pad(s: string, options?: Width): string {
+  const width = options?.() ?? 4;
   return s.padStart(width, ".");
 }

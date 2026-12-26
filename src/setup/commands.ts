@@ -4,14 +4,16 @@ import { snapshot } from "../port-project/analyze.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { paint } from "../ui.js";
 import type { CommandContext, CommandSpec } from "../toolkit-cli/command.js";
+import { fromHere } from "../toolkit-cli/gate-summary.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { agents, type AgentAdapter } from "./catalog.js";
 import { setup, type SetupContext, type Target } from "./installer.js";
 import { mcpLaunch, rewaLaunch, withLocalPaths } from "./launch.js";
 import { hookTargets, projectManifest, supportsHooks, type HookMode } from "./hooks.js";
 import { chooseAgents, firstTask, terminalPrompt, type SetupPrompt } from "./guided.js";
-import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, type DoctorTask } from "./doctor.js";
+import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText, type DoctorTask } from "./doctor.js";
 
 function context(ctx: CommandContext): SetupContext {
   const home = process.platform === "win32" ? ctx.env.USERPROFILE || ctx.env.HOME : ctx.env.HOME;
@@ -24,7 +26,7 @@ function skill(ctx: SetupContext, project = false) {
   let body = readFileSync(skillFile, "utf8").trimEnd();
   if (project) {
     const profile = readFileSync(new URL("../../templates/skills/project-go.md", import.meta.url), "utf8");
-    body = body.replace("name: rewa-port", "name: rewa-port\nallowed-tools: mcp__rewa__plan mcp__rewa__generate_go_tests mcp__rewa__verify_go_port")
+    body = body.replace("name: rewa-port", "name: rewa-port\nallowed-tools: mcp__rewa__plan mcp__rewa__gate")
       .replace("# Rewrite with REWA", () => "# Rewrite with REWA\n\n" + profile);
   }
   return body
@@ -57,8 +59,7 @@ function targetsFor(agent: AgentAdapter, ctx: SetupContext, digest?: string): Ta
 async function guidedSetup(ctx: CommandContext): Promise<number> {
   const prompt = (ctx.services.setupPrompt as SetupPrompt | undefined) ?? terminalPrompt();
   if (!prompt) {
-    ctx.io.out("Choose an agent in a terminal with rewa setup. For a script, use rewa setup --agent codex.\n");
-    return 0;
+    throw new CliStop(2, "nothing was set up, because this is not a terminal. Name the agent: rewa setup --agent codex\n  Agents: " + agents.filter(a => a.available !== false).map(a => a.id).join(", "));
   }
   try {
     const setupCtx = context(ctx);
@@ -174,19 +175,13 @@ function version(command: string, args: string[], ctx: SetupContext, env = ctx.e
   return r.status === 0 ? r.stdout.trim() || undefined : undefined;
 }
 
-const Install = {
-  win32: ["winget install OpenJS.NodeJS.LTS", "winget install GoLang.Go", "winget install Rustlang.Rustup"],
-  darwin: ["brew install node", "brew install go", "brew install rustup && rustup default stable"],
-  linux: ["Install Node.js 22+ from https://nodejs.org/en/download", "Install Go from https://go.dev/doc/install", "Install Cargo from https://rust-lang.org/tools/install/"],
-};
-
 export const doctorCommand: CommandSpec = {
   name: "doctor",
-  summary: "check Node, Go and Cargo and print installation guidance",
+  summary: "list the compilers and runtimes here, the languages they make ready and how to fix each problem",
   usesLlm: false,
   flags: [
-    { name: "task", kind: "string", value: "<" + DOCTOR_TASKS.join("|") + ">", description: "Check only what this task needs. Exit 0 ready, 5 a toolchain is missing." },
-    { name: "json", kind: "boolean", description: "Print one JSON document {ok, checks:[{name, ok, version?, fix?}]}. Exit 0 ready, 5 a toolchain is missing." },
+    { name: "task", kind: "string", value: "<" + DOCTOR_TASKS.join("|") + ">", description: "Check only what this task needs. Exit 0 ready, 3 a toolchain is missing. Default: every language pair." },
+    { name: "json", kind: "boolean", description: "Print one JSON document {ok, checks:[{name, ok, version?, path?, problem?, fix?}], ready?}." },
   ],
   examples: ["doctor", "doctor --task review-go --json"],
   async run(flags, ctx) {
@@ -195,32 +190,35 @@ export const doctorCommand: CommandSpec = {
     if (task !== undefined && !(DOCTOR_TASKS as readonly unknown[]).includes(task)) {
       throw new CliStop(2, "Choose --task from " + DOCTOR_TASKS.join(", ") + ".", true);
     }
-    if (task !== undefined || flags.json === true) {
-      const report = await doctorReport({ task: task as DoctorTask | undefined, home: setupCtx.home, env: setupCtx.env, platform: setupCtx.platform });
-      if (flags.json === true) ctx.io.out(JSON.stringify(report, null, 2) + "\n");
-      else for (const check of report.checks) ctx.io.out(check.name + "  " + (check.ok ? check.version : "missing. " + check.fix) + "\n");
-      return report.ok ? 0 : DOCTOR_MISSING;
-    }
-    const env = withLocalPaths(setupCtx);
-    const nodeMajor = Number(process.versions.node.split(".")[0]);
-    const results = [nodeMajor >= 22 ? process.version : undefined, version("go", ["version"], setupCtx, env), version("cargo", ["--version"], setupCtx, env)];
-    const suggestions = setupCtx.platform === "win32" ? Install.win32 : setupCtx.platform === "darwin" ? Install.darwin : Install.linux;
-    for (const [i, tool] of ["Node.js", "Go", "Cargo"].entries()) {
-      ctx.io.out(tool + "  " + (results[i] ?? "missing or unsupported. " + suggestions[i]) + "\n");
-    }
-    return results.every(Boolean) ? 0 : 3;
+    const report = await doctorReport({ task: task as DoctorTask | undefined, home: setupCtx.home, env: setupCtx.env, platform: setupCtx.platform });
+    ctx.io.out(flags.json === true ? JSON.stringify(report, null, 2) + "\n" : doctorText(report, paint));
+    return report.ok ? 0 : DOCTOR_MISSING;
   },
 };
+
+/** A call, or the calls in order, whose last answer differs. */
+interface Witness {
+  op?: string;
+  value?: unknown;
+  calls?: { op: string; value: unknown }[];
+  expected: unknown[];
+  actual: unknown[];
+}
 
 interface ReviewResult {
   decision: string;
   reason?: string;
   verified?: boolean;
   receipt?: string;
-  witness?: unknown;
-  sequence?: unknown;
+  witness?: Witness;
+  sequence?: Witness;
   regression?: string;
-  regressionCheck?: string;
+}
+
+/** `escape("'")   original "&#39;"   port "&#x27;"` */
+function witnessText(w: Witness): string {
+  const calls = (w.calls ?? [{ op: w.op, value: w.value }]).map(c => c.op + "(" + JSON.stringify(c.value) + ")");
+  return calls.join(", then ") + "   original " + JSON.stringify(w.expected[0]) + "   port " + JSON.stringify(w.actual[0]);
 }
 
 export const demoCommand: CommandSpec = {
@@ -238,6 +236,13 @@ export const demoCommand: CommandSpec = {
     }
     const cli = fileURLToPath(new URL("../rewa-cli.js", import.meta.url));
     const runs = resolve(ctx.cwd, typeof flags["runs-dir"] === "string" ? flags["runs-dir"] : "runs");
+    const { out } = ctx.io;
+    /** Prints a step before it runs: the review blocks this process, so the line must be out first. */
+    const step = async (n: number, text: string): Promise<void> => {
+      out(paint("bold", n + "/3") + "  " + text + " ...\n");
+      await new Promise(done => setImmediate(done));
+    };
+    const good = (text: string): void => out("     " + paint("good", "✓") + " " + text + "\n");
     function review(example: string, verify?: string): ReviewResult {
       const argv = [cli, "review", "--suite", "escape", "--example", example, "--runs-dir", runs, "--json"];
       if (verify) argv.push("--verify", verify);
@@ -249,25 +254,30 @@ export const demoCommand: CommandSpec = {
       }
       return observation;
     }
+    await step(1, "Checking a port with one planted mistake");
     const bad = review("bad");
-    if (bad.decision !== "failed" || (!bad.witness && !bad.sequence) || !bad.regression) {
-      ctx.io.err("The bundled incorrect port did not produce a native regression. " + (bad.reason ?? "") + "\n");
-      return 1;
+    const witness = bad.witness ?? bad.sequence;
+    if (bad.decision !== "failed" || !witness || !bad.regression) {
+      ctx.io.err("The planted mistake was not caught. " + (bad.reason ?? "") + "\n");
+      return 3;
     }
-    ctx.io.out("Incorrect port FAILED\n");
-    ctx.io.out("Witness " + JSON.stringify(bad.witness ?? bad.sequence) + "\n");
-    ctx.io.out("Native regression " + bad.regression + " (" + bad.regressionCheck + ")\n");
-    const good = review("good");
-    if (good.decision !== "passed" || !good.receipt) {
-      ctx.io.err("The bundled corrected port failed to produce a passing receipt. " + (good.reason ?? "") + "\n");
-      return 1;
+    out("     " + paint("bad", "✗") + " " + witnessText(witness) + "\n");
+    out("     Native test that fails: " + paint("dim", fromHere(ctx.cwd, bad.regression)) + "\n");
+    await step(2, "Checking the corrected port");
+    const corrected = review("good");
+    if (corrected.decision !== "passed" || !corrected.receipt) {
+      ctx.io.err("The corrected port did not pass. " + (corrected.reason ?? "") + "\n");
+      return 3;
     }
-    const verified = review("good", good.receipt);
+    good("every case matches");
+    await step(3, "Replaying the receipt");
+    const verified = review("good", corrected.receipt);
     if (verified.decision !== "passed" || !verified.verified) {
-      ctx.io.err("Receipt replay failed. " + (verified.reason ?? "") + "\n");
-      return 1;
+      ctx.io.err("The receipt did not replay. " + (verified.reason ?? "") + "\n");
+      return 3;
     }
-    ctx.io.out("Corrected port PASSED and independently replayed\nReceipt " + good.receipt + "\n");
+    good("same result: " + paint("dim", fromHere(ctx.cwd, corrected.receipt)));
+    out("\nTry your own code: rewa gate --port-dir <port> --approve\n");
     return 0;
   },
 };

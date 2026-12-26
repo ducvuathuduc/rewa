@@ -70,7 +70,7 @@ describe("npm package contents", () => {
       "harness/rust/runner.rs.tmpl",
       "dist/adapters/lang/rust.js",
       "try.mjs",
-      "skills/rewa-review/SKILL.md",
+      "skills/rewa-port/SKILL.md",
       "dist/rewa/review.js",
       "dist/rewa/sequence.js",
       "dist/rewa/escape-targets.js",
@@ -103,7 +103,7 @@ describe("npm package contents", () => {
     const forbidden = /^(tests|docs|site|\.kiro|bench|src|scripts|demo|vendor|dist-scripts|node_modules)\/|^\.env|\.test\.js$|\.map$/;
     // The README links to a few top-level documents; they ship, the rest of docs/ and bench/ does not.
     const linked = new Set([...comparison, "docs/agents.md", "docs/upgrade.md", "docs/parity-with-upstream.md", "bench/upstream-compare/README.md", "bench/upstream-compare/results.json", "docs/README.md", "docs/project.md", "docs/architecture.md", "docs/roadmap.md", "docs/benchmark-plan.md", "docs/legacy/migration-agent.md", "bench/fixed-candidates/README.md"]);
-    linked.add("docs/package-go.md");
+    for (const file of ["docs/package-go.md", "docs/usage.md", "bench/agent-ab/README.md", "bench/gate-accuracy/README.md", "bench/language-matrix/README.md", "bench/rust-mutants/README.md"]) linked.add(file);
     expect(files.filter((f) => forbidden.test(f) && !linked.has(f))).toEqual([]);
     expect(files.filter((f) => f.startsWith("bench/paired/") || f.includes("/target/") || f.includes("/.cache/") || f.startsWith("runs/"))).toEqual([]);
   });

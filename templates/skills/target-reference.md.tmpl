@@ -1,0 +1,26 @@
+# Ports to {{target}}
+
+Originals: {{sources}}. The port needs {{toolchains}} on this computer.
+
+```sh
+{{cli}} plan --pair "<original language>->{{targetId}}" --repo <original>
+{{cli}} gate --repo <original> --port-dir <port> --approve
+```
+
+## How the port must look
+
+{{rules}}
+
+## Types
+
+{{types}}
+
+## Errors
+
+{{errors}}
+
+## Measured differences
+
+Each line was run in both languages. `{{cli}} plan` prints the lines for the calls in your source.
+
+{{traps}}

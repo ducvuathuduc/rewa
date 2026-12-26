@@ -3,7 +3,7 @@
  * and generates the Docs_Site (Requirements 26.1, 26.2, 26.3, 26.6).
  *
  * Edits `site/index.html` in place, and, when `site/docs-src/` exists, writes
- * `site/docs/<slug>/index.html` for each of the seven pages and `site/llms.txt`.
+ * `site/docs/<slug>/index.html` for each page of DOC_PAGES and `site/llms.txt`.
  *
  * 1. Legacy results region. When `docs/evidence/ab-table.md` exists, the text between
  *    `<!--site:results:start-->` and `<!--site:results:end-->` is replaced with an
@@ -25,11 +25,12 @@
  * Docs pages (see `buildDocs`): each `site/docs-src/<slug>.md` (front matter
  * `title:` optional when the page has an H1, `summary:` required, at most 160
  * characters) is rendered with `site/templates/docs.html`: a sidebar navigation
- * of all seven pages (grouped as in NAV_GROUPS) marking the current one, with
+ * of all pages (grouped as in NAV_GROUPS) marking the current one, with
  * that page's H2 and H3 headings nested under it, a `nav.docs-toc` copy of the
  * same headings, and a collapsed "On this page" `<details>` above the first H2 that the
- * stylesheet hides at 1024 px and wider. `llms.txt` lists each built page once
- * with its absolute URL and summary. Evidence_Index anchors in the sources are
+ * stylesheet hides at 1024 px and wider. `llms.txt` is `site/templates/llms.md`
+ * (what a coding agent needs first) followed by each built page once, with its
+ * absolute URL and summary. Evidence_Index anchors in the sources are
  * checked like the homepage's. A missing docs-src folder only prints a message;
  * a missing page source prints a warning and that page is not built.
  *
@@ -140,7 +141,7 @@ export function renderResults(md: string, entries: EvidenceEntry[]): string {
   if (rows.length === 0) throw new Error("ab-table.md has no AB table rows");
   const out: string[] = [
     `    <p class="ab-caption">${escHtml(abCaption(rows))}</p>`,
-    `    <p class="ab-source">Source: <a href="https://github.com/ducvuathuduc/inferathon-migration-agent/blob/master/docs/evidence/ab-table.md">docs/evidence/ab-table.md</a>. Each run directory is under <a href="https://github.com/ducvuathuduc/inferathon-migration-agent/tree/master/docs/evidence">docs/evidence</a>.</p>`,
+    `    <p class="ab-source">Source: <a href="https://github.com/ducvuathuduc/twinport/blob/master/docs/evidence/ab-table.md">docs/evidence/ab-table.md</a>. Each run directory is under <a href="https://github.com/ducvuathuduc/twinport/tree/master/docs/evidence">docs/evidence</a>.</p>`,
   ];
   let header: string[] | null = null;
   const close = (): void => {
@@ -258,15 +259,20 @@ export interface DocPage {
   nav: string;
 }
 
-/** The seven Docs_Site pages, in navigation order (Requirement 26.1). */
+/** The Docs_Site pages, one purpose each, in navigation order (Requirement 26.1). */
 export const DOC_PAGES: readonly DocPage[] = [
-  { slug: "getting-started", nav: "Getting Started" },
-  { slug: "install", nav: "Installation" },
-  { slug: "catalog", nav: "Skills and agents" },
-  { slug: "language-pairs", nav: "Language pairs" },
-  { slug: "parity-engine", nav: "CLI reference" },
+  { slug: "getting-started", nav: "Getting started" },
+  { slug: "install", nav: "Install" },
+  { slug: "gate", nav: "Check a port" },
+  { slug: "plan", nav: "Plan a port" },
+  { slug: "apps", nav: "Programs in any language" },
+  { slug: "web", nav: "Web applications" },
+  { slug: "language-pairs", nav: "Languages and pairs" },
+  { slug: "mcp", nav: "MCP server" },
+  { slug: "exit-codes", nav: "Exit codes and CI" },
   { slug: "benchmark", nav: "Benchmarks" },
-  { slug: "safety", nav: "Safety" },
+  { slug: "limits", nav: "Limits" },
+  { slug: "upgrade", nav: "Upgrade" },
 ];
 
 export const DEFAULT_BASE_URL = "https://preview.twinport.pages.dev";
@@ -329,11 +335,10 @@ export function pageUrl(baseUrl: string, slug: string): string {
  * Homepage, the top-level pages, then collapsible groups. Every DOC_PAGES slug appears once.
  */
 export const NAV_GROUPS: ReadonlyArray<{ label: string | null; slugs: readonly string[] }> = [
-  { label: null, slugs: ["install", "getting-started"] },
-  { label: "Porting", slugs: ["language-pairs"] },
-  { label: "Commands", slugs: ["parity-engine"] },
-  { label: "Integrations", slugs: ["catalog"] },
-  { label: "Verification", slugs: ["benchmark", "safety"] },
+  { label: null, slugs: ["getting-started", "install"] },
+  { label: "Checks", slugs: ["gate", "plan", "apps", "web"] },
+  { label: "Reference", slugs: ["language-pairs", "mcp", "exit-codes", "upgrade"] },
+  { label: "Results", slugs: ["benchmark", "limits"] },
 ];
 
 function navItem(slug: string, current: string, toc: Heading[]): string {
@@ -347,28 +352,11 @@ function navItem(slug: string, current: string, toc: Heading[]): string {
 
 /** Right sidebar: Homepage link, pages and groups; the current page's H2 and H3 nest under it. */
 function navHtml(current: string, toc: Heading[] = []): string {
-  const shortcuts: Record<string, [string, string][]> = {
-    "language-pairs": [["go", "Go"], ["rust-and-cargo", "Rust and Cargo"], ["python", "Python"], ["typescript", "TypeScript"], ["runtime-upgrades", "Runtime upgrades"]],
-    "parity-engine": [["review", "Review a port"], ["verify", "Replay a receipt"], ["guard", "Repair Guard"], ["project", "Project checks"], ["handoff", "Reconstruction"]],
-  };
   const out: string[] = [];
   for (const g of NAV_GROUPS) {
     const items = g.slugs.map((s) => navItem(s, current, toc));
-    for (const slug of g.slugs) {
-      if (slug === current) continue;
-      for (const [id, label] of shortcuts[slug] ?? []) {
-        items.push(`            <li><a href="../${slug}/#${id}">${label}</a></li>`);
-      }
-    }
-    if (g.label === "Integrations") {
-      items.push('            <li><a href="../install/#agent-access">MCP</a></li>', '            <li><a href="../safety/#hooks">Hooks</a></li>');
-    }
     if (g.label === null) {
-      if (current !== "getting-started") {
-        items.push('            <li><a href="../getting-started/#prompts">Agent prompts</a></li>');
-        items.push('            <li><a href="../getting-started/#questions">Q&amp;A</a></li>');
-      }
-      out.push('          <ul class="nav-list">', '            <li><a href="../../">New language. Same behavior.</a></li>', ...items, "          </ul>");
+      out.push('          <ul class="nav-list">', '            <li><a href="../../">Overview</a></li>', ...items, "          </ul>");
     } else {
       out.push(
         '          <details class="nav-group" open>',
@@ -425,11 +413,10 @@ export function fillTemplate(template: string, values: Record<(typeof TEMPLATE_K
   return template.replace(/\{\{([^{}]+)\}\}/g, (_, k: string) => values[k as (typeof TEMPLATE_KEYS)[number]]);
 }
 
-export function renderLlmsTxt(pages: BuiltDoc[]): string {
+/** llms.txt: `intro` (site/templates/llms.md) first, then each built page once. */
+export function renderLlmsTxt(pages: BuiltDoc[], intro = "# REWA\n"): string {
   const lines = [
-    "# REWA",
-    "",
-    "> REWA documentation. Each page is listed once with its absolute URL and a one-line summary.",
+    intro.trimEnd(),
     "",
     "## Docs",
     "",
@@ -464,13 +451,13 @@ function anchorProblems(slug: string, markdown: string, entries: EvidenceEntry[]
 export function buildDocs(
   sources: DocSource[],
   template: string,
-  opts: { baseUrl: string; entries: EvidenceEntry[] },
+  opts: { baseUrl: string; entries: EvidenceEntry[]; llmsIntro?: string },
 ): DocsResult {
   const problems: string[] = [];
   const known = new Set(DOC_PAGES.map((p) => p.slug));
   const bySlug = new Map<string, DocSource>();
   for (const s of sources) {
-    if (!known.has(s.slug)) problems.push(`docs: ${s.slug}.md is not one of the seven pages (${DOC_PAGES.map((p) => p.slug).join(", ")})`);
+    if (!known.has(s.slug)) problems.push(`docs: ${s.slug}.md is not one of the docs pages (${DOC_PAGES.map((p) => p.slug).join(", ")})`);
     else bySlug.set(s.slug, s);
   }
   const missing = DOC_PAGES.filter((p) => !bySlug.has(p.slug)).map((p) => p.slug);
@@ -538,7 +525,7 @@ export function buildDocs(
     pages.push({ slug: page.slug, path: `docs/${page.slug}/index.html`, url, title, summary, html, toc: r.toc });
   }
 
-  return { ok: problems.length === 0, problems, missing, pages, llmsTxt: renderLlmsTxt(pages) };
+  return { ok: problems.length === 0, problems, missing, pages, llmsTxt: renderLlmsTxt(pages, opts.llmsIntro) };
 }
 
 interface Args {
@@ -575,19 +562,12 @@ function parseArgs(argv: string[]): Args {
 function readDocSources(dir: string): DocSource[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md"))
-    // Keep the generated plugin inventory separate from the setup guide.
-    .filter((d) => d.name !== DOCS_PAGE.split("/").at(-1) || !existsSync(join(dir, "catalog.md")))
+    // The generated plugin inventory is checked by catalog-check and is not a page of the site.
+    .filter((d) => d.name !== DOCS_PAGE.split("/").at(-1))
     .map((d) => d.name)
     .sort()
     .map((name) => {
-      const markdown = readFileSync(join(dir, name), "utf-8");
-      if (name === DOCS_PAGE.split("/").at(-1)) {
-        return {
-          slug: "catalog",
-          markdown: "---\nsummary: Browse generated REWA skills and subagents for your coding agent.\n---\n" + markdown,
-        };
-      }
-      return { slug: name.slice(0, -3), markdown };
+      return { slug: name.slice(0, -3), markdown: readFileSync(join(dir, name), "utf-8") };
     });
 }
 
@@ -615,6 +595,7 @@ export function main(
   const docsSrc = resolve(root, args.docsSrc ?? join("site", "docs-src"));
   const outDir = resolve(root, args.out ?? "site");
   const templatePath = join(root, "site", "templates", "docs.html");
+  const llmsPath = join(root, "site", "templates", "llms.md");
 
   if (!existsSync(sitePath)) {
     err(`site-build: ${sitePath} does not exist`);
@@ -663,7 +644,11 @@ export function main(
   } else {
     try {
       sources = readDocSources(docsSrc);
-      docs = buildDocs(sources, readFileSync(templatePath, "utf-8"), { baseUrl: args.baseUrl, entries });
+      docs = buildDocs(sources, readFileSync(templatePath, "utf-8"), {
+        baseUrl: args.baseUrl,
+        entries,
+        ...(existsSync(llmsPath) ? { llmsIntro: readFileSync(llmsPath, "utf-8") } : {}),
+      });
       docsProblems.push(...docs.problems);
     } catch (e) {
       docsProblems.push(`docs: ${(e as Error).message}`);

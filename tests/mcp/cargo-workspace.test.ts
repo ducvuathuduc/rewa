@@ -36,7 +36,7 @@ function write(relativePath: string, contents: string) {
 async function connect(approved: boolean) {
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", tsx, join(root, "src", "mcp", "main.ts"), "--runs-dir", runsDir, ...(approved ? ["--approve"] : [])],
+    args: ["--import", tsx, join(root, "src", "mcp", "main.ts"), "--tools", "all", "--runs-dir", runsDir, ...(approved ? ["--approve"] : [])],
     cwd: work,
     env,
     stderr: "pipe",

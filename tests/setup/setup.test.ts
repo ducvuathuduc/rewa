@@ -70,7 +70,7 @@ for (const agent of agents.filter(x => x.available !== false)) {
     expect(installed).not.toBe(initial);
     if (format === "instructions") {
       expect(installed).toContain(initial);
-      expect(installed).toContain("rewa verify");
+      expect(installed).toContain("rewa gate");
     } else {
       const config = entry(format, installed, [...key, "rewa"]) as {
         command?: string | string[]; args?: string[]; cmd?: string;
@@ -88,7 +88,7 @@ for (const agent of agents.filter(x => x.available !== false)) {
         try {
           await client.connect(transport, { timeout: 10000 });
           const result = await client.listTools({}, { timeout: 10000 });
-          expect(result.tools.map(tool => tool.name)).toContain("review");
+          expect(result.tools.map(tool => tool.name)).toContain("gate");
         } finally {
           await client.close();
           await transport.close();

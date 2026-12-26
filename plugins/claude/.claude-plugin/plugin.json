@@ -1,8 +1,8 @@
 {
   "name": "rewa",
   "displayName": "REWA",
-  "version": "0.2.0-beta.3",
-  "description": "Gate skills, subagents and MCP server that check a code port against the original; report a port as correct only after check passes and verify replays its receipt.",
+  "version": "0.3.0-beta.1",
+  "description": "Check that rewritten code behaves like the original: one command runs both on the same inputs and lists every call that differs. Two Skills, a reviewer and an MCP server.",
   "author": {
     "name": "REWA contributors"
   },
@@ -16,7 +16,7 @@
   "mcpServers": {
     "rewa": {
       "command": "npx",
-      "args": ["-y", "rewa-agents@0.2.0-beta.3", "mcp"]
+      "args": ["-y", "rewa-agents@0.3.0-beta.1", "mcp"]
     }
   }
 }

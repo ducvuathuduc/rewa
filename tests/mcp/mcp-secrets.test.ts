@@ -88,7 +88,7 @@ async function startRecordedServer(runsDir: string, env: Record<string, string>)
   const transcript: Recorded[] = [];
   const inner = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", "tsx", join(ROOT, "src", "mcp", "main.ts"), "--runs-dir", runsDir],
+    args: ["--import", "tsx", join(ROOT, "src", "mcp", "main.ts"), "--tools", "all", "--runs-dir", runsDir],
     cwd: ROOT,
     env,
     stderr: "pipe",

@@ -1,5 +1,5 @@
 /**
- * Deterministic description-coverage check for the rewa-gate Skill. Every
+ * Deterministic description-coverage check for the rewa-port Skill. Every
  * prompt that should start the Skill shares at least one trigger term with its
  * description; prompts about unrelated coding tasks share none. This is a
  * lexical proxy: a model-based trigger eval was not run (Claude Code is blocked
@@ -29,7 +29,7 @@ const description = (() => {
   return /^description: (.*)$/m.exec(text)![1]!;
 })();
 
-describe("rewa-gate trigger coverage (lexical)", () => {
+describe("rewa-port trigger coverage (lexical)", () => {
   it("holds 20 positive and 20 negative prompts in English and Vietnamese", () => {
     expect(set.positive).toHaveLength(20);
     expect(set.negative).toHaveLength(20);

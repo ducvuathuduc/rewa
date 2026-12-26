@@ -1,5 +1,5 @@
 {
-  "skill": "rewa-gate",
+  "skill": "rewa-port",
   "note": "Deterministic lexical set. A model-based trigger eval was not run: Claude Code is blocked in this environment.",
   "positive": [
     "Port this TypeScript function to Go and make sure it behaves the same.",

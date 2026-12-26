@@ -1,29 +1,32 @@
 ---
-name: rewa-port
-description: Use for code migration, porting or rewriting a repository, package, library, CLI or function to another language, including TypeScript to Go. Chuyển toàn bộ repo sang Go. Also handles runtime upgrades.
+name: {{name}}
+description: Port, convert, migrate, rewrite or translate code to another programming language, move a web app to another framework or upgrade a runtime. Checks that the new code behaves like the original. Covers functions, packages, libraries, services and command-line programs. Use when the user asks for any of these, before you write the port, and when the user asks whether a port is correct. Chuyển code hoặc cả repo sang ngôn ngữ khác, viết lại, chuyển đổi, nâng cấp, kiểm tra bản port.
+license: MIT
+compatibility: {{compatibility}}
 ---
 
-# Rewrite with REWA
+# Rewrite with {{product}}
 
-Take the user's starting point, requested change, and target language or version. Handle REWA commands and evidence yourself. If the user's intent leaves a material behavior decision open, ask about that behavior in plain language.
+{{product}} runs the original and your port on the same inputs and prints each call that differs.
 
-## Whole repository or package
+1. Print the declarations the port needs and the traps in this source, once:
+   `{{cli}} plan --pair "{{examplePair}}" --repo <original>`
+2. Write the whole port in its own folder, build it and run its own tests. Do not gate after each function.
+3. Check every public function in one run:
+   `{{cli}} gate --repo <original> --port-dir <port> --approve`
+4. Repair every function listed as failed, add one native test for each cause, then repeat step 3 once.
+5. Stop when it prints PASSED. Report the files to use, the number of cases and every function that was not checked.
 
-You are the implementer. Deliver working source, native tests and a runnable CLI when the original ships one. Start writing files in this turn. Keep the original intact. Work through the complete public surface without stopping for approval of each unit, subject to the user's permissions.
+When a function still fails after two repairs, write it again from the source. If it fails again, stop and report it.
+Exit codes: 0 passed, 1 a difference or a failed build, 2 a wrong command, 3 something was not compared.
 
-1. For a TypeScript package call REWA plan once with pair typescript->go (or the requested supported pair), repoRoot "." and scope "package". If unavailable, try `rewa repo` or inspect the public entry directly. For Go, check whether go-port/go.mod exists and use Write to create the missing module file immediately. Next read one small source group and write its Go implementation before reading the next group. Work in small edits. Skip unit discovery and recording for this workflow.
-2. Write a separate target module (for Go use go-port/ with go.mod, an importable package, and cmd/<bin>/main.go). Preserve existing work. Cross-check the entry, subpaths, aliases, bins and tests. Ignore generated duplicates. Implement the public constants and functions, overloads, byte and string forms, options including explicit zero values, callback inputs, buffers and offsets, errors, randomness and state across calls. Port tests alongside code. Keep a source-to-target API map. Do not substitute a wrapper around the original runtime or a dependency implementing the package.
-3. Build and run native tests and the CLI. For Go run go test ./... and go build ./... inside the module. On Windows check C:\Program Files\Go\bin and ~/.local/go/bin if Go is missing from PATH. Scope environment changes to the current process. Do not install tools without permission.
-4. Exercise both versions through independent consumers. Use the same fixed inputs, edge cases, errors and ordered calls. Compare random outputs by documented invariants. Check CLI output, stderr and exit status. For src/index.ts packages capture separate source and target JSONL files with rows like {"api":"add","id":"zero","value":0}. Use the public TypeScript name, or cli:<bin>, and the same case IDs. Run `rewa repo --expected source.jsonl --actual target.jsonl` from the source root. Numbers are compared exactly, so write integers beyond 2^53 as the source produced them; exit 3 means a row was refused or an entry is uncovered. Repair differences and rerun. Keep tests and report uncovered behavior. Matching observations alone do not establish full equivalence.
+{{gateRule}}
 
-Include each exported constant as its own case. Capture snapshots of mutable state by value at each step. REWA compares every extra row and field, including mutations and callback counts. Additional probes cannot replace a missing public entry. Preserve original test vectors exactly, including Unicode escapes.
+Originals: {{sourceIds}}. Targets: {{targetIds}}. For any other language, compare whole command-line programs with `{{cli}} app replay`.
 
-MCP record is how the gate learns the source behavior of one unit; MCP check and gate compare a candidate directory against it, and verify replays the receipt. MCP has no port tool. If recording is refused or needs approval, report that unit as unchecked. If a signature is unsupported, a check is denied or a tool is unavailable, continue implementation and independent verification. Never pass approve to a tool or change MCP permissions. Use CLI --approve only for an individually authorized command. Do not call a hosted model via the port command unless authorized. Report actual test results and blockers separately. For a whole repo, finish this workflow instead of switching to the bundled examples.
+- A compiler or linker is missing: run `{{cli}} doctor`.
+- "every recorded Case threw": add a test to the original that calls the function with valid literal values.
+- More than 100 functions: allow 10 minutes.
+- `{{cli}}` is not on PATH: write `npx -y {{npmPackage}}`. The MCP tools `plan` and `gate` do steps 1 and 3.
 
-## Individual units and existing contracts
-
-1. Run the original behavior where possible and record representative cases before touching the candidate. Keep the oracle, contract, and owner-controlled tests separate from the files you change.
-2. Create the candidate separately and review its behavior. For a supported bundled suite, use `rewa review` with the matching suite, target, and candidate. For a project contract, use `rewa check`. Fix confirmed mismatches and keep their regression tests.
-3. For a bundled suite, pass each repair to `rewa guard accept <candidate> --suite <suite> --target <target> --store <directory outside the candidate>`. Reuse the same store within one rewrite. Guard rejects a repair that breaks any case the stored best passes, even when its totals drop; read `broken.sample` and `broken.detail`, fix the broken cases and try again. Keep the reported best path when a repair is rejected; the receipts of the stored best are in `best.json` in the store. Report any remaining failures even if Guard accepts the best available candidate.
-4. For the chosen bundled candidate, run `rewa review --verify <best.receipt> --candidate <best.path> --shrink-runs 0 --schedule full` with the same suite, target, and workspace member if used. Verify the held-out receipt with the same challenge file when provided. For a project contract, use `rewa verify` with the original contract and the exact candidate. For a manifest, run `rewa project --manifest <file> --sha256 <pin> --preflight` first and resolve every blocker (missing oracle, uncovered entry, empty trace, missing candidate or checkout) before the full run. A partial or failed check leaves the corresponding behavior unverified.
-5. Tell the user which files to use, what behavior you checked, and what remains open. Link the receipt and any failing test. Keep routine setup paths and command flags out of the summary unless the user asks.
+{{details}}

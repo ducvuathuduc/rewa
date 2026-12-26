@@ -19,7 +19,7 @@ const pin = (f: string) => createHash("sha256").update(readFileSync(join(ROOT, f
 async function connect(approve: boolean) {
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--runs-dir", runsDir, ...(approve ? ["--approve"] : [])],
+    args: ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--tools", "all", "--runs-dir", runsDir, ...(approve ? ["--approve"] : [])],
     cwd: ROOT, stderr: "pipe",
   });
   const c = new Client({ name: "project-tool", version: "0.0.0" });

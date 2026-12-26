@@ -5,23 +5,16 @@ import { dirname, join } from "node:path";
 import { htmlVisibleText, runReadmeCheck } from "../scripts/readme-check.js";
 
 const shield = (path: string, alt: string, link: string): string => `[![${alt}](https://img.shields.io/${path}${path.includes("?") ? "&" : "?"}style=flat-square)](${link})`;
-const button = (label: string): string =>
-  `<a href="#quickstart"><img alt="${label}" src="https://img.shields.io/badge/${encodeURIComponent(label)}-ff80d9?style=for-the-badge" height="40"></a>`;
-
 const H2 = [
-  "What REWA catches", "Quickstart", "Use with your agent", "Review your own Go port", "How REWA works", "What is supported", "Evidence",
-  "Documentation", "Limitations", "Contributing", "License",
+  "Example", "Install", "How REWA works", "Languages", "Results", "Commands", "What REWA does not check", "Documentation", "License",
 ];
 
 /** A README that passes every structure, style and offline link rule (same shape as readme-structure tests). */
 function goodReadme(contributing = "See the [notes](docs/notes.md)."): string {
-  const card = (title: string): string =>
-    [`### ${title}`, "", '<a href="docs/evidence/x/README.md"><img src="docs/assets/readme/x.png" alt="A card" width="800" /></a>', "",
-      "One line. [Read the case study](docs/evidence/x/README.md)"].join("\n");
   const sections: Record<string, string> = {
-    Evidence: [card("A: one"), card("B: two"), card("C: three"), card("D: four")].join("\n\n"),
     "How REWA works": ["1. **Records** it.", "2. **Ports** it.", "3. **Replays** it.", "4. **Gates** it."].join("\n"),
-    Contributing: `The suite has 120 tests and all pass. ${contributing}`,
+    Documentation: `The suite has 120 tests and all pass. ${contributing}`,
+    Results: "[One case](docs/evidence/x/README.md)",
   };
   return [
     '<div align="center">',
@@ -35,15 +28,9 @@ function goodReadme(contributing = "See the [notes](docs/notes.md)."): string {
     "It records the original and replays the cases. Every number links to a committed run.",
     "",
     shield("github/stars/owner/repo", "GitHub stars", "https://github.com/owner/repo"),
-    shield("badge/node-22%2B-417346", "Node runtime", "#quickstart"),
+    shield("badge/node-22%2B-417346", "Node runtime", "#install"),
     shield("badge/license-MIT-bb9cff", "MIT license", "LICENSE"),
     shield("badge/X-vtech_studio-202020", "X profile", "CONTRIBUTING.md"),
-    "",
-    [button("Get started"), button("Docs"), button("Benchmark")].join(" "),
-    "",
-    '<img src="docs/assets/readme/hero.png" alt="Two windows" width="1000" />',
-    "",
-    "<sub>REWA checking a port.</sub>",
     "",
     "</div>",
     "",

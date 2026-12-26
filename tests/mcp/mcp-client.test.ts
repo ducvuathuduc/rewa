@@ -17,7 +17,7 @@ import { AuditLog } from "../../src/audit.js";
 import { PROJECT_ROOT, type StartedServer, startMcpServer, toolBody } from "../helpers/mcp-client.js";
 import { goOnPath } from "../helpers/toolchains.js";
 
-const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay"];
+const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay", "web_check"];
 const FIXTURE = join(PROJECT_ROOT, "tests", "fixtures", "pairs", "js-ts");
 const PAIR = "javascript->typescript";
 const UNIT = "src/pricing.js#lineTotal";

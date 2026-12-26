@@ -18,9 +18,11 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..", "..");
@@ -40,15 +42,16 @@ interface Session {
   runsDir: string;
   stderr: () => string;
   auditPath: () => string;
-  call: (name: string, args: Record<string, unknown>) => Promise<{ body: Body; text: string; isError: boolean }>;
+  call: (name: string, args: Record<string, unknown>, onprogress?: (p: { progress: number; total?: number; message?: string }) => void) => Promise<{ body: Body; text: string; isError: boolean }>;
 }
 
 async function startSession(runsDir: string, approve: boolean): Promise<Session> {
   let stderr = "";
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", "tsx", join(ROOT, "src", "mcp", "main.ts"), ...(approve ? ["--approve"] : []), "--runs-dir", runsDir],
-    cwd: ROOT,
+    args: ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, join(ROOT, "src", "mcp", "main.ts"), "--tools", "all", ...(approve ? ["--approve"] : []), "--runs-dir", runsDir],
+    // The gate leaves its last result under the server's folder.
+    cwd: root,
     stderr: "pipe",
   });
   transport.stderr?.on("data", (d: Buffer) => {
@@ -65,8 +68,8 @@ async function startSession(runsDir: string, approve: boolean): Promise<Session>
       if (m === null) throw new Error(`no session Audit_Log path on stderr:\n${stderr}`);
       return m[1];
     },
-    async call(name, args) {
-      const r = await client.callTool({ name, arguments: args }, undefined, CALL_TIMEOUT);
+    async call(name, args, onprogress) {
+      const r = await client.callTool({ name, arguments: args }, undefined, { ...CALL_TIMEOUT, ...(onprogress === undefined ? {} : { onprogress }) });
       const text = (r.content as { type: string; text: string }[])[0].text;
       return { body: r.structuredContent as Body, text, isError: r.isError === true };
     },
@@ -191,10 +194,17 @@ describe("twinport-mcp over stdio with --approve", () => {
     await expectReportMatches(bad.body);
   }, 180_000);
 
-  it("gate results match the written Parity_Report", async () => {
-    const r = await approved.call("gate", { pair: PAIR, unit: UNIT, repoRoot: src(), tracePath, portDir: port("port-mutant"), configPath: join(root, "run-config.json") });
-    expect(r.body, r.text).toMatchObject({ status: "ok", verdict: "failed", failingCheck: "divergence" });
-    await expectReportMatches(r.body);
+  it("gate answers with the summary as text and keeps the data in .rewa/last", async () => {
+    const steps: { progress: number; total?: number; message?: string }[] = [];
+    const r = await approved.call("gate", { pair: "js:ts", unit: UNIT, repoRoot: src(), tracePath, portDir: port("port-mutant"), configPath: join(root, "run-config.json") }, (p) => steps.push(p));
+    expect(steps.every((s, i) => i === 0 || s.progress > steps[i - 1]!.progress)).toBe(true);
+    expect(steps.at(-1)).toMatchObject({ progress: 1, total: 1, message: "compared 1 of 1, 1 differs" });
+    expect(r.body).toBeUndefined();
+    expect(r.text).toMatch(/^accepted: false\n✗ \w+ differs /);
+    expect(r.text).toContain("then call gate again.");
+    const last = JSON.parse(readFileSync(join(root, ".rewa", "last", "report.json"), "utf8")) as { units: { differences: number; report: string }[] };
+    const parity = JSON.parse(readFileSync(last.units[0]!.report.replace(/\.md$/, ".json"), "utf8")) as { verdict: string; divergenceCount: number };
+    expect(parity).toMatchObject({ verdict: "failed", divergenceCount: last.units[0]!.differences });
   }, 180_000);
 
   it("fuzz results match the written Parity_Report", async () => {

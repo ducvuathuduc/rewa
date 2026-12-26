@@ -5,17 +5,20 @@
  * most, no leading, trailing or doubled hyphen; `description` of 1 to 1024
  * characters that says what and when; `license: MIT`; `compatibility` of 1 to
  * 500 characters; a body of 500 lines at most. Each client holds exactly the
- * four gate Skills, the copies differ only on the invocation line, and the gate
- * Skill links one reference page per registered Language_Pair.
+ * two Skills with the same bytes, and the main Skill has one reference page per
+ * target language of the adapter registry.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { defaultPairs } from "../../src/adapters/index.js";
+import { loadAppConfig, loadCases } from "../../src/rewa/app/config.js";
+import { loadFlows, loadWebConfig } from "../../src/rewa/web/config.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const SKILL_DIRS = ["plugins/claude/skills", "plugins/codex/skills", "plugins/cursor/skills", "skills"];
-const SKILLS = ["rewa-gate", "rewa-package-port", "rewa-repair-guard", "rewa-review"];
+const SKILLS = ["rewa-gate", "rewa-port"];
 
 interface Parsed {
   fields: Record<string, string>;
@@ -37,9 +40,17 @@ function read(dir: string, name: string): string {
   return readFileSync(join(ROOT, dir, name, "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
 }
 
+function page(name: string, file: string): string {
+  return readFileSync(join(ROOT, "skills", name, "references", `${file}.md`), "utf8");
+}
+
+function jsonBlocks(text: string): string[] {
+  return [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]!.trim());
+}
+
 describe("generated SKILL.md files follow the agentskills.io spec", () => {
   for (const dir of SKILL_DIRS) {
-    it(`${dir} holds exactly the four gate Skills`, () => {
+    it(`${dir} holds exactly the two Skills`, () => {
       const names = readdirSync(join(ROOT, dir)).filter((n) => statSync(join(ROOT, dir, n)).isDirectory()).sort();
       expect(names).toEqual(SKILLS);
     });
@@ -67,64 +78,58 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
     }
   }
 
-  it("names every trigger in the gate Skill description, in English and Vietnamese", () => {
-    const description = parse(read("skills", "rewa-gate"))!.fields.description!;
-    for (const word of ["port", "convert", "migrate", "rewrite", "translate", "is my port correct", "kiểm bản port"]) {
-      expect(description, word).toContain(word);
-    }
+  it("names every trigger in the main Skill description, in English and Vietnamese", () => {
+    const description = parse(read("skills", "rewa-port"))!.fields.description!;
+    const words = ["Port", "convert", "migrate", "rewrite", "translate", "upgrade", "whether a port is correct", "Chuyển code", "viết lại", "chuyển đổi", "nâng cấp", "kiểm tra bản port"];
+    for (const word of words) expect(description, word).toContain(word);
   });
 
-  it("states the gate rule and the exact CLI and MCP calls", () => {
-    const gate = read("skills", "rewa-gate");
-    expect(gate).toContain("Never report a port as correct unless `check` returns status `passed` and `verify` replays its receipt");
-    expect(gate).toContain("rewa check --pair");
-    expect(gate).toContain("rewa verify --receipt");
-    const all = SKILLS.map((name) => read("skills", name)).join("\n");
-    for (const tool of ["check", "verify", "gate", "review", "guard", "project", "record", "plan"]) {
-      expect(all, tool).toContain(`\`${tool}\` tool`);
-    }
-    for (const name of ["rewa-gate", "rewa-repair-guard", "rewa-package-port"]) {
-      expect(read("skills", name), name).toContain("## Definition of done");
-    }
+  it("teaches one plan call and one gate call, and no step of the old loop", () => {
+    const main = read("skills", "rewa-port");
+    expect(main).toContain('rewa plan --pair "');
+    expect(main).toContain("rewa gate --repo <original> --port-dir <port> --approve");
+    expect(main).toContain("Repair every function listed as failed");
+    expect(main).toContain("When a function still fails after two repairs, write it again from the source. If it fails again, stop and report it.");
+    expect(main).not.toMatch(/rewa (?:record|check|evidence|verify|baseline)\b/);
   });
 
-  it("copies each Skill across clients with only the invocation line changed and no other duplicate bodies", () => {
-    const bodies = new Map<string, string>();
+  it("holds the same files in every client", () => {
     for (const name of SKILLS) {
-      const copies = SKILL_DIRS.map((dir) => read(dir, name).split("\n"));
-      const [first, ...rest] = copies;
-      for (const other of rest) {
-        expect(other.length).toBe(first!.length);
-        const differing = first!.filter((line, i) => line !== other[i]);
-        expect(differing.length, name).toBeLessThanOrEqual(1);
-        for (const line of differing) expect(line).toMatch(/^Start this Skill as /);
-      }
-      const body = parse(first!.join("\n"))!.body;
-      for (const [seen, text] of bodies) expect(body, `${name} repeats ${seen}`).not.toBe(text);
-      bodies.set(name, body);
+      for (const dir of SKILL_DIRS) expect(read(dir, name), `${dir}/${name}`).toBe(read("skills", name));
     }
   });
 
-  it("links one reference page per registered non-experimental pair from the gate Skill", () => {
-    // Experimental pairs (Rattle) are unverified on a real toolchain and get no gate reference page.
-    const pairs = defaultPairs().filter((p) => p.experimental === undefined).map((p) => p.pair);
-    expect(pairs.length).toBeGreaterThan(0);
+  it("has one page per target language of the registry and one per kind of task", () => {
+    // Experimental pairs (Rattle) are unverified on a real toolchain and get no page.
+    const targets = [...new Set(defaultPairs().filter((p) => p.experimental === undefined).map((p) => p.targetLang))];
+    expect(targets.length).toBeGreaterThan(0);
     for (const dir of SKILL_DIRS) {
-      const gate = read(dir, "rewa-gate");
-      const refs = readdirSync(join(ROOT, dir, "rewa-gate", "references")).sort();
-      expect(refs).toEqual(pairs.map((p) => `${p.replace("->", "-to-")}.md`).sort());
-      for (const pair of pairs) {
-        const file = `references/${pair.replace("->", "-to-")}.md`;
-        expect(gate).toContain(`(${file})`);
-        const text = readFileSync(join(ROOT, dir, "rewa-gate", file), "utf8");
-        expect(text).toContain(`rewa check --pair "${pair}"`);
-        expect(text).toContain(`rewa pairs --pair "${pair}"`);
-      }
+      const pages = (name: string): string[] => readdirSync(join(ROOT, dir, name, "references")).sort();
+      expect(pages("rewa-port")).toEqual([...targets, "apps", "web"].map((p) => `${p}.md`).sort());
+      expect(pages("rewa-gate")).toEqual(["projects.md", "receipts.md"]);
     }
-    for (const dir of SKILL_DIRS) {
-      for (const name of SKILLS.filter((n) => n !== "rewa-gate")) {
-        expect(existsSync(join(ROOT, dir, name, "references")), `${dir}/${name}`).toBe(false);
-      }
+    for (const target of targets) {
+      const text = page("rewa-port", target);
+      expect(text).toContain("rewa gate --repo <original> --port-dir <port> --approve");
+      expect(text).toContain(`->${target}" --repo <original>`);
+    }
+  });
+
+  it("prints app and web configurations that the loaders accept", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rewa-pages-"));
+    try {
+      const file = (name: string, text: string): string => {
+        writeFileSync(join(dir, name), text);
+        return join(dir, name);
+      };
+      const [config, cases] = jsonBlocks(page("rewa-port", "apps"));
+      file("cases.jsonl", cases!);
+      expect(loadCases(loadAppConfig(file("rewa.app.json", config!)))).toHaveLength(1);
+      const [web, flows] = jsonBlocks(page("rewa-port", "web"));
+      file("flows.json", flows!);
+      expect(loadFlows(loadWebConfig(file("rewa.web.json", web!)))).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

@@ -33,7 +33,7 @@ function port(name: string, inject: string) {
 async function connect(approve: boolean) {
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--runs-dir", runsDir, ...(approve ? ["--approve"] : [])],
+    args: ["--import", TSX, join(ROOT, "src", "mcp", "main.ts"), "--tools", "all", "--runs-dir", runsDir, ...(approve ? ["--approve"] : [])],
     cwd: project,
     stderr: "pipe",
     env: { ...process.env } as Record<string, string>,

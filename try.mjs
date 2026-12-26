@@ -16,7 +16,7 @@ if (args[0] === "--setup") {
   const server = join(root,"dist","mcp","main.js");
   console.log("REWA · Rewrite Anything | setup preview only");
   console.log("Node",process.version,"| compiled review",existsSync(engine) ? "present" : "missing");
-  console.log("Skill",join(root,"skills","rewa-review","SKILL.md"));
+  console.log("Skill",join(root,"skills","rewa-gate","SKILL.md"));
   if (!existsSync(server)) console.log("Portable CLI only. MCP requires the built source checkout and its dependencies.");
   else {
     console.log("Local MCP configuration for a trusted project. No changes made.");

@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { commandProblems } from "../../scripts/catalog-commands.js";
+
+describe("commandProblems", () => {
+  it("accepts the commands the texts teach, a bare mention and --help", () => {
+    const text = [
+      "```sh",
+      'rewa plan --pair "<original language>->go" --repo <original>',
+      "npx -y rewa-agents gate --repo <original> --port-dir <port> --approve --seed <a number>",
+      "```",
+      "Run `rewa app replay --help`, `rewa doctor` or `rewa mcp --tools all`. Add `--sarif <file>`. The MCP tool `gate` does the same.",
+    ].join("\n");
+    expect(commandProblems(text)).toEqual([]);
+  });
+
+  it("names a command and a flag that the parser rejects", () => {
+    expect(commandProblems("Run `rewa porting --repo x`.")).toEqual(['`rewa porting --repo x`: there is no command "porting --repo"']);
+    expect(commandProblems("```sh\nrewa gate --repo <original> --candidate <port>\n```\n")).toEqual([expect.stringContaining("--candidate")]);
+    expect(commandProblems("`npx -y rewa-agents mcp --all`")).toEqual([expect.stringContaining("--all")]);
+    expect(commandProblems("Add `--no-such-flag`.")).toEqual(["`--no-such-flag`: no command takes --no-such-flag"]);
+  });
+
+  it("names a tool that the MCP server hides by default", () => {
+    expect(commandProblems("Call the `verify` tool.")).toEqual(["the MCP server does not show the tool verify by default"]);
+    expect(commandProblems("allowed-tools: mcp__rewa__generate_go_tests")).toEqual(["the MCP server does not show the tool generate_go_tests by default"]);
+    expect(commandProblems("Run `rewa verify --help`, the `gate` tool or `web_check`.")).toEqual([]);
+  });
+});

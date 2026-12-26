@@ -17,7 +17,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { TOOL_NAMES } from "../../src/mcp/tools.js";
+import { CORE_TOOLS } from "../../src/mcp/tools.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 
@@ -67,7 +67,7 @@ describe("Codex_Plugin .mcp.json entry (Req 15.5)", () => {
     expect(entry.env_vars).toBeUndefined();
   });
 
-  it("starts the MCP_Server from the entry and lists every tool within 10 s", async () => {
+  it("starts the MCP_Server from the entry and lists the core tools within 10 s", async () => {
     const { entry } = readEntry();
     const [yes, spec, ...rest] = entry.args ?? [];
     expect(yes).toBe("-y");
@@ -93,7 +93,7 @@ describe("Codex_Plugin .mcp.json entry (Req 15.5)", () => {
     const { tools } = await client.listTools();
     const elapsed = Date.now() - started;
 
-    expect(tools.map((t) => t.name).sort(), stderr).toEqual([...TOOL_NAMES].sort());
+    expect(tools.map((t) => t.name).sort(), stderr).toEqual([...CORE_TOOLS].sort());
     expect(elapsed).toBeLessThan(10_000);
   }, 90_000);
 });

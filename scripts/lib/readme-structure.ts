@@ -1,6 +1,6 @@
 /**
  * README structure rules (Requirements 10.1, 10.2, 10.3, 10.4, 10.8; the
- * Owner's README layout decision of 09/12/2026, modelled on the REA README).
+ * layout of 0.3.0-beta.1: one sentence, a real example, then the install command).
  *
  * `checkReadmeStructure(md, opts)` returns one `{ line, rule, detail }` per
  * problem (1-based line; line 1 when the problem is a missing element). An
@@ -15,22 +15,16 @@
  *               lines) appear in this order: `<div align="center">`; a logo
  *               `<img>`; `# REWA: <tagline>`; a bold one-sentence pitch; a
  *               plain paragraph of at most 3 sentences; the badge row; the
- *               button row; an optional `<br />`; the hero `<img>`; a `<sub>`
- *               caption; `</div>`.
+ *               optional language links; `</div>`.
  *   h2          exactly the H2 list in `EXPECTED_H2`, in that order.
  *   badge-count / badge-order / badge-style
  *               four shields.io badges in the badge row, identified by label
  *               (see `badgeLabel`), each with `style=flat-square`.
- *   button      the button row holds the shields.io buttons in
- *               `EXPECTED_BUTTONS` order, each a link with `style=for-the-badge`.
  *   alt         every `![alt](...)` / `![alt][ref]` and every `<img>` has
  *               non-empty alt text.
  *   test-count  see `findTestCounts`: one value everywhere, equal to
  *               `opts.vitest.numPassedTests`; no badge says "passing" when
  *               `opts.vitest.numFailedTests > 0`.
- *   showcase    "Evidence" holds at least `MIN_SHOWCASES` H3 cards, each
- *               titled `<Subject>: <what happened>`, with a linked image and a
- *               "Read the case study" link into docs/evidence/ or examples/.
  *   how-it-works `How ${REWA.displayName} works` holds one numbered list of exactly 4
  *               steps, each starting with a bold lead.
  *   event       no mention of the hackathon the project was first entered in
@@ -56,19 +50,15 @@ export interface ReadmeStructureOptions {
   vitest?: VitestCounts;
 }
 
-// Product README order. The Relate contest template (Use case, How it uses
-// Relate, Setup and run, ...) stays with the submitted snapshot at 5f15ae9.
 export const EXPECTED_H2 = [
-  "What REWA catches",
-  "Quickstart",
-  "Use with your agent",
-  "Review your own Go port",
+  "Example",
+  "Install",
   `How ${REWA.displayName} works`,
-  "What is supported",
-  "Evidence",
+  "Languages",
+  "Results",
+  "Commands",
+  `What ${REWA.displayName} does not check`,
   "Documentation",
-  "Limitations",
-  "Contributing",
   "License",
 ] as const;
 
@@ -92,12 +82,6 @@ export const EXPECTED_BADGES: ReadonlyArray<{ name: string; label: RegExp }> = [
 
 /** Query-string style every badge must carry. */
 export const BADGE_STYLE = "flat-square";
-/** Query-string style every button must carry. */
-export const BUTTON_STYLE = "for-the-badge";
-export const EXPECTED_BUTTONS = ["get started", "docs", "benchmark"] as const;
-export const MIN_SHOWCASES = 4;
-/** The H2 that holds the case-study cards. */
-export const SHOWCASE_H2 = "Evidence";
 
 /** Mentions of the hackathon; `inferathon-migration-agent` (the repository name) is not one. */
 const EVENT_RE = /infer-a-thon|inferathon(?!-migration-agent)|geek\s?room|hackathon|\btrack\s+2\b/gi;
@@ -218,10 +202,6 @@ const PRE_H2_STEPS: Step[] = [
   },
   { name: `badge row (style=${BADGE_STYLE})`, test: (b) => isShieldsRow(b, BADGE_STYLE) },
   { name: "language links", optional: true, test: (b) => b.text.startsWith("<p>English · ") && b.text.includes("README.vi.md") },
-  { name: `button row (style=${BUTTON_STYLE})`, test: (b) => isShieldsRow(b, BUTTON_STYLE) },
-  { name: "<br />", optional: true, test: (b) => /^\s*<br\s*\/?>\s*$/i.test(b.text) },
-  { name: "hero <img>", test: isSingleImg },
-  { name: "<sub> caption", test: (b) => /^\s*<sub>[\s\S]*<\/sub>\s*$/i.test(b.text) },
   { name: "</div>", test: (b) => /^\s*<\/div>\s*$/i.test(b.text) },
 ];
 
@@ -343,7 +323,7 @@ function shieldsOf(b: Block): ParsedBadge[] {
 }
 
 function checkBadges(blocks: Block[], problems: StructureProblem[]): ParsedBadge[] {
-  const row = blocks.find((b) => isShieldsRow(b, BADGE_STYLE)) ?? blocks.find((b) => /img\.shields\.io/i.test(b.text) && !isShieldsRow(b, BUTTON_STYLE));
+  const row = blocks.find((b) => isShieldsRow(b, BADGE_STYLE)) ?? blocks.find((b) => /img\.shields\.io/i.test(b.text));
   if (!row) {
     problems.push({ line: 1, rule: "badge-count", detail: "no shields.io badge row before the first H2" });
     return [];
@@ -363,29 +343,6 @@ function checkBadges(blocks: Block[], problems: StructureProblem[]): ParsedBadge
     }
   });
   return badges;
-}
-
-function checkButtons(blocks: Block[], problems: StructureProblem[]): void {
-  const row = blocks.find((b) => isShieldsRow(b, BUTTON_STYLE));
-  if (!row) {
-    problems.push({ line: 1, rule: "button", detail: `no ${BUTTON_STYLE} button row before the first H2` });
-    return;
-  }
-  const line = row.start + 1;
-  const links = [...row.text.matchAll(/<a\s[^>]*href\s*=\s*["'][^"']+["'][^>]*>\s*(<img\b[^>]*>)\s*<\/a>/gi)].map((m) => m[1]);
-  const buttons = links.map((img) => parseBadge(/\bsrc\s*=\s*["']([^"']+)["']/i.exec(img)?.[1] ?? "")).filter((x): x is ParsedBadge => x !== null);
-  if (buttons.length !== shieldsOf(row).length) {
-    problems.push({ line, rule: "button", detail: "every button must be an <a href> around one shields.io <img>" });
-  }
-  const names = buttons.map((b) => b.label || b.message.toLowerCase());
-  if (names.join("|") !== EXPECTED_BUTTONS.join("|")) {
-    problems.push({ line, rule: "button", detail: `buttons are "${names.join(", ")}", expected "${EXPECTED_BUTTONS.join(", ")}"` });
-  }
-  buttons.forEach((b, i) => {
-    if (b.params.get("style") !== BUTTON_STYLE) {
-      problems.push({ line, rule: "button", detail: `button ${i + 1} lacks style=${BUTTON_STYLE}` });
-    }
-  });
 }
 
 function checkAlt(lines: string[], problems: StructureProblem[]): void {
@@ -485,25 +442,6 @@ function sectionRange(h2: Heading[], name: string, total: number): [number, numb
   return [h2[i].line + 1, i + 1 < h2.length ? h2[i + 1].line : total];
 }
 
-function checkShowcases(lines: string[], all: Heading[], h2: Heading[], problems: StructureProblem[]): void {
-  const r = sectionRange(h2, SHOWCASE_H2, lines.length);
-  if (!r) return; // the h2 rule already reports the missing section
-  const cards = all.filter((h) => h.level === 3 && h.line >= r[0] && h.line < r[1]);
-  if (cards.length < MIN_SHOWCASES) {
-    problems.push({ line: r[0], rule: "showcase", detail: `${SHOWCASE_H2} has ${cards.length} cards, expected at least ${MIN_SHOWCASES}` });
-  }
-  cards.forEach((card, i) => {
-    const end = i + 1 < cards.length ? cards[i + 1].line : r[1];
-    const text = lines.slice(card.line + 1, end).join("\n");
-    const at = card.line + 1;
-    if (!/^[^:]+:\s+\S/.test(card.text)) problems.push({ line: at, rule: "showcase", detail: `card title "${card.text}" is not "<Subject>: <what happened>"` });
-    if (!/<a\s[^>]*href\s*=\s*["'][^"']+["'][^>]*>\s*<img\b/i.test(text)) problems.push({ line: at, rule: "showcase", detail: `card "${card.text}" has no linked image` });
-    if (!/\[Read the case study\]\((?:\.\/)?(?:docs\/evidence|examples)\/[^)]+\)/.test(text)) {
-      problems.push({ line: at, rule: "showcase", detail: `card "${card.text}" has no "Read the case study" link into docs/evidence/ or examples/` });
-    }
-  });
-}
-
 function checkHowItWorks(lines: string[], h2: Heading[], problems: StructureProblem[]): void {
   const r = sectionRange(h2, `How ${REWA.displayName} works`, lines.length);
   if (!r) return;
@@ -537,10 +475,8 @@ export function checkReadmeStructure(md: string, opts: ReadmeStructureOptions = 
   checkPreH2(pre, problems);
   checkH2(h2, problems);
   const badges = checkBadges(pre, problems);
-  checkButtons(pre, problems);
   checkAlt(lines, problems);
   checkTestCount(masked, badges, opts, problems);
-  checkShowcases(lines, all, h2, problems);
   checkHowItWorks(lines, h2, problems);
   checkEvent(src.split("\n"), problems);
 

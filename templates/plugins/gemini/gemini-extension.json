@@ -1,0 +1,12 @@
+{
+  "name": "{{plugin}}",
+  "version": "{{version}}",
+  "description": "Check that rewritten code behaves like the original: one command runs both on the same inputs and lists every call that differs.",
+  "mcpServers": {
+    "{{mcpServer}}": {
+      "command": "npx",
+      "args": ["-y", "{{npmPackage}}@{{version}}", "mcp"]
+    }
+  },
+  "contextFileName": "plugins/gemini/GEMINI.md"
+}

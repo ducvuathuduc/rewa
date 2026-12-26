@@ -1,12 +1,12 @@
 {
   "name": "rewa",
-  "version": "0.2.0-beta.3",
-  "description": "Check that a code port behaves like the original with the REWA gate: record, check, verify a receipt.",
+  "version": "0.3.0-beta.1",
+  "description": "Check that rewritten code behaves like the original: one command runs both on the same inputs and lists every call that differs.",
   "mcpServers": {
     "rewa": {
       "command": "npx",
-      "args": ["-y", "rewa-agents@0.2.0-beta.3", "mcp"]
+      "args": ["-y", "rewa-agents@0.3.0-beta.1", "mcp"]
     }
   },
-  "contextFileName": "skills/rewa-gate/SKILL.md"
+  "contextFileName": "plugins/gemini/GEMINI.md"
 }

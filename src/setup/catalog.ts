@@ -55,7 +55,8 @@ export const agents: readonly AgentAdapter[] = [
     id: "codex", name: "Codex CLI", tier: 1, detection: "codex",
     source: "https://learn.chatgpt.com/docs/extend/mcp?surface=cli#configure-with-configtoml",
     scope: "user", file: ({ home, env }) => join(env.CODEX_HOME || join(home, ".codex"), "config.toml"),
-    format: "toml", key: "mcp_servers",
+    // Codex stops a tool call after 60 seconds unless the server says otherwise; a gate compiles and runs both programs.
+    format: "toml", key: "mcp_servers", server: ({ command, args }) => ({ command, args, tool_timeout_sec: 600 }),
     skill: skillFile(".agents", "skills"), skillSource: "https://developers.openai.com/api/reference/cli#install-the-agent-skill",
   },
   {

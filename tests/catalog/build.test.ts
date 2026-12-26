@@ -64,20 +64,20 @@ describe("Catalog_Build plugin sets (Req 15.3, 16.4)", () => {
     expect([...files.keys()].some((path) => path.startsWith("plugins/codex/agents/"))).toBe(false);
   });
 
-  it("differs between claude and codex only on the invocation lines", () => {
+  it("holds the same Skill files in every plugin and in skills/", () => {
     const files = byPath(buildCatalogTree({ root: ROOT }));
-    const catalog = generateCatalog({ templatesDir: join(ROOT, "templates"), agent: "claude" });
-    for (const skill of catalog.skills) {
-      const claude = files.get(`plugins/claude/skills/${skill.name}/SKILL.md`)!.split("\n");
-      const codex = files.get(`plugins/codex/skills/${skill.name}/SKILL.md`)!.split("\n");
-      expect(codex.length).toBe(claude.length);
-      const differing = claude.map((line, i) => (line === codex[i] ? -1 : i)).filter((i) => i >= 0);
-      expect(differing.length, skill.name).toBeGreaterThan(0);
-      for (const i of differing) {
-        expect(claude[i], skill.name).toContain(`/${REWA.cliName}:${skill.name}`);
-        expect(codex[i], skill.name).toContain(`$${skill.name}`);
-      }
-    }
+    const under = (dir: string): Array<[string, string]> =>
+      [...files].filter(([path]) => path.startsWith(`${dir}/`)).map(([path, content]) => [path.slice(dir.length), content]);
+    const own = under("skills");
+    expect(own.length).toBeGreaterThan(0);
+    for (const dir of ["claude", "codex", "cursor"]) expect(under(`plugins/${dir}/skills`), dir).toEqual(own);
+  });
+
+  it("writes the one file `rewa setup` installs, with no link to a page it does not have", () => {
+    const text = byPath(buildCatalogTree({ root: ROOT })).get("plugins/rewa-port/SKILL.md");
+    expect(text).toContain("name: rewa-port\n");
+    expect(text).toContain("rewa gate --repo <original> --port-dir <port> --approve");
+    expect(text).not.toContain("references/");
   });
 });
 
@@ -125,11 +125,17 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(from).toBeGreaterThan(-1);
     expect(to).toBeGreaterThan(from);
     const block = agents.slice(from, to);
-    const positions = ["record --pair", "check --pair", "evidence show", "verify --receipt"].map((command) =>
-      block.indexOf(`${REWA.cliName} ${command}`),
-    );
-    for (const position of positions) expect(position).toBeGreaterThan(-1);
-    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(block).toContain("`npx -y rewa-agents gate --repo <original> --port-dir <port> --approve`");
+  });
+
+  it("teaches every agent the same loop: one gate call, repair every failed function, gate again", () => {
+    const files = byPath(buildCatalogTree({ root: ROOT }));
+    for (const path of ["plugins/codex/AGENTS.md", "plugins/cursor/rules/rewa-gate.mdc", "plugins/gemini/GEMINI.md", "plugins/claude/hooks/session-start.mjs", "plugins/codex/hooks/session-start.mjs"]) {
+      const text = files.get(path)!;
+      expect(text, path).toContain("gate --repo <original> --port-dir <port> --approve");
+      expect(text, path).toContain("Repair every function listed as failed, then gate once more.");
+      expect(text, path).not.toMatch(/\brewa (?:record|check|evidence|verify)\b/);
+    }
   });
 
   it("ships the Cursor rule and its one-server mcp.json", () => {
@@ -138,7 +144,7 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(rule).toBeDefined();
     const frontMatter = /^---\n([\s\S]*?)\n---\n/.exec(rule!);
     expect(frontMatter).not.toBeNull();
-    expect(frontMatter![1]!).toMatch(/^alwaysApply: true$/m);
+    expect(frontMatter![1]!).toMatch(/^alwaysApply: false$/m);
     const description = /^description: (.+)$/m.exec(frontMatter![1]!);
     expect(description).not.toBeNull();
     expect(description![1]!.trim().length).toBeGreaterThan(0);
@@ -175,7 +181,7 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     const build = buildCatalogTree({ root: ROOT, product: test, version: "9.9.9", packageName: "zzprod-pkg" });
     for (const file of build.files) {
       // Schema identifiers such as rewa.contract/1, rewa.app/1, the .rewa/ state directory and REWA_* environment variables name a format, not the product.
-      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
+      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
       expect(file.path.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.displayName.toLowerCase());

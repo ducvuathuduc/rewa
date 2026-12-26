@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { removeTemp } from "../temp.js";
 import type { CommandSpec } from "../toolkit-cli/command.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { withLocalPaths } from "./launch.js";
@@ -326,7 +327,7 @@ export const hookCommand: CommandSpec = {
       }, mode);
       return feedback(verdict);
     } finally {
-      rmSync(runs, { recursive: true, force: true });
+      removeTemp(runs);
       // Leave .rewa/hook-runs only when another hook run is still using it.
       try { rmdirSync(join(project, HOOK_RUNS)); rmdirSync(join(project, ".rewa")); } catch { /* not empty or already gone */ }
     }

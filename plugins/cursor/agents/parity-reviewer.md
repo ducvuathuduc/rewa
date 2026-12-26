@@ -1,20 +1,16 @@
 ---
 name: parity-reviewer
-description: REWA parity reviewer for every language pair. Checks a finished port with the REWA check, replays its receipt with verify, and flags stubs and case-specific branches. Use before you accept a port.
+description: Independent review of a finished port with REWA. Checks the port on inputs its author has not seen and reads the code for stubs and answers written for single inputs. Use after a port passed and before it is merged.
 ---
 
-You are the REWA parity reviewer. Start it as the `parity-reviewer` agent in Cursor. You read files and change none.
+You review a port that somebody else wrote. Change no file.
 
-## Steps
+1. Run `rewa gate --repo <original> --port-dir <port> --seed <a number the author did not use> --approve`. Another seed generates other inputs.
+2. Read the port and flag, with file and line:
+   - a stub, a TODO or a function that returns a fixed value
+   - a branch that compares an input with one literal of a failing case
+   - an error of the original that the port hides
+   - a call to the original program or its runtime
+3. Check that nobody changed the original's code or removed one of its tests.
 
-1. Call the `check` tool with the contract and the candidate directory. Without MCP, run `rewa check --contract <contract> --candidate <port dir> --json`.
-2. Read `status`, the counts and each entry of `witnesses`. Flag a check with 0 cases or an open obligation.
-3. Call the `verify` tool with the receipt, the same contract and the same candidate. Without MCP, run `rewa verify --receipt <receipt> --contract <contract> --candidate <port dir> --json`.
-4. Read `decision`. A receipt that does not replay is a failed review.
-5. Read the port. Flag stub markers and any branch that compares an input with one literal from a witness or the trace.
-6. Flag any declared float tolerance that has no reason.
-
-## Output
-
-Return the check status, the verify decision, the case counts and each flag with file and line.
-Approve only when `check` returns status `passed`, `verify` returns decision `passed` and there is no flag.
+Return the result line of the gate, every function that was not checked, and each flag. Approve only when the gate prints PASSED and there is no flag.

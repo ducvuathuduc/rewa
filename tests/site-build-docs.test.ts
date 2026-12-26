@@ -17,7 +17,7 @@ describe("REWA homepage", () => {
     for (const path of ["README.md", "README.vi.md"]) {
       const readme = readFileSync(new URL(path, root), "utf8");
       expect(readme).toContain('src="site/' + logo + '"');
-      expect(readme).toContain("https://preview.twinport.pages.dev/");
+      expect(readme).toContain("https://rewriteanything.tech/");
     }
     for (const path of ["site/index.html", "site/templates/docs.html"]) {
       const html = readFileSync(new URL(path, root), "utf8");
@@ -35,23 +35,23 @@ describe("REWA homepage", () => {
     const load = (path: string) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
     const home = load("site/index.html");
     const install = load("site/docs-src/install.md");
-    for (const path of ["site/index.html", "site/docs-src/install.md", "README.md", "README.vi.md"]) {
+    for (const path of ["site/index.html", "site/docs-src/install.md"]) {
       const text = load(path);
-      expect(text.match(/npx rewa-agents setup/g), path).toHaveLength(1);
-      expect(text, path).not.toMatch(/npm install|npm ci|mcp add|\.tgz|rewa-mcp@|--approve|hackathon|buildathon/i);
+      expect(text, path).toMatch(/npx (?:-y )?rewa-agents setup/);
+      expect(text, path).not.toMatch(/npm ci|mcp add|\.tgz|rewa-mcp@|hackathon|buildathon/i);
     }
-    expect(install.match(/^```bash$/gm)).toHaveLength(1);
-    expect(home).toContain('data-command>npx rewa-agents setup</code>');
-    expect(home).toContain('href="docs/install/"');
-    expect(home).toContain('href="docs/getting-started/#review-a-migration"');
-    expect(home).toContain('href="docs/benchmark/"');
+    for (const path of ["README.md", "README.vi.md"]) {
+      const text = load(path);
+      expect(text.match(/npx -y rewa-agents setup/g), path).toHaveLength(1);
+      expect(text, path).not.toMatch(/npm install|npm ci|mcp add|\.tgz|rewa-mcp@|hackathon|buildathon/i);
+    }
+    expect(home.match(/npx -y rewa-agents setup/g)).toHaveLength(1);
+    expect(/```bash\n(.*)\n/.exec(install.replaceAll("\r\n", "\n"))![1]).toBe("npx -y rewa-agents setup");
+    expect(home).toContain('data-command>npx -y rewa-agents setup</code>');
+    for (const page of ["install", "getting-started", "gate", "limits", "benchmark"]) expect(home).toContain(`href="docs/${page}/"`);
     expect(home).toContain('href="llms.txt"');
     expect(home).toContain('href="llms-full.txt"');
-    expect(home).toContain('src="assets/claude-date-fns.gif"');
-    expect(home).toContain('href="docs/getting-started/#prompts"');
-    expect(load("site/docs-src/getting-started.md")).toContain("## Prompts");
-    expect(load("site/docs-src/getting-started.md")).toContain("npx rewa-agents demo");
-    expect(load("site/docs-src/benchmark.md")).toContain("224");
+    expect(load("site/docs-src/getting-started.md")).toContain("npx -y rewa-agents demo");
     expect(DEFAULT_BASE_URL).toBe("https://preview.twinport.pages.dev");
   });
 
@@ -183,7 +183,7 @@ describe("markdown renderer", () => {
 describe("buildDocs", () => {
   const opts = { baseUrl: DEFAULT_BASE_URL, entries: [] };
 
-  it("builds seven pages with a left nav marking the current page", () => {
+  it("builds every page with a left nav marking the current page", () => {
     const r = buildDocs(allPages(), TEMPLATE, opts);
     expect(r.problems).toEqual([]);
     expect(r.missing).toEqual([]);
@@ -217,26 +217,26 @@ describe("buildDocs", () => {
   it("writes llms.txt with each page once, absolute URL and summary", () => {
     const r = buildDocs(allPages(), TEMPLATE, { ...opts, baseUrl: "https://preview.example.dev" });
     const lines = r.llmsTxt.split("\n").filter((l) => l.startsWith("- ["));
-    expect(lines).toHaveLength(7);
+    expect(lines).toHaveLength(DOC_PAGES.length);
     for (const p of DOC_PAGES) {
       expect(lines.filter((l) => l.includes(`(https://preview.example.dev/docs/${p.slug}/)`))).toHaveLength(1);
     }
-    expect(lines[0]).toBe("- [Getting Started](https://preview.example.dev/docs/getting-started/): Getting Started page summary.");
+    expect(lines[0]).toBe("- [Getting started](https://preview.example.dev/docs/getting-started/): Getting started page summary.");
   });
 
   it("fails on a long or missing summary, an unknown page and a second H1", () => {
     const long = { slug: "install", markdown: `---\nsummary: ${"x".repeat(161)}\n---\n# Install\n` };
-    const none = { slug: "safety", markdown: "# Safety\n\n# Again\n" };
+    const none = { slug: "limits", markdown: "# Safety\n\n# Again\n" };
     const odd = { slug: "faq", markdown: "---\nsummary: x\n---\n# FAQ\n" };
     const r = buildDocs([long, none, odd], TEMPLATE, opts);
     expect(r.ok).toBe(false);
     expect(r.problems.join("\n")).toMatch(/install\.md summary has 161 characters/);
-    expect(r.problems.join("\n")).toMatch(/safety\.md has no front matter "summary:"/);
-    expect(r.problems.join("\n")).toMatch(/safety\.md has 2 H1 headings/);
-    expect(r.problems.join("\n")).toMatch(/faq\.md is not one of the seven pages/);
+    expect(r.problems.join("\n")).toMatch(/limits\.md has no front matter "summary:"/);
+    expect(r.problems.join("\n")).toMatch(/limits\.md has 2 H1 headings/);
+    expect(r.problems.join("\n")).toMatch(/faq\.md is not one of the docs pages/);
     const ok160 = buildDocs([{ slug: "install", markdown: `---\nsummary: ${"x".repeat(160)}\n---\n# Install\n` }], TEMPLATE, opts);
     expect(ok160.problems).toEqual([]);
-    expect(ok160.missing).toHaveLength(6);
+    expect(ok160.missing).toHaveLength(DOC_PAGES.length - 1);
   });
 
   it("checks Evidence_Index anchors in the sources", () => {
@@ -303,9 +303,9 @@ describe("site-build main", () => {
     expect(r.code).toBe(0);
     for (const p of DOC_PAGES) expect(existsSync(join(root, "site", "docs", p.slug, "index.html"))).toBe(true);
     const llms = readFileSync(join(root, "site", "llms.txt"), "utf-8");
-    expect(llms).toContain("(https://twinport-preview.pages.dev/docs/safety/): Safety page summary.");
+    expect(llms).toContain("(https://twinport-preview.pages.dev/docs/limits/): Limits page summary.");
     expect(readFileSync(join(root, "site", "llms-full.txt"), "utf8")).toContain("https://twinport-preview.pages.dev/docs/install/");
-    expect(r.out).toContain("7 of 7 docs page(s) and llms.txt (9 file(s) written");
+    expect(r.out).toContain("12 of 12 docs page(s) and llms.txt (14 file(s) written");
     expect(run(["--root", root, "--check", "--base-url", "https://twinport-preview.pages.dev"]).code).toBe(0);
     expect(run(["--root", root, "--check"]).code).toBe(1); // default base URL changes llms.txt
   });

@@ -175,9 +175,9 @@ if (cli) {
     if (version.status !== 0 || !version.stdout.includes(want)) throw new Error("--version exited " + version.status + ": " + (version.stdout + version.stderr).slice(-400));
     const pairs = npx(["pairs"]);
     if (pairs.status !== 0) throw new Error("pairs exited " + pairs.status + ": " + (pairs.stdout + pairs.stderr).slice(-400));
-    // doctor exits 5 when an optional toolchain or agent is missing on this machine.
+    // doctor exits 3 when an optional toolchain or agent is missing on this machine.
     const doctor = npx(["doctor"]);
-    if (doctor.status !== 0 && doctor.status !== 5) throw new Error("doctor exited " + doctor.status + ": " + (doctor.stdout + doctor.stderr).slice(-400));
+    if (doctor.status !== 0 && doctor.status !== 3) throw new Error("doctor exited " + doctor.status + ": " + (doctor.stdout + doctor.stderr).slice(-400));
     return { version: version.stdout.trim(), pairs: pairs.status, doctor: doctor.status };
   });
 

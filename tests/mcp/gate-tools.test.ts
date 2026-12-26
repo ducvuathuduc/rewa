@@ -187,7 +187,7 @@ describe("MCP app_replay and selftest against the CLI", () => {
       expect(existsSync(join(runs, "rewa-app"))).toBe(false);
       const d = (await mcp.handleCall("doctor", { task: "review-go" })).structuredContent as Record<string, unknown>;
       expect(d).toMatchObject({ status: "ok", tool: "doctor", task: "review-go" });
-      expect([0, 5]).toContain(d.exitCode);
+      expect([0, 3]).toContain(d.exitCode);
     } finally {
       await mcp.close();
     }

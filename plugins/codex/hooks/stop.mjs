@@ -19,7 +19,7 @@ try {
 if (!existsSync(join(cwd, ".rewa", "hook.json"))) {
   process.stdout.write("{}\n");
 } else {
-  const argv = ["-y", "rewa-agents@0.2.0-beta.3", "hook", "--client", client, "--event", "stop", "--opt-in"];
+  const argv = ["-y", "rewa-agents@0.3.0-beta.1", "hook", "--client", client, "--event", "stop", "--opt-in"];
   const result = spawnSync("npx", argv, { cwd, input: raw, stdio: ["pipe", "inherit", "inherit"], shell: process.platform === "win32" });
   process.exitCode = result.status === null ? 1 : result.status;
 }

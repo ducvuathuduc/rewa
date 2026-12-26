@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkCatalog, runCatalogCheck } from "../../scripts/catalog-check.js";
 import { GATE_RULE_TEMPLATE } from "../../src/catalog/generator.js";
-import { REWA } from "../../src/product.js";
 
 // Task 17.3: Catalog check (Requirements 15.6, 17.3, 17.5, 17.7, 17.8).
 
@@ -23,7 +22,7 @@ function tempCopy(): string {
   cpSync(join(ROOT, "plugins"), join(dir, "plugins"), { recursive: true });
   cpSync(join(ROOT, "skills"), join(dir, "skills"), { recursive: true });
   cpSync(join(ROOT, "site", "docs-src"), join(dir, "site", "docs-src"), { recursive: true });
-  copyFileSync(join(ROOT, "package.json"), join(dir, "package.json"));
+  for (const file of ["package.json", "gemini-extension.json"]) copyFileSync(join(ROOT, file), join(dir, file));
   for (const file of ["README.md", join("site", "index.html")]) {
     if (existsSync(join(ROOT, file))) copyFileSync(join(ROOT, file), join(dir, file));
   }
@@ -42,7 +41,7 @@ function edit(root: string, path: string, change: (text: string) => string): voi
   writeFileSync(file, change(readFileSync(file, "utf8")), "utf8");
 }
 
-const EDIT_SKILL = "rewa-gate";
+const EDIT_SKILL = "rewa-port";
 const claudeSkill = `plugins/claude/skills/${EDIT_SKILL}/SKILL.md`;
 const codexSkill = `plugins/codex/skills/${EDIT_SKILL}/SKILL.md`;
 
@@ -77,10 +76,10 @@ describe("catalog-check on a temp copy (Req 17.5)", () => {
 
   it("names a root Skill that differs from the generator", () => {
     const root = tempCopy();
-    edit(root, "skills/rewa-review/SKILL.md", (t) => `${t}hand edit\n`);
+    edit(root, "skills/rewa-gate/SKILL.md", (t) => `${t}hand edit\n`);
     const { code, err } = run(root);
     expect(code).toBe(1);
-    expect(err).toContain("skills/rewa-review/SKILL.md: differs:");
+    expect(err).toContain("skills/rewa-gate/SKILL.md: differs:");
   });
 
   it("names a missing generated file and a changed committed file", () => {
@@ -106,10 +105,10 @@ describe("catalog-check frontmatter rules (Req 17.8)", () => {
   it("names a missing description and a too-long one", () => {
     const root = tempCopy();
     edit(root, claudeSkill, (t) => t.replace(/^description: .*$/m, "description:"));
-    edit(root, "plugins/cursor/agents/planner.md", (t) => t.replace(/^description: .*$/m, `description: ${"x".repeat(1025)}`));
+    edit(root, "plugins/cursor/agents/parity-reviewer.md", (t) => t.replace(/^description: .*$/m, `description: ${"x".repeat(1025)}`));
     const { err } = run(root);
     expect(err).toContain(`${claudeSkill}: description: Skill "${EDIT_SKILL}" has no description`);
-    expect(err).toContain("plugins/cursor/agents/planner.md: description: Subagent \"planner\" description has 1025 characters");
+    expect(err).toContain("plugins/cursor/agents/parity-reviewer.md: description: Subagent \"parity-reviewer\" description has 1025 characters");
   });
 
   it("names a duplicate Skill name", () => {
@@ -127,7 +126,7 @@ describe("catalog-check frontmatter rules (Req 17.8)", () => {
 describe("catalog-check Codex vs Claude Code (Req 15.6)", () => {
   it("names a Codex Skill that differs outside the invocation lines", () => {
     const root = tempCopy();
-    edit(root, codexSkill, (t) => t.replace("## Definition of done", "## Done when"));
+    edit(root, codexSkill, (t) => t.replace("# Rewrite with REWA", "# Rewrite"));
     const { code, err } = run(root);
     expect(code).toBe(1);
     expect(err).toMatch(new RegExp(`${codexSkill.replace(/[.$]/g, "\\$&")}: codex-invocation: Skill "${EDIT_SKILL}" line \\d+ differs`));
@@ -140,11 +139,8 @@ describe("catalog-check Codex vs Claude Code (Req 15.6)", () => {
     expect(err).toContain(`${claudeSkill}: codex-skill-set: Skill "${EDIT_SKILL}" is in the Claude Code plugin but not in the Codex plugin`);
   });
 
-  it("accepts lines that differ only on the invocation", () => {
-    const claude = readFileSync(join(ROOT, ...claudeSkill.split("/")), "utf8");
-    const codex = readFileSync(join(ROOT, ...codexSkill.split("/")), "utf8");
-    expect(claude).not.toBe(codex);
-    expect(claude).toContain(`/${REWA.cliName}:${EDIT_SKILL}`);
+  it("accepts the committed Skills, which are the same in both plugins", () => {
+    expect(readFileSync(join(ROOT, ...claudeSkill.split("/")), "utf8")).toBe(readFileSync(join(ROOT, ...codexSkill.split("/")), "utf8"));
     expect(checkCatalog(ROOT).failures.filter((f) => f.rule.startsWith("codex"))).toEqual([]);
   });
 });
@@ -152,10 +148,22 @@ describe("catalog-check Codex vs Claude Code (Req 15.6)", () => {
 describe("catalog-check Parity_Gate rule (Req 17.7)", () => {
   it("names a file-editing Skill that lacks the gate instruction", () => {
     const root = tempCopy();
-    edit(root, claudeSkill, (t) => t.replace(GATE_RULE_TEMPLATE, "## Definition of done\n\nYou are done when it compiles."));
+    edit(root, claudeSkill, (t) => t.replace(GATE_RULE_TEMPLATE, "You are done when it compiles."));
     const { code, err } = run(root);
     expect(code).toBe(1);
     expect(err).toContain(`${claudeSkill}: gate-rule: Skill "${EDIT_SKILL}" edits files but lacks the Parity_Gate instruction`);
+  });
+});
+
+describe("catalog-check commands", () => {
+  it("names a shipped text that teaches a rejected flag or a hidden MCP tool", () => {
+    const root = tempCopy();
+    edit(root, claudeSkill, (t) => t.replace("--port-dir <port> --approve`", "--port <port> --approve`"));
+    edit(root, "plugins/gemini/GEMINI.md", (t) => `${t}\nCall the \`record\` tool.\n`);
+    const { code, err } = run(root);
+    expect(code).toBe(1);
+    expect(err).toMatch(new RegExp(`^${claudeSkill}: command: .*--port`, "m"));
+    expect(err).toContain("plugins/gemini/GEMINI.md: command: the MCP server does not show the tool record by default");
   });
 });
 

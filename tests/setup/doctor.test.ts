@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport } from "../../src/setup/doctor.js";
+import { createDefaultRegistry } from "../../src/adapters/index.js";
+import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText } from "../../src/setup/doctor.js";
 
 const base = { home: resolve("no-home"), env: {}, platform: "win32" as const };
 const present = (versions: Record<string, string>) => (command: string) => versions[command];
@@ -13,7 +14,9 @@ describe("doctorReport", () => {
     const all = present({ go: "go version go1.23.4", cargo: "cargo 1.80.0", rustc: "rustc 1.80.0", python3: "Python 3.12.1", npx: "10.8.0" });
     const names = async (task?: (typeof DOCTOR_TASKS)[number]) =>
       (await doctorReport({ ...base, task, probe: all, linkProbe: async () => undefined })).checks.map((c) => c.name);
-    expect(await names()).toEqual(["node", "go", "cargo"]);
+    const registry = createDefaultRegistry();
+    const all_ = new Set(registry.names().flatMap((n) => registry.get(n).toolchains.map((t) => t.name)));
+    expect((await names()).sort()).toEqual([...all_].sort());
     expect(await names("review-go")).toEqual(["node", "go"]);
     expect(await names("review-rust")).toEqual(["node", "rustc", "rustc-link"]);
     expect(await names("review-python")).toEqual(["node", "python"]);
@@ -27,7 +30,7 @@ describe("doctorReport", () => {
       ok: false,
       task: "review-go",
       checks: [
-        { name: "node", ok: true, version: process.version },
+        { name: "node", ok: true, version: process.version, path: process.execPath },
         { name: "go", ok: false, fix: "winget install GoLang.Go" },
       ],
     });
@@ -38,13 +41,30 @@ describe("doctorReport", () => {
   it("fails review-rust when rustc cannot link and names the Windows fix", async () => {
     const report = await doctorReport({
       ...base, task: "review-rust", probe: present({ rustc: "rustc 1.80.0" }),
-      linkProbe: async () => "rustc cannot link a program (link.exe not found)",
+      linkProbe: async () => "rustc cannot link a program (link.exe not found)", linkingToolchain: () => undefined,
     });
     expect(report.ok).toBe(false);
     expect(report.checks[1]).toEqual({ name: "rustc", ok: true, version: "rustc 1.80.0" });
     expect(report.checks[2]!.fix).toContain("install the MSVC C++ build tools or select a GNU toolchain");
     const linked = await doctorReport({ ...base, task: "review-rust", probe: present({ rustc: "rustc 1.80.0" }), linkProbe: async () => undefined });
     expect(linked.ok).toBe(true);
+  });
+
+  it("names every tool with its languages, what is broken and one fix each", async () => {
+    const report = await doctorReport({
+      ...base, probe: (command) => (/(^|[\\/])go(\.exe)?$/.test(command) ? "go version go1.27.4 windows/amd64" : command === "rustc" ? "rustc 1.100.1 (abc 2026-12-01)" : command === process.execPath ? "Version 5.9.2" : undefined),
+      linkProbe: async () => "rustc cannot link a program (error: linker `link.exe` not found)", linkingToolchain: () => "stable-x86_64-pc-windows-gnu",
+    });
+    const text = doctorText(report, (_, s) => s);
+    expect(text).toContain(`✓ node    ${process.versions.node}`);
+    expect(text).toMatch(/^✓ go      1\.27\.4/m);
+    expect(text).toContain("! rustc   1.100.1\n    It cannot link: the Microsoft linker is missing or does not work.\n    stable-x86_64-pc-windows-gnu is installed and links. Select it with: $env:RUSTUP_TOOLCHAIN = \"stable-x86_64-pc-windows-gnu\"\n");
+    expect(text).toContain("- python  not found   only needed for Python: winget install Python.Python.3.12\n");
+    expect(text.trimEnd().split("\n").at(-1)).toBe("Ready for: Go, JavaScript, TypeScript");
+    // A compiler that is here and broken needs attention; one that is not here does not.
+    expect(report.ok).toBe(false);
+    const nothing = await doctorReport({ ...base, probe: (command) => (command === process.execPath ? "5.9.2" : undefined) });
+    expect(nothing).toMatchObject({ ok: true, ready: ["JavaScript", "TypeScript"] });
   });
 
   it("finds Go in ~/.local/go/bin through the shared resolver even when PATH lacks it", async () => {
@@ -81,7 +101,7 @@ describe("rewa doctor --task --json", () => {
     }
   };
 
-  it("prints {ok, task, checks} and exits 0 when ready or 5 when a toolchain is missing", () => {
+  it("prints {ok, task, checks} and exits 0 when ready or 3 when a toolchain is missing", () => {
     const r = run(["--task", "review-go", "--json"]);
     const report = JSON.parse(r.stdout) as { ok: boolean; task: string; checks: Array<{ name: string; ok: boolean }> };
     expect(report.task).toBe("review-go");

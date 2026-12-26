@@ -1,12 +1,13 @@
 // One MCP tool call in its own process (W11). The server forks this entry
 // for every tool that runs code (record, replay, fuzz, gate, review, guard,
-// project, check, verify, selftest, app_replay and the trusted project tools), so a long call never
+// project, check, verify, selftest, app_replay, web_check and the trusted project tools), so a long call never
 // blocks the server's event loop (ping and cancellation stay live) and each
 // call gets its own adapter registry (no shared disposeAll).
 //
 // Protocol over the IPC channel:
 //   parent -> child  { type: "call", call: WorkerCall }
 //   child -> parent  { type: "audit", engine, event, detail }   one per Audit_Log append
+//                    { type: "progress", progress, total, message }   while a gate runs
 //                    { type: "done", outcome: ToolOutcome }
 // The child never writes the session Audit_Log itself: the parent appends the
 // relayed events and then the call's tool_call entry, so one process writes
@@ -17,7 +18,7 @@ import { join } from "node:path";
 import { createDefaultRegistry } from "../adapters/index.js";
 import { AuditLog, type AuditEvent, type AuditEventType } from "../audit.js";
 import { projectTool, projectTools } from "../port-project/run.js";
-import { type ToolContext, type ToolOutcome, approvalFields, runTool } from "./tools.js";
+import { type ToolContext, type ToolOutcome, type ToolProgress, approvalFields, runTool } from "./tools.js";
 import { uuidTool, verifyUuid } from "./uuid-go.js";
 
 /** Test-only tool, registered when REWA_TEST_SLOW_TOOL=1: sleeps in a grandchild process. */
@@ -41,6 +42,7 @@ export interface WorkerCall {
 
 export type WorkerMessage =
   | { type: "audit"; engine: string; event: AuditEventType; detail: Record<string, unknown> }
+  | ToolProgress
   | { type: "done"; outcome: ToolOutcome };
 
 /** An Audit_Log whose appends go to the parent instead of a file. */

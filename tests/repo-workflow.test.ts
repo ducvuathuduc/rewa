@@ -75,7 +75,10 @@ it("uses the public name of an overloaded default, excludes type exports and inc
     ).toMatchObject({
       status: "approval required",
       ruleId: "G-GATE-7",
-      next: expect.stringContaining("No per-call approval"),
+      userActionRequired: true,
+      next: expect.stringContaining(
+        'npx -y rewa-agents record --pair "typescript->go" --unit "src/convert.ts#default" --config config.json --repo . --approve',
+      ),
     });
     expect(existsSync(join(root, "go-port"))).toBe(false);
   } finally {
@@ -89,7 +92,7 @@ it("refuses package scope for pairs other than typescript->go instead of returni
     for (const pair of ["typescript->rust", "javascript->typescript"]) {
       const result = await mcp.handleCall("plan", { repoRoot: ".", pair, scope: "package" });
       const body = JSON.stringify(result.structuredContent);
-      expect(body).toContain("support typescript->go only");
+      expect(body).toContain("the package inventory is for typescript->go");
       expect(body).not.toContain("go-port");
     }
   } finally {

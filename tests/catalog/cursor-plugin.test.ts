@@ -2,8 +2,8 @@
  * Offline Cursor_Plugin check (task 17.5; Requirements 16.1, 16.4, 16.5).
  *
  * Fails when plugins/cursor/mcp.json or a Docs_Site Install page snippet does
- * not parse as JSON, when no `.mdc` rule is always-apply and states the parity
- * rule, when any `.mdc` rule lacks a description, or when the Cursor Skill or
+ * not parse as JSON, when the `.mdc` rule is loaded in every request or does not
+ * state the gate rule, when it lacks a description, or when the Cursor Skill or
  * Subagent names differ from the Claude_Code_Plugin's.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -37,11 +37,9 @@ function frontMatter(src: string): { data: Record<string, string>; body: string 
   return { data, body: lines.slice(end + 1).join("\n") };
 }
 
-/** True when the rule body states the gate rule and the record, check and verify commands. */
+/** True when the rule body states the gate rule and its one command. */
 function statesParityRule(body: string): boolean {
-  const rule = /never report[^.\n]*correct unless[^.\n]*check[^.\n]*passed[^.\n]*verify[^.\n]*receipt/i.test(body);
-  const commands = ["record", "check", "verify"].every((c) => new RegExp(`\\brewa ${c}\\b`).test(body));
-  return rule && commands;
+  return /correct only after the gate prints PASSED/.test(body) && /\bgate --repo <original> --port-dir <port> --approve\b/.test(body);
 }
 
 function skillNames(pluginDir: string): string[] {
@@ -121,25 +119,19 @@ describe("Cursor_Plugin rules (Req 16.1, 16.5)", () => {
     }
   });
 
-  it("rewa-gate.mdc is alwaysApply true and states the gate rule with record, check and verify", () => {
+  it("rewa-gate.mdc is loaded only for a port and states the gate rule with its one command", () => {
     const fm = frontMatter(readFileSync(join(rulesDir, "rewa-gate.mdc"), "utf8"))!;
-    expect(fm.data.alwaysApply).toBe("true");
+    expect(fm.data.alwaysApply).toBe("false");
+    expect(fm.data.description).toMatch(/\bport, conversion or rewrite\b/);
     expect(statesParityRule(fm.body)).toBe(true);
   });
 
-  it("at least one always-apply rule states the parity rule", () => {
-    const ok = rules.some((name) => {
-      const fm = frontMatter(readFileSync(join(rulesDir, name), "utf8"));
-      return fm !== null && fm.data.alwaysApply === "true" && statesParityRule(fm.body);
-    });
-    expect(ok).toBe(true);
-  });
-
-  it("the parity-rule detector rejects a rule without the verdict or a command", () => {
-    const rule = "Never report a port as correct unless `rewa check` reports decision `passed` and `rewa verify` replays its receipt.";
-    expect(statesParityRule(`${rule}\nrewa record\nrewa check\nrewa verify`)).toBe(true);
-    expect(statesParityRule("Ports are nice.\nrewa record\nrewa check\nrewa verify")).toBe(false);
-    expect(statesParityRule("Never report a port as correct unless check reports decision passed and verify replays its receipt.\nrewa record")).toBe(false);
+  it("the detector rejects a rule without the verdict or the command", () => {
+    const rule = "Call a port correct only after the gate prints PASSED.";
+    const command = "rewa gate --repo <original> --port-dir <port> --approve";
+    expect(statesParityRule(`${rule}\n${command}`)).toBe(true);
+    expect(statesParityRule(`Ports are nice.\n${command}`)).toBe(false);
+    expect(statesParityRule(rule)).toBe(false);
   });
 });
 

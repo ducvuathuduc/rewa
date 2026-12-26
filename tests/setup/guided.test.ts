@@ -44,6 +44,7 @@ test("guided setup previews multiple selected clients before it changes either",
   expect(await box.cli()).toBe(0);
   expect(readFileSync(cursor, "utf8")).toContain('"rewa"');
   expect(readFileSync(codex, "utf8")).toContain('"rewa"');
+  expect(readFileSync(codex, "utf8")).toContain('"tool_timeout_sec" = 600');
   expect(box.output.join("")).toMatch(/Restart Codex CLI and Cursor.*\n/);
   expect(box.output.join("")).toContain("Use REWA to port");
   expect(box.output.join("")).toContain("Rewrite Anything");
@@ -71,14 +72,16 @@ test("detected clients are selected by default and declining writes nothing", as
   expect(existsSync(join(box.home, ".rewa"))).toBe(false);
 });
 
-test("setup with redirected input prints script guidance and does not consume a response", () => {
+test("setup with redirected input changes nothing, exits 2 and names the command for a script", () => {
   const box = fixture();
   const result = spawnSync(process.execPath, [resolve("dist/rewa-cli.js"), "setup"], {
     env: { ...process.env, ...box.env }, cwd: box.cwd, input: "cursor\nyes\n", encoding: "utf8", timeout: 10000,
   });
-  expect(result.status, result.stderr).toBe(0);
-  expect(result.stdout).toContain("rewa setup --agent codex");
-  expect(result.stdout).not.toContain("Apply these changes?");
+  expect(result.status, result.stderr).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("nothing was set up");
+  expect(result.stderr).toContain("rewa setup --agent codex");
+  expect(result.stderr).toMatch(/Agents: .*claude-code.*cursor/);
   expect(existsSync(join(box.home, ".cursor"))).toBe(false);
 });
 
@@ -98,9 +101,9 @@ test("Claude project checks require opt-in, bind to unchanged source and can be 
   await choose("yes");
   expect(args().slice(-3)).toEqual(["--go-project", expect.any(String),snapshot(box.cwd).digest]);
   expect(args()).not.toContain("--approve");
-  expect(readFileSync(skill,"utf8")).toContain("mcp__rewa__generate_go_tests");
+  expect(readFileSync(skill,"utf8")).toContain("allowed-tools: mcp__rewa__plan mcp__rewa__gate\n");
   expect(readFileSync(skill,"utf8")).not.toContain("verify_uuid_go");
   await choose("no");
   expect(args()).not.toContain("--go-project");
-  expect(readFileSync(skill,"utf8")).not.toContain("mcp__rewa__verify_go_port");
+  expect(readFileSync(skill,"utf8")).not.toContain("allowed-tools:");
 });

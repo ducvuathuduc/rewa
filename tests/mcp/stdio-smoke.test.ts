@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..", "..");
-const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay"];
+const TOOLS = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay", "web_check"];
 
 let runsDir: string;
 let client: Client;
@@ -24,7 +24,7 @@ beforeAll(async () => {
   runsDir = mkdtempSync(join(tmpdir(), "twinport-mcp-smoke-"));
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--import", "tsx", join(ROOT, "src", "mcp", "main.ts"), "--runs-dir", runsDir],
+    args: ["--import", "tsx", join(ROOT, "src", "mcp", "main.ts"), "--tools", "all", "--runs-dir", runsDir],
     cwd: ROOT,
     stderr: "pipe",
   });

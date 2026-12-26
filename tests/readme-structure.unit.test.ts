@@ -11,26 +11,12 @@ const BADGES = [
   badge("badge/X-vtech_studio-202020", "X profile", "CONTRIBUTING.md"),
 ];
 
-const button = (label: string, href: string, q = "style=for-the-badge"): string =>
-  `<a href="${href}"><img alt="${label}" src="https://img.shields.io/badge/${encodeURIComponent(label)}-ff80d9?${q}" height="40"></a>`;
-const BUTTONS = [button("Get started", "https://example.com/start/"), button("Docs", "https://example.com/"), button("Benchmark", "https://example.com/bench/")];
-
-const card = (title: string, o: { image?: boolean; link?: boolean } = {}): string =>
-  [
-    `### ${title}`,
-    "",
-    o.image === false ? "" : `<a href="docs/evidence/x/README.md"><img src="docs/assets/readme/x.png" alt="A card" width="800" /></a>`,
-    "",
-    `One line about the case.${o.link === false ? "" : " [Read the case study](docs/evidence/x/README.md)"}`,
-  ].join("\n");
-
 const STEPS = ["1. **REWA records** the original.", "2. **Your agent writes the port.**", "3. **REWA replays** the cases.", "4. **The gate decides.**"];
 
-function readme(o: { badges?: string[]; buttons?: string[]; h1?: string; h2?: string[]; cards?: string[]; steps?: string[]; extra?: string } = {}): string {
+function readme(o: { badges?: string[]; h1?: string; h2?: string[]; steps?: string[]; extra?: string } = {}): string {
   const sections: Record<string, string> = {
-    Evidence: (o.cards ?? [card("A: one"), card("B: two"), card("C: three"), card("D: four")]).join("\n\n"),
     "How REWA works": (o.steps ?? STEPS).join("\n"),
-    Contributing: "The suite has 120 tests and all pass.",
+    Results: "The suite has 120 tests and all pass.",
   };
   return [
     '<div align="center">',
@@ -45,14 +31,6 @@ function readme(o: { badges?: string[]; buttons?: string[]; h1?: string; h2?: st
     "then replays those cases against the port.",
     "",
     ...(o.badges ?? BADGES),
-    "",
-    (o.buttons ?? BUTTONS).join(" "),
-    "",
-    "<br />",
-    "",
-    '<img src="docs/assets/readme/hero.png" alt="Two windows" width="1000" />',
-    "",
-    "<sub>REWA checking a port.</sub>",
     "",
     "</div>",
     "",
@@ -74,7 +52,7 @@ describe("checkReadmeStructure", () => {
     const h2 = [...EXPECTED_H2];
     [h2[0], h2[1]] = [h2[1], h2[0]];
     expect(rules(readme({ h2 }))).toContain("h2");
-    expect(problems(readme({ h2: EXPECTED_H2.filter((h) => h !== "Limitations") })).map((p) => p.detail)).toContain('missing H2 "Limitations"');
+    expect(problems(readme({ h2: EXPECTED_H2.filter((h) => h !== "Results") })).map((p) => p.detail)).toContain('missing H2 "Results"');
   });
 
   it("flags an H1 without the REWA: tagline form", () => {
@@ -88,12 +66,6 @@ describe("checkReadmeStructure", () => {
     expect(problems(readme({ badges: flat })).find((p) => p.rule === "badge-style")?.detail).toMatch(/badge 4 .*style=flat-square/);
   });
 
-  it("flags buttons in the wrong order or style", () => {
-    expect(rules(readme({ buttons: [BUTTONS[1], BUTTONS[0], BUTTONS[2]] }))).toContain("button");
-    const flat = [BUTTONS[0], BUTTONS[1], button("Benchmark", "https://example.com/bench/", "style=flat-square")];
-    expect(problems(readme({ buttons: flat })).some((p) => p.rule === "button")).toBe(true);
-  });
-
   it("flags empty alt text", () => {
     expect(rules(readme({ extra: "![](docs/assets/x.png)" }))).toContain("alt");
     expect(rules(readme({ extra: '<img src="docs/assets/x.png" alt="">' }))).toContain("alt");
@@ -103,17 +75,6 @@ describe("checkReadmeStructure", () => {
     expect(problems(readme({ extra: "Run all 118 tests with npm test." })).filter((p) => p.rule === "test-count").length).toBeGreaterThan(0);
     const failed = problems(readme({ badges: [...BADGES.slice(0, 3), badge("badge/tests-120%20passing-2E7D32", "Tests", "CONTRIBUTING.md")] }), { vitest: { numPassedTests: 120, numFailedTests: 2 } });
     expect(failed.some((p) => p.rule === "test-count" && /passing/.test(p.detail))).toBe(true);
-  });
-
-  it("checks each showcase card for its title form, linked image and case study link", () => {
-    const cards = [card("No colon here"), card("B: two", { image: false }), card("C: three", { link: false }), card("D: four")];
-    const details = problems(readme({ cards })).filter((p) => p.rule === "showcase").map((p) => p.detail);
-    expect(details).toEqual([
-      expect.stringContaining('"No colon here" is not'),
-      expect.stringContaining('"B: two" has no linked image'),
-      expect.stringContaining('"C: three" has no "Read the case study"'),
-    ]);
-    expect(problems(readme({ cards: [card("A: one")] })).map((p) => p.detail)).toContain("Evidence has 1 cards, expected at least 4");
   });
 
   it("wants four numbered How REWA works steps with bold leads", () => {

@@ -143,7 +143,7 @@ describe("site check on a clean site", () => {
     // main runs the real claim check, which is absent in the fixture, so it must fail with that line only.
     expect(main(["--root", root], (s) => out.push(s), () => undefined)).toBe(1);
     expect(out[0]).toBe("dist-scripts/scripts/claim-check.js:1: claim-check: claim check not available (build it with npm run build:scripts)");
-    expect(out.at(-1)).toMatch(/^site check: 8 page\(s\) scanned, 1 failure\(s\) \(claim-check 1\)\.$/);
+    expect(out.at(-1)).toMatch(/^site check: 13 page\(s\) scanned, 1 failure\(s\) \(claim-check 1\)\.$/);
   });
 });
 
@@ -153,20 +153,20 @@ describe("links, images and anchors", () => {
     put(
       root,
       "site/docs/install/index.html",
-      docPage("install", '<p><a href="../nowhere/">x</a> <img src="../../assets/none.png" alt="x"> <a href="#gone">y</a> <a href="../safety/#overview">z</a></p>'),
+      docPage("install", '<p><a href="../nowhere/">x</a> <img src="../../assets/none.png" alt="x"> <a href="#gone">y</a> <a href="../limits/#overview">z</a></p>'),
     );
     const fs = check(root);
     expect(rules(fs).sort()).toEqual(["anchor", "image-src", "link"]);
     for (const f of fs) {
       expect(f.file).toBe("site/docs/install/index.html");
-      expect(f.line).toBe(19);
+      expect(f.line).toBe(24);
     }
     expect(fs.find((f) => f.rule === "anchor")!.message).toContain('"gone"');
   });
 
   it("checks SVG sprite fragments and links outside the build output", () => {
     const root = fixture();
-    put(root, "site/docs/safety/index.html", docPage("safety", '<svg><use href="../../assets/logo.svg#sun"></use><use href="../../assets/logo.svg#moon"></use></svg><a href="../../../README.md">r</a>'));
+    put(root, "site/docs/limits/index.html", docPage("limits", '<svg><use href="../../assets/logo.svg#sun"></use><use href="../../assets/logo.svg#moon"></use></svg><a href="../../../README.md">r</a>'));
     const fs = check(root);
     expect(rules(fs).sort()).toEqual(["anchor", "link"]);
     expect(fs.find((f) => f.rule === "link")!.message).toContain("outside the site build output");
@@ -179,23 +179,23 @@ describe("alt text and h1", () => {
     put(
       root,
       "site/docs/benchmark/index.html",
-      docPage("benchmark", '<img src="../../assets/logo.svg">\n<a href="../safety/"><img src="../../assets/logo.svg" alt=""></a>\n<a href="../safety/"><img src="../../assets/logo.svg" alt="">Safety</a>'),
+      docPage("benchmark", '<img src="../../assets/logo.svg">\n<a href="../limits/"><img src="../../assets/logo.svg" alt=""></a>\n<a href="../limits/"><img src="../../assets/logo.svg" alt="">Limits</a>'),
     );
     const fs = check(root);
     expect(fs.map((f) => [f.rule, f.line])).toEqual([
-      ["alt", 19],
-      ["alt", 20],
+      ["alt", 24],
+      ["alt", 25],
     ]);
   });
 
   it("fails a page with no h1 and a page with two", () => {
     const root = fixture();
-    put(root, "site/docs/catalog/index.html", docPage("catalog").replace("<h1>catalog</h1>", ""));
-    put(root, "site/docs/safety/index.html", docPage("safety", "<h1>Again</h1>"));
+    put(root, "site/docs/plan/index.html", docPage("plan").replace("<h1>plan</h1>", ""));
+    put(root, "site/docs/limits/index.html", docPage("limits", "<h1>Again</h1>"));
     const fs = check(root).filter((f) => f.rule === "h1");
     expect(fs.map((f) => [f.file, f.line])).toEqual([
-      ["site/docs/catalog/index.html", 1],
-      ["site/docs/safety/index.html", 19],
+      ["site/docs/limits/index.html", 24],
+      ["site/docs/plan/index.html", 1],
     ]);
   });
 });
@@ -236,7 +236,7 @@ describe("Homepage numbers", () => {
 
   it("does not apply the number rule to docs pages", () => {
     const root = fixture();
-    put(root, "site/docs/safety/index.html", docPage("safety", "<p>You get 3 checks.</p>"));
+    put(root, "site/docs/limits/index.html", docPage("limits", "<p>You get 3 checks.</p>"));
     expect(check(root)).toEqual([]);
   });
 });
@@ -258,7 +258,7 @@ describe("shown commands", () => {
     const root = fixture();
     put(root, "site/docs/install/index.html", docPage("install", '<pre><code class="language-bash">twinport mcp</code></pre>'));
     const fs = check(root);
-    expect(fs.map((f) => [f.rule, f.file, f.line])).toEqual([["command", "site/docs/install/index.html", 19]]);
+    expect(fs.map((f) => [f.rule, f.file, f.line])).toEqual([["command", "site/docs/install/index.html", 24]]);
     put(root, "site/docs/install/index.html", docPage("install", '<pre><code class="language-bash">twinport mcp</code></pre>\n<p>Label: not run.</p>'));
     expect(check(root)).toEqual([]);
   });
@@ -277,18 +277,18 @@ describe("shown commands", () => {
 describe("docs pages and llms.txt", () => {
   it("fails a missing page, an extra page and llms.txt that omits, repeats or invents a page", () => {
     const root = fixture();
-    rmSync(join(root, "site", "docs", "safety"), { recursive: true });
+    rmSync(join(root, "site", "docs", "limits"), { recursive: true });
     put(root, "site/docs/extra/index.html", docPage("extra"));
     const slugs = DOC_PAGES.map((p) => p.slug).filter((s) => s !== "install");
     put(root, "site/llms.txt", llms([...slugs, "getting-started"]) + `- [X](${DEFAULT_BASE_URL}/docs/nope/): Nope.\n`);
     const fs = check(root).filter((f) => f.rule === "docs-page" || f.rule === "llms-txt");
     const msgs = fs.map((f) => `${f.file}:${f.line}: ${f.message}`);
-    expect(msgs).toContain("site/docs/safety/index.html:1: docs page is missing from the build output (run npm run site-build)");
-    expect(msgs.some((m) => m.startsWith("site/docs/extra/index.html:1: not one of the seven"))).toBe(true);
+    expect(msgs).toContain("site/docs/limits/index.html:1: docs page is missing from the build output (run npm run site-build)");
+    expect(msgs.some((m) => m.startsWith("site/docs/extra/index.html:1: not one of the docs pages"))).toBe(true);
     expect(msgs).toContain(`site/llms.txt:1: omits the install page (${DEFAULT_BASE_URL}/docs/install/)`);
-    expect(msgs.some((m) => /site\/llms\.txt:11: lists getting-started again \(first at line 5\)/.test(m))).toBe(true);
-    expect(msgs.some((m) => m.includes("safety/index.html does not exist"))).toBe(true);
-    expect(msgs.some((m) => m.includes("/docs/nope/, which is not one of the seven"))).toBe(true);
+    expect(msgs.some((m) => /site\/llms\.txt:16: lists getting-started again \(first at line 5\)/.test(m))).toBe(true);
+    expect(msgs.some((m) => m.includes("limits/index.html does not exist"))).toBe(true);
+    expect(msgs.some((m) => m.includes("/docs/nope/, which is not one of the docs pages"))).toBe(true);
   });
 
   it("fails a missing llms.txt and a summary over 160 characters", () => {
@@ -317,11 +317,11 @@ describe("prose sentence length", () => {
     const long = Array.from({ length: 26 }, (_, k) => `w${k}`).join(" ");
     put(
       root,
-      "site/docs/parity-engine/index.html",
-      docPage("parity-engine", `<table><tr><td>${long}</td></tr></table>\n<h3 id="x">${long}</h3>\n<pre><code>${long}</code></pre>\n<ul>\n<li>Short one. ${long}.</li>\n</ul>`),
+      "site/docs/gate/index.html",
+      docPage("gate", `<table><tr><td>${long}</td></tr></table>\n<h3 id="x">${long}</h3>\n<pre><code>${long}</code></pre>\n<ul>\n<li>Short one. ${long}.</li>\n</ul>`),
     );
     const fs = check(root);
-    expect(fs.map((f) => [f.rule, f.line])).toEqual([["sentence-length", 23]]);
+    expect(fs.map((f) => [f.rule, f.line])).toEqual([["sentence-length", 28]]);
     expect(fs[0]!.message).toMatch(/^sentence has 26 words; the Style_Guide maximum is 25: "w0 w1/);
   });
 });

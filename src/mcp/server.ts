@@ -31,7 +31,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, type CallToolResult, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js";
 import { type ChildProcess, fork, spawn } from "node:child_process";
 import { availableParallelism, homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { type DefaultRegistry, createDefaultRegistry } from "../adapters/index.js";
@@ -39,15 +39,16 @@ import { currentKeyValues } from "../config.js";
 import { PRODUCT } from "../product.js";
 import { redactValue } from "../redact.js";
 import { SessionLog } from "./session-log.js";
-import { boundResult } from "./bounds.js";
+import { RESULT_TEXT_LIMIT, boundResult } from "./bounds.js";
 import { TEST_SLOW_TOOL, type WorkerCall, type WorkerMessage, testSlowEnabled } from "./call-worker.js";
 import { uuidEnabled, uuidTool, verifyUuid } from "./uuid-go.js";
+import { snapshot } from "../port-project/analyze.js";
 import { projectTool, projectTools } from "../port-project/run.js";
 import {realpathSync} from "node:fs";
-import { SERVER_INSTRUCTIONS, TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type ToolName, type ToolOutcome, WRITES, approvalFields, runTool, toolOutputSchema } from "./tools.js";
+import { CORE_TOOLS, SERVER_INSTRUCTIONS, TEXT_TOOLS, TOOL_NAMES, TOOL_SCHEMAS, type ToolContext, type ToolName, type ToolOutcome, type ToolProgress, WRITES, approvalFields, runTool, toolOutputSchema } from "./tools.js";
 
 /** Default parent of the session and engine run directories: outside any source checkout, so a sandbox never overlaps one. */
-export const DEFAULT_RUNS_DIR = join(homedir(), `.${PRODUCT.cliName}`, "runs");
+export const DEFAULT_RUNS_DIR = join(homedir(), mcpServerName() === "rewa-mcp" ? ".rewa" : `.${PRODUCT.cliName}`, "runs");
 
 /** Tools that only read files: they stay in the server process under process isolation. */
 export const INLINE_TOOLS: readonly ToolName[] = ["list_pairs", "plan", "parity_report", "audit_verify", "evidence_check", "handoff", "evidence_show", "doctor"];
@@ -92,20 +93,54 @@ export interface ServerOptions {
   isolation?: "process" | "inline";
   /** Process-isolated calls at once. Default `defaultMaxParallel()`. */
   maxParallel?: number;
+  /** "core": only the tools a port needs (CORE_TOOLS). Default "all". */
+  tools?: "core" | "all";
 }
+
+type SendProgress = (p: { progress: number; total?: number; message: string }) => void;
 
 export interface CallOptions {
   /** Aborting stops the call: its child process tree is killed and the result is "cancelled". */
   signal?: AbortSignal;
-  /** Called every 5 s while the call runs, with the elapsed seconds. */
-  onProgress?: (seconds: number) => void;
+  /** Called when a gate has compared another function, and every 5 s for every call. */
+  onProgress?: SendProgress;
+}
+
+/**
+ * Progress of one call. Every value is higher than the one before, as MCP
+ * requires: a gate counts functions and adds a thousandth for each quiet
+ * interval, any other call counts seconds.
+ */
+export function callProgress(name: string, send: SendProgress, everyMs = PROGRESS_MS): { told(p: ToolProgress): void; stop(): void } {
+  const started = Date.now();
+  let last = 0;
+  let now: ToolProgress | undefined;
+  const step = (): number => Number((last + 0.001).toFixed(3));
+  const timer = setInterval(() => {
+    const s = Math.round((Date.now() - started) / 1000);
+    if (now !== undefined && step() > now.total) return;
+    last = name === "gate" ? step() : s;
+    send({ progress: last, ...(now === undefined ? {} : { total: now.total }), message: now === undefined ? `${name} running for ${s} s` : `${now.message} (${s} s)` });
+  }, everyMs);
+  return {
+    told(p) {
+      now = p;
+      last = Math.max(p.progress, step());
+      send({ progress: last, total: p.total, message: p.message });
+    },
+    stop: () => clearInterval(timer),
+  };
 }
 
 export interface TwinportMcp {
   server: McpServer;
   session: SessionLog;
   registry: DefaultRegistry;
-  /** Validates, runs and logs one call; the `tools/call` handler. */
+  /**
+   * Validates, runs and logs one call; the `tools/call` handler. For the tools that answer with text the
+   * result also has the facts behind it as structuredContent: a caller in this process may read them, a
+   * client never gets them, because many clients would show the model both.
+   */
   handleCall(name: string, args: unknown, call?: CallOptions): Promise<CallToolResult>;
   close(): Promise<void>;
 }
@@ -130,6 +165,13 @@ function workerEntry(): string {
   return fileURLToPath(new URL(self.endsWith(".ts") ? "./call-worker.ts" : "./call-worker.js", import.meta.url));
 }
 
+/** `text` within the result limit, cut at a line end. */
+function boundText(text: string): string {
+  if (Buffer.byteLength(text) <= RESULT_TEXT_LIMIT) return text;
+  const kept = Buffer.from(text).subarray(0, RESULT_TEXT_LIMIT - 200).toString("utf8");
+  return `${kept.slice(0, kept.lastIndexOf("\n"))}\n... cut here. The same command in a terminal prints everything.\n`;
+}
+
 export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const keyValues = opts.keyValues ?? currentKeyValues();
@@ -152,10 +194,11 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
 
   const serverName = mcpServerName();
   const server = new McpServer({ name: serverName, version: opts.version ?? "0.0.0" }, { instructions: SERVER_INSTRUCTIONS });
-  for (const name of TOOL_NAMES) {
+  const offered: readonly ToolName[] = opts.tools === "core" ? CORE_TOOLS : TOOL_NAMES;
+  for (const name of offered) {
     const t = TOOL_SCHEMAS[name];
     // The callback is not reached: `handleCall` replaces the SDK's tools/call handler below.
-    server.registerTool(name, { title: t.title, description: t.description, inputSchema: t.shape, outputSchema: toolOutputSchema(), annotations: t.annotations }, async () => handleCall(name, {}));
+    server.registerTool(name, { title: t.title, description: t.description, inputSchema: t.shape, ...(TEXT_TOOLS.includes(name) ? {} : { outputSchema: toolOutputSchema() }), annotations: t.annotations }, async () => handleCall(name, {}));
   }
 
   const uuidRoot = uuidEnabled(ctx.cwd, opts.uuidRoot) ? opts.uuidRoot : undefined;
@@ -169,7 +212,8 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
     }, async () => handleCall(uuidTool, {}));
   }
   const project=opts.project && realpathSync(ctx.cwd)===opts.project.root ? opts.project:undefined;
-  if(project)for(const name of projectTools){
+  // `gate` does what these two did in one call, so the default list leaves them out.
+  if(project && opts.tools !== "core")for(const name of projectTools){
     server.registerTool(name,{
       title:name==="generate_go_tests"?"Generate Go tests for the package":"Verify the Go package port",
       description:name==="generate_go_tests"?"Record the TypeScript exports of this trusted package and generate Go tests. Returns the Go binding names and argument shapes to implement. No arguments.":"Run generated independent caller comparisons, native Go tests and vet for go-port/. No arguments. Check accepted and fix failures.",
@@ -202,7 +246,20 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
       ? projectTool(ctx.cwd,project,name,args,ctx.runsDir)
       : name === uuidTool && uuidRoot
       ? verifyUuid(ctx.cwd, uuidRoot, args)
-      : await runTool(ctx, name, args);
+      : await runTool({ ...ctx, approved: ctx.approved || trustedGate(name, args) }, name, args);
+
+  /** `--go-project`: the person agreed to run this package at this digest, so gate may run it and a port inside it. */
+  const trustedGate = (name: string, args: unknown): boolean => {
+    if (name !== "gate" || project === undefined) return false;
+    const { repoRoot, portDir } = (args ?? {}) as { repoRoot?: unknown; portDir?: unknown };
+    const real = (p: unknown): string => realpathSync(resolve(ctx.cwd, typeof p === "string" ? p : "."));
+    try {
+      const port = relative(project.root, real(portDir));
+      return real(repoRoot) === project.root && port !== "" && !port.startsWith("..") && !isAbsolute(port) && snapshot(project.root).digest === project.digest;
+    } catch {
+      return false;
+    }
+  };
 
   /** Appends the relayed events and the call's entry, then builds the response (Requirement 13.4: entry first). */
   const respond = (name: string, outcome: ToolOutcome, events: readonly Extract<WorkerMessage, { type: "audit" }>[] = []): CallToolResult => {
@@ -217,14 +274,19 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
       ignoredApprovalFields: outcome.ignoredApprovalFields,
       fields: errors.map((e) => e.field),
       ...(typeof r.verdict === "string" ? { verdict: r.verdict } : {}),
-      ...((name === "review" || name === "project" || name === "check" || name === "verify" || name === "selftest" || name === "app_replay") && typeof r.decision === "string" ? { decision: r.decision } : {}),
+      ...((name === "review" || name === "project" || name === "check" || name === "verify" || name === "selftest" || name === "app_replay" || name === "web_check" || name === "gate") && typeof r.decision === "string" ? { decision: r.decision } : {}),
       ...(typeof r.divergenceCount === "number" ? { divergenceCount: r.divergenceCount } : {}),
       ...(typeof r.reportPath === "string" && name !== "parity_report" ? { reportPath: r.reportPath } : {}),
     });
-    const result = boundResult(redactValue(
+    const said = redactValue(
       outcome.ignoredApprovalFields.length === 0 ? r : { ...r, ignoredApprovalFields: outcome.ignoredApprovalFields, approval: "ignored: approval comes only from the server's --approve start option" },
       keyValues,
-    ));
+    );
+    if (typeof said.text === "string") {
+      const { text, ...facts } = said;
+      return { content: [{ type: "text", text: boundText(text as string) }], structuredContent: facts };
+    }
+    const result = boundResult(said);
     return {
       // Compact text: the same JSON as structuredContent without indentation, so each result costs fewer tokens.
       content: [{ type: "text", text: JSON.stringify(result) }],
@@ -277,11 +339,11 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
     waiting.shift()?.();
   };
 
-  const runInChild = (name: string, args: unknown, signal?: AbortSignal): Promise<{ outcome: ToolOutcome; events: Extract<WorkerMessage, { type: "audit" }>[] }> =>
+  const runInChild = (name: string, args: unknown, signal?: AbortSignal, told?: (p: ToolProgress) => void): Promise<{ outcome: ToolOutcome; events: Extract<WorkerMessage, { type: "audit" }>[] }> =>
     new Promise((resolve) => {
       const events: Extract<WorkerMessage, { type: "audit" }>[] = [];
       const call: WorkerCall = {
-        name, args, approved: ctx.approved, runsDir: ctx.runsDir, cwd: ctx.cwd, keyValues,
+        name, args, approved: ctx.approved || trustedGate(name, args), runsDir: ctx.runsDir, cwd: ctx.cwd, keyValues,
         ...(ctx.harnessDir === undefined ? {} : { harnessDir: ctx.harnessDir }),
         runId: ctx.nextRunId(), sessionId: session.sessionId,
         ...(project === undefined ? {} : { project }),
@@ -313,7 +375,8 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       child.on("message", (m: WorkerMessage) => {
-        if (m.type === "audit") events.push(m);
+        if (m.type === "progress") told?.(m);
+        else if (m.type === "audit") events.push(m);
         else if (m.type === "done") outcome = m.outcome;
       });
       let settled = false;
@@ -340,17 +403,18 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
     });
 
   const handleCall = (name: string, args: unknown, call: CallOptions = {}): Promise<CallToolResult> => {
-    const started = Date.now();
-    const timer = call.onProgress === undefined ? undefined : setInterval(() => call.onProgress?.(Math.round((Date.now() - started) / 1000)), PROGRESS_MS);
-    const done = <T>(p: Promise<T>): Promise<T> => p.finally(() => {
-      if (timer !== undefined) clearInterval(timer);
-    });
+    if ((TOOL_NAMES as readonly string[]).includes(name) && !(offered as readonly string[]).includes(name)) {
+      const message = `${name} is off in this server. Start it with --tools all, or run the same command with the CLI.`;
+      return enqueue(async () => respond(name, { result: { status: "not found", tool: name, message }, actions: [], ignoredApprovalFields: approvalFields(args) }));
+    }
+    const progress = call.onProgress === undefined ? undefined : callProgress(name, call.onProgress);
+    const done = <T>(p: Promise<T>): Promise<T> => p.finally(() => progress?.stop());
     const inline = isolation === "inline" || (INLINE_TOOLS as readonly string[]).includes(name) || !isKnownCall(name);
     if (inline) return done(enqueue(async () => respond(name, await inlineOutcome(name, args))));
     const p = done((async () => {
       if (!(await acquire(call.signal))) return respond(name, cancelled(name, args));
       try {
-        const { outcome, events } = await runInChild(name, args, call.signal);
+        const { outcome, events } = await runInChild(name, args, call.signal, progress?.told);
         return respond(name, outcome, events);
       } finally {
         release();
@@ -371,14 +435,15 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const token = request.params._meta?.progressToken;
     try {
-      return await handleCall(request.params.name, request.params.arguments, {
+      const { structuredContent, ...answer } = await handleCall(request.params.name, request.params.arguments, {
         signal: extra.signal,
         ...(token === undefined ? {} : {
-          onProgress: (seconds: number) => {
-            void extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: seconds, message: `${request.params.name} running for ${seconds} s` } }).catch(() => undefined);
+          onProgress: (p) => {
+            void extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, ...p } }).catch(() => undefined);
           },
         }),
       });
+      return (TEXT_TOOLS as readonly string[]).includes(request.params.name) ? answer : { ...answer, ...(structuredContent === undefined ? {} : { structuredContent }) };
     } catch (e) {
       // The Audit_Log append itself failed: report it without content from the call.
       log(`${serverName}: tool call ${request.params.name} failed: ${(e as Error).message}`);

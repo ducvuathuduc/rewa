@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { P0_PAIR_NAMES, createDefaultRegistry } from "../../src/adapters/index.js";
 import { AuditLog } from "../../src/audit.js";
 import { type TwinportMcp, createTwinportMcp, mcpServerName } from "../../src/mcp/server.js";
 
@@ -138,22 +139,15 @@ describe("MCP_Server tool calls", () => {
 
     const pairs = await call("list_pairs", {});
     expect(pairs.body.status).toBe("ok");
-    expect((pairs.body.pairs as { pair: string; priority: string }[]).map((p) => [p.pair, p.priority])).toEqual([
-      ["typescript->go", "P0"],
-      ["python->go", "P0"],
-      ["javascript->typescript", "P0"],
-      ["python->typescript", "P0"],
-      ["typescript->rust", "P1"],
-      ["python->rust", "P1"],
-      ["typescript->rattle", "P1"],
-      ["python->rattle", "P1"],
-    ]);
+    expect((pairs.body.pairs as { pair: string; priority: string }[]).map((p) => [p.pair, p.priority])).toEqual(
+      createDefaultRegistry().names().map((name) => [name, P0_PAIR_NAMES.includes(name) ? "P0" : "P1"]),
+    );
   });
 
   it("writes one redacted entry per call before the response and keeps the hash chain intact", async () => {
     open(false);
     await call("audit_verify", { auditPath: join(root, `missing-${FAKE_KEY}.jsonl`) });
-    await call("plan", { pair: "typescript->go" });
+    await call("plan", { scope: "src" });
     await call("audit_verify", { auditPath: join(root, "repo", ".env") });
     await call("replay", replayArgs());
     const r = await call("audit_verify", { auditPath: mcp.session.filePath });

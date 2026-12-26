@@ -2,14 +2,14 @@
 /**
  * MCP_Server entry (`rewa-mcp`; task 15.1; Requirements 13.1, 13.9).
  *
- * Usage: rewa-mcp [--approve] [--runs-dir <dir>] [--help]
+ * Usage: rewa-mcp [--approve] [--tools core|all] [--runs-dir <dir>] [--help]
  *
  *   --approve         allow the gated writes of record, replay, fuzz, gate and review
  *                     for this server process. The only source of write
  *                     approval: an approval field in tool-call arguments is
  *                     ignored (Requirement 13.9).
  *   --runs-dir <dir>  parent of the session Audit_Log and the engine run
- *                     directories (default ~/.twinport/runs). Must not be
+ *                     directories (default ~/.rewa/runs). Must not be
  *                     inside a source checkout the tools run on.
  *
  * Speaks MCP over stdio. stdout carries protocol messages only; every
@@ -31,14 +31,16 @@ export interface McpArgs {
   runsDir: string;
   /** Process-isolated tool calls at once (`--max-parallel`). */
   maxParallel?: number;
+  tools: "core" | "all";
   help: boolean;
 }
 
 export function usage(): string {
-  return `Usage: ${NAME} [--approve] [--runs-dir <dir>] [--max-parallel <n>] [--help]\n\n`
-    + "  --approve         Enable record, replay, fuzz, gate, review, guard, project, check, selftest and app_replay for this server process.\n"
+  return `Usage: ${NAME} [--approve] [--tools core|all] [--runs-dir <dir>] [--max-parallel <n>] [--help]\n\n`
+    + "  --approve         Allow the tools that run code (gate, app_replay, web_check and, with --tools all, record, replay, fuzz, review, guard, project, check and selftest).\n"
+    + "  --tools <set>     core (default): plan, gate, app_replay, web_check and doctor. all: every tool.\n"
     + "  --uuid-go-root <dir>  Allow the fixed UUID verification in this trusted checkout only.\n"
-    + "  --go-project <dir> <digest>  Enable package test generation and verification in a trusted checkout.\n"
+    + "  --go-project <dir> <digest>  Trust this checkout at this source digest: gate may run it and the port inside it.\n"
     + "  --runs-dir <dir>  Directory for session logs, engine runs and review receipts.\n"
     + `  --max-parallel <n>  Tool calls that run code at once, each in its own process (1 to 64). Default ${defaultMaxParallel()}.\n`
     + "  --help            Show this help.\n";
@@ -46,7 +48,7 @@ export function usage(): string {
 
 /** Parses the start options; throws on an unknown flag or a missing value. */
 export function parseMcpArgs(argv: readonly string[], cwd: string = process.cwd()): McpArgs {
-  const out: McpArgs = { approved: false, runsDir: DEFAULT_RUNS_DIR, help: false };
+  const out: McpArgs = { approved: false, runsDir: DEFAULT_RUNS_DIR, tools: "core", help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--approve") out.approved = true;
@@ -61,6 +63,11 @@ export function parseMcpArgs(argv: readonly string[], cwd: string = process.cwd(
       out.uuidRoot = resolve(cwd, path);
     }
     else if (a === "--help" || a === "-h") out.help = true;
+    else if (a === "--tools") {
+      const v = argv[++i];
+      if (v !== "core" && v !== "all") throw new Error("--tools needs core or all");
+      out.tools = v;
+    }
     else if (a === "--max-parallel") {
       const v = argv[++i];
       if (v === undefined || !/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 64) throw new Error("--max-parallel needs a whole number from 1 to 64");
@@ -92,7 +99,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     process.stderr.write(usage());
     return 0;
   }
-  const mcp = await startStdioServer({ approved: args.approved, project:args.project, uuidRoot: args.uuidRoot, runsDir: args.runsDir, version: packageVersion(), ...(args.maxParallel === undefined ? {} : { maxParallel: args.maxParallel }) });
+  const mcp = await startStdioServer({ approved: args.approved, tools: args.tools, project:args.project, uuidRoot: args.uuidRoot, runsDir: args.runsDir, version: packageVersion(), ...(args.maxParallel === undefined ? {} : { maxParallel: args.maxParallel }) });
   process.stderr.write(`${NAME}: listening on stdio; session Audit_Log ${mcp.session.filePath}; write approval ${args.approved ? "on (--approve)" : "off"}\n`);
   let closing = false;
   const shutdown = (): void => {

@@ -27,7 +27,7 @@ async function start(): Promise<Started> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
   env.REWA_TEST_SLOW_TOOL = "1";
-  const transport = new StdioClientTransport({ command: process.execPath, args: [ENTRY, "--approve", "--runs-dir", runsDir, "--max-parallel", "3"], cwd: work, env, stderr: "pipe" });
+  const transport = new StdioClientTransport({ command: process.execPath, args: [ENTRY, "--tools", "all", "--approve", "--runs-dir", runsDir, "--max-parallel", "3"], cwd: work, env, stderr: "pipe" });
   let stderr = "";
   transport.stderr?.on("data", (d: Buffer) => {
     stderr += d.toString("utf8");
@@ -117,7 +117,8 @@ describe("process isolation over stdio", () => {
       s.client.callTool({ name: "gate", arguments: gate }),
     ]);
     const results = await Promise.all(calls);
-    expect(results.map((r) => (r.structuredContent as { status: string }).status).sort()).toEqual(["not found", "not found", "not found", "ok", "ok", "ok"]);
+    const status = (r: (typeof results)[number]) => ((r.structuredContent ?? JSON.parse((r.content as { text: string }[])[0]!.text)) as { status: string }).status;
+    expect(results.map(status).sort()).toEqual(["not found", "not found", "not found", "ok", "ok", "ok"]);
     const [audit] = sessionAudits();
     const v = await s.client.callTool({ name: "audit_verify", arguments: { auditPath: audit } });
     expect(v.structuredContent).toMatchObject({ status: "ok", intact: true, brokenLine: null });

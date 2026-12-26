@@ -32,13 +32,16 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import type { DefaultRegistry } from "../adapters/index.js";
 import { P0_PAIR_NAMES } from "../adapters/index.js";
-import { ToolchainMissingError, UnknownPairError } from "../adapters/registry.js";
+import { ToolchainMissingError, UnknownPairError, pairName } from "../adapters/registry.js";
 import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/types.js";
 import { AuditLog } from "../audit.js";
 import { packagePlan } from "../toolkit-cli/repo.js";
-import { type EngineRunResult, runEngine, unitFileStem } from "../engine/engine-run.js";
+import { type GateProgress, type PackageGateResult, gateGoPackage, gatePackage, gateResult, gateUnits, isGoPackage, oneByOne, trackGate, watchBuild } from "../port-project/package-gate.js";
+import { portBrief } from "../port-project/brief.js";
+import { detectPair } from "../adapters/detect.js";
+import { type EngineRunResult, runEngine, sourceOutcomes, unitFileStem } from "../engine/engine-run.js";
 import { fixtureEvidence } from "../engine/fixture-file.js";
-import { Fuzzer } from "../engine/fuzzer.js";
+import { planForSource } from "../engine/fuzzer.js";
 import { type EnvSupport, DEFAULT_LOCALE, DEFAULT_ZONE, SEED_MAX, createSecretTest, formatIssue } from "../engine/pinned-env.js";
 import { record, traceFileName } from "../engine/recorder.js";
 import { fromRun, fromScan, mustRefuse, refuse } from "../engine/refuse.js";
@@ -59,12 +62,19 @@ import { exitCodeFor } from "../rewa/status.js";
 import { runVerify } from "../rewa/verify.js";
 import { oneObligationContract } from "../toolkit-cli/commands/check.js";
 import { type EvidenceGroups, evidencePage } from "../toolkit-cli/commands/evidence.js";
-import { CliStop } from "../toolkit-cli/shared.js";
-import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport } from "../setup/doctor.js";
+import { planText } from "../toolkit-cli/commands/plan.js";
+import { type GateFacts, gateJson, gateText, saveGateResult } from "../toolkit-cli/gate-summary.js";
+import { CliStop, resolveUnit } from "../toolkit-cli/shared.js";
+import type { Style } from "../ui.js";
+import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText } from "../setup/doctor.js";
 import { runSelftest } from "../rewa/selftest.js";
-import { AppUsageError } from "../rewa/app/config.js";
+import { AppUsageError, EXAMPLE_CONFIG } from "../rewa/app/config.js";
 import { replayApp } from "../rewa/app/replay.js";
 import { AppRefusal } from "../rewa/app/snapshot.js";
+import { checkWeb } from "../rewa/web/check.js";
+import { WebUsageError } from "../rewa/web/config.js";
+import { WebRefusal } from "../rewa/web/browser.js";
+import { WEB_PAIRS } from "../rewa/web/pairs.js";
 import { homedir } from "node:os";
 import type { GuardAction, GuardDecision } from "../types.js";
 import type { ProposedAction, ToolStatus } from "./session-log.js";
@@ -101,12 +111,10 @@ export const toolOutputSchema = () => z.object(TOOL_OUTPUT_SHAPE).passthrough();
 
 /** Server instructions sent at initialize: the gate loop an agent should follow. */
 export const SERVER_INSTRUCTIONS =
-  "REWA checks that a port behaves like its source. Loop: plan the units, record the source behavior, " +
-  "write the port, run check (or gate), read the witness, add a native failing test for it, repair, then " +
-  "verify the receipt. Only decision passed, accepted true or a verify decision passed means the port " +
-  "matches; status ok only means the tool ran. If recording is refused or needs approval, report that " +
-  "case as unchecked instead of claiming parity. Write tools need the server's --approve start option. " +
-  "Large lists are cut to fit; follow next to page them.";
+  "REWA runs a port and its original on the same inputs and shows each call that differs. Write the whole port first, " +
+  "then call gate with portDir: one call checks every public function. Fix every listed difference, then call gate again. " +
+  "Stop when accepted is true. Use app_replay for a command-line program and web_check for a web app. Report everything " +
+  "under notChecked as unchecked, never as correct. If a tool answers that approval is required, follow its next field.";
 
 export const TOOL_SCHEMAS = {
   list_pairs: {
@@ -118,13 +126,13 @@ export const TOOL_SCHEMAS = {
     },
   },
   plan: {
-    title: "Plan units or a package",
+    title: "Plan a port",
     annotations: READ_ONLY,
-    description: "For a TypeScript package use scope=package to inventory its exports, subpaths and bins. When available call generate_go_tests, implement the package, and call verify_go_port. Default scope lists individual units.",
+    description: "Call once, before you write a port. Lists each public function of the original with the declaration the port needs, the error rules and what cannot be checked. Reads files only; an original in C#, PHP or Ruby is loaded, so it needs approval.",
     shape: {
-      repoRoot: str("Source checkout root."),
-      pair: pairField(),
-      scope: z.enum(["units", "package"]).optional(),
+      pair: str('Source and target language, for example "typescript->rust" or "python->go".'),
+      repoRoot: repoRootOpt(),
+      scope: z.enum(["units", "package"]).describe("package: inventory of a typescript->go package with its entries, commands and HTTP routes.").optional(),
     },
   },
   record: {
@@ -167,15 +175,16 @@ export const TOOL_SCHEMAS = {
     },
   },
   gate: {
-    title: "Run the parity gate",
+    title: "Check a port",
     annotations: WRITES,
-    description: "Run the Parity_Gate for a port against a Trace_File (gated write). Only accepted=true means parity. Check failingCheck, buildTail and reportPath on failure.",
+    description: "Check the whole port in one call, after all of it is written. Runs every public function of the original and the port on the same inputs (calls found in the original's tests plus generated ones) and lists the calls that differ, failures first. Usually only portDir is needed. accepted=true is the only pass; incomplete means something could not be compared.",
     shape: {
-      pair: pairField(),
-      unit: unitField(),
-      tracePath: str("Trace_File to gate against."),
-      portDir: str("Directory of the ported Unit."),
+      portDir: str("Directory of the port: a Go module, a Cargo package, or port files."),
       repoRoot: repoRootOpt(),
+      pair: str('Source and target language, for example "typescript->go". Default: read from the files.').optional(),
+      unit: str('One function only: its name, or "<file>#<symbol>" when two files have that name.').optional(),
+      tracePath: str("With unit: an existing Trace_File to check against instead of recording the original.").optional(),
+      seed: z.number().int().min(0).max(SEED_MAX).describe("Another seed checks other generated inputs.").optional(),
       configPath: configOpt(),
     },
   },
@@ -292,15 +301,15 @@ export const TOOL_SCHEMAS = {
       run: str("Check run directory (holds groups.json), inside the server's runs directory or working directory."),
       id: str("Evidence id from a check result, e.g. ev:<contract>:<obligation>:g1."),
       page: z.number().int().min(1).max(100000).optional().describe("1-based page. Default 1."),
-      pageSize: z.number().int().min(1).max(50).optional().describe("Cases per page, 1 to 50. Default 20."),
+      pageSize: z.number().int().min(1).max(50).optional().describe("Cases per page, 1 to 50. Default 5."),
     },
   },
   doctor: {
     title: "Check the toolchains a task needs",
     annotations: READ_ONLY,
-    description: "Same as the CLI doctor --json: which toolchains a task needs (Node, Go and Cargo without a task), which are present with their version, and how to install the missing ones. Runs version probes only. exitCode 0 ready, 5 a toolchain is missing.",
+    description: "Call only when gate reports a missing compiler or linker. Lists each toolchain with version, path and the exact command that fixes a problem.",
     shape: {
-      task: z.enum(DOCTOR_TASKS).optional().describe("review-go, review-rust, review-python, project or hooks. Default: Node, Go and Cargo."),
+      task: z.enum(DOCTOR_TASKS).optional().describe("review-go, review-rust, review-python, project or hooks. Default: every language pair."),
     },
   },
   selftest: {
@@ -310,19 +319,34 @@ export const TOOL_SCHEMAS = {
     shape: {},
   },
   app_replay: {
-    title: "Replay an app record on the candidate",
+    title: "Compare a command-line program with its port",
     annotations: WRITES,
-    description: "Same as the CLI app replay: build the candidate once, run it on every case recorded by `rewa app record` and compare exit code, stdout, stderr and file effects. Requires server startup --approve. status ok only means the tool ran: read decision and exitCode (0 passed, 1 failed, 2 usage, 3 incomplete). Verify the receipt with the CLI `rewa app verify --receipt <receipt>`.",
+    description: "Check a command-line program against its port, in any two languages: build the port once, run every case on it and compare exit code, stdout, stderr and changed files. The first call also records the original. accepted=true is the only pass.",
     shape: {
-      config: str("rewa.app/1 configuration inside the server's working directory. Its commands run as written, so use trusted configurations only."),
-      recorded: str("Record folder from app record, inside the server's working directory. Default: .rewa/app-record next to the configuration.").optional(),
+      config: str(`Path of a JSON file you write in the working directory, for example ${EXAMPLE_CONFIG}. Paths are relative to that file; "fresh" lists folders copied anew for each case. Its commands run as written.`),
+      recorded: str("Record folder. Default: .rewa/app-record next to the configuration; delete it to record again after the original changed.").optional(),
+    },
+  },
+  web_check: {
+    title: "Check a web app port in a browser",
+    annotations: WRITES,
+    description: "Check a web app against its port in Chromium: run the same user flows on both and compare page text, structure, URL, API calls and page errors. The first call also records the original. accepted=true is the only pass.",
+    shape: {
+      config: str("rewa.web/1 JSON file in the working directory; `rewa web record --help` shows one. Its commands run as written."),
+      recorded: str("Record folder. Default: .rewa/web-record next to the configuration; delete it to record again after the original changed.").optional(),
     },
   },
 } as const satisfies Record<string, { title: string; annotations: ToolAnnotations; description: string; shape: z.ZodRawShape }>;
 
 export type ToolName = keyof typeof TOOL_SCHEMAS;
 
-export const TOOL_NAMES: readonly ToolName[] = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay"];
+export const TOOL_NAMES: readonly ToolName[] = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay", "web_check"];
+
+/** What a server offers unless it is started with --tools all: one call per kind of check, so little of an agent's context goes to tool texts. */
+export const CORE_TOOLS: readonly ToolName[] = ["plan", "gate", "app_replay", "web_check", "doctor"];
+
+/** Tools that answer with the text of the command line instead of JSON: it says the same in fewer tokens. */
+export const TEXT_TOOLS: readonly ToolName[] = ["plan", "gate", "doctor"];
 
 /** Tools that only read files (or, for verify, write only their own run directory) and need no approval. */
 export const READ_ONLY_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((n) => TOOL_SCHEMAS[n].annotations.readOnlyHint);
@@ -344,6 +368,8 @@ export interface FieldError {
 /** A tool's result before the tool name is added. */
 export interface ToolBody {
   status: ToolStatus;
+  /** The whole answer of a TEXT_TOOLS call; the other fields are the facts behind it. */
+  text?: string;
   [key: string]: unknown;
 }
 
@@ -416,6 +442,27 @@ export interface ToolContext {
   nextRunId(): string;
 }
 
+/** What a call has done so far; its worker process sends it to the server next to its audit events. */
+export interface ToolProgress {
+  type: "progress";
+  progress: number;
+  total: number;
+  message: string;
+}
+
+/** `compared 24 of 60, 3 differ` */
+export function gateProgressMessage(p: GateProgress): string {
+  if (p.built?.ok === false) return "the port does not build";
+  if (p.phase === "original") return `running the original, ${p.total} ${p.total === 1 ? "function" : "functions"}`;
+  if (p.phase === "build") return "building the port";
+  return `compared ${p.done} of ${p.total}${p.differ === 0 ? "" : `, ${p.differ} ${p.differ === 1 ? "differs" : "differ"}`}`;
+}
+
+function sendProgress(p: GateProgress): void {
+  if (process.env.REWA_MCP_CALL_WORKER !== "1") return;
+  process.send?.({ type: "progress", progress: p.done, total: p.total, message: gateProgressMessage(p) } satisfies ToolProgress);
+}
+
 /** Thrown inside a tool to stop with a blocked or failed result. */
 class Stop extends Error {
   constructor(readonly result: ToolBody) {
@@ -427,12 +474,41 @@ const blocked = (decision: GuardDecision, action: string): Stop =>
   new Stop({
     status: decision.decision === "needs-approval" ? "approval required" : "denied",
     ruleId: decision.ruleId,
-    action,
-    reason: decision.reason,
-    ...(decision.decision === "needs-approval" ? {
-      next: "No per-call approval exists. Keep the server settings unchanged. Continue authoring the requested port and independent tests. For an authorized single check use the CLI with --approve on that command only.",
-    } : {}),
+    ...(decision.decision === "needs-approval" ? {} : { action, reason: decision.reason }),
   });
+
+/** The command line of each tool that runs code. */
+const COMMAND: Partial<Record<ToolName, string>> = {
+  record: "record", replay: "replay", fuzz: "fuzz", gate: "gate", review: "review", guard: "guard accept", project: "project",
+  check: "check", selftest: "selftest", app_replay: "app replay", web_check: "web check",
+};
+/** Commands that run code only with --approve. */
+const ASKS: readonly ToolName[] = ["plan", "record", "replay", "fuzz", "gate"];
+/** Arguments whose flag has another name; undefined when the command has no such flag. */
+const FLAG: Record<string, string | undefined> = { repoRoot: "repo", configPath: "config", tracePath: "trace", fixturePath: "fixture", pool: undefined };
+
+/** A tool call as one command for a terminal; undefined when a value cannot be quoted for every shell. */
+export function toolCommand(name: ToolName, args: Readonly<Record<string, unknown>>): string | undefined {
+  const words = ["npx -y rewa-agents", COMMAND[name] ?? name];
+  for (const [key, value] of Object.entries({ ...(name === "gate" ? { repoRoot: "." } : {}), ...args } as Record<string, unknown>)) {
+    const flag = key in FLAG ? FLAG[key] : key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+    if (flag === undefined || value === false || APPROVAL_FIELD.test(key)) continue;
+    const text = Array.isArray(value) ? value.join(",") : String(value);
+    if (/["$`%!\n]/.test(text)) return undefined;
+    words.push(`--${flag}${value === true ? "" : ` ${/^[\w./:=@+,-]+$/.test(text) ? text : `"${text}"`}`}`);
+  }
+  return [...words, ...(ASKS.includes(name) ? ["--approve"] : [])].join(" ");
+}
+
+/** What to do when this server may not run code: the same check as a command, for which the client asks the person. */
+function approvalNeeded(name: ToolName, args: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const command = toolCommand(name, args);
+  return {
+    reason: `${name} runs ${name === "record" || name === "plan" ? "the original" : name === "guard" || name === "review" ? "the port" : "the original and the port"} on this computer. This server was started without permission to run code.`,
+    userActionRequired: true,
+    next: `Run this in the terminal, where the user is asked for permission: ${command ?? `npx -y rewa-agents ${COMMAND[name] ?? name} with the same arguments`}`,
+  };
+}
 
 const notFound = (errors: FieldError[]): Stop => new Stop({ status: "not found", errors });
 const invalid = (errors: FieldError[]): Stop => new Stop({ status: "invalid arguments", errors });
@@ -645,6 +721,11 @@ function openSandbox(call: Call, repoRoot: string): Sandbox {
 }
 
 /** Passes each output write of the run to the Guard before anything runs. */
+/** Stops before the functions are listed when that runs code of the repository and this server has no approval. */
+function proposeListing(call: Call, pair: AdapterPair): void {
+  if (pair.source().listingRuns && !call.ctx.approved) throw new Stop({ status: "approval required" });
+}
+
 function proposeWrites(call: Call, sandbox: Sandbox, rel: string[]): void {
   for (const r of rel) call.propose(sandbox.guard, { kind: "write", path: sandbox.resolvePath(r) });
 }
@@ -658,21 +739,25 @@ async function prepare(
   source: SourceAdapter,
   evidence?: readonly Case[],
 ): Promise<{ toolchain: Toolchain; signature: UnitSignature }> {
-  let toolchain: Toolchain;
+  const toolchain = await sourceToolchain(call, setup.pair, setup.sandbox);
   try {
-    const results = await call.ctx.registry.checkToolchains(setup.pair.pair, { audit: setup.sandbox.audit });
+    return { toolchain, signature: await source.readSignature(setup.repoRoot, setup.unit, evidence) };
+  } catch (e) {
+    throw notFound([{ field: "unit", message: `${unitId(setup.unit)}: ${(e as Error).message}` }]);
+  }
+}
+
+/** The source toolchain of a pair, after every toolchain the pair needs answered. */
+async function sourceToolchain(call: Call, pair: AdapterPair, sandbox: Sandbox): Promise<Toolchain> {
+  try {
+    const results = await call.ctx.registry.checkToolchains(pair.pair, { audit: sandbox.audit });
     const src = results.find((r) => r.adapter === "source");
-    toolchain = { name: src?.toolchain ?? "unknown", version: src?.version ?? "unknown" };
+    return { name: src?.toolchain ?? "unknown", version: src?.version ?? "unknown" };
   } catch (e) {
     if (e instanceof ToolchainMissingError) {
       throw notFound(e.failures.map((f) => ({ field: "toolchain", message: `missing toolchain "${f.toolchain}" (${f.adapter} ${f.language}): ${f.detail}. Install hint: ${f.installHint}` })));
     }
     throw e;
-  }
-  try {
-    return { toolchain, signature: await source.readSignature(setup.repoRoot, setup.unit, evidence) };
-  } catch (e) {
-    throw notFound([{ field: "unit", message: `${unitId(setup.unit)}: ${(e as Error).message}` }]);
   }
 }
 
@@ -736,21 +821,22 @@ const listPairs: Handler<"list_pairs"> = async (call, args) => {
     const verified = p.experimental === undefined && parityUnits >= 3;
     return {
       pair: name,
-      sourceLang: p.sourceLang,
-      targetLang: p.targetLang,
       priority: P0_PAIR_NAMES.includes(name) ? "P0" : "P1",
       verified,
       status: verified ? "verified" : "experimental",
       ...(p.experimental === undefined ? {} : { note: p.experimental }),
       parityUnits,
-      toolchains: p.toolchains.map((t) => ({ adapter: t.adapter, name: t.name })),
+      toolchains: p.toolchains.map((t) => ({ name: t.name })),
     };
   });
-  return { status: "ok", evidenceDir: dir, pairs };
+  const webPairs = WEB_PAIRS.map((p) => ({ pair: p.pair, source: p.source, target: p.target, status: p.status, verified: false, note: p.note, tool: "web_check" }));
+  return { status: "ok", evidenceDir: dir, pairs, webPairs };
 };
 
+const plain = (_style: Style, text: string): string => text;
+
 const plan: Handler<"plan"> = async (call, args) => {
-  const repoRoot = call.read(args.repoRoot);
+  const repoRoot = call.read(args.repoRoot ?? call.ctx.cwd);
   const missing: FieldError[] = [];
   let pair: AdapterPair | undefined;
   try {
@@ -763,26 +849,13 @@ const plan: Handler<"plan"> = async (call, args) => {
   if (missing.length > 0 || pair === undefined) throw notFound(missing);
   if (args.scope === "package") {
     if (pair.pair !== "typescript->go") {
-      throw invalid([{ field: "scope", message: `Package inventory and verification support typescript->go only; use scope "units" for ${pair.pair}.` }]);
+      throw invalid([{ field: "scope", message: `the package inventory is for typescript->go; leave scope out for ${pair.pair}` }]);
     }
     return { status: "ok", pair: pair.pair, repoRoot, ...packagePlan(repoRoot, path => call.read(path)) };
   }
-  const source = pair.source();
-  try {
-    const refs = await source.discoverUnits(repoRoot);
-    const units = [];
-    for (const [i, ref] of refs.entries()) {
-      try {
-        const sig = await source.readSignature(repoRoot, ref);
-        units.push({ order: i + 1, unit: unitId(ref), file: ref.file, symbol: ref.symbol, signature: { params: sig.params, returns: sig.returns } });
-      } catch (e) {
-        units.push({ order: i + 1, unit: unitId(ref), file: ref.file, symbol: ref.symbol, error: (e as Error).message });
-      }
-    }
-    return { status: "ok", pair: pair.pair, repoRoot, order: "discovery order (the Source_Adapter reports no call graph)", units };
-  } finally {
-    call.ctx.registry.disposeAll();
-  }
+  proposeListing(call, pair);
+  const brief = await portBrief(pair, repoRoot, (path) => call.read(path));
+  return { status: "ok", ...brief, text: planText(brief, "write the whole port, then call gate with portDir.", plain) };
 };
 
 const recordTool: Handler<"record"> = async (call, args) => {
@@ -805,7 +878,7 @@ const recordTool: Handler<"record"> = async (call, args) => {
         return { status: "refused", unit: id, verdict: "refused", reason: r.reason, signals: r.signals };
       }
     }
-    const fuzzPlan = new Fuzzer({ seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap }).plan(signature);
+    const fuzzPlan = await planForSource(source, repoRoot, signature, { seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap });
     const rec = await record({
       repoRoot,
       unit,
@@ -829,6 +902,7 @@ const recordTool: Handler<"record"> = async (call, args) => {
           digest: rec.digest,
           counts: rec.counts,
           byCombo: rec.byCombo,
+          ...sourceOutcomes(rec.entries),
           unrecordable: rec.unrecordable.length,
           skippedRealInputs: rec.skippedRealInputs,
           duplicateRealInputs: rec.duplicateRealInputs,
@@ -852,7 +926,7 @@ const recordTool: Handler<"record"> = async (call, args) => {
 async function runEngineTool(
   call: Call,
   args: { pair: string; unit: string; portDir: string; repoRoot?: string; configPath?: string; tracePath?: string },
-  opts: { overrides?: { caseBudget?: number; fuzzSeed?: number }; shrink: boolean },
+  opts: { overrides?: { caseBudget?: number; fuzzSeed?: number }; shrink: boolean; summary?: (r: PackageGateResult, pairName: string) => object },
 ): Promise<ToolBody> {
   const extra: { field: string; path: string; kind: "file" | "dir" }[] = [{ field: "portDir", path: args.portDir, kind: "dir" }];
   if (args.tracePath !== undefined) extra.push({ field: "tracePath", path: args.tracePath, kind: "file" });
@@ -862,7 +936,9 @@ async function runEngineTool(
   proposeWrites(call, sandbox, [...(args.tracePath === undefined ? [traceFileName(unit)] : []), ...reportFiles(unit)]);
   const setup: EngineSetup = { pair, unit, repoRoot, sandbox };
   const source = pair.source();
-  const target: TargetAdapter = pair.target();
+  let build: string | undefined;
+  const tracker = trackGate(1, opts.summary && sendProgress);
+  const target: TargetAdapter = watchBuild(pair.target(), tracker, (output) => (build = output));
   try {
     const { toolchain } = await prepare(call, setup, source);
     const r = await runEngine({
@@ -881,7 +957,11 @@ async function runEngineTool(
       keyValues: call.ctx.keyValues,
       ...(opts.shrink ? {} : { shrink: false as const }),
     });
-    return engineResult(r);
+    tracker.compared(r);
+    if (opts.summary === undefined) return engineResult(r);
+    const facts = opts.summary(gateResult(pair, [{ api: unit.symbol, unit, run: r, ...(build === undefined ? {} : { build }) }]), pair.pair);
+    // A function that cannot be compared is an answer of the gate (incomplete), not a failed call.
+    return { ...engineResult(r), ...(r.status === "error" && r.ruleId === undefined ? { status: "ok" as const } : {}), ...facts };
   } finally {
     call.ctx.registry.disposeAll();
   }
@@ -892,7 +972,71 @@ const replayTool: Handler<"replay"> = (call, args) => runEngineTool(call, args, 
 const fuzzTool: Handler<"fuzz"> = (call, args) =>
   runEngineTool(call, args, { overrides: { caseBudget: args.budget, fuzzSeed: args.seed }, shrink: true });
 
-const gateTool: Handler<"gate"> = (call, args) => runEngineTool(call, args, { shrink: false });
+/** Differing calls per function in the facts of a gate answer; `.rewa/last/report.json` has them all. */
+const FACT_CALLS = 3;
+
+const gateTool: Handler<"gate"> = async (call, args) => {
+  const started = Date.now();
+  const repoRoot = call.read(args.repoRoot ?? call.ctx.cwd);
+  const portDir = call.read(args.portDir);
+  const missing = [["repoRoot", repoRoot], ["portDir", portDir]].filter(([, p]) => !isDir(p)).map(([field, p]) => ({ field, message: `directory not found: ${p}` }));
+  let name = args.pair === undefined ? undefined : pairName(args.pair);
+  if (name !== undefined && !call.ctx.registry.names().includes(name)) missing.push({ field: "pair", message: new UnknownPairError(name, call.ctx.registry.names()).message });
+  if (args.tracePath !== undefined && args.unit !== undefined && !isFile(call.read(args.tracePath))) missing.push({ field: "tracePath", message: `file not found: ${args.tracePath}` });
+  if (missing.length > 0) throw notFound(missing);
+  try {
+    name ??= detectPair(call.ctx.registry.names(), repoRoot, portDir);
+  } catch (e) {
+    throw invalid([{ field: "pair", message: (e as Error).message }]);
+  }
+  proposeListing(call, lookupPair(call.ctx, name));
+  const { seed } = args;
+  const summary = (r: PackageGateResult, pair: string): object => {
+    const facts: GateFacts = { pair, ms: Date.now() - started, cwd: call.ctx.cwd, portDir, again: "call gate again" };
+    const saved = saveGateResult(r, facts, call.ctx.keyValues);
+    const accepted = r.decision === "passed";
+    return { ...gateJson(r, facts, FACT_CALLS), accepted, text: `accepted: ${accepted}\n${gateText(r, facts, plain, saved)}` };
+  };
+  if (args.unit !== undefined) {
+    const unit = args.unit.includes("#") ? args.unit : unitId(await resolveUnit(lookupPair(call.ctx, name), repoRoot, args.unit, call.ctx.approved).catch((e: unknown) => {
+      throw e instanceof CliStop ? invalid([{ field: "unit", message: e.message.replaceAll("--unit ", "unit ") }]) : e;
+    }));
+    return runEngineTool(call, { ...args, pair: name, unit }, { shrink: false, overrides: seed === undefined ? {} : { fuzzSeed: seed }, summary });
+  }
+  if (args.tracePath !== undefined) throw invalid([{ field: "tracePath", message: "needs unit: a trace records one function" }]);
+  const pair = lookupPair(call.ctx, name);
+  const open = (u: UnitRef): Sandbox => {
+    const sandbox = openSandbox(call, repoRoot);
+    proposeWrites(call, sandbox, [traceFileName(u), ...reportFiles(u)]);
+    return sandbox;
+  };
+  const answer = (r: PackageGateResult): ToolBody => ({ status: "ok", ...summary(r, pair.pair) });
+  if (isGoPackage(pair, repoRoot, (path) => call.read(path))) {
+    const sandbox = open({ file: "package.json", symbol: "package" });
+    await sourceToolchain(call, pair, sandbox);
+    const r = gateGoPackage({ repoRoot, portDir, seed, runsDir: sandbox.dir });
+    if (!oneByOne(r, repoRoot, (path) => call.read(path))) return answer(r);
+  }
+  const source = pair.source();
+  const found = await gateUnits(pair, source, repoRoot, portDir, (path) => call.read(path)).finally(() => source.dispose?.());
+  if (found.units.length === 0) throw invalid([{ field: "repoRoot", message: `no public function to check: ${JSON.stringify(found.notChecked)}` }]);
+  const first = { unit: found.units[0].unit, sandbox: open(found.units[0].unit) };
+  const toolchain = await sourceToolchain(call, pair, first.sandbox);
+  return answer(await gatePackage(
+    {
+      repoRoot,
+      portDir,
+      pair,
+      commit: readGitCommit(repoRoot),
+      toolchain,
+      keyValues: call.ctx.keyValues,
+      config: (u) => loadConfig(call, args.configPath, u, seed === undefined ? {} : { fuzzSeed: seed }),
+      sandbox: (u) => (u === first.unit ? first.sandbox : open(u)),
+      onProgress: sendProgress,
+    },
+    found,
+  ));
+};
 
 const parityReport: Handler<"parity_report"> = async (call, args) => {
   const abs = call.read(args.reportPath);
@@ -1071,7 +1215,7 @@ const checkTool: Handler<"check"> = async (call, args) => {
     } else {
       const repo = scopedPath(call, "repo", args.repo!, [base], "dir");
       const trace = scopedPath(call, "trace", args.trace!, [base, output], "file");
-      const b = oneObligationContract({ pair: args.pair!, unit: args.unit!, repo, trace }, { cwd: base });
+      const b = oneObligationContract({ pair: pairName(args.pair!), unit: args.unit!, repo, trace }, { cwd: base });
       loaded = { contract: b.contract, digest: contractDigest(b.raw) };
       adhocRaw = b.raw;
       contractPath = join(parent, runId, "contract.json");
@@ -1207,6 +1351,7 @@ const appReplayTool: Handler<"app_replay"> = async (call, args) => {
     const failed = r.cases.filter((c) => c.status === "failed");
     return {
       status: "ok",
+      accepted: r.decision === "passed",
       decision: r.decision,
       exitCode: r.exitCode,
       ...(r.reason === undefined ? {} : { reason: r.reason }),
@@ -1222,7 +1367,49 @@ const appReplayTool: Handler<"app_replay"> = async (call, args) => {
     };
   } catch (e) {
     if (e instanceof AppUsageError) return usageResult(e);
-    if (e instanceof AppRefusal) return { status: "ok", decision: "incomplete", exitCode: 3, reason: e.message };
+    if (e instanceof AppRefusal) return { status: "ok", accepted: false, decision: "incomplete", exitCode: 3, reason: e.message };
+    throw e;
+  }
+};
+
+/** Failed web flows returned inline by web_check; the rest are in the report file. */
+const WEB_WITNESSES = 5;
+
+const webCheckTool: Handler<"web_check"> = async (call, args) => {
+  const { approved, cwd, runsDir } = call.ctx;
+  const base = resolve(cwd);
+  const output = resolve(runsDir);
+  const parent = join(output, "rewa-web");
+  const guard = new Guard({ sourceDir: cwd, sandboxDir: output, allowedHosts: [], approved, dryRun: false });
+  call.propose(guard, { kind: "write", path: parent });
+  const config = scopedPath(call, "config", args.config, [base], "file");
+  const recorded = args.recorded === undefined ? undefined : scopedPath(call, "recorded", args.recorded, [base], "dir");
+  try {
+    const r = await checkWeb({ configPath: config, ...(recorded === undefined ? {} : { recorded }), runsDir: parent, runId: call.ctx.nextRunId() });
+    const failed = r.flows.filter((f) => f.status === "failed");
+    const witnesses = failed.flatMap((f) => f.differences.map((d) => ({ flow: f.name, checkpoint: d.checkpoint, field: d.field, witness: d.witness })));
+    return {
+      status: "ok",
+      accepted: r.decision === "passed",
+      decision: r.decision,
+      exitCode: r.exitCode,
+      ...(r.reason === undefined ? {} : { reason: r.reason }),
+      flows: r.totals.flows,
+      passed: r.totals.passed,
+      failed: r.totals.failed,
+      incomplete: r.totals.incomplete,
+      checkpoints: r.totals.checkpoints,
+      checkpointsMatched: r.totals.checkpointsMatched,
+      witnessCount: witnesses.length,
+      witnesses: witnesses.slice(0, WEB_WITNESSES),
+      run: r.runDir,
+      report: r.reportFile,
+      ...(r.receiptFile === undefined ? {} : { receipt: r.receiptFile }),
+      ms: r.ms,
+    };
+  } catch (e) {
+    if (e instanceof WebUsageError) return usageResult(e);
+    if (e instanceof WebRefusal) return { status: "ok", accepted: false, decision: "incomplete", exitCode: 3, reason: e.message };
     throw e;
   }
 };
@@ -1230,10 +1417,11 @@ const appReplayTool: Handler<"app_replay"> = async (call, args) => {
 const HANDLERS: { [N in ToolName]: Handler<N> } = {
   doctor: async (_call, args) => {
     const report = await doctorReport({ ...(args.task === undefined ? {} : { task: args.task }), home: homedir(), env: process.env, platform: process.platform });
-    return { status: "ok", ...report, exitCode: report.ok ? 0 : DOCTOR_MISSING };
+    return { status: "ok", ...report, exitCode: report.ok ? 0 : DOCTOR_MISSING, text: doctorText(report, plain) };
   },
   selftest: selftestTool,
   app_replay: appReplayTool,
+  web_check: webCheckTool,
   check: checkTool,
   verify: verifyTool,
   evidence_show: evidenceShow,
@@ -1271,12 +1459,16 @@ export async function runTool(ctx: ToolContext, name: string, args: unknown): Pr
   const v = validateArgs(name, args);
   if (!v.ok) return { result: { status: "invalid arguments", tool: name, errors: v.errors }, actions: [], ignoredApprovalFields };
   const call = new Call(ctx);
+  const answer = (r: ToolBody): ToolOutcome => ({
+    result: { ...r, ...(r.status === "approval required" ? approvalNeeded(name, v.value) : {}), tool: name },
+    actions: call.actions,
+    ignoredApprovalFields,
+  });
   try {
     const handler = HANDLERS[name] as Handler<ToolName>;
-    const out = await handler(call, v.value);
-    return { result: { ...out, tool: name }, actions: call.actions, ignoredApprovalFields };
+    return answer(await handler(call, v.value));
   } catch (e) {
-    if (e instanceof Stop) return { result: { ...e.result, tool: name }, actions: call.actions, ignoredApprovalFields };
+    if (e instanceof Stop) return answer(e.result);
     return { result: { status: "error", tool: name, message: (e as Error).message ?? String(e) }, actions: call.actions, ignoredApprovalFields };
   }
 }

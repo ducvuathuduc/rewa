@@ -23,7 +23,7 @@ describe("MCP Registry server.json", () => {
     expect(server.version).toBe(pkg.version);
     expect(server.description.length).toBeGreaterThan(0);
     expect(server.description.length).toBeLessThanOrEqual(100);
-    expect(server.repository).toEqual({ url: "https://github.com/ducvuathuduc/inferathon-migration-agent", source: "github" });
+    expect(server.repository).toEqual({ url: "https://github.com/ducvuathuduc/twinport", source: "github" });
   });
 
   it("launches the npm package over stdio with the mcp argument", () => {
@@ -51,9 +51,12 @@ describe("Gemini CLI gemini-extension.json", () => {
     expect(json("plugins/codex/.mcp.json").mcpServers.rewa).toEqual(extension.mcpServers.rewa);
   });
 
-  it("points its context file at the rewa-gate Skill", () => {
-    expect(extension.contextFileName).toBe("skills/rewa-gate/SKILL.md");
-    expect(existsSync(join(ROOT, extension.contextFileName))).toBe(true);
+  it("loads a short text in every session; Gemini finds the Skills by itself", () => {
+    expect(extension.contextFileName).toBe("plugins/gemini/GEMINI.md");
+    const text = readFileSync(join(ROOT, extension.contextFileName), "utf8");
+    expect(text).toContain(`npx -y ${pkg.name} gate --repo <original> --port-dir <port> --approve`);
+    expect(text.length).toBeLessThan(1000);
+    expect(existsSync(join(ROOT, "skills", "rewa-port", "SKILL.md"))).toBe(true);
   });
 });
 

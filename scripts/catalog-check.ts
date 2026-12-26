@@ -6,8 +6,9 @@
  *
  * Checks, in this order:
  *   fresh-render   the generator renders without a CatalogRenderError
- *   differs        a committed file under plugins/{claude,codex,cursor} or the
- *                  Docs_Site Skills and agents page differs from the fresh run
+ *   differs        a committed generated file (a plugin directory, skills/,
+ *                  gemini-extension.json or the Docs_Site Skills and agents
+ *                  page) differs from the fresh run
  *   missing        a generated file is not in the working tree
  *   stray          a file under the plugin directories or skills/ is not generated
  *   name / description / duplicate-name
@@ -17,6 +18,8 @@
  *                  Codex and Claude Code Skill names are equal and each pair of
  *                  same-named SKILL.md files differs only on invocation lines
  *   gate-rule      every file-editing Skill carries the Parity_Gate rule
+ *   command        a shipped text names a `rewa` command or flag that the
+ *                  parser rejects, or an MCP tool that is not shown by default
  *   count          every Skill or Subagent count printed in README.md, the
  *                  Homepage (site/index.html) and the Docs_Site sources
  *                  (site/docs-src/*.md) equals the generator output
@@ -28,7 +31,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildCatalogTree, DOCS_PAGE, OUTPUT_DIRS, PLUGIN_DIRS, SKILLS_DIR, type CatalogBuild } from "../src/catalog/build.js";
+import { buildCatalogTree, DOCS_PAGE, GEMINI_MANIFEST, OUTPUT_DIRS, PLUGIN_DIRS, SKILLS_DIR, type CatalogBuild } from "../src/catalog/build.js";
 import {
   CatalogRenderError,
   GATE_RULE_TEMPLATE,
@@ -38,6 +41,7 @@ import {
   type Catalog,
 } from "../src/catalog/generator.js";
 import { REWA, type Product } from "../src/product.js";
+import { commandProblems } from "./catalog-commands.js";
 
 const USAGE = "Usage: catalog-check [--root <dir>]";
 
@@ -66,6 +70,8 @@ class UsageError extends Error {}
 export const README_FILE = "README.md";
 export const HOMEPAGE_FILE = "site/index.html";
 export const DOCS_SRC_DIR = "site/docs-src";
+/** Text that `rewa setup` adds to the main Skill; no generated file holds it. */
+export const PROJECT_TEXT = "templates/skills/project-go.md";
 
 function listFiles(absDir: string, rel: string): string[] {
   const out: string[] = [];
@@ -294,7 +300,7 @@ export function checkCatalog(rootArg: string, product: Product = REWA): CatalogC
     for (const file of build.files) {
       produced.add(file.path);
       const text = readText(root, file.path);
-      if (file.path === DOCS_PAGE) filesChecked++;
+      if (file.path === DOCS_PAGE || file.path === GEMINI_MANIFEST) filesChecked++;
       if (text === null) {
         fail({ path: file.path, rule: "missing", message: "the generator produces this file but it is not committed (run npm run catalog-gen)" });
       } else if (text !== file.content) {
@@ -326,6 +332,10 @@ export function checkCatalog(rootArg: string, product: Product = REWA): CatalogC
   if (catalog) {
     const editsFiles = new Map(catalog.skills.map((skill) => [skill.name, skill.editsFiles]));
     for (const list of Object.values(entries)) checkGateRule(list, editsFiles, fail);
+  }
+
+  for (const path of [...onDisk, GEMINI_MANIFEST, DOCS_PAGE, PROJECT_TEXT]) {
+    for (const message of commandProblems(readText(root, path) ?? "")) fail({ path, rule: "command", message });
   }
 
   let noCount: string[] = [];

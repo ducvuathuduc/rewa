@@ -21,7 +21,7 @@
  *                    `number` or from the evidence file field the entry names
  *   command          a shown command has neither an evidence record nor a "not run"
  *                    label, or a command record is malformed or unindexed
- *   docs-page        one of the seven DOC_PAGES is not built, or site/docs holds an extra page
+ *   docs-page        one of the DOC_PAGES is not built, or site/docs holds an extra page
  *   llms-txt         llms.txt is missing, omits or repeats a page, lists a page that
  *                    does not exist, or has an entry with no summary or one over 160 characters
  *   sentence-length  a prose sentence (p, li, blockquote, dd) is over the Style_Guide maximum
@@ -771,7 +771,7 @@ function checkDocsPages(root: string, siteDir: string, docPages: string[], out: 
     if (!existsSync(p)) out.push({ file: rel(root, p), line: 1, rule: "docs-page", message: "docs page is missing from the build output (run npm run site-build)" });
   }
   for (const p of docPages) {
-    if (!expected.has(p)) out.push({ file: rel(root, p), line: 1, rule: "docs-page", message: `not one of the seven docs pages (${DOC_PAGES.map((d) => d.slug).join(", ")})` });
+    if (!expected.has(p)) out.push({ file: rel(root, p), line: 1, rule: "docs-page", message: `not one of the docs pages (${DOC_PAGES.map((d) => d.slug).join(", ")})` });
   }
 }
 
@@ -795,7 +795,7 @@ export function checkLlmsTxt(text: string | null, file: string, baseUrl: string,
     const slugM = url.startsWith(prefix) ? /^([a-z0-9-]+)\/$/.exec(url.slice(prefix.length)) : null;
     const slug = slugM?.[1];
     if (!slug || !DOC_PAGES.some((p) => p.slug === slug)) {
-      f(line, `lists ${url}, which is not one of the seven docs pages under ${prefix}`);
+      f(line, `lists ${url}, which is not one of the docs pages under ${prefix}`);
       return;
     }
     if (!built.has(slug)) f(line, `lists ${url}, but site/docs/${slug}/index.html does not exist`);

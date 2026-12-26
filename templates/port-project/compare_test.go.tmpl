@@ -9,12 +9,13 @@ import (
   "fmt"
   "io/fs"
   "math"
-  "math/big"
   "os"
   "path/filepath"
   "reflect"
+  "runtime"
   "sort"
   "testing"
+  "time"
   target "__MODULE__"
 )
 
@@ -26,8 +27,8 @@ type sample struct {
  API string
  ID string
  Member string
+ Origin string
  Args []json.RawMessage
- Value any
 }
 
 func invoke(s sample) (any, error) {
@@ -47,16 +48,30 @@ func invoke(s sample) (any, error) {
  t:=fn.Type()
  min:=t.NumIn()
  if t.IsVariadic(){min--}
- if len(args)<min||(!t.IsVariadic()&&len(args)!=min){return nil,fmt.Errorf("got %d arguments for %s",len(args),t)}
+ if !t.IsVariadic()&&len(args)>min{return nil,fmt.Errorf("got %d arguments for %s",len(args),t)}
+ // An argument the caller left out is nil, where the port has a nil for it.
+ for i:=len(args);i<min;i++{
+   if !canBeNil(t.In(i)) && t.In(i).Kind()!=reflect.Interface {return nil,fmt.Errorf("got %d arguments for %s",len(s.Args),t)}
+   args=append(args,reflect.Zero(t.In(i)))
+ }
  for i,a:=range s.Args{
    var typ reflect.Type
    if i<min {typ=t.In(i)} else {typ=t.In(min).Elem()}
+   if canBeNil(typ) && string(a)==`{"$undefined":true}` {args[i]=reflect.Zero(typ);continue}
+   if s.Origin=="test-untyped" && !holds(typ,a) {return nil,fmt.Errorf("%s has no place for %s",typ,a)}
    v:=reflect.New(typ)
    if e:=json.Unmarshal(a,v.Interface()); e!=nil {return nil,e}
    args[i]=v.Elem()
  }
- values:=fn.Call(args)
- for i,v:=range args{after[i]=v.Interface()}
+ before:=make([][]byte,len(after))
+ for i:=range after{before[i]=written(args[i])}
+ values,failed,crash:=protected(fn,args)
+ if crash!="" {return map[string]any{"panic":crash},nil}
+ // An argument the port left alone is still what the caller gave, however the type of the port writes it.
+ for i:=range after{
+   if before[i]!=nil && bytes.Equal(before[i],written(args[i])) {after[i]=s.Args[i]} else {after[i]=args[i].Interface()}
+ }
+ if failed!=nil {result["error"]=*failed;return result,nil}
  n:=len(values)
  if n>0 && t.Out(n-1)==reflect.TypeOf((*error)(nil)).Elem(){
     last:=values[n-1]
@@ -66,6 +81,34 @@ func invoke(s sample) (any, error) {
  if n>1{return nil,fmt.Errorf("expected a result and optional error")}
  if n==0 {result["result"]=map[string]bool{"$undefined":true}} else {result["result"]=specialNumbers(values[0].Interface())}
  return result,nil
+}
+
+// holds reports whether a type of the port keeps a value as it is. A test of the original that casts can give one its declared types do not allow.
+func holds(t reflect.Type, a json.RawMessage) bool {
+ v:=reflect.New(t)
+ var want,got any
+ return json.Unmarshal(a,v.Interface())==nil && decodeExact(a,&want)==nil && decodeExact(written(v.Elem()),&got)==nil && reflect.DeepEqual(want,got)
+}
+
+func written(v reflect.Value) []byte {
+ text,err:=json.Marshal(v.Interface())
+ if err!=nil {return nil}
+ return text
+}
+
+func canBeNil(t reflect.Type) bool {
+ return t.Kind()==reflect.Pointer||t.Kind()==reflect.Map||t.Kind()==reflect.Slice
+}
+
+// protected turns a panic into a result, so the other calls still run. panic(ErrRange) is how a port throws; an index out of range is a crash.
+func protected(fn reflect.Value, args []reflect.Value) (values []reflect.Value, failed *string, crash string) {
+ defer func() {
+  r:=recover()
+  if r==nil {return}
+  text:=fmt.Sprint(r)
+  if _,accident:=r.(runtime.Error); accident {crash=text} else {failed=&text}
+ }()
+ return fn.Call(args),nil,""
 }
 
 func specialNumbers(v any) any {
@@ -93,30 +136,6 @@ func decodeExact(data []byte, v any) error {
  d:=json.NewDecoder(bytes.NewReader(data))
  d.UseNumber()
  return d.Decode(v)
-}
-
-// sameJSON compares decoded JSON with numbers by exact decimal value.
-func sameJSON(a, b any) bool {
- switch x:=a.(type) {
- case json.Number:
-  y,ok:=b.(json.Number)
-  if !ok {return false}
-  p,ok1:=new(big.Rat).SetString(string(x))
-  q,ok2:=new(big.Rat).SetString(string(y))
-  if !ok1||!ok2 {return x==y}
-  return p.Cmp(q)==0
- case []any:
-  y,ok:=b.([]any)
-  if !ok||len(x)!=len(y) {return false}
-  for i:=range x {if !sameJSON(x[i],y[i]) {return false}}
-  return true
- case map[string]any:
-  y,ok:=b.(map[string]any)
-  if !ok||len(x)!=len(y) {return false}
-  for k,v:=range x {w,ok:=y[k]; if !ok||!sameJSON(v,w) {return false}}
-  return true
- }
- return reflect.DeepEqual(a,b)
 }
 
 // effects lists what a call left in its scratch directory, the same way the
@@ -152,9 +171,8 @@ func effects(root string) ([]any, error) {
  return list,err
 }
 
-// inScratch runs a call with a fresh scratch directory as working and temp directory.
+// inScratch runs a call with an empty scratch directory as working and temp directory. The caller gives another one once a call left files in it.
 func inScratch(scratch string, run func() (any, error)) (any, []any, error) {
- if err:=os.RemoveAll(scratch); err!=nil {return nil,nil,err}
  if err:=os.MkdirAll(filepath.Join(scratch,".tmp"),0o755); err!=nil {return nil,nil,err}
  old,err:=os.Getwd()
  if err!=nil {return nil,nil,err}
@@ -176,6 +194,8 @@ func inScratch(scratch string, run func() (any, error)) (any, []any, error) {
  return got,files,e
 }
 
+// TestGenerated writes what every call gives to observed.jsonl. REWA compares
+// it with the original afterwards: the answers are not here while the port runs.
 func TestGenerated(t *testing.T){
  data,err:=os.ReadFile("cases.json")
  if err!=nil{t.Fatal(err)}
@@ -185,11 +205,15 @@ func TestGenerated(t *testing.T){
  if err!=nil{t.Fatal(err)}
  defer f.Close()
  enc:=json.NewEncoder(f)
- failures:=map[string]int{}
+ room:=0
  for _,s:=range cases{
   base,err:=os.Getwd()
   if err!=nil{t.Fatal(err)}
-  got,files,e:=inScratch(filepath.Join(base,"fs-go",s.ID),func() (any, error) {return invoke(s)})
+  // The row that is missing in observed.jsonl names the call that hangs.
+  hang:=time.AfterFunc(10*time.Second,func(){fmt.Println("a call did not return within 10 seconds");os.Exit(3)})
+  got,files,e:=inScratch(filepath.Join(base,"fs-go",fmt.Sprint(room)),func() (any, error) {return invoke(s)})
+  hang.Stop()
+  if len(files)>0 {room++}
   if e!=nil {got=map[string]string{"adapterError":e.Error()}} else if m,ok:=got.(map[string]any); ok && len(files)>0 {m["files"]=files}
   b,err:=json.Marshal(got)
   if err!=nil{t.Fatal(err)}
@@ -197,15 +221,6 @@ func TestGenerated(t *testing.T){
   if err=decodeExact(b,&normalized);err!=nil{t.Fatal(err)}
   normalized=specialNumbers(normalized)
   if err=enc.Encode(map[string]any{"api":s.API,"id":s.ID,"value":normalized});err!=nil{t.Fatal(err)}
-  if !sameJSON(normalized,s.Value){
-    failures[s.API]++
-    if failures[s.API]<=2 {
-      want,_:=json.Marshal(s.Value)
-      params,_:=json.Marshal(s.Args)
-      t.Errorf("%s.%s #%s args=%.240s want=%.320s got=%.320s",s.API,s.Member,s.ID,params,want,b)
-    }
-  }
  }
- if len(failures)>0{t.Errorf("mismatches per export: %v",failures)}
 }
 

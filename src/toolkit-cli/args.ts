@@ -4,9 +4,11 @@
 
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { pairName } from "../adapters/registry.js";
 import type { CommandSpec, FlagSpec, FlagValues } from "./command.js";
 
-export type ParseResult = { ok: true; flags: FlagValues } | { ok: false; reason: string };
+/** `unknown` and `missing` name the flags, for a caller that words the reason itself. */
+export type ParseResult = { ok: true; flags: FlagValues } | { ok: false; reason: string; unknown?: string; missing?: string[] };
 
 /** Parses `--name value`, `--name=value` and boolean `--name`; rejects positionals, unknown and repeated flags. */
 export function parseFlags(spec: CommandSpec, argv: readonly string[], cwd: string): ParseResult {
@@ -22,7 +24,7 @@ export function parseFlags(spec: CommandSpec, argv: readonly string[], cwd: stri
     const eq = a.indexOf("=");
     const name = a.slice(2, eq < 0 ? undefined : eq);
     const f = byName.get(name);
-    if (f === undefined) return { ok: false, reason: `unknown flag: --${name}` };
+    if (f === undefined) return { ok: false, reason: `unknown flag: --${name}`, unknown: name };
     if (flags[name] !== undefined) return { ok: false, reason: `flag given twice: --${name}` };
     if (f.kind === "boolean") {
       if (eq >= 0) return { ok: false, reason: `--${name} takes no value` };
@@ -41,9 +43,8 @@ export function parseFlags(spec: CommandSpec, argv: readonly string[], cwd: stri
     if (!v.ok) return v;
     flags[name] = v.value;
   }
-  for (const f of spec.flags) {
-    if (f.required === true && flags[f.name] === undefined) return { ok: false, reason: `missing required flag: --${f.name}` };
-  }
+  const missing = spec.flags.filter((f) => f.required === true && flags[f.name] === undefined).map((f) => f.name);
+  if (missing.length > 0) return { ok: false, reason: `missing required flag: --${missing[0]}`, missing };
   return { ok: true, flags };
 }
 
@@ -67,6 +68,6 @@ function parseValue(f: FlagSpec, raw: string, cwd: string): { ok: true; value: s
       return { ok: true, value: abs };
     }
     default:
-      return { ok: true, value: raw };
+      return { ok: true, value: f.name === "pair" ? pairName(raw) : raw };
   }
 }

@@ -45,7 +45,9 @@ it("counts only runtime exports (beta.2 listed 9 names for 5 runtime exports)", 
       "export declare enum GhostEnum { A }",
     ].join("\n"),
   }));
-  expect(plan.exports).toEqual(["a", "b", "c", "D", "E"]);
+  // An enum is a type of its own in the port, so it is named apart from what a call can reach.
+  expect(plan.exports).toEqual(["a", "b", "c", "D"]);
+  expect(plan.enums?.map((e) => e.api)).toEqual(["E"]);
   expect(plan.unresolved).toEqual([]);
 });
 

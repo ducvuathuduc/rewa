@@ -168,7 +168,7 @@ describe("built CLI with no LLM key and the network blocked", () => {
     const before = tree(work);
     const r = twinport(["port", ...UNIT, "--port-dir", "port-correct", "--budget", "4", "--approve"]);
     expect(r.network).toBe(false);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
     expect(r.out).toBe("");
     expect(r.err).toContain("port needs an LLM key");
     expect(r.err).toContain("STEPFUN_API_KEY");
@@ -179,7 +179,7 @@ describe("built CLI with no LLM key and the network blocked", () => {
     const fake = ["fake", "stepfun", "key", "for", "no-llm", "test", String(Date.now())].join("-");
     const r = twinport(["port", ...UNIT, "--port-dir", "port-correct", "--budget", "4", "--approve"], { ...childEnv(process.env), STEPFUN_API_KEY: fake });
     expect(r.network, `stdout:\n${r.out}\nstderr:\n${r.err}`).toBe(true);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
     expect(r.out + r.err).not.toContain(fake);
   });
 });

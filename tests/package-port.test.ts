@@ -151,6 +151,49 @@ it("varies options from source types and keeps novel caller inputs separate", ()
   expect(rows.some((row: any) => row.args[1]?.limit === 0)).toBe(true);
 });
 
+it("tries every option with a text full of signs, so a list joined with a comma instead of nothing shows", () => {
+  const root = temp();
+  put(root, "package.json", '{"main":"index.js"}');
+  put(
+    root,
+    "index.ts",
+    [
+      "export function clean(text: string, options?: { all?: boolean; keep?: string[] }) {",
+      "  if (options?.all) return text;",
+      '  return text.replace(new RegExp(`[^a-z${(options?.keep ?? []).join("")}]`, "gi"), "");',
+      "}",
+    ].join("\n"),
+  );
+  const report = runPort(root, false);
+  dirs.push(String(report.evidence));
+  const cases = JSON.parse(readFileSync(join(String(report.evidence), "cases.json"), "utf8"));
+  const wrong = (text: string, options?: { all?: boolean; keep?: string[] }) =>
+    options?.all ? text : text.replace(new RegExp(`[^a-z${(options?.keep ?? []).join(",")}]`, "gi"), "");
+  const told = cases.filter((row: any) => row.value.result !== undefined && row.value.result !== wrong(row.args[0], row.args[1]));
+  expect(told.length).toBeGreaterThan(1);
+});
+
+it("marks the test calls that a named text type does not allow, and makes none like them", () => {
+  const root = temp();
+  put(root, "package.json", '{"main":"index.js"}');
+  put(
+    root,
+    "index.ts",
+    [
+      'type Unit = "s" | "m";',
+      "type Value = `${number}` | `${number}${Unit}`;",
+      'export function strict(value: Value) { if (typeof value !== "string") throw new TypeError("not a text: " + JSON.stringify(value)); return value.length; }',
+    ].join("\n"),
+  );
+  put(root, "test/data.ts", 'import {strict} from "../index"; strict("5m"); strict([] as any); strict({} as any);');
+  const report = runPort(root, false);
+  dirs.push(String(report.evidence));
+  const cases = JSON.parse(readFileSync(join(String(report.evidence), "cases.json"), "utf8"));
+  expect(cases).toContainEqual(expect.objectContaining({ args: ["5m"], origin: "test-literal" }));
+  for (const row of cases) expect(typeof row.args[0] === "string").toBe(row.origin !== "test-untyped");
+  expect(cases.filter((row: any) => row.origin === "test-untyped").map((row: any) => row.args)).toEqual([[[]], [{}]]);
+});
+
 it("preserves numeric edge cases and test arguments when an export also has a default alias", () => {
   const root = temp();
   put(root, "package.json", '{"main":"index.js"}');
@@ -328,7 +371,7 @@ it("uses package.json exports conditions and subpaths, not src/index.ts", () => 
   expect(plan.unresolved).toEqual([]);
 });
 
-it("excludes declare declarations and overload signatures: 5 runtime exports, not 8", async () => {
+it("excludes declare declarations and overload signatures, and names an enum apart: a port writes it as a type", async () => {
   const root = layout({
     "package.json": '{"name":"decl","exports":"./src/index.ts"}',
     "src/index.ts": [
@@ -346,12 +389,13 @@ it("excludes declare declarations and overload signatures: 5 runtime exports, no
     ].join("\n"),
   });
   const plan = packagePlan(root);
-  expect(plan.exports).toEqual(["a", "b", "c", "D", "E"]);
+  expect(plan.exports).toEqual(["a", "b", "c", "D"]);
+  expect(plan.enums).toEqual([{ api: "E", file: "src/index.ts", symbol: "E" }]);
   expect(plan.unresolved).toEqual([]);
   const mcp = createTwinportMcp({ approved: false, runsDir: join(root, "..", "runs-decl"), cwd: root, keyValues: [], log: () => {} });
   try {
     const result = await mcp.handleCall("plan", { repoRoot: ".", pair: "typescript->go", scope: "package" });
-    expect(result.structuredContent).toMatchObject({ exports: ["a", "b", "c", "D", "E"], unresolved: [] });
+    expect(result.structuredContent).toMatchObject({ exports: ["a", "b", "c", "D"], unresolved: [] });
   } finally {
     await mcp.close();
   }
@@ -384,7 +428,7 @@ const fsSource = [
   "}",
 ].join("\n");
 const fsGo = (body: string) =>
-  'package port\n\nimport (\n\t"fmt"\n\t"math"\n\t"os"\n)\n\nfunc Archive(n float64) bool {\n\tk := 0\n\tif !math.IsNaN(n) && !math.IsInf(n, 0) {\n\t\tk = int(math.Trunc(math.Abs(n))) % 3\n\t}\n\tname := fmt.Sprintf("note-%d.txt", k)\n\tos.WriteFile(name, []byte("x"), 0o644)\n' +
+  'package port\n\nimport (\n\t"fmt"\n\t"math"\n\t"os"\n)\n\nfunc Archive(n float64) bool {\n\tk := 0.0\n\tif !math.IsNaN(n) && !math.IsInf(n, 0) {\n\t\tk = math.Mod(math.Trunc(math.Abs(n)), 3)\n\t}\n\tname := fmt.Sprintf("note-%.0f.txt", k)\n\tos.WriteFile(name, []byte("x"), 0o644)\n' +
   body + '\t_, err := os.Stat(name + ".done")\n\treturn err == nil\n}\n';
 
 it.skipIf(!hasGo)(
@@ -403,6 +447,149 @@ it.skipIf(!hasGo)(
     put(root, "go-port/fs.go", fsGo('\tos.Rename(name, name+".done")\n'));
     const move = verify(root);
     expect(move, JSON.stringify(move).slice(0, 2000)).toMatchObject({ accepted: true, differences: 0 });
+  },
+  180000,
+);
+const TYPED = [
+  "export interface Point { x: number; y: number }",
+  'export type Shape = { kind: "circle"; r: number } | { kind: "square"; side: number };',
+  "export enum Side { Left, Right }",
+  "export function span([from, to]: [number, number]): number { return from > to ? 0 : to - from; }",
+  "export function total(m: Record<string, number>): number { return Object.keys(m).sort().reduce((s, k) => s + m[k]!, 0); }",
+  "export function far(p: { from: Point; to: Point }): number { return p.to.x - p.from.x; }",
+  "export function xs(ps: readonly Point[]): number[] { return ps.map((p) => p.x); }",
+  "export function volume(scale: number, { width = 8, height = 2 } = {}): number { return scale * width * height; }",
+  "export function area(s: Shape): number { return s.kind === \"circle\" ? 3 * s.r * s.r : s.side * s.side; }",
+  "export function other(s: Side): Side { return s === Side.Left ? Side.Right : Side.Left; }",
+  'export function order(ns: number[], by: "asc" | "desc", compare?: (a: number, b: number) => number): number[] { const s = [...ns].sort(compare ?? ((a, b) => a - b)); return by === "asc" ? s : s.reverse(); }',
+  "export function when(at: string | Date): string { return typeof at === \"string\" ? at : at.toISOString(); }",
+  "export function fee(n: number): number { return n >= 1000 ? 0 : 5; }",
+].join("\n");
+
+it("gives every parameter values of its own declared type, and says what no call gives", () => {
+  const root = layout({ "package.json": '{"name":"typed","type":"module","exports":"./src/index.ts"}', "src/index.ts": TYPED });
+  const report = runPort(root, false);
+  dirs.push(String(report.evidence));
+  expect(report, JSON.stringify(report).slice(0, 2000)).toMatchObject({ generated: true, enums: ["Side"], leftOut: { order: ["compare"], when: ["at as a Date"] } });
+  const cases = JSON.parse(readFileSync(join(String(report.evidence), "cases.json"), "utf8")) as { api: string; args: any[] }[];
+  const args = (api: string) => cases.filter((c) => c.api === api).map((c) => c.args);
+  const number = (v: unknown) => typeof v === "number";
+  const point = (p: any) => number(p.x) && number(p.y) && Object.keys(p).length === 2;
+  const every = (api: string, holds: (args: any[]) => boolean) => {
+    expect(args(api).length, api).toBeGreaterThan(1);
+    expect(args(api).filter((a) => !holds(a)), api).toEqual([]);
+  };
+  every("span", ([p]) => p.length === 2 && p.every(number));
+  every("total", ([m]) => Object.values(m).every(number));
+  every("far", ([p]) => point(p.from) && point(p.to));
+  every("xs", ([ps]) => ps.every(point));
+  every("volume", ([scale, o = {}]) => number(scale) && Object.entries(o).every(([k, v]) => ["width", "height"].includes(k) && number(v)));
+  every("area", ([s]) => (s.kind === "circle" ? number(s.r) && !("side" in s) : s.kind === "square" && number(s.side) && !("r" in s)));
+  every("other", ([s]) => s === 0 || s === 1);
+  every("order", (a) => a.length === 2 && a[0].every(number) && ["asc", "desc"].includes(a[1]));
+  every("when", ([at]) => typeof at === "string");
+  // Both sides of a limit the source is written with, and equal parts inside a list.
+  expect(args("fee").map(([n]) => n)).toEqual(expect.arrayContaining([999, 1000, 1001]));
+  expect(args("xs").some(([ps]) => ps.some((p: any) => p.x === p.y))).toBe(true);
+});
+
+it("stops at a parameter that only takes what JSON has no form for", () => {
+  const root = layout({ "package.json": '{"name":"dates","type":"module","exports":"./src/index.ts"}', "src/index.ts": "export function day(d: Date): number { return d.getUTCDate(); }" });
+  const report = runPort(root, false);
+  dirs.push(String(report.evidence));
+  expect(report).toMatchObject({ accepted: false, step: "source", reason: "day takes d, which JSON has no form for" });
+});
+
+const TYPED_GO = (fee: string) =>
+  `package port
+
+import "sort"
+
+type Point struct { X float64 \`json:"x"\`; Y float64 \`json:"y"\` }
+type Path struct { From Point \`json:"from"\`; To Point \`json:"to"\` }
+type Box struct { Width *float64 \`json:"width,omitempty"\`; Height *float64 \`json:"height,omitempty"\` }
+type Shape struct { Kind string \`json:"kind"\`; R float64 \`json:"r"\`; Side float64 \`json:"side"\` }
+type Side int
+
+const (
+	Left Side = iota
+	Right
+)
+
+func Span(p [2]float64) float64 { if p[0] > p[1] { return 0 }; return p[1] - p[0] }
+func Total(m map[string]float64) float64 {
+	keys := []string{}
+	for k := range m { keys = append(keys, k) }
+	sort.Strings(keys)
+	s := 0.0
+	for _, k := range keys { s += m[k] }
+	return s
+}
+func Far(p Path) float64 { return p.To.X - p.From.X }
+func Xs(ps []Point) []float64 { r := []float64{}; for _, p := range ps { r = append(r, p.X) }; return r }
+func Volume(scale float64, o *Box) float64 {
+	w, h := 8.0, 2.0
+	if o != nil && o.Width != nil { w = *o.Width }
+	if o != nil && o.Height != nil { h = *o.Height }
+	return scale * w * h
+}
+func Area(s Shape) float64 { if s.Kind == "circle" { return 3 * s.R * s.R }; return s.Side * s.Side }
+func Other(s Side) Side { if s == Left { return Right }; return Left }
+func Order(ns []float64, by string) []float64 {
+	s := append([]float64{}, ns...)
+	sort.SliceStable(s, func(i, j int) bool { return s[i] < s[j] })
+	if by == "desc" { for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 { s[i], s[j] = s[j], s[i] } }
+	return s
+}
+func When(at string) string { return at }
+func Fee(n float64) float64 { if n ${fee} 1000 { return 0 }; return 5 }
+`;
+
+it.skipIf(!hasGo)(
+  "accepts a Go port with structs, tuples, enums and options of its own types, and fails the one that is wrong at a limit",
+  () => {
+    const root = goPackage({ "package.json": '{"name":"typed","type":"module","exports":"./src/index.ts"}', "src/index.ts": TYPED, "go-port/port.go": TYPED_GO(">=") });
+    const good = verify(root);
+    expect(good, JSON.stringify(good).slice(0, 2000)).toMatchObject({ accepted: true, differences: 0 });
+    put(root, "go-port/port.go", TYPED_GO(">"));
+    expect(verify(root)).toMatchObject({ accepted: false, differences: 1, examples: [expect.objectContaining({ api: "fee", args: [1000] })] });
+  },
+  180000,
+);
+
+it.skipIf(!hasGo)(
+  "compares a test call that casts only when the port has a place for the value",
+  () => {
+    const root = goPackage({
+      "package.json": '{"name":"casts","type":"module","exports":"./src/index.ts"}',
+      "src/index.ts": "export function size(v: string | string[]): number { if (v === null || (typeof v !== \"string\" && !Array.isArray(v))) throw new TypeError(\"no text\"); return v.length > 0 ? 1 : 0; }",
+      "test/size.test.ts": 'import { size } from "../src/index"; size("a"); size(["b"]); size(null as any); size({} as any);',
+      "go-port/port.go": 'package port\n\nimport "errors"\n\nfunc Size(v any) (float64, error) {\n\tn := 0\n\tswitch x := v.(type) {\n\tcase string:\n\t\tn = len(x)\n\tcase []any:\n\t\tn = len(x)\n\tdefault:\n\t\treturn 0, errors.New("no text")\n\t}\n\tif n > 0 {\n\t\treturn 1, nil\n\t}\n\treturn 0, nil\n}\n',
+    });
+    expect(verify(root)).toMatchObject({ accepted: true, notCompared: {} });
+    put(root, "go-port/port.go", 'package port\n\nfunc Size(v any) float64 {\n\tn := 0\n\tswitch x := v.(type) {\n\tcase string:\n\t\tn = len(x)\n\tcase []any:\n\t\tn = len(x)\n\t}\n\tif n > 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n');
+    expect(verify(root)).toMatchObject({ accepted: false, differences: 2 });
+    put(root, "src/index.ts", "export function size(v: string): number { if (typeof v !== \"string\") throw new TypeError(\"no text\"); return v.length > 0 ? 1 : 0; }");
+    put(root, "go-port/port.go", "package port\n\nfunc Size(v string) float64 {\n\tif len(v) > 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n");
+    expect(verify(root)).toMatchObject({ accepted: true, notCompared: { size: 3 } });
+  },
+  180000,
+);
+it.skipIf(!hasGo)(
+  "takes a panic with an error for a throw, asks for the text the original wrote and not for that of its runtime",
+  () => {
+    const go = (body: string) => `package port\n\nimport (\n\t"errors"\n\t"strings"\n)\n\nvar ErrRange = errors.New("too many")\nvar errText = errors.New("bad count")\n\nfunc Line(n float64) string {\n${body}\n\treturn strings.Repeat("-", int(n))\n}\n`;
+    const root = goPackage({
+      "package.json": '{"name":"throws","type":"module","exports":"./src/index.ts"}',
+      "src/index.ts": 'export function line(n: number): string { if (n > 40) throw new RangeError("too many"); return "-".repeat(n); }',
+      "go-port/port.go": go("\tif n > 40 { panic(ErrRange) }\n\tif n <= -1 { panic(errText) }"),
+    });
+    const good = verify(root);
+    expect(good, JSON.stringify(good).slice(0, 2000)).toMatchObject({ accepted: true, differences: 0 });
+    put(root, "go-port/port.go", go("\tif n > 40 { panic(errText) }\n\tif n <= -1 { panic(errText) }"));
+    expect(JSON.stringify(verify(root).examples)).toContain("too many");
+    put(root, "go-port/port.go", go("\tif n > 40 { panic(ErrRange) }\n\tif n <= -1 { return []string{}[int(-n)] }"));
+    expect(JSON.stringify(verify(root).examples)).toContain("index out of range");
   },
   180000,
 );

@@ -23,8 +23,10 @@ import { currentKeyValues } from "./config.js";
 import { GuardBlockedError } from "./engine/sandbox.js";
 import { LEGACY_PRODUCT, PRODUCT, type Product } from "./product.js";
 import { redact } from "./redact.js";
+import { EXIT } from "./rewa/status.js";
 import { EXIT_USAGE, type CommandContext, type CommandSpec, type Io, commandHelp, commandUsage, findCommand, parseFlags } from "./toolkit-cli/command.js";
-import { renderHelp, renderUsageLine } from "./toolkit-cli/help.js";
+import { MCP_ROW, groupedHelp, renderHelp, renderUsageLine, startScreen } from "./toolkit-cli/help.js";
+import { closest } from "./toolkit-cli/suggest.js";
 import { auditVerifyCommand } from "./toolkit-cli/commands/audit-verify.js";
 import { benchCommand } from "./toolkit-cli/commands/bench.js";
 import { fuzzCommand } from "./toolkit-cli/commands/fuzz.js";
@@ -47,6 +49,7 @@ import { verifyCommand } from "./toolkit-cli/commands/verify.js";
 import { projectCommand } from "./toolkit-cli/commands/project.js";
 import { graphBuildCommand, graphNextCommand, graphQueryCommand } from "./toolkit-cli/commands/graph.js";
 import { APP_COMMANDS } from "./toolkit-cli/commands/app.js";
+import { WEB_COMMANDS } from "./toolkit-cli/commands/web.js";
 import { selftestCommand } from "./toolkit-cli/commands/selftest.js";
 import { coverageCommand } from "./toolkit-cli/commands/coverage.js";
 import { mutateCommand } from "./toolkit-cli/commands/mutate.js";
@@ -78,15 +81,53 @@ export const COMMANDS: readonly CommandSpec[] = [
  * command unchanged. The `twinport` bin keeps COMMANDS, so its output stays
  * byte-identical (task 1.1).
  */
-export const REWA_COMMANDS: readonly CommandSpec[] = [guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphQueryCommand, graphBuildCommand, ...APP_COMMANDS, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS];
+export const REWA_COMMANDS: readonly CommandSpec[] = [guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphQueryCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS];
 
 export function usageLine(product: Product = PRODUCT): string {
   return renderUsageLine(product);
 }
 
 export function helpText(product: Product = PRODUCT, commands: readonly CommandSpec[] = COMMANDS): string {
-  return renderHelp(product, commands);
+  return friendly(product) ? groupedHelp(product, commands) : renderHelp(product, commands);
 }
+
+/** REWA words its help and errors for people new to it; `twinport` keeps its output. */
+const friendly = (product: Product): boolean => product.cliName === "rewa";
+
+const inQuotes = (names: readonly string[]): string => names.map((n) => `"${n}"`).join(names.length === 2 ? " or " : ", ");
+
+/** `unknown command "gte". Did you mean "gate"?` and the command that explains it. */
+function unknownCommand(product: Product, commands: readonly CommandSpec[], argv: readonly string[]): string {
+  const names = [...commands, MCP_ROW].map((c) => c.name);
+  const [first = "", second = ""] = argv;
+  const group = names.filter((n) => n.startsWith(`${first} `));
+  const typed = group.length > 0 && !second.startsWith("-") ? `${first} ${second}`.trim() : first;
+  const near = closest(typed, names) ?? closest(first, names);
+  const meant = near !== undefined ? [near] : group;
+  const help = near === undefined ? "--help" : `${near} --help`;
+  return `${product.cliName}: unknown command "${typed}".${meant.length === 0 ? "" : ` Did you mean ${inQuotes(meant)}?`}\n  ${product.cliName} ${help}\n`;
+}
+
+/** `rewa app --help`: the commands whose first word is `app`. */
+function groupHelp(product: Product, commands: readonly CommandSpec[], word: string): string | undefined {
+  const group = commands.filter((c) => c.name.startsWith(`${word} `));
+  if (group.length === 0) return undefined;
+  const width = Math.max(...group.map((c) => c.name.length));
+  return [...group.map((c) => `  ${product.cliName} ${c.name.padEnd(width)}  ${c.summary}`), "", `Flags and examples of one command: ${product.cliName} ${group[0]!.name} --help`, ""].join("\n");
+}
+
+/** Why the flags of a command are wrong, and the command that explains them. */
+function wrongFlags(product: Product, spec: CommandSpec, bad: { reason: string; unknown?: string; missing?: string[] }): string {
+  const near = bad.unknown === undefined ? undefined : closest(bad.unknown, spec.flags.map((f) => f.name));
+  const reason =
+    bad.unknown !== undefined ? `unknown flag --${bad.unknown}.${near === undefined ? "" : ` Did you mean --${near}?`}`
+    : bad.missing !== undefined ? `missing ${bad.missing.map((n) => `--${n}`).join(", ")}`
+    : bad.reason;
+  return `${product.cliName} ${spec.name}: ${reason}\n${hint(product, spec)}\n`;
+}
+
+/** The line under a usage error. */
+const hint = (product: Product, spec: CommandSpec): string => (friendly(product) ? `  ${product.cliName} ${spec.name} --help` : commandUsage(product, spec));
 
 export function versionText(version: string, product: Product = PRODUCT): string {
   return `${product.cliName} ${version}\n`;
@@ -126,8 +167,21 @@ export function run(
     io.out(versionText(version(), product));
     return 0;
   }
+  if (first === undefined && friendly(product)) {
+    io.out(startScreen());
+    return 0;
+  }
   const found = first === undefined || first.startsWith("-") ? undefined : findCommand(commands, argv);
+  const group = found === undefined && first !== undefined && argv.some((a) => a === "--help" || a === "-h") ? groupHelp(product, commands, first) : undefined;
+  if (group !== undefined) {
+    io.out(group);
+    return 0;
+  }
   if (found === undefined) {
+    if (friendly(product)) {
+      io.err(first!.startsWith("-") ? `${product.cliName}: unknown flag ${first}.\n  ${product.cliName} --help\n` : unknownCommand(product, commands, argv));
+      return EXIT_USAGE;
+    }
     const reason =
       first === undefined ? "missing command" : first.startsWith("-") ? `unknown flag: ${first}` : `unknown command: ${first}`;
     io.err(`${product.cliName}: ${reason}\n${usageLine(product)}\n`);
@@ -141,7 +195,7 @@ export function run(
   const cwd = deps.context?.cwd ?? process.cwd();
   const parsed = parseFlags(spec, rest, cwd);
   if (!parsed.ok) {
-    io.err(`${product.cliName} ${spec.name}: ${parsed.reason}\n${commandUsage(product, spec)}\n`);
+    io.err(friendly(product) ? wrongFlags(product, spec, parsed) : `${product.cliName} ${spec.name}: ${parsed.reason}\n${commandUsage(product, spec)}\n`);
     return EXIT_USAGE;
   }
   const runsFlag = parsed.flags["runs-dir"];
@@ -167,15 +221,16 @@ async function runCommand(spec: CommandSpec, flags: Record<string, string | numb
     return await spec.run(flags, once);
   } catch (e) {
     if (e instanceof CliStop) {
-      io.err(`${product.cliName} ${spec.name}: ${say(e.message)}\n${e.usage ? `${commandUsage(product, spec)}\n` : ""}`);
+      io.err(`${product.cliName} ${spec.name}: ${say(e.message)}\n${e.usage ? `${hint(product, spec)}\n` : ""}`);
       return e.exitCode;
     }
     if (e instanceof GuardBlockedError) {
       io.err(`${product.cliName} ${spec.name}: ${say(e.message)}\n`);
-      return 1;
+      return EXIT.incomplete;
     }
+    // Exit 1 says that a port differs, so an unexpected stop is "nothing was compared".
     io.err(`${product.cliName} ${spec.name}: error: ${say(e instanceof Error ? e.message : String(e))}\n`);
-    return 1;
+    return EXIT.incomplete;
   } finally {
     try {
       registry?.disposeAll();
@@ -207,7 +262,7 @@ export function runMain(product: Product, commands: readonly CommandSpec[] = COM
     },
     (e: unknown) => {
       process.stderr.write(`${product.cliName}: ${(e as Error).message}\n`);
-      process.exitCode = 1;
+      process.exitCode = EXIT.incomplete;
     },
   );
 }

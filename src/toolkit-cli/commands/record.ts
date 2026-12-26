@@ -12,11 +12,13 @@
 import { readFileSync } from "node:fs";
 import { currentKeyValues } from "../../config.js";
 import { fixtureEvidence } from "../../engine/fixture-file.js";
-import { Fuzzer } from "../../engine/fuzzer.js";
+import { sourceOutcomes } from "../../engine/engine-run.js";
+import { planForSource } from "../../engine/fuzzer.js";
 import { record, traceFileName } from "../../engine/recorder.js";
 import { fromRun, fromScan, mustRefuse, refuse } from "../../engine/refuse.js";
 import { unitId } from "../../engine/run-config.js";
 import type { UnitSignature } from "../../engine/types.js";
+import { EXIT } from "../../rewa/status.js";
 import type { CommandSpec, Io } from "../command.js";
 import { CliStop, checkToolchains, loadRunConfigFile, lookupPair, openRunSandbox, requireWrites, resolveUnit, sourceCommit } from "../shared.js";
 
@@ -88,7 +90,7 @@ export const recordCommand: CommandSpec = {
     const registry = ctx.registry();
     const pair = lookupPair(registry, flags.pair as string);
     const repoRoot = (flags.repo as string | undefined) ?? ctx.cwd;
-    const unit = await resolveUnit(pair, repoRoot, flags.unit as string);
+    const unit = await resolveUnit(pair, repoRoot, flags.unit as string, flags.approve === true);
     const id = unitId(unit);
     const keyValues = currentKeyValues();
     const config = loadRunConfigFile(flags.config as string | undefined, unit, keyValues, {
@@ -98,7 +100,7 @@ export const recordCommand: CommandSpec = {
     const fixturePath = flags.fixture as string | undefined;
     const sandbox = openRunSandbox(ctx, repoRoot, { approved: flags.approve === true, allowedHosts: [], engine: "toolkit-cli" });
     sandbox.audit.append("toolkit-cli", "run_start", { command: RECORD_COMMAND, pair: pair.pair, unit: id });
-    let code = 1;
+    let code: number = EXIT.incomplete;
     try {
       const tracePath = traceFileName(unit);
       requireWrites(sandbox, [tracePath]);
@@ -110,18 +112,17 @@ export const recordCommand: CommandSpec = {
       try {
         signature = await source.readSignature(repoRoot, unit, fixture === undefined ? undefined : fixtureEvidence(fixture.text));
       } catch (e) {
-        throw new CliStop(1, `${id}: ${(e as Error).message}`);
+        throw new CliStop(EXIT.incomplete, `${id}: ${(e as Error).message}`);
       }
       if (pair.scanner !== undefined) {
         const signals = (await pair.scanner(repoRoot, signature)).map(fromScan);
         if (mustRefuse(signals)) {
           const r = refuse(id, signals, sandbox.audit);
           printRefused(io, id, r.reason, sandbox.audit.filePath);
-          code = 1;
           return code;
         }
       }
-      const fuzzPlan = new Fuzzer({ seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap }).plan(signature);
+      const fuzzPlan = await planForSource(source, repoRoot, signature, { seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap });
       const rec = await record({
         repoRoot,
         unit,
@@ -138,11 +139,13 @@ export const recordCommand: CommandSpec = {
       });
       switch (rec.status) {
         case "recorded": {
+          const { returned, threw } = sourceOutcomes(rec.entries);
           const lines = [
             `unit: ${id}`,
             `trace: ${rec.tracePath}`,
             `digest: ${rec.digest}`,
             `cases: real ${rec.counts.real}, generated ${rec.counts.generated}, unrecordable ${rec.counts.unrecordable}`,
+            `source: ${returned} returned, ${threw} threw${returned === 0 && signature.params.length > 0 ? " (the gate needs inputs that return a value: add --fixture)" : ""}`,
             `audit log: ${sandbox.audit.filePath}`,
           ];
           io.out(`${lines.join("\n")}\n`);
@@ -150,20 +153,19 @@ export const recordCommand: CommandSpec = {
           return code;
         }
         case "guard blocked":
-          throw new CliStop(1, `${rec.message} [${rec.ruleId}]`);
+          throw new CliStop(EXIT.incomplete, `${rec.message} [${rec.ruleId}]`);
         case "fixture error":
-          throw new CliStop(1, rec.message);
+          throw new CliStop(EXIT.usage, rec.message);
         case "nondeterminism": {
           const r = refuse(id, [fromRun(rec.signal, unit.file, "source")], sandbox.audit);
           printRefused(io, id, r.reason, sandbox.audit.filePath);
-          code = 1;
           return code;
         }
         default:
-          throw new CliStop(1, rec.message);
+          throw new CliStop(EXIT.incomplete, rec.message);
       }
     } catch (e) {
-      code = e instanceof CliStop ? e.exitCode : 1;
+      code = e instanceof CliStop ? e.exitCode : EXIT.incomplete;
       throw e;
     } finally {
       sandbox.audit.append("toolkit-cli", "run_done", { command: RECORD_COMMAND, unit: id, exitCode: code });

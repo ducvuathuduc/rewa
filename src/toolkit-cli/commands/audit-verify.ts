@@ -2,10 +2,11 @@
 // Requirements 18.8).
 //
 // Mirrors the MCP `audit_verify` tool: an intact chain prints "intact: yes"
-// and exits 0; a broken link prints the first broken line number and exits 1.
+// and exits 0; a broken link prints the first broken line number and exits 4.
 // Makes no LLM or SIE call and writes no file.
 
 import { AuditLog } from "../../audit.js";
+import { EXIT } from "../../rewa/status.js";
 import type { CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
 
@@ -35,13 +36,13 @@ export const auditVerifyCommand: CommandSpec = {
     try {
       v = AuditLog.verifyChain(path);
     } catch (e) {
-      throw new CliStop(1, (e as Error).message);
+      throw new CliStop(EXIT.usage, (e as Error).message);
     }
     if (v.ok) {
       ctx.io.out(`audit log: ${path}\nintact: yes\nlines: ${v.lines}\n`);
       return 0;
     }
     ctx.io.out(`audit log: ${path}\nintact: no\nbroken line: ${v.brokenLine}\nlines: ${v.lines}\n`);
-    return 1;
+    return EXIT.invalid;
   },
 };

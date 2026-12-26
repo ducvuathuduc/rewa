@@ -5,8 +5,8 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync 
 import { dirname, join, posix } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { analyze, resolveFile, type Sources, type Binding } from "./analyze.js";
-import { mine, probes, type Data } from "./cases.js";
+import { analyze, resolveFile, type Param, type Sources, type Binding } from "./analyze.js";
+import { UNTYPED, mine, outsideTypes, probes, type Data, type Probe } from "./cases.js";
 
 function compile(files: Sources, out: string) {
   for (const [file, text] of files) {
@@ -102,9 +102,8 @@ export function fileEffects(root: string): Data[] {
 
 const TEMP_VARS = ["TMPDIR", "TMP", "TEMP"] as const;
 
-/** Runs a call with a fresh scratch directory as cwd and temp dir; returns its file effects. */
+/** Runs a call with an empty scratch directory as cwd and temp dir. The caller gives another one once a call left files in it. */
 async function inScratch<T>(scratch: string, run: () => Promise<T>): Promise<{ value: T; files: Data[] }> {
-  rmSync(scratch, { recursive: true, force: true });
   mkdirSync(join(scratch, ".tmp"), { recursive: true });
   const cwd = process.cwd();
   const saved = TEMP_VARS.map((k) => [k, process.env[k]] as const);
@@ -131,13 +130,30 @@ export interface Case {
 }
 
 export type Extra = { api: string; args: Data[] };
+/** Generated calls of all functions together, so that a large package stays far from the limit of one run. */
+const CALLS = 12_000;
+/** A longer answer to a generated call, such as a text padded to a million characters, is not kept. */
+const ANSWER_MAX = 512 * 1024;
+const fromTests = (p: { origin: string }) => p.origin.startsWith("test-") || p.origin === "supplied";
+/** At most `most` of the generated calls, spread over all of them. */
+function thinned(inputs: Probe[], most: number): Probe[] {
+  const made = inputs.filter((p) => !fromTests(p));
+  if (made.length <= most) return inputs;
+  const kept = new Set(Array.from({ length: most }, (_, i) => made[Math.floor((i * made.length) / most)]));
+  return inputs.filter((p) => fromTests(p) || kept.has(p));
+}
 export async function observe(
   files: Sources,
   dir: string,
   seed: number,
   extra: Extra[] = [],
+  /** Seed for up to 40 more generated inputs per function. */
+  portSeed?: number,
+  /** By public name: what each parameter takes, read by the compiler (types.ts). */
+  params: Record<string, Param[]> = {},
 ) {
   const plan = analyze(files);
+  for (const b of plan.bindings) b.params = params[b.api] ?? b.params;
   if (plan.unresolved.length || !plan.bindings.length)
     throw Error(
       "Incomplete package inventory: " + JSON.stringify(plan.unresolved),
@@ -146,6 +162,16 @@ export async function observe(
   compile(files, src);
   const req = createRequire(pathToFileURL(join(src, "entry.js")));
   const corpus = mine(files);
+  const withMore = (b: Binding, arity: number) => {
+    const inputs = thinned(probes(b, arity, corpus, seed), Math.max(40, Math.floor(CALLS / plan.bindings.length)));
+    if (portSeed === undefined) return inputs;
+    const seen = new Set(inputs.map((p) => JSON.stringify(p.args)));
+    const more = probes(b, arity, corpus, portSeed).filter((p) => p.origin === "generated" && !seen.has(JSON.stringify(p.args)));
+    return [...inputs, ...more.slice(-40)];
+  };
+  // Most calls touch no file, and a directory for each of them costs more than the calls.
+  rmSync(join(dir, "fs-ts"), { recursive: true, force: true });
+  let room = 0;
   const rows: Case[] = [],
     contracts: Record<string, unknown>[] = [];
   const byFunction = new Map<Function, Binding>();
@@ -153,8 +179,9 @@ export async function observe(
   for (const entry of new Set(plan.bindings.map((b) => b.file))) {
     const mod = req(join(src, entry.replace(/\.[cm]?tsx?$/, ".js")));
     const known = plan.bindings.filter((b) => b.file === entry);
+    // An exported type leaves an undefined property after transpilation.
     const extra = Object.keys(mod).filter(
-      (k) => !known.some((b) => b.symbol === k),
+      (k) => mod[k] !== undefined && !known.some((b) => b.symbol === k) && !plan.enums?.some((e) => e.file === entry && e.symbol === k),
     );
     if (extra.length)
       throw Error("Unplanned runtime exports: " + extra.join(", "));
@@ -202,7 +229,7 @@ export async function observe(
             p.name +
             (p.optional ? "?" : "") +
             ":" +
-            p.type,
+            (p.literals?.map((v) => JSON.stringify(v)).join("|") ?? p.type),
         ) ?? root.length;
     if (typeof root !== "function" && !namespace) details.kind = "constant";
     for (const member of members) {
@@ -213,7 +240,7 @@ export async function observe(
           ? (byFunction.get(value) ?? binding)
           : binding;
       const inputs = fn
-        ? probes(base, value.length, corpus, seed)
+        ? withMore(base, value.length)
         : [{ origin: "constant", args: [] }];
       if (fn && !member)
         for (const x of extra)
@@ -224,7 +251,7 @@ export async function observe(
         const args = structuredClone(input.args);
         let output: unknown = value,
           error: string | undefined;
-        const scratch = join(dir, "fs-ts", String(rows.length));
+        const scratch = join(dir, "fs-ts", String(room));
         if (fn)
           await inScratch(scratch, async () => {
             try {
@@ -244,7 +271,11 @@ export async function observe(
             : { error, after: clean(args) };
         // File effects are part of the observation: a copy is not a move.
         const files = fn ? fileEffects(scratch) : [];
-        if (files.length) observation.files = files;
+        if (files.length) {
+          observation.files = files;
+          room++;
+        }
+        if (!fromTests(input) && fn && JSON.stringify(observation).length > ANSWER_MAX) continue;
         rows.push({
           api: binding.api,
           id: String(rows.length),
@@ -264,18 +295,26 @@ export async function observe(
             member +
             "; needs a typed fixture",
         );
+      const untyped = !member && fn ? outsideTypes(base, corpus) : [];
+      if (untyped.length)
+        details.notCompared = {
+          reason: "test calls with a value outside the declared parameter types: compared only when the port has a place for the value",
+          calls: untyped.length,
+          examples: untyped.slice(0, 3),
+        };
       if (!member && fn) {
         details.arities = [...new Set(inputs.map((i) => i.args.length))].sort(
           (a, b) => a - b,
         );
         const samples = rows.filter((r) => r.api === binding.api);
+        const declared = inputs.filter((i) => i.origin !== UNTYPED);
         const shape = (x: Data) =>
           Array.isArray(x) ? "array" : x === null ? "null" : typeof x;
         details.inputs = Array.from(
-          { length: Math.max(...inputs.map((i) => i.args.length)) },
+          { length: Math.max(...declared.map((i) => i.args.length)) },
           (_, j) => [
             ...new Set(
-              inputs.flatMap((i) =>
+              declared.flatMap((i) =>
                 i.args.length > j ? [shape(i.args[j])] : [],
               ),
             ),
@@ -317,7 +356,7 @@ export async function observe(
         cwd: dir,
         encoding: "utf8",
         windowsHide: true,
-        timeout: 3000,
+        timeout: 15000,
         input: "",
       });
       if (r.status === null)
@@ -346,8 +385,8 @@ if (
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
   const dir = process.cwd();
-  const { files, seed, extra } = JSON.parse(
+  const { files, seed, portSeed, extra, params } = JSON.parse(
     readFileSync(join(dir, "sources.json"), "utf8"),
   );
-  await observe(new Map(files), dir, seed, extra);
+  await observe(new Map(files), dir, seed, extra, portSeed, params);
 }

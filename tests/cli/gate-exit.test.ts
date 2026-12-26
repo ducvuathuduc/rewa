@@ -2,7 +2,8 @@
  * Toolkit_CLI `gate` exit codes across verdicts (task 20.3; Requirement 18.2).
  *
  * `gate` prints the verdict and the Parity_Report path on stdout and exits 0
- * only at verdict "parity", 1 at every other verdict. This file drives the
+ * only at verdict "parity", 1 when the port differs or does not build and 3
+ * when nothing could be compared. This file drives the
  * verdicts tests/cli/gate-port.test.ts does not ("trace tampered", "failed"
  * at the build check, "refused" from the Refuse_Path) on the
  * javascript->typescript fixture (tests/fixtures/pairs/js-ts), plus one
@@ -100,7 +101,7 @@ describe("gate exit code by verdict (javascript->typescript, offline)", () => {
     expect(r.code).toBe(0);
   });
 
-  it('exits 1 at "trace tampered" when one recorded value is changed', async () => {
+  it('exits 3 at "trace tampered" when one recorded value is changed', async () => {
     const lines = readFileSync(tracePath, "utf8").split("\n");
     const i = lines.findIndex((l, n) => n > 0 && l.includes('"value":{"t":"float","v":"12"}'));
     expect(i).toBeGreaterThan(0);
@@ -109,7 +110,7 @@ describe("gate exit code by verdict (javascript->typescript, offline)", () => {
     writeFileSync(tampered, lines.join("\n"));
     const r = await gate([...UNIT, "--port-dir", "port-correct", "--trace", tampered]);
     expect(r.verdict).toBe("trace tampered");
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
     const report = JSON.parse(readFileSync(/^report: (.+)$/m.exec(r.out)![1], "utf8"));
     expect(report.verdict).toBe("trace tampered");
   });
@@ -121,14 +122,14 @@ describe("gate exit code by verdict (javascript->typescript, offline)", () => {
     expect(r.code).toBe(1);
   });
 
-  it('exits 1 at "refused" for a Unit with a Nondeterminism_Signal', async () => {
+  it('exits 3 at "refused" for a Unit with a Nondeterminism_Signal', async () => {
     const r = await gate(["--pair", JS_TS_PAIR, "--unit", "src/later.js#later", "--repo", "source", "--port-dir", "port-correct", "--budget", "4"]);
     expect(r.verdict).toBe("refused");
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
   });
 
   it('over every run above, the exit code is 0 exactly when the verdict is "parity"', () => {
     expect(seen.map((s) => s.verdict).sort()).toEqual(["failed", "parity", "refused", "trace tampered"]);
-    for (const s of seen) expect(s.code, s.verdict).toBe(s.verdict === "parity" ? 0 : 1);
+    for (const s of seen) expect(s.code, s.verdict).toBe(s.verdict === "parity" ? 0 : s.verdict === "failed" ? 1 : 3);
   });
 });

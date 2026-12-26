@@ -18,6 +18,7 @@ import { SANDBOX_PORT_DIR, type PortLlm, type PortSie, runPort } from "../../eng
 import { traceFileName } from "../../engine/recorder.js";
 import { unitId } from "../../engine/run-config.js";
 import { HttpSIEClient } from "../../sie/client.js";
+import { EXIT } from "../../rewa/status.js";
 import type { CommandContext, CommandSpec } from "../command.js";
 import { CliStop, loadRunConfigFile, lookupPair, openRunSandbox, printEngineResult, reportFiles, requireWrites, resolveUnit, sourceCommit } from "../shared.js";
 
@@ -28,11 +29,11 @@ export const PORT_LLM_SERVICE = "portLlm";
 /** `ctx.services` key of the SIE factory (`() => PortSie | undefined`); tests pass `() => undefined`. */
 export const PORT_SIE_SERVICE = "portSie";
 
-/** StepFun from the environment; stops with exit 1 when `STEPFUN_API_KEY` is not set. */
+/** StepFun from the environment; stops with exit 3 when `STEPFUN_API_KEY` is not set. */
 export function stepfunFromEnv(): () => PortLlm {
   const env = readEnv();
   if (env.stepfunApiKey.trim() === "") {
-    throw new CliStop(1, "port needs an LLM key: set STEPFUN_API_KEY in the environment or in .env (see .env.example)");
+    throw new CliStop(EXIT.incomplete, "port needs an LLM key: set STEPFUN_API_KEY in the environment or in .env (see .env.example)");
   }
   return () => {
     const { llm, label } = createStepfunClient({ apiKey: env.stepfunApiKey, baseUrl: env.stepfunBaseUrl, model: env.stepfunModel });
@@ -75,7 +76,7 @@ export const portCommand: CommandSpec = {
     const registry = ctx.registry();
     const pair = lookupPair(registry, flags.pair as string);
     const repoRoot = (flags.repo as string | undefined) ?? ctx.cwd;
-    const unit = await resolveUnit(pair, repoRoot, flags.unit as string);
+    const unit = await resolveUnit(pair, repoRoot, flags.unit as string, flags.approve === true);
     const keyValues = currentKeyValues();
     const config = loadRunConfigFile(flags.config as string | undefined, unit, keyValues, {
       ...(flags.budget === undefined ? {} : { caseBudget: flags.budget as number }),

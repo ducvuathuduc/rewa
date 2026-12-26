@@ -17,6 +17,7 @@ import { JS_TS_PAIR, P0_PAIR_NAMES, createDefaultRegistry } from "../../src/adap
 import { MockLLMClient } from "../../src/analyst/llm.js";
 import { KEY_ENV_NAMES } from "../../src/config.js";
 import type { PortLlm } from "../../src/engine/port.js";
+import { REWA } from "../../src/product.js";
 import { PORT_LLM_SERVICE, PORT_SIE_SERVICE } from "../../src/toolkit-cli/commands/port.js";
 import { COMMANDS, EXIT_USAGE, type RunDeps, helpText, run } from "../../src/toolkit-cli.js";
 import { MissingToolchainError, requireToolchain } from "../helpers/toolchains.js";
@@ -79,7 +80,7 @@ describe("dispatch", () => {
 
   it.each([
     [["gate", "--bogus"], "unknown flag: --bogus"],
-    [["gate", "--unit", "x"], "missing required flag: --pair"],
+    [["gate", "--unit", "x"], "missing required flag: --port-dir"],
     [["gate", "--pair"], "missing value for --pair"],
     [[...GATE, "--port-dir", "no-such-dir"], "--port-dir: path does not exist"],
     [[...GATE, "--port-dir", "port-correct", "--seed", "one"], "--seed must be an integer"],
@@ -92,16 +93,16 @@ describe("dispatch", () => {
     expect(r.err).toContain("Usage: twinport gate");
   });
 
-  it("an unknown Language_Pair exits 1 listing every registered pair", async () => {
+  it("an unknown Language_Pair exits 2 listing every registered language", async () => {
     const r = await cli(["gate", "--pair", "cobol->go", "--unit", "src/pricing.js#lineTotal", "--repo", "source", "--port-dir", "port-correct"]);
-    expect(r.code).toBe(1);
-    for (const p of P0_PAIR_NAMES) expect(r.err).toContain(p);
+    expect(r.code).toBe(2);
+    for (const p of P0_PAIR_NAMES) for (const language of p.split("->")) expect(r.err).toContain(language);
   });
 
-  it("without --approve the Guard gates the run's writes: exit 1, rule id, no report written", async () => {
+  it("without --approve the Guard gates the run's writes: exit 3, rule id, no report written", async () => {
     const before = existsSync(runsDir) ? readdirSync(runsDir).length : 0;
     const r = await cli([...GATE, "--port-dir", "port-correct"]);
-    expect(r.code).toBe(1);
+    expect(r.code).toBe(3);
     expect(r.err).toContain("approval required");
     expect(r.err).toContain("G-GATE-7");
     const runDir = join(runsDir, `cli-test-${ids}`);
@@ -136,6 +137,22 @@ describe("gate and port on javascript->typescript (offline)", () => {
     expect(r.out).toContain("verdict: failed (divergence)");
     expect(r.out).toMatch(/^report: .+\.parity\.json$/m);
     expect(r.out).not.toMatch(/^patch: /m);
+  });
+
+  it("rewa gate tells its phases on stderr, and nothing with --json", async () => {
+    const rewa = async (...more: string[]) => {
+      let out = "";
+      let err = "";
+      const code = await run(["gate", "--repo", "source", "--port-dir", "port-correct", "--budget", "8", "--approve", ...more], { out: (t) => (out += t), err: (t) => (err += t) }, REWA, () => "0.0.0", deps());
+      return { code, out, err };
+    };
+    const r = await rewa();
+    expect(r.err).toMatch(/^Building the port \.\.\. ok, \d+\.\d s\nComparing \d+ functions? \.\.\.\n$/);
+    expect(r.out).toContain("javascript -> typescript");
+    const json = await rewa("--json");
+    expect(json.err).toBe("");
+    expect(json.code).toBe(r.code);
+    expect(JSON.parse(json.out)).toMatchObject({ decision: expect.any(String) });
   });
 
   it("gate against a recorded Trace_File (--trace) gives the same verdict", async () => {

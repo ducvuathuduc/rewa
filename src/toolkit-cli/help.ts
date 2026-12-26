@@ -8,6 +8,7 @@
 // command.ts, so there is no runtime import cycle with toolkit-cli.ts.
 
 import type { Product } from "../product.js";
+import { type Style, paint } from "../ui.js";
 import type { CommandSpec, FlagSpec } from "./command.js";
 
 function flagToken(f: FlagSpec): string {
@@ -117,10 +118,62 @@ export function renderUsageLine(product: Product): string {
   return `Usage: ${product.cliName} [--help] [--version] <command> [flags]`;
 }
 
+type Paint = (style: Style, text: string) => string;
+
+/** What `rewa` alone prints: the few commands most people need. */
+export function startScreen(p: Paint = paint): string {
+  const rows: [string, string][] = [
+    ['rewa plan --pair "typescript->rust"', "what the port needs, before you write it"],
+    ["rewa gate --port-dir <port> --approve", "check every public function of the port"],
+    ["rewa app replay --config rewa.app.json", "check a command-line program"],
+    ["rewa web check --config rewa.web.json", "check a web app in a browser"],
+    ["rewa doctor", "which compilers are ready here"],
+    ["rewa setup", "connect your coding agent"],
+  ];
+  return [
+    `${p("bold", "REWA")} checks that rewritten code behaves like the original.`,
+    "",
+    ...rows.map(([command, text]) => `  ${p("brand", command.padEnd(41))}${text}`),
+    "",
+    `See it work: ${p("brand", "rewa demo")}        All commands: ${p("brand", "rewa --help")}`,
+    "",
+  ].join("\n");
+}
+
+/** `rewa --help`: the commands by task. A command that no group names is under Other. */
+const GROUPS: readonly [string, readonly string[]][] = [
+  ["Port and check", ["plan", "gate", "pairs", "record", "replay", "fuzz", "port", "review", "repo", "project"]],
+  ["Apps and web", ["app record", "app replay", "app verify", "app drift", "web pairs", "web record", "web check", "web verify"]],
+  ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify", "coverage", "mutate", "drift", "graph build", "graph next", "graph query"]],
+  ["Setup", ["setup", "doctor", "demo", "mcp", "init", "hook"]],
+];
+/** Handled before the dispatch table (src/rewa-cli.ts). */
+export const MCP_ROW = { name: "mcp", summary: "serve these checks to a coding agent over MCP" };
+
+export function groupedHelp(product: Product, commands: readonly CommandSpec[], p: Paint = paint): string {
+  const all = new Map([...commands, MCP_ROW].map((c) => [c.name, c.summary.split("; exit ")[0]!]));
+  const named = new Set(GROUPS.flatMap(([, names]) => names));
+  const groups = [...GROUPS, ["Other", [...all.keys()].filter((n) => !named.has(n))] as const];
+  const width = Math.max(...[...all.keys()].map((n) => n.length));
+  return [
+    `${p("bold", product.displayName)} checks that rewritten code behaves like the original.`,
+    "",
+    renderUsageLine(product),
+    ...groups.flatMap(([title, names]) => {
+      const rows = names.filter((n) => all.has(n)).map((n) => `  ${p("brand", n.padEnd(width))}  ${all.get(n)}`);
+      return rows.length === 0 ? [] : ["", p("bold", title), ...rows];
+    }),
+    "",
+    "Exit codes: 0 passed, 1 a difference, 2 wrong command, 3 could not be compared, 4 invalid receipt.",
+    `Flags and examples of one command: ${product.cliName} <command> --help`,
+    "",
+  ].join("\n");
+}
+
 export function renderHelp(product: Product, commands: readonly CommandSpec[]): string {
   const width = Math.max(0, ...commands.map((c) => c.name.length));
   return [
-    `${product.displayName}${product.cliName === "rewa" ? " · Rewrite Anything" : ""}: check that a port behaves like the original.`,
+    `${product.displayName}: check that a port behaves like the original.`,
     "",
     renderUsageLine(product),
     "",

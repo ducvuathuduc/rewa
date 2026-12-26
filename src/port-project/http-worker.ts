@@ -89,7 +89,7 @@ export async function replay(
       env,
       cwd,
       encoding: "utf8",
-      timeout: 5000,
+      timeout: 15000,
       windowsHide: true,
       maxBuffer: 512 * 1024,
     });
@@ -135,7 +135,7 @@ export async function replay(
     const closed = new Promise<void>((resolve) =>
       child.once("close", () => resolve()),
     );
-    const watchdog = setTimeout(() => child.kill(), 30000);
+    const watchdog = setTimeout(() => child.kill(), 120000);
     try {
       const started = Date.now();
       while (!(await ready(port))) {
@@ -143,7 +143,7 @@ export async function replay(
           err ||
           child.exitCode !== null ||
           child.signalCode ||
-          Date.now() - started > 9000
+          Date.now() - started > 30000
         )
           throw Error("Service unavailable: " + (err?.message ?? logs));
         await wait(40);
@@ -162,7 +162,7 @@ export async function replay(
               : {}),
           },
           body: c.body === undefined ? undefined : JSON.stringify(c.body),
-          signal: AbortSignal.timeout(3500),
+          signal: AbortSignal.timeout(10000),
         });
         const type =
           response.headers.get("content-type")?.split(";")[0]?.toLowerCase() ??

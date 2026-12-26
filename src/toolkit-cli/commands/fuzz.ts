@@ -79,7 +79,7 @@ export const fuzzCommand: CommandSpec = {
     const registry = ctx.registry();
     const pair = lookupPair(registry, flags.pair as string);
     const repoRoot = (flags.repo as string | undefined) ?? ctx.cwd;
-    const unit = await resolveUnit(pair, repoRoot, flags.unit as string);
+    const unit = await resolveUnit(pair, repoRoot, flags.unit as string, flags.approve === true);
     const keyValues = currentKeyValues();
     const config = loadRunConfigFile(flags.config as string | undefined, unit, keyValues, {
       ...(flags.budget === undefined ? {} : { caseBudget: flags.budget as number }),

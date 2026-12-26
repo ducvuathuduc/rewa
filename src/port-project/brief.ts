@@ -1,0 +1,127 @@
+// What to write before the first gate run: every public function with the
+// declaration the port needs, and the conventions the gate relies on.
+
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
+import { bodyOf } from "../adapters/lang/literals.js";
+import { originalSignature } from "../adapters/pairs/style.js";
+import type { AdapterPair } from "../adapters/types.js";
+import { languageTitle } from "../catalog/targets.js";
+import { trapsFor } from "../catalog/traps.js";
+import { unitId } from "../engine/run-config.js";
+import { type Param, analyze, snapshot } from "./analyze.js";
+import { gateUnits, isGoPackage } from "./package-gate.js";
+
+export interface BriefUnit {
+  unit: string;
+  original?: string;
+  /** Declaration the gate calls in the port, after the types no earlier function has declared. */
+  port?: string;
+  /** Why the gate cannot call this Unit; port it and test it natively. */
+  error?: string;
+}
+
+export interface PortBrief {
+  pair: string;
+  repoRoot: string;
+  units: BriefUnit[];
+  notChecked: { api: string; reason: string }[];
+  rules: readonly string[];
+  next: string;
+}
+
+export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (path: string) => string): Promise<PortBrief> {
+  const source = pair.source();
+  try {
+    const found = await gateUnits(pair, source, repoRoot, undefined, check);
+    const whole = isGoPackage(pair, repoRoot, check);
+    const files = [...new Set(found.units.map(({ unit }) => join(repoRoot, unit.file)))];
+    const sources = sourcesAround(files, check);
+    const reached = new Set<string>();
+    const mixed = new Map((whole ? analyze(snapshot(repoRoot, check).files).bindings : []).map((b) => [b.api, b.params] as const));
+    const declare = pair.style?.signatures();
+    const units: BriefUnit[] = [];
+    for (const { api, unit } of found.units) {
+      const row: BriefUnit = { unit: unitId(unit) };
+      const bodies = reachedFrom(sources, unit.symbol);
+      for (const body of bodies) reached.add(body);
+      const throws = bodies.some((body) => /\b(?:throw|raise)\b/.test(body));
+      try {
+        const sig = await source.readSignature(repoRoot, unit);
+        units.push({ ...row, original: originalSignature(pair.sourceLang, sig), ...(declare === undefined ? {} : { port: declare(sig, throws) }) });
+      } catch (e) {
+        // The generated Go tests call a whole package through reflection, so mixed types are no obstacle there.
+        const params = mixed.get(api);
+        units.push(whole ? { ...row, ...(params === undefined ? {} : { port: mixedGo(unit.symbol, params, throws) }) } : { ...row, error: (e as Error).message });
+      }
+    }
+    return {
+      pair: pair.pair,
+      repoRoot,
+      units,
+      notChecked: whole ? [] : found.notChecked,
+      rules: [...(pair.style?.rules ?? []), ...(whole ? GO_PACKAGE_RULES : []), ...traps(pair, [...files.map((file) => readFileSync(check?.(file) ?? file, "utf8")), ...reached].join("\n"))],
+      next: "Write the whole port, then run gate with its directory. Repair every function listed as failed, then run gate once more.",
+    };
+  } finally {
+    source.dispose?.();
+  }
+}
+
+const SKIP = /^(?:\.|(?:node_modules|target|vendor|dist|build|out|go-port|tests?|__tests__)$)/;
+
+/** Code of these files and of the files of the same kind beside and below them, which hold the helpers they call. */
+function sourcesAround(files: readonly string[], check: (path: string) => string = (path) => path): string[] {
+  const kinds = new Set(files.map((f) => extname(f)));
+  const found = new Map<string, string>();
+  const visit = (dir: string): void => {
+    for (const f of readdirSync(check(dir), { withFileTypes: true })) {
+      const path = join(dir, f.name);
+      if (found.size >= 400 || SKIP.test(f.name)) continue;
+      if (f.isDirectory()) visit(path);
+      else if (f.isFile() && kinds.has(extname(f.name)) && !found.has(path)) found.set(path, readFileSync(check(path), "utf8"));
+    }
+  };
+  for (const file of files) if (!found.has(file)) visit(dirname(file));
+  return [...found.values()];
+}
+
+/** The body of a function and of every function it calls, as far as these files define them. */
+export function reachedFrom(sources: readonly string[], symbol: string): string[] {
+  const seen = new Set<string>();
+  const bodies: string[] = [];
+  const visit = (name: string): void => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    for (const code of sources) {
+      const body = bodyOf(code, name);
+      if (body === undefined) continue;
+      bodies.push(body);
+      for (const m of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*\(/g)) visit(m[1]!);
+    }
+  };
+  visit(symbol.split(/[.#:]+/).at(-1)!);
+  return bodies;
+}
+
+/** A function whose types the plan cannot write down: the caller accepts `any` for each. */
+function mixedGo(symbol: string, params: readonly Param[], throws: boolean): string {
+  const required = params.filter((p) => !p.optional && !p.rest);
+  const more = params.find((p) => p.optional || p.rest);
+  const list = [...required.map((p) => `${p.name} any`), ...(more === undefined ? [] : [`${more.name} ...any`])];
+  return `func ${symbol[0]!.toUpperCase()}${symbol.slice(1)}(${list.join(", ")}) ${throws ? "(any, error)" : "any"}`;
+}
+
+/** The calls of the original that give another result in the language of the port, as one rule. */
+function traps(pair: AdapterPair, code: string): string[] {
+  const lines = trapsFor(pair.sourceLang, pair.targetLang, code);
+  return lines.length === 0 ? [] : [`Calls in this source that behave differently in ${languageTitle(pair.targetLang)}:\n${lines.map((line) => `  - ${line}`).join("\n")}`];
+}
+
+/** Conventions of the generated Go tests (templates/port-project/compare_test.go.tmpl). */
+const GO_PACKAGE_RULES = [
+  "Export every public name of the package, constants included: a missing one fails the check. An enum is a type of its own with one constant per member. Build each bin as cmd/<bin>/main.go.",
+  "An optional argument is a pointer, slice or map that is nil when it is left out, or a variadic parameter. Rest arguments are variadic, mixed types are any, objects are structs with JSON tags or map[string]any.",
+  'Return map[string]any{"$undefined": true} for undefined and nil for null.',
+  "The check also runs go vet and the port's own Go tests, when it has some: both have to pass. Use the standard library only.",
+];

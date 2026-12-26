@@ -1,5 +1,12 @@
 import type * as ts from "typescript";
 import { compiler } from "../compiler.js";
+import { testCalls } from "../adapters/lang/test-rows.js";
+import { caseLetters, numberLiterals } from "../adapters/lang/literals.js";
+import { conforms } from "../adapters/pairs/shared.js";
+import type { InputDictionary } from "../adapters/types.js";
+import { type Canonical, bool, float, list, nul, object, parseFloatText, str } from "../engine/canonical.js";
+import { planCases } from "../engine/fuzzer.js";
+import type { CanonicalType } from "../engine/types.js";
 import type { Binding, Param, Sources } from "./analyze.js";
 export type Data =
   string | number | boolean | null | Data[] | { [name: string]: Data };
@@ -192,11 +199,29 @@ export function mine(files: Sources) {
       ts.forEachChild(node, visit);
     }
     visit(source);
+    // Tables read by a callback or a local helper: rows.forEach(([a, b]) => f(a, b)).
+    for (const call of testCalls(source, (callee) => ts.isIdentifier(callee) && aliases.has(callee.text))) {
+      const key = aliases.get((call.callee as ts.Identifier).text)!;
+      const rows = calls.get(key) ?? [];
+      const seen = new Set(rows.map((row) => JSON.stringify(row)));
+      for (const row of call.rows) {
+        const args = row.map((a) => literal(a, vars));
+        const text = JSON.stringify(args);
+        if (rows.length >= 400 || seen.has(text) || text.length >= 4096 || !args.every((a) => a !== undefined)) continue;
+        seen.add(text);
+        rows.push(args);
+      }
+      if (rows.length) calls.set(key, rows);
+    }
   }
-  return { calls, strings: [...strings] };
+  return { calls, strings: [...strings], files };
 }
 
+/** Letters of both cases and digits around every ASCII sign: what a port splits, keeps, joins or escapes differently shows in one call. */
+const SIGNS = "aB1 c,D;e:F.g/H\\i-J_k|l&m=n+o*p?q!r(s)t[u]v{w}x<y>z\"A'B`C~D^E%F$G#H@I";
+
 function domain(p: Param, words: string[]): Data[] {
+  if (p.literals) return p.literals;
   const ty = p.type.replace(/\s/g, "");
   if (p.fields?.length) {
     const members = p.fields.map((f) => ({
@@ -238,10 +263,20 @@ function domain(p: Param, words: string[]): Data[] {
       [values[0]],
       [values[1] ?? values[0], values[0]],
       values.slice(2, 6),
+      // A repeat that is not a neighbour, and a list long enough for an unstable sort to show (more than 12 in Go).
+      [values[1] ?? values[0], values[2] ?? values[0], values[1] ?? values[0]],
+      Array.from({ length: 24 }, (_, i) => values[(i * 7) % Math.min(values.length, 12)]),
+      // Signs, as in a list of characters to keep or of separators.
+      ...(typeof values[0] === "string" && !p.literals ? [["-", "_"], ["$", "@"]] : []),
     ];
   }
   if (ty === "null") return [null];
-  if (ty === "number") return [0, 1, -1, 2, 10, 0.5, -2.75, 255, 65536, 1e6];
+  if (ty === "number")
+    return [
+      0, 1, -1, 2, 10, 0.5, -2.75, 255, 65536, 1e6, -0.5, -2.5, 1.5, 2.675,
+      1.005, 0.1, 1e-7, 1e21, 123456789.125, 2147483648, 4294967295,
+      9007199254740991,
+    ];
   if (ty === "boolean") return [false, true];
   const keys = p.properties.filter(
     (k) =>
@@ -266,6 +301,88 @@ function domain(p: Param, words: string[]): Data[] {
     return values;
   }
   return words;
+}
+
+/** A value of the engine as plain JSON; undefined when it has no such form: NaN, -0, a missing value. */
+function plain(c: Canonical): Data | undefined {
+  switch (c.t) {
+    case "null":
+      return null;
+    case "bool":
+    case "str":
+      return c.v;
+    case "float": {
+      const n = parseFloatText(c.v);
+      return n !== undefined && Number.isFinite(n) && !Object.is(n, -0) ? n : undefined;
+    }
+    case "list": {
+      const items = c.v.map(plain);
+      return items.includes(undefined) ? undefined : (items as Data[]);
+    }
+    case "map": {
+      const entries = c.v.map(([k, v]) => [k.t === "str" ? k.v : "", plain(v)] as const);
+      return entries.some(([, v]) => v === undefined) ? undefined : (Object.fromEntries(entries) as Data);
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Random calls for a function whose types are known, next to those for the edges of every type. */
+const RANDOM_CALLS = 60;
+
+/** The calls the per-function gate makes for these types, as far as JSON can write them; the random ones come last. */
+function typedCalls(params: Param[], dictionary: InputDictionary, seed: number): Data[][] {
+  const missing: CanonicalType = { t: "undefined" };
+  const types = params.flatMap((p): CanonicalType[] => {
+    const maybe: CanonicalType = { t: "union", of: [...(p.form!.t === "union" ? p.form!.of : [p.form!]), missing] };
+    return p.rest ? [maybe, maybe, maybe] : [p.optional ? maybe : p.form!];
+  });
+  const signature = { unit: { file: "", symbol: "" }, params: types.map((type, i) => ({ name: `arg${i}`, type })), returns: missing };
+  const { planned } = planCases(signature, { seed, caseBudget: RANDOM_CALLS, dictionary });
+  const calls = [...planned.filter((c) => c.kind !== "random"), ...planned.filter((c) => c.kind === "random")];
+  return calls.flatMap(({ case: { args } }) => {
+    let count = args.length;
+    while (count > 0 && args[count - 1].t === "undefined") count--;
+    const given = args.slice(0, count).map(plain);
+    return given.includes(undefined) || JSON.stringify(given).length >= 4096 ? [] : [given as Data[]];
+  });
+}
+
+/** Plain JSON as the engine writes values. */
+const canonical = (v: Data): Canonical =>
+  v === null ? nul
+    : typeof v === "string" ? str(v)
+      : typeof v === "number" ? float(v)
+        : typeof v === "boolean" ? bool(v)
+          : Array.isArray(v) ? list(v.map(canonical))
+            : object(Object.entries(v).map(([k, x]) => [k, canonical(x)]));
+
+/**
+ * False when a value cannot be passed to a parameter of its declared type.
+ * Suites cast (`validate(null as any)`) to test JavaScript callers; a Go
+ * parameter typed `string` has no way to receive that value.
+ */
+function fits(p: Param | undefined, v: Data): boolean {
+  if (!p) return true;
+  if (p.form) return conforms(canonical(v), p.form);
+  if (p.literals) return p.literals.some((x) => typeof x === typeof v);
+  if (p.base) return typeof v === p.base;
+  const ty = p.type.replace(/\s/g, "");
+  if (p.rest) return fits({ ...p, rest: false, type: ty.replace(/\[\]$/, "") }, v);
+  if (ty === "string" || ty === "number" || ty === "boolean") return typeof v === ty;
+  if (/^(string|number|boolean)\[\]$/.test(ty))
+    return Array.isArray(v) && v.every((x) => typeof x === ty.slice(0, -2));
+  return true;
+}
+/** Origin of a test call that casts, such as `parse(null as any)`. */
+export const UNTYPED = "test-untyped";
+const fitsAll = (params: Param[] | undefined, args: Data[]) =>
+  args.every((v, i) => fits(params?.[i] ?? (params?.at(-1)?.rest ? params.at(-1) : undefined), v));
+
+/** Test calls that pass a value outside the declared types: compared only when the port has a place for the value. */
+export function outsideTypes(b: Binding, corpus: ReturnType<typeof mine>): Data[][] {
+  return (corpus.calls.get(b.symbol) ?? []).filter((args) => !fitsAll(b.params, args));
 }
 
 export function probes(
@@ -304,6 +421,12 @@ export function probes(
     "a\nb",
     "a\u0000b",
     "a".repeat(100),
+    // Numbers in the notations languages read differently, and text that only looks like a number.
+    "1", "-1", "+5", "-0", "1.5", ".5", "1.0", "1.2.3", "1e3", "0x10", "1_000",
+    " 12 ", "\u00a012", "12px", "Infinity", "inf", "NaN", "true", "null",
+    // Words, names and a letter whose upper case is two letters.
+    "Hello, World", "fooBar", "foo_bar-baz", "HTTPServer", "Stra\u00dfe",
+    SIGNS,
   ];
   if (corpus.strings.length)
     for (let i = 0; i < 16; i++)
@@ -315,7 +438,7 @@ export function probes(
         () => alphabet[next() % alphabet.length],
       ).join(""),
     );
-  const params =
+  const params: Param[] =
     b.params ??
     Array.from({ length: arity }, (_, i) => ({
       name: "arg" + i,
@@ -330,8 +453,15 @@ export function probes(
     if (!rows.has(key)) rows.set(key, { args, origin });
   };
   for (const args of corpus.calls.get(b.symbol) ?? [])
-    add(args, "test-literal");
-  const domains = params.map((p) => domain(p, words));
+    add(args, fitsAll(b.params, args) ? "test-literal" : UNTYPED);
+  const own = b.params && corpus.files.get((b.declared ?? b).file) || "";
+  const dictionary: InputDictionary = { params: [], strings: corpus.strings, edges: [...words, ...caseLetters(own)], numbers: numberLiterals(own) };
+  if (params.length && params.every((p) => p.form)) {
+    if (params.every((p) => p.optional || p.rest)) add([], "arity");
+    for (const args of typedCalls(params, dictionary, seed)) add(args, "generated");
+    return [...rows.values()];
+  }
+  const domains = params.map((p) => (p.form ? typedCalls([{ ...p, optional: false, rest: false }], dictionary, seed).map(([v]) => v) : domain(p, words)));
   const rest = params.at(-1)?.rest;
   const required = params.filter((p) => !p.optional && !p.rest).length;
   if (!required) add([], "arity");
@@ -349,16 +479,25 @@ export function probes(
         !rest &&
         params.length > 1 &&
         params.at(-1)?.type === "unknown" &&
+        params.at(-1)?.form === undefined &&
         i < 8
       )
         add(args.slice(0, -1), "arity");
     }
     for (let i = 0; i < domains.length; i++) {
-      for (const v of domains[i].slice(0, 12))
+      const signs = domains.some((d, j) => j !== i && d.includes(SIGNS));
+      for (const v of domains[i].slice(0, 24)) {
         add(
           domains.map((d, j) => (j === i ? v : (d[1] ?? d[0]))),
           "boundary",
         );
+        // Every option once more with a text that has all signs in it.
+        if (signs)
+          add(
+            domains.map((d, j) => (j === i ? v : d.includes(SIGNS) ? SIGNS : (d[1] ?? d[0]))),
+            "boundary",
+          );
+      }
     }
   }
   return [...rows.values()];

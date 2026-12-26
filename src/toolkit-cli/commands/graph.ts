@@ -21,6 +21,7 @@ import {
 } from "../../rewa/graph/next.js";
 import { loadRelate, type Row, storeCounts, withReadOnlyStore, writeStore } from "../../rewa/graph/relate.js";
 import { canonicalText, shellJoin } from "../../rewa/report.js";
+import { EXIT } from "../../rewa/status.js";
 import type { CommandContext, CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
 import { cliArgv } from "./check.js";
@@ -65,7 +66,7 @@ export const graphBuildCommand: CommandSpec = {
     writeFileSync(tmp, `${JSON.stringify(facts, null, 1)}\n`);
     renameSync(tmp, flatPath);
     const relate = loadRelate();
-    if ("error" in relate) throw new CliStop(1, `wrote ${displayPath(ctx.cwd, flatPath)}; cannot write the Relate store: ${relate.error}`);
+    if ("error" in relate) throw new CliStop(EXIT.incomplete, `wrote ${displayPath(ctx.cwd, flatPath)}; cannot write the Relate store: ${relate.error}`);
     const out = flags.out as string;
     const ms = writeStore(relate.mod, facts, out);
     const counts = storeCounts(relate.mod, out);
@@ -76,7 +77,7 @@ export const graphBuildCommand: CommandSpec = {
       `time: facts ${factsMs} ms (includes the CALLS extractor), store write ${ms} ms`,
     ];
     ctx.io.out(`${lines.join("\n")}\n`);
-    if (counts.nodes !== facts.nodes.length || counts.edges !== facts.edges.length) throw new CliStop(1, "the store does not hold every fact");
+    if (counts.nodes !== facts.nodes.length || counts.edges !== facts.edges.length) throw new CliStop(EXIT.incomplete, "the store does not hold every fact");
     return 0;
   },
 };
@@ -244,7 +245,7 @@ export const graphQueryCommand: CommandSpec = {
       ctx.io.out(`${JSON.stringify(rows, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`);
       return 0;
     } catch (e) {
-      throw new CliStop(1, `query failed: ${(e as Error).message}`);
+      throw new CliStop(EXIT.usage, `query failed: ${(e as Error).message}`);
     }
   },
 };

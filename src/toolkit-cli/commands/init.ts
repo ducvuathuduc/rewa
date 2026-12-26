@@ -3,7 +3,7 @@
 //
 // Writes exactly one file, with node:fs, and nothing else: no Sandbox, no
 // Audit_Log, no run directory. Without `--approve` an existing file is left
-// byte-identical and the command exits 1. The content is validated with
+// byte-identical and the command exits 3. The content is validated with
 // `resolveRunConfig` before it is written, so a bad default cannot ship.
 // Makes no LLM or SIE call and needs no key.
 
@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { ConfigError, DEFAULT_INSTANT, DEFAULT_LOCALE, DEFAULT_SEED, DEFAULT_ZONE, createSecretTest } from "../../engine/pinned-env.js";
 import { DEFAULT_CASE_BUDGET, resolveRunConfig } from "../../engine/run-config.js";
 import { envSupport } from "../../mcp/tools.js";
+import { EXIT } from "../../rewa/status.js";
 import type { CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
 
@@ -48,13 +49,13 @@ export const initCommand: CommandSpec = {
     const checked = resolveRunConfig(config, { support: envSupport(config), secret: createSecretTest([]), units: [] });
     if (!checked.ok) {
       const err = new ConfigError(checked.issues);
-      throw new CliStop(err.exitCode, err.message);
+      throw new CliStop(EXIT.usage, err.message);
     }
     const path = (flags.path as string | undefined) ?? join(ctx.cwd, `${ctx.product.cliName}.config.json`);
     const exists = existsSync(path);
-    if (exists && statSync(path).isDirectory()) throw new CliStop(1, `--path: not a file: ${path}`);
+    if (exists && statSync(path).isDirectory()) throw new CliStop(EXIT.usage, `--path: not a file: ${path}`);
     if (exists && flags.approve !== true) {
-      throw new CliStop(1, `run configuration file already exists: ${path}; rerun with --approve to overwrite`);
+      throw new CliStop(EXIT.incomplete, `run configuration file already exists: ${path}; rerun with --approve to overwrite`);
     }
     const dir = dirname(path);
     if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new CliStop(2, `--path: directory does not exist: ${dir}`, true);

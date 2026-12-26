@@ -1,0 +1,523 @@
+// The gate for every public function of a source checkout in one call.
+//
+// One Unit at a time costs an agent a record, a gate and a report read per
+// function. This records and gates all of them side by side and returns one
+// result: a decision, a row per function with the calls that differ, and what
+// could not be compared. `toolkit-cli/gate-summary.ts` prints it.
+
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { analyze, hasEntry, snapshot } from "./analyze.js";
+import { runPort } from "./run.js";
+import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/types.js";
+import { utf8Observation } from "../engine/differ.js";
+import { type EngineRunResult, runEngine } from "../engine/engine-run.js";
+import type { Canonical } from "../engine/canonical.js";
+import type { RunConfig } from "../engine/run-config.js";
+import type { Sandbox } from "../engine/sandbox.js";
+import type { Toolchain } from "../engine/trace-codec.js";
+import type { Divergence, ObservationView, UnitRef } from "../engine/types.js";
+import { ExactNumber, parseExact, sameExact } from "../rewa/exact-json.js";
+
+/** Cases of different Units run in child processes of their own; more than this only queues on the CPU. */
+const PARALLEL = 4;
+/** Longest value kept in a row; the engine's own report of a function has every value in full. */
+const TEXT_MAX = 1_000;
+
+export interface PackageGateOptions {
+  repoRoot: string;
+  portDir: string;
+  pair: AdapterPair;
+  commit: string;
+  toolchain: Toolchain;
+  keyValues: readonly string[];
+  config: (unit: UnitRef) => RunConfig;
+  /** A sandbox of its own for each Unit, its writes already approved. */
+  sandbox: (unit: UnitRef) => Sandbox;
+  onProgress?: (p: GateProgress) => void;
+}
+
+/** Where a gate run is: it runs the original, builds the port once, then compares function by function. */
+export interface GateProgress {
+  phase: "original" | "build" | "compare";
+  /** The first build of the port, once it ended. */
+  built?: { ok: boolean; ms: number };
+  done: number;
+  total: number;
+  differ: number;
+}
+
+export interface GateTracker {
+  building(): void;
+  built(ok: boolean, ms: number): void;
+  compared(run: EngineRunResult | undefined): void;
+}
+
+/** Counts what a gate run of `total` functions has done and tells it. */
+export function trackGate(total: number, tell: (p: GateProgress) => void = () => {}): GateTracker {
+  let at: GateProgress = { phase: "original", done: 0, total, differ: 0 };
+  const move = (next: Partial<GateProgress>): void => tell((at = { ...at, ...next }));
+  move({});
+  return {
+    building: () => at.phase === "original" && move({ phase: "build" }),
+    built: (ok, ms) => at.built === undefined && move({ built: { ok, ms }, ...(ok ? { phase: "compare" } : {}) }),
+    compared: (run) => move({ done: at.done + 1, differ: at.differ + (run?.status === "verdict" && run.report.divergenceCount > 0 ? 1 : 0) }),
+  };
+}
+
+/** One call whose outcomes differ, as text. */
+export interface GateExample {
+  /** `satisfies("1.3.0", "~1.2.3")` */
+  call: string;
+  /** `returns false`, `throws RangeError: "bad"`, `prints "x"`, `leaves items as [1]`. */
+  original: string;
+  port: string;
+}
+
+export interface GateRow {
+  api: string;
+  /** "parity" or "failed". */
+  verdict: string;
+  cases: number;
+  failingCheck?: string;
+  reason?: string;
+  /** Compiler output, when only this function does not build. */
+  build?: string;
+  differences?: number;
+  /** Every differing call once, tests of the original first. */
+  examples?: GateExample[];
+  /** The engine's report of this function, with every recorded value. */
+  report?: string;
+  /** The recorded calls, for `replay --trace`. */
+  trace?: string;
+  /** The port as a patch, once it matches. */
+  patch?: string;
+}
+
+export interface NotChecked {
+  api: string;
+  reason: string;
+  /** Calls that ran although nothing could be compared. */
+  cases?: number;
+  /** Every recorded call fails in the original, so only its error path was seen. */
+  allFailed?: true;
+  report?: string;
+}
+
+export interface PackageGateResult {
+  /** "failed": the port differs or does not build. "incomplete": nothing differs, but something was not compared. */
+  decision: "passed" | "failed" | "incomplete";
+  exitCode: 0 | 1 | 3;
+  units: GateRow[];
+  /** What the gate could not compare, with the reason. */
+  notChecked: NotChecked[];
+  /** Output of the port's build, when it failed and nothing was compared. */
+  build?: string;
+  /** Why the whole run stopped before a function was compared. */
+  reason?: string;
+  /** Folder with the recorded cases and logs of a Go package run. */
+  evidence?: string;
+  /** What the cases did not reach although every compared call matches: said, but not a failure. */
+  notes?: string[];
+}
+
+export interface PackageUnits {
+  units: { api: string; unit: UnitRef }[];
+  notChecked: NotChecked[];
+  notes?: string[];
+}
+
+const NO_FUNCTION = "not a function; compare its value in a native test";
+const enumNote = (names: readonly string[]): string[] =>
+  names.length === 0 ? [] : [`${names.join(", ")}: an enum is compared through the functions that take or return it, not by its own names`];
+const neverGiven = (api: string, names: readonly string[]): string => `no call of ${api} gives ${names.join(", ")}: REWA cannot write such a value`;
+
+/** The public functions of a TypeScript package as Units of the files that declare them. */
+export function packageUnits(repoRoot: string, check?: (path: string) => string): PackageUnits {
+  const plan = analyze(snapshot(repoRoot, check).files);
+  const units: { api: string; unit: UnitRef }[] = [];
+  const notChecked: NotChecked[] = plan.unresolved.map((api) => ({ api, reason: "the export does not resolve to TypeScript source" }));
+  for (const b of plan.bindings) {
+    if (b.params === undefined) notChecked.push({ api: b.api, reason: NO_FUNCTION });
+    else units.push({ api: b.api, unit: b.declared ?? { file: b.file, symbol: b.symbol } });
+  }
+  for (const bin of plan.bins) notChecked.push({ api: `cli:${bin}`, reason: "a command; check it with `rewa app`" });
+  return { units, notChecked, notes: enumNote((plan.enums ?? []).map((e) => e.api)) };
+}
+
+/** True for a TypeScript package; an app whose package.json names no entry has no public list, so every exported function counts. */
+const isPackage = (pair: AdapterPair, repoRoot: string, check?: (path: string) => string): boolean =>
+  pair.sourceLang === "typescript" && existsSync(join(repoRoot, "package.json")) && hasEntry(snapshot(repoRoot, check).files);
+
+/** Every public function to gate: the package entry of a TypeScript package, else each public function of the source files. */
+export async function gateUnits(pair: AdapterPair, source: SourceAdapter, repoRoot: string, portDir: string | undefined, check?: (path: string) => string): Promise<PackageUnits> {
+  if (isPackage(pair, repoRoot, check)) {
+    const all = packageUnits(repoRoot, check);
+    // A function that another call makes has no declaration to read, but its type says what it takes.
+    const bindings = new Map(all.notChecked.some((n) => n.reason === NO_FUNCTION) ? analyze(snapshot(repoRoot, check).files).bindings.map((b) => [b.api, b.declared ?? { file: b.file, symbol: b.symbol }]) : []);
+    const made = new Map<string, UnitRef>();
+    for (const { api, reason } of all.notChecked) {
+      const unit = reason === NO_FUNCTION ? bindings.get(api) : undefined;
+      if (unit !== undefined && (await source.readSignature(repoRoot, unit).then(() => true, () => false))) made.set(api, unit);
+    }
+    return { ...all, units: [...all.units, ...[...made].map(([api, unit]) => ({ api, unit }))], notChecked: all.notChecked.filter((n) => !made.has(n.api)) };
+  }
+  const port = portDir === undefined ? undefined : `${relative(repoRoot, resolve(portDir)).replaceAll("\\", "/")}/`;
+  const own = (u: UnitRef): boolean => port === undefined || !u.file.startsWith(port);
+  const found = (await source.discoverUnits(repoRoot)).filter(own);
+  const leftOut = ((await source.leftOut?.(repoRoot)) ?? []).filter(own);
+  const names = found.map((u) => u.symbol);
+  return {
+    units: found.map((unit) => ({ api: names.filter((n) => n === unit.symbol).length === 1 ? unit.symbol : `${unit.file}#${unit.symbol}`, unit })),
+    notChecked: leftOut.map(({ symbol, reason }) => ({ api: symbol, reason })),
+  };
+}
+
+/** True when the port of a whole package is one Go module, checked through its own generated Go tests. */
+export const isGoPackage = (pair: AdapterPair, repoRoot: string, check?: (path: string) => string): boolean => pair.targetLang === "go" && isPackage(pair, repoRoot, check);
+
+/** True when the check of the package as a whole stopped at the original, for example at a bigint: its functions can still be compared one by one. */
+export const oneByOne = (r: PackageGateResult, repoRoot: string, check?: (path: string) => string): boolean =>
+  r.decision === "incomplete" && r.units.length === 0 && packageUnits(repoRoot, check).units.length > 0;
+
+/** Steps that read or run the original: when one stops, nothing was said about the port. */
+const SOURCE_STEPS = new Set(["inventory", "service discovery", "original service", "source"]);
+
+/** A whole TypeScript package or service against a Go module: libraries, commands and HTTP services. */
+export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: number; runsDir?: string }): PackageGateResult {
+  const r = runPort(o.repoRoot, true, o.seed ?? 1, undefined, [], o.runsDir, resolve(o.portDir)) as {
+    accepted: boolean;
+    step?: string;
+    reason?: string;
+    evidence: string;
+    replayed?: number;
+    bin?: string;
+    differences?: number;
+    apis?: Record<string, { cases: number; differences: number }>;
+    neverRan?: string[];
+    notCompared?: Record<string, number>;
+    leftOut?: Record<string, string[]>;
+    enums?: string[];
+    nativeSkipped?: number;
+  };
+  if (r.step !== undefined) return { ...stopped(r.step, r.reason ?? "not accepted"), evidence: r.evidence };
+  const apis = Object.entries(r.apis ?? { [`cli:${r.bin}`]: { cases: r.replayed ?? 0, differences: r.differences ?? 0 } });
+  const calls = r.differences === 0 ? new Map<string, GateExample[]>() : recordedDifferences(r.evidence, `cli:${r.bin}`);
+  const units = apis.map(([api, n]): GateRow => ({
+    api,
+    verdict: n.differences === 0 ? "parity" : "failed",
+    cases: n.cases,
+    ...(n.differences === 0 ? {} : { failingCheck: "divergence", differences: n.differences, examples: simplestFirst(calls.get(api) ?? []) }),
+  }));
+  const notes = [
+    ...(r.neverRan === undefined ? [] : [`no case ran ${r.neverRan.join(", ")} of the port`]),
+    ...Object.entries(r.notCompared ?? {}).map(([api, n]) => `${n === 1 ? "1 test call" : `${n} test calls`} of ${api} not compared: a value outside its declared types`),
+    ...Object.entries(r.leftOut ?? {}).map(([api, names]) => neverGiven(api, names)),
+    ...enumNote(r.enums ?? []),
+    ...((r.nativeSkipped ?? 0) > 0 ? [`${r.nativeSkipped} of the port's own Go tests are skipped`] : []),
+  ];
+  return {
+    ...finished(units, [], r.accepted ? "passed" : "failed"),
+    ...(r.accepted || (r.differences ?? 0) > 0 ? {} : { reason: r.reason ?? "not accepted" }),
+    evidence: r.evidence,
+    ...(notes.length === 0 ? {} : { notes }),
+  };
+}
+
+/** A Go package run that ended before the comparison. */
+function stopped(step: string, reason: string): PackageGateResult {
+  if (SOURCE_STEPS.has(step)) {
+    const api = /No successful calls for (.+?)\.\S*; needs a typed fixture/.exec(reason)?.[1];
+    return api === undefined ? { ...finished([], []), reason } : finished([], [{ api, reason: allFailed(api, 0), allFailed: true }]);
+  }
+  // REWA's generated tests are compiled with the port, so a missing public name stops there.
+  const compiler = step !== "go vet" && /\.go:\d+:\d+: /.test(reason);
+  return { ...finished([], [], "failed"), ...(compiler ? { build: reason } : { reason: `${step}: ${reason}` }) };
+}
+
+interface RecordedCall {
+  api: string;
+  id: string;
+  member?: string;
+  origin: string;
+  args: unknown[];
+}
+
+/** Every differing call of a Go package run, read from its evidence folder. */
+function recordedDifferences(evidence: string, service: string): Map<string, GateExample[]> {
+  const read = (file: string): string => readFileSync(join(evidence, file), "utf8");
+  const values = (file: string): Map<string, unknown> =>
+    new Map(read(file).trim().split("\n").map((line) => parseExact(line) as { id: string; value: unknown }).map((x) => [x.id, x.value]));
+  const found = new Map<string, GateExample[]>();
+  const add = (api: string, call: string, want: unknown, got: unknown, constant = false): void => {
+    const [original, port] = nearDifference(recordedOutcome(want, got, constant), recordedOutcome(got, want, constant), TEXT_MAX);
+    found.set(api, [...(found.get(api) ?? []), { call: cut(call, TEXT_MAX), original, port }]);
+  };
+  if (existsSync(join(evidence, "differences.json"))) {
+    for (const d of parseExact(read("differences.json")) as { request: Record<string, unknown>; want: unknown; got: unknown }[]) add(service, requestText(service.slice(4), d.request), d.want, d.got);
+    return found;
+  }
+  const [want, got] = [values("source.jsonl"), values("target.jsonl")];
+  const differ = new Set(JSON.parse(read("mismatches.json")) as string[]);
+  const calls = ["cases.json", "cli-cases.json"].filter((file) => existsSync(join(evidence, file))).flatMap((file) => parseExact(read(file)) as RecordedCall[]);
+  for (const c of calls) {
+    if (!differ.has(c.id)) continue;
+    const name = c.api.replace(/^.*#/, "") + (c.member ? `.${c.member}` : "");
+    const call = c.origin === "cli" ? commandText(name.slice(4), c.args) : c.origin === "constant" ? name : `${name}(${c.args.map(dataText).join(", ")})`;
+    add(c.api, call, want.get(c.id), got.get(c.id), c.origin === "constant");
+  }
+  return found;
+}
+
+const commandText = (name: string, args: unknown[]): string => [name, ...args.map((a) => (/^[\w./:=-]+$/.test(String(a)) ? String(a) : JSON.stringify(a)))].join(" ");
+
+function requestText(bin: string, r: Record<string, unknown>): string {
+  if (Array.isArray(r.argv)) return commandText(bin, r.argv);
+  if (r.method === undefined) return "the files the service leaves";
+  return `${r.method} ${r.path}${r.body === undefined ? "" : ` with ${dataText(r.body)}`}`;
+}
+
+/** Recorded JSON as code; `$undefined` and `$number` mark the values that JSON has no text for. */
+function dataText(v: unknown): string {
+  if (v instanceof ExactNumber) return v.token;
+  if (Array.isArray(v)) return `[${v.map(dataText).join(", ")}]`;
+  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
+  const o = v as Record<string, unknown>;
+  if (o.$undefined === true) return "undefined";
+  if (typeof o.$number === "string") return o.$number;
+  return `{${Object.entries(o).map(([k, x]) => `${JSON.stringify(k)}: ${dataText(x)}`).join(", ")}}`;
+}
+
+/** What one side of a recorded call did, limited to what the other side did differently. */
+function recordedOutcome(value: unknown, other: unknown, constant: boolean): string {
+  if (value === null || typeof value !== "object") return "gives no result";
+  const mine = value as Record<string, unknown>;
+  const theirs = (other ?? {}) as Record<string, unknown>;
+  const said = Object.keys(mine).filter((k) => !sameExact(mine[k], theirs[k])).flatMap((k): string[] => {
+    const v = mine[k];
+    switch (k) {
+      case "result":
+        return [`${constant ? "is" : "returns"} ${dataText(v)}`];
+      case "error":
+        return [`throws ${dataText(v)}`];
+      case "adapterError":
+        return [`cannot be called: ${String(v)}`];
+      case "exit":
+        return [`exits with ${dataText(v)}`];
+      case "stdout":
+        return [`prints ${dataText(v)}`];
+      case "stderr":
+        return [`prints ${dataText(v)} on stderr`];
+      case "status":
+        return [`answers ${dataText(v)}`];
+      case "files":
+        return [`leaves the files ${(v as { path: string }[]).map((f) => f.path).join(", ")}`];
+      case "after": {
+        const after = theirs.after as unknown[] | undefined;
+        return after === undefined ? [] : (v as unknown[]).flatMap((x, i) => (sameExact(x, after[i]) ? [] : [`leaves argument ${i + 1} as ${dataText(x)}`]));
+      }
+      default:
+        return [`${k} ${dataText(v)}`];
+    }
+  });
+  if (mine.files === undefined && theirs.files !== undefined) said.push("leaves no files");
+  return said.join(", ") || "gives no result";
+}
+
+/** What a run says: a difference fails; without one, anything that was not compared leaves it incomplete. */
+function finished(units: GateRow[], notChecked: NotChecked[], decision: PackageGateResult["decision"] = verdictOf(units, notChecked)): PackageGateResult {
+  return { decision, exitCode: decision === "passed" ? 0 : decision === "failed" ? 1 : 3, units, notChecked };
+}
+const verdictOf = (units: GateRow[], notChecked: NotChecked[]): PackageGateResult["decision"] =>
+  units.some((u) => u.verdict !== "parity") ? "failed" : notChecked.length > 0 || units.length === 0 ? "incomplete" : "passed";
+
+const allFailed = (name: string, unread: number): string =>
+  `every generated call fails in the original, and ${unread === 0 ? `no test there calls ${name} with a valid value` : `its tests call ${name} with values that are not written as literals`}`;
+
+export const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max)}...` : s);
+
+/** Two outcomes cut to `max` characters each in a way that keeps their first difference visible. */
+export function nearDifference(a: string, b: string, max: number): [string, string] {
+  if (a.length <= max && b.length <= max) return [a, b];
+  let same = 0;
+  while (same < a.length && a[same] === b[same]) same++;
+  if (same < max - 20) return [cut(a, max), cut(b, max)];
+  const verb = a.slice(0, a.indexOf(" ") + 1);
+  const from = same - 40;
+  return [a, b].map((s) => `${verb}...${cut(s.slice(from), max)}`) as [string, string];
+}
+
+/** Each call once, short ones first within the original's own tests and within the generated calls. */
+function simplestFirst(calls: readonly (GateExample & { real?: boolean })[]): GateExample[] {
+  const seen = new Set<string>();
+  return calls
+    .filter((c) => !seen.has(c.call) && seen.add(c.call))
+    .sort((a, b) => Number(b.real ?? false) - Number(a.real ?? false) || a.call.length - b.call.length)
+    .map(({ call, original, port }) => ({ call, original, port }));
+}
+
+/** A recorded value as code. `js` marks what only JavaScript tells apart: a bigint from a number, a Map from an object. */
+function valueText(c: Canonical, js: boolean): string {
+  const each = (v: readonly Canonical[]): string => v.map((x) => valueText(x, js)).join(", ");
+  switch (c.t) {
+    case "null":
+    case "undefined":
+      return c.t;
+    case "int":
+      return js ? `${c.v}n` : c.v;
+    case "float":
+      return { nan: "NaN", inf: "Infinity", "-inf": "-Infinity" }[c.v] ?? c.v;
+    case "str":
+      return JSON.stringify(c.v);
+    case "bytes":
+      return `bytes[${[...Buffer.from(c.v, "base64")].join(", ")}]`;
+    case "list":
+      return `[${c.v.map((x, i) => (c.holes?.includes(i) ? "" : valueText(x, js))).join(", ")}]`;
+    case "set":
+      return `Set{${each(c.v)}}`;
+    case "map":
+      return js && c.object === undefined
+        ? `Map{${c.v.map(([k, v]) => `${valueText(k, js)} => ${valueText(v, js)}`).join(", ")}}`
+        : `{${c.v.map(([k, v]) => `${valueText(k, js)}: ${valueText(v, js)}`).join(", ")}}`;
+    case "datetime": {
+      const ms = Number(c.v.ms);
+      return `Date(${Math.abs(ms) <= 8.64e15 ? new Date(ms).toISOString() : c.v.ms}${c.v.zone === undefined ? "" : `, ${c.v.zone}`})`;
+    }
+    default:
+      return String(c.v);
+  }
+}
+
+/** What one side did, limited to what the other side did differently. */
+function outcome(o: ObservationView, fields: readonly string[], js: boolean): string {
+  if (o.kind === "missing") return `gives no result: ${o.reason}`;
+  const said: string[] = [];
+  if (fields.some((f) => f === "outcome" || f === "value" || f.startsWith("error"))) said.push(o.kind === "return" ? `returns ${valueText(o.value, js)}` : `throws ${o.error.kind}: ${JSON.stringify(o.error.message)}`);
+  if (fields.includes("stdout")) said.push(`prints ${JSON.stringify(o.stdout)}`);
+  for (const m of o.mutated) if (fields.includes(`mutated[${m.position}]`)) said.push(`leaves ${m.name} as ${valueText(m.value, js)}`);
+  return said.join(", ") || (o.kind === "return" ? `returns ${valueText(o.value, js)}` : `throws ${o.error.kind}`);
+}
+
+const NUMBERS = new Set(["int", "float", "decimal"]);
+
+export function example(name: string, d: Divergence, js: boolean, combos: number): GateExample & { real: boolean } {
+  const unsent = d.detail?.unrepresentable;
+  let [original, port] = unsent === undefined ? [outcome(d.source, d.fields, js), outcome(d.target, d.fields, js)] : ["was not called", `cannot take ${unsent.name}: ${unsent.rule}`];
+  const v = d.detail?.value;
+  const kinds = v !== undefined && v.sourceType !== v.targetType && NUMBERS.has(v.sourceType) && NUMBERS.has(v.targetType);
+  if (v !== undefined && (kinds || original === port)) {
+    // Numbers that read the same, for example 1 and 1.0: name the types, or the exact values.
+    original += ` (${kinds ? v.sourceType : v.sourceText})`;
+    port += ` (${kinds ? v.targetType : v.targetText})`;
+  }
+  [original, port] = nearDifference(original, port, TEXT_MAX);
+  const args = d.case.map((c) => valueText(c, js)).join(", ");
+  const after = d.after === undefined ? "" : ` after ${d.after} other call${d.after === 1 ? "" : "s"} in the same process`;
+  return { call: `${name}(${cut(args, TEXT_MAX)})${after}${combos > 1 ? ` in ${d.zone}, ${d.locale}` : ""}`, original, port, real: d.origin === "real" };
+}
+
+/** One function's engine run. `build` is the whole output of its failed build; the engine keeps the last lines. */
+export interface UnitRun {
+  api: string;
+  unit: UnitRef;
+  run: EngineRunResult;
+  build?: string;
+}
+
+function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): GateRow | NotChecked {
+  if (run.status === "error") return { api, reason: run.message.replace(`${run.unit}: `, "") };
+  const rep = run.report;
+  const report = run.files.reportMarkdown;
+  const name = unit.symbol === "default" ? api : unit.symbol;
+  const cases = rep.counts.replayed + rep.divergences.filter((d) => d.kind === "unrepresentable").length;
+  const files = { report, ...(run.tracePath === undefined ? {} : { trace: run.tracePath }) };
+  if (run.verdict === "parity") return { api, verdict: "parity", cases, ...files, ...(run.files.patch === undefined ? {} : { patch: run.files.patch.patchPath }) };
+  if (run.verdict !== "failed" || run.failingCheck === "no cases") {
+    const threw = rep.reason.startsWith("every recorded Case threw");
+    return { api, reason: threw ? allFailed(name, rep.skippedRealInputs) : rep.reason, cases, ...(threw ? { allFailed: true as const } : {}), report };
+  }
+  return {
+    api,
+    verdict: "failed",
+    failingCheck: run.failingCheck,
+    cases,
+    reason: rep.divergenceCount === 0 && run.failingCheck === "divergence" ? "two runs of the port on the same input give different results" : rep.reason,
+    ...(run.failingCheck === "build" ? { build: build ?? rep.buildTail ?? rep.reason } : {}),
+    ...(rep.divergenceCount > 0 ? { differences: rep.divergenceCount, examples: simplestFirst(rep.divergences.map((d) => example(name, utf8 && d.source.kind !== "missing" ? { ...d, source: utf8Observation(d.source) } : d, js, rep.byCombo.length))) } : {}),
+    ...files,
+  };
+}
+
+/** Engine runs as one result. A build that fails the same way for every function is the port's, so it is told once. */
+export function gateResult(pair: AdapterPair, runs: readonly UnitRun[], unread: readonly NotChecked[] = []): PackageGateResult {
+  const rows = runs.map((r) => row(r, pair.sourceLang.endsWith("script"), pair.utf8Text ?? false));
+  const units = rows.filter((r): r is GateRow => "verdict" in r);
+  const result = finished(units, [...rows.filter((r): r is NotChecked => !("verdict" in r)), ...unread]);
+  const builds = new Set(units.map((u) => u.build?.replace(/rewa-[\w-]+/g, "")));
+  if (builds.size !== 1 || units[0]?.build === undefined) return result;
+  return { ...result, units: units.map(({ build: _, ...u }) => u), build: units[0].build };
+}
+
+/** Tells the tracker about each build of the port, and `failed` its whole output (undefined when it built). */
+export function watchBuild(target: TargetAdapter, tracker: GateTracker, failed: (output: string | undefined) => void): TargetAdapter {
+  const build = target.build.bind(target);
+  target.build = async (...args) => {
+    const started = Date.now();
+    tracker.building();
+    const r = await build(...args);
+    failed(r.exitCode === 0 ? undefined : r.output);
+    tracker.built(r.exitCode === 0, Date.now() - started);
+    return r;
+  };
+  return target;
+}
+
+export async function gatePackage(o: PackageGateOptions, found: PackageUnits): Promise<PackageGateResult> {
+  const { units } = found;
+  const notChecked = [...found.notChecked];
+  const notes = [...(found.notes ?? [])];
+  const runs = new Map<string, UnitRun>();
+  const queue = [...units];
+  const tracker = trackGate(units.length, o.onProgress);
+  const worker = async (): Promise<void> => {
+    // One pair of adapters per worker: they keep the transpiled source and the compiled port library.
+    const source = o.pair.source();
+    let build: string | undefined;
+    const target = watchBuild(o.pair.target(), tracker, (output) => (build = output));
+    try {
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        const { api, unit } = next;
+        try {
+          const { omitted } = await source.readSignature(o.repoRoot, unit);
+          if (omitted !== undefined) notes.push(neverGiven(api, omitted));
+        } catch (e) {
+          notChecked.push({ api, reason: (e as Error).message });
+          tracker.compared(undefined);
+          continue;
+        }
+        const run = await runEngine({
+          unit,
+          repoRoot: o.repoRoot,
+          source,
+          target,
+          portDir: o.portDir,
+          pair: o.pair,
+          config: o.config(unit),
+          sandbox: o.sandbox(unit),
+          commit: o.commit,
+          toolchain: o.toolchain,
+          ...(o.pair.scanner === undefined ? {} : { scanner: o.pair.scanner }),
+          keyValues: o.keyValues,
+          shrink: false,
+        });
+        runs.set(api, { api, unit, run, ...(build === undefined ? {} : { build }) });
+        tracker.compared(run);
+      }
+    } finally {
+      source.dispose?.();
+      target.dispose?.();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, units.length) }, worker));
+  return { ...gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked), ...(notes.length === 0 ? {} : { notes }) };
+}

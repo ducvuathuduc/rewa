@@ -3,9 +3,10 @@
 // Mirrors the MCP `parity_report` tool. `--json` prints the file's JSON
 // re-serialized pretty; the default prints one field per line. A file that is
 // not JSON, or not an object with string `unit`, `pair` and `verdict`, stops
-// with exit 1. Makes no LLM or SIE call and writes no file.
+// with exit 2. Makes no LLM or SIE call and writes no file.
 
 import { readFileSync } from "node:fs";
+import { EXIT } from "../../rewa/status.js";
 import type { CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";
 
@@ -44,17 +45,17 @@ export const reportCommand: CommandSpec = {
     try {
       text = readFileSync(path, "utf8");
     } catch (e) {
-      throw new CliStop(1, `${path}: ${(e as Error).message}`);
+      throw new CliStop(EXIT.usage, `${path}: ${(e as Error).message}`);
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
     } catch (e) {
-      throw new CliStop(1, `${path} is not a Parity_Report: ${(e as Error).message}`);
+      throw new CliStop(EXIT.usage, `${path} is not a Parity_Report: ${(e as Error).message}`);
     }
-    if (!isRecord(parsed)) throw new CliStop(1, `${path} is not a Parity_Report: not a JSON object`);
+    if (!isRecord(parsed)) throw new CliStop(EXIT.usage, `${path} is not a Parity_Report: not a JSON object`);
     for (const field of ["unit", "pair", "verdict"]) {
-      if (typeof parsed[field] !== "string") throw new CliStop(1, `${path} is not a Parity_Report: missing string field "${field}"`);
+      if (typeof parsed[field] !== "string") throw new CliStop(EXIT.usage, `${path} is not a Parity_Report: missing string field "${field}"`);
     }
     if (flags.json === true) {
       ctx.io.out(`${JSON.stringify(parsed, null, 2)}\n`);

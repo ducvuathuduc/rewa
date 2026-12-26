@@ -243,7 +243,8 @@ describe("replay: Nondeterminism_Signal (Requirement 6.7)", () => {
     const log = new FixtureLog();
     const r = await replay(opts("alt_one", printed("alt_one", es), log));
     if (r.status !== "replayed") throw new Error(r.status);
-    expect(log.calls).toHaveLength(4);
+    // Both Cases twice, then the unstable one twice more on its own.
+    expect(log.calls).toHaveLength(2 * 2 + 2);
     // The first run is the one compared, and it is correct, so the Differ finds nothing.
     expect(r.divergences).toEqual([]);
     expect(r.exitCode).toBe(1);

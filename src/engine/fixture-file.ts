@@ -91,7 +91,8 @@ export function typeMismatch(value: Canonical, type: CanonicalType, at: string):
   if (type.t === "map" && value.t === "map") {
     for (let i = 0; i < value.v.length; i++) {
       const [k, v] = value.v[i];
-      const r = typeMismatch(k, type.key, `${at} key ${i}`) ?? typeMismatch(v, type.value, `${at} value ${i}`);
+      const field = k.t === "str" ? type.fields?.find((f) => f.name === k.v) : undefined;
+      const r = typeMismatch(k, type.key, `${at} key ${i}`) ?? typeMismatch(v, field?.type ?? type.value, `${at} value ${i}`);
       if (r !== undefined) return r;
     }
   }

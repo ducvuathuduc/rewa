@@ -16,11 +16,27 @@ export interface UnitRef {
  * parameters (for example `int | null`).
  */
 export type CanonicalType =
-  | { t: Exclude<CanonicalTag, "list" | "set" | "map"> }
-  | { t: "list"; of: CanonicalType }
+  | { t: Exclude<CanonicalTag, "bool" | "int" | "float" | "str" | "list" | "set" | "map"> }
+  /** `values`: the only one it allows, as in `{ ok: true; value: T }`. */
+  | { t: "bool"; values?: string[] }
+  /** `range`: the integers the declared type holds. `values`: the only ones it allows, as payload text. */
+  | { t: "int"; range?: { min: string; max: string }; values?: string[] }
+  /** `single`: a 32-bit float. */
+  | { t: "float"; single?: true; values?: string[] }
+  | { t: "str"; values?: string[] }
+  /** `items`: a tuple with a type per position. */
+  | { t: "list"; of: CanonicalType; items?: CanonicalType[] }
   | { t: "set"; of: CanonicalType }
-  | { t: "map"; key: CanonicalType; value: CanonicalType }
+  /** `object`: a plain object (record, struct) with string keys, not a Map; `fields` are its declared properties, `omits` the optional ones that are never passed because they hold a function or another value without a form. */
+  | { t: "map"; key: CanonicalType; value: CanonicalType; object?: true; fields?: ObjectField[]; omits?: string[] }
   | { t: "union"; of: CanonicalType[] };
+
+export interface ObjectField {
+  name: string;
+  type: CanonicalType;
+  /** The property may be left out. */
+  optional?: true;
+}
 
 export interface ParamSignature {
   name: string;
@@ -129,6 +145,8 @@ export interface Divergence {
   target: ObservationView;
   /** The original Case when this one is a shrunk Case. */
   shrunkFrom?: Canonical[];
+  /** Calls made before this one in the same process, when the answers depend on them. */
+  after?: number;
   /** What the Differ found, for the Parity_Report (Requirements 8.3, 8.8, 8.9, 9.7, 36.3). */
   detail?: DivergenceDetail;
 }
@@ -204,6 +222,8 @@ export interface FuzzSummary {
   edgeCases: number;
   /** Of `edgeCases`, the integer tuples of Requirement 7.2. */
   tupleCases: number;
+  /** Cases about one value beside another: equal, swapped or inside a list; absent when there are none. */
+  relatedCases?: number;
   /** Random Cases; equals the case budget. */
   randomCases: number;
   /** Cases not sent because an input is unrepresentable in the target (Requirement 7.8). */

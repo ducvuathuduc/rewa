@@ -47,19 +47,20 @@ import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/type
 import { currentKeyValues } from "../config.js";
 import { type CostEntry, SIE_CAPABILITIES, type SieCapability, formatUsd6, parseUsd6, readCostEntries } from "../cost.js";
 import { renderParityPatchArtifact } from "../patch.js";
-import { type DifferOptions, differOptions } from "./differ.js";
+import { type DifferOptions, differOptions, utf8Observation } from "./differ.js";
+import { authoredMessages } from "../adapters/authored.js";
 import { fixtureEvidence } from "./fixture-file.js";
-import { type FuzzPlan, Fuzzer, unrepresentableDivergences } from "./fuzzer.js";
+import { type FuzzPlan, planForSource, unrepresentableDivergences } from "./fuzzer.js";
 import { GATE_ENGINE, type GateDecision, type GateInput, decideVerdict, stubCheck } from "./parity-gate.js";
 import { buildParityReport, parityReportJson, parityReportSummary, renderParityReportMarkdown } from "./parity-report.js";
 import { combinations } from "./pinned-env.js";
 import { record } from "./recorder.js";
 import { type Scanner, fromRun, fromScan, mustRefuse, refuse } from "./refuse.js";
-import { type ReplayResult, UNCOMPARED_REASONS, lastLines, replay } from "./replayer.js";
+import { type ReplayResult, UNCOMPARED_REASONS, lastLines, replay, replayInOneProcess } from "./replayer.js";
 import { type RunConfig, numericPolicy, unitId } from "./run-config.js";
 import { GuardBlockedError, type Sandbox } from "./sandbox.js";
 import { shrinkAndRecord } from "./shrinker.js";
-import { type Toolchain, parseTrace } from "./trace-codec.js";
+import { type Toolchain, TRACE_LIMITS, parseTrace } from "./trace-codec.js";
 import type {
   Divergence,
   NondeterminismRecord,
@@ -87,7 +88,7 @@ export interface EngineRunOptions {
   /** Directory of the ported Unit; passed to the Target_Adapter and read for the Stub_Gate and the patch. */
   portDir: string;
   /** The Adapter_Pair's name and tables. */
-  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap">;
+  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text">;
   /** Validated run configuration (`loadRunConfig`). */
   config: RunConfig;
   sandbox: Sandbox;
@@ -280,6 +281,18 @@ function entriesOf(text: string): { entries: TraceEntry[]; digest: string } | un
   return p.ok ? { entries: p.entries, digest: p.meta.digest } : undefined;
 }
 
+/** How the recorded source runs ended. */
+export function sourceOutcomes(entries: readonly TraceEntry[]): { returned: number; threw: number } {
+  let returned = 0;
+  let threw = 0;
+  for (const e of entries) {
+    if (!("obs" in e)) continue;
+    if (e.obs.kind === "return") returned++;
+    else threw++;
+  }
+  return { returned, threw };
+}
+
 // ---------------------------------------------------------------------------
 // Engine run
 
@@ -317,6 +330,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   let unrecordable: ReportedCase[] = [];
   let traceText: string | undefined;
   let tracePath: string | undefined;
+  let orderMatters = false;
 
   // ---- finish: audit, cost, report, patch --------------------------------
   const finish = async (
@@ -448,6 +462,12 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
     return stubCheck(names.map((f) => ({ file: f.replace(/\\/g, "/"), text: readPortFile(f) })));
   };
 
+  /** Follows from the text of the port, so the same port always meets the same inputs. */
+  const portSeed = (): number => {
+    const text = (portFiles ?? listFiles(portAbs)).map((f) => [f.replace(/\\/g, "/"), readPortFile(f)]);
+    return createHash("sha256").update(JSON.stringify(text)).digest().readUInt32BE(0);
+  };
+
   // ---- 1. source scan -> Refuse_Path ---------------------------------------
   if (opts.scanner !== undefined) {
     const signals = (await opts.scanner(opts.repoRoot, signature)).map(fromScan);
@@ -461,7 +481,13 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   const traceOnly = opts.tracePath !== undefined && opts.traceOnly === true;
   const plan = traceOnly
     ? undefined
-    : new Fuzzer({ seed: opts.config.fuzzSeed, caseBudget: opts.config.caseBudget, typeMap: opts.pair.typeMap }).plan(signature);
+    : await planForSource(opts.source, opts.repoRoot, signature, {
+        seed: opts.config.fuzzSeed,
+        caseBudget: opts.config.caseBudget,
+        typeMap: opts.pair.typeMap,
+        // A port that is written after the recording has no text yet.
+        ...(opts.beforeReplay === undefined ? { secondSeed: portSeed() } : {}),
+      });
 
   // ---- 3. record, or read the given Trace_File -----------------------------
   if (opts.tracePath === undefined) {
@@ -480,6 +506,9 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
     });
     skippedRealInputs = rec.skippedRealInputs;
     duplicateRealInputs = rec.duplicateRealInputs;
+    orderMatters = rec.orderMatters === true;
+    if (rec.unansweredGenerated > 0) notes.push(`${rec.unansweredGenerated} run(s) of generated inputs are left out: the original itself did not answer them in time`);
+    if (rec.oversizedGenerated > 0) notes.push(`${rec.oversizedGenerated} run(s) of generated inputs are left out: the original's answer is larger than ${TRACE_LIMITS.lineBytes / 2048} KB`);
     switch (rec.status) {
       case "recorded":
         traceText = rec.text;
@@ -533,6 +562,10 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   }
 
   // ---- 4. replay + diff ----------------------------------------------------
+  const recorded = (entriesOf(traceText)?.entries ?? []).flatMap((e) => ("obs" in e ? [e.obs] : []));
+  if (opts.config.authoredMessages && recorded.some((o) => o.kind === "throw")) differ.authored = authoredMessages(resolve(opts.repoRoot), opts.unit.file);
+  const halves = opts.pair.utf8Text ? recorded.filter((o) => utf8Observation(o) !== o).length : 0;
+  if (halves > 0) notes.push(`${halves} answer(s) of the original hold half of a surrogate pair, which UTF-8 text cannot; there the port has to answer U+FFFD`);
   const replayRes = await replay({ trace: traceText, signature, adapter: opts.target, portDir, differ, audit: sandbox.audit });
   const hits = stubHits();
   const gateBase: Omit<GateInput, "replayed" | "divergences" | "nondeterminism"> = { stubHits: hits };
@@ -561,8 +594,16 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
     return finish(gate.verdict, gate, { plan, replayRes, stubHits: hits, buildExitCode: replayRes.buildExitCode, buildTail: replayRes.buildTail });
   }
 
+  // ---- 4b. the same calls in one process, when an answer depends on earlier calls
+  let inOrder: Divergence[] = [];
+  if (orderMatters || replayRes.orderMatters) {
+    inOrder = (await replayInOneProcess({ comparisons: replayRes.comparisons, source: opts.source, repoRoot: opts.repoRoot, target: opts.target, portDir, signature, env: replayRes.meta.env, differ })) ?? [];
+    const who = !orderMatters ? "The port keeps" : replayRes.orderMatters ? "Both sides keep" : "The original keeps";
+    notes.push(`${who} something between calls, so the calls were also compared one after another in one process: ${inOrder.length} of them differ`);
+  }
+
   // ---- 5. fuzz: unrepresentable Cases and shrinking ------------------------
-  const divergences: Divergence[] = [...replayRes.divergences, ...(plan === undefined ? [] : unrepresentableDivergences(plan, combos))];
+  const divergences: Divergence[] = [...replayRes.divergences, ...inOrder, ...(plan === undefined ? [] : unrepresentableDivergences(plan, combos))];
   if (!traceOnly && opts.shrink !== false && tracePath !== undefined) {
     const s = opts.shrink ?? {};
     const maxCases = s.maxCases ?? Number.POSITIVE_INFINITY;
@@ -602,8 +643,11 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   // ---- 6. gate --------------------------------------------------------------
   const targetSignals = replayRes.nondeterminism.map((n) => fromRun(n, opts.unit.file, "target"));
   const skipped = replayRes.notReplayed.filter((n) => UNCOMPARED_REASONS.includes(n.reason));
+  const outcomes = sourceOutcomes(entriesOf(traceText)?.entries ?? []);
+  if (outcomes.returned > 0 && outcomes.threw > outcomes.returned * 9) notes.push(`${outcomes.threw} of ${outcomes.threw + outcomes.returned} recorded Cases threw in the source; returned values rest on ${outcomes.returned} Case(s)`);
   const gate = decideVerdict({
     ...gateBase,
+    ...(signature.params.length === 0 ? {} : { outcomes }),
     buildExitCode: replayRes.buildExitCode,
     replayed: replayRes.counts.replayed,
     divergences: divergences.length,

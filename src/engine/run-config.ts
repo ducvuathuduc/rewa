@@ -24,7 +24,7 @@ export const CASE_BUDGET_MAX = 100_000;
 export const DEFAULT_CASE_BUDGET = 200;
 export const TOLERANCE_REASON_MAX_CHARS = 500;
 
-const RUN_FIELDS = ["pinned", "caseBudget", "fuzzSeed", "floatTolerance", "messageMatching"] as const;
+const RUN_FIELDS = ["pinned", "caseBudget", "fuzzSeed", "floatTolerance", "messageMatching", "authoredMessages"] as const;
 
 /** Unit identifier used in the run configuration and reports: `<file>#<symbol>`. */
 export function unitId(ref: UnitRef): string {
@@ -47,8 +47,10 @@ export interface RunConfig {
   fuzzSeed: number;
   /** Declared float tolerances by Unit identifier. */
   floatTolerance: Record<string, FloatTolerance>;
-  /** Unit identifiers whose error messages are compared (Requirement 9.4). */
+  /** Unit identifiers whose error messages are all compared (Requirement 9.4). */
   messageMatching: string[];
+  /** Compare the error messages the original's own source wrote, in every Unit; default true. */
+  authoredMessages: boolean;
 }
 
 export interface RunConfigOptions {
@@ -187,11 +189,13 @@ export function resolveRunConfig(raw: unknown, opts: RunConfigOptions): RunConfi
   const units = new Set(opts.units);
   const floatTolerance = checkTolerances(input.floatTolerance, units, opts.secret, issues);
   const messageMatching = checkMessageMatching(input.messageMatching, units, opts.secret, issues);
+  const authoredMessages = input.authoredMessages ?? true;
+  if (typeof authoredMessages !== "boolean") issues.push({ field: "authoredMessages", rule: "must be true or false", ...showValue(authoredMessages, opts.secret) });
 
   if (issues.length > 0 || !pinned.ok || floatTolerance === undefined || messageMatching === undefined) return { ok: false, issues };
   return {
     ok: true,
-    config: { pinned: pinned.env, caseBudget: caseBudget as number, fuzzSeed: fuzzSeed as number, floatTolerance, messageMatching },
+    config: { pinned: pinned.env, caseBudget: caseBudget as number, fuzzSeed: fuzzSeed as number, floatTolerance, messageMatching, authoredMessages: authoredMessages as boolean },
   };
 }
 

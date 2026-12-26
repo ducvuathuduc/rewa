@@ -46,8 +46,12 @@ const SPEC_EDGES: Partial<Record<CanonicalType["t"], Canonical[]>> = {
     "9007199254740992",
     "9007199254740993",
   ].map((v) => int(v)),
-  float: [0, -0, NaN, Infinity, -Infinity, 5e-324, 1.7976931348623157e308, 0.1, 0.5, 1.5, 2.5, -0.5, 2.675, 1e21].map((n) => float(n)),
-  str: ["", " ", "Vie\u0323\u0302t", "\u{1F600}", "\u05e9\u05dc\u05d5\u05dd", "a".repeat(10_000)].map((s) => str(s)),
+  float: [0, -0, NaN, Infinity, -Infinity, 5e-324, 1.7976931348623157e308, 0.1, 0.5, 1.5, 2.5, -0.5, 2.675, 1e21,
+    1, -1, 2, 10, 100, -2.5, 1.005, 1e-7, 123456789.125, 2147483648, 4294967295, 9007199254740991, 1e16].map((n) => float(n)),
+  str: ["", " ", "Vie\u0323\u0302t", "\u{1F600}", "\u05e9\u05dc\u05d5\u05dd", "a".repeat(10_000),
+    "a", "abc", "ABC", "Hello, World", "a b", "a\nb", "a\u0000b", "\u00df",
+    "0", "1", "-1", "+5", "-0", "1.5", ".5", "1.0", "1.2.3", "1e3", "0x10", "1_000", " 12 ", "\u00a012", "12px", "Infinity", "inf", "NaN", "true", "null",
+    "12\n", "a\n12", "\u0661\u0662", "\uff11\uff12", "\u00b2", "\ufeffab\u0085"].map((s) => str(s)),
   datetime: [
     datetime(String(Date.UTC(1970, 0, 1))),
     datetime(String(Date.UTC(2024, 1, 29))),
@@ -74,6 +78,9 @@ function expectedEdges(type: CanonicalType): Canonical[] {
   for (const m of type.of) for (const v of expectedEdges(m)) if (!out.some((o) => canonicalEquals(o, v))) out.push(v);
   return out;
 }
+
+/** List types a parameter may take; each gets one short and one long list with repeats. */
+const lists = (type: CanonicalType): number => (type.t === "union" ? type.of : [type]).filter((t) => t.t === "list").length;
 
 // ---------------------------------------------------------------------------
 // Canonical type conformance (Requirement 7.1)
@@ -170,9 +177,9 @@ describe("Property 6: Fuzzer Edge_Set coverage", () => {
         let expectedEdgeTotal = 0;
         params.forEach((p, i) => {
           const want = expectedEdges(p.type);
-          expectedEdgeTotal += want.length;
+          expectedEdgeTotal += want.length + 2 * lists(p.type);
           const atI = plan.planned.filter((pc) => pc.kind === "edge" && pc.param === i);
-          expect(atI.length).toBe(want.length);
+          expect(atI.length).toBe(want.length + 2 * lists(p.type));
           for (const v of want) {
             expect(atI.some((pc) => canonicalEquals(pc.case.args[i], v)), `param ${i} missing edge ${JSON.stringify(v).slice(0, 80)}`).toBe(true);
           }
@@ -194,7 +201,8 @@ describe("Property 6: Fuzzer Edge_Set coverage", () => {
 
         // Exactly N random Cases (7.6).
         expect(plan.planned.filter((pc) => pc.kind === "random").length).toBe(N);
-        expect(plan.planned.length).toBe(expectedEdgeTotal + tuples.length + N);
+        const related = plan.planned.filter((pc) => pc.kind === "related").length;
+        expect(plan.planned.length).toBe(expectedEdgeTotal + tuples.length + related + N);
 
         // Every argument of the declared type; all Cases generated from the seed (7.1).
         for (const pc of plan.planned) {
@@ -215,6 +223,7 @@ describe("Property 6: Fuzzer Edge_Set coverage", () => {
           seed: s,
           edgeCases: expectedEdgeTotal + tuples.length,
           tupleCases: tuples.length,
+          ...(related > 0 ? { relatedCases: related } : {}),
           randomCases: N,
           unrepresentable: 0,
         });

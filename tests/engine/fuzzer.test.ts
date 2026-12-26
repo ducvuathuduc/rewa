@@ -17,7 +17,7 @@ import type { TypeMapRow } from "../../src/adapters/types.js";
 import { AuditLog } from "../../src/audit.js";
 import { type Canonical, compareArgsSize, datetime, float, int } from "../../src/engine/canonical.js";
 import { type EngineRunOptions, runEngine } from "../../src/engine/engine-run.js";
-import { Fuzzer, planCases, validateFuzzOptions } from "../../src/engine/fuzzer.js";
+import { Fuzzer, SIGNS, planCases, validateFuzzOptions } from "../../src/engine/fuzzer.js";
 import { argsText } from "../../src/engine/parity-report.js";
 import { ConfigError } from "../../src/engine/pinned-env.js";
 import type { RunConfig } from "../../src/engine/run-config.js";
@@ -66,9 +66,10 @@ describe("Edge_Set values in the plan", () => {
 
   it("puts every float edge, in order, into a float parameter, keeping -0 and NaN (7.3)", () => {
     const plan = planCases(sig(FLOAT), { seed: 1, caseBudget: 0 });
-    const expected = [0, -0, NaN, Infinity, -Infinity, 5e-324, 1.7976931348623157e308, 0.1, 0.5, 1.5, 2.5, -0.5, 2.675, 1e21];
-    expect(plan.planned).toHaveLength(14);
-    expect(at(plan, 0, 14, 0)).toEqual(expected.map((n) => float(n)));
+    const expected = [0, -0, NaN, Infinity, -Infinity, 5e-324, 1.7976931348623157e308, 0.1, 0.5, 1.5, 2.5, -0.5, 2.675, 1e21,
+    1, -1, 2, 10, 100, -2.5, 1.005, 1e-7, 123456789.125, 2147483648, 4294967295, 9007199254740991, 1e16];
+    expect(plan.planned).toHaveLength(27);
+    expect(at(plan, 0, 27, 0)).toEqual(expected.map((n) => float(n)));
     // 5e-324 is the smallest subnormal and 1.7976931348623157e308 the largest finite value.
     expect(at(plan, 5, 7, 0)).toEqual([float(Number.MIN_VALUE), float(Number.MAX_VALUE)]);
     expect(at(plan, 0, 2, 0).map((c) => (c as { v: string }).v)).toEqual(["0", "-0"]);
@@ -77,7 +78,8 @@ describe("Edge_Set values in the plan", () => {
   it("puts every string edge, in order, into a str parameter (7.4)", () => {
     const plan = planCases(sig(STR), { seed: 1, caseBudget: 0 });
     const strs = at(plan, 0, 6, 0).map((c) => (c as { v: string }).v);
-    expect(plan.planned).toHaveLength(6);
+    // The 40 of the Edge_Set, and the text with all signs.
+    expect(plan.planned).toHaveLength(41);
     expect(strs[0]).toBe("");
     expect(strs[1]).toBe("\u0020");
     // Decomposed "Việt": "e", U+0323, U+0302; not the precomposed U+1EC7.
@@ -86,6 +88,9 @@ describe("Edge_Set values in the plan", () => {
     expect(strs[3]).toBe(String.fromCodePoint(0x1f600));
     expect([...strs[4]].map((ch) => ch.codePointAt(0))).toEqual([0x5e9, 0x5dc, 0x5d5, 0x5dd]);
     expect(strs[5]).toBe("a".repeat(10_000));
+    // Notations of numbers that languages read differently.
+    const rest = at(plan, 6, 40, 0).map((c) => (c as { v: string }).v);
+    for (const s of ["0x10", "1e3", "1_000", " 12 ", "12px", "Infinity", ".5"]) expect(rest).toContain(s);
   });
 
   it("puts every date-time edge, in order, into a datetime parameter with its zone (7.5)", () => {
@@ -110,11 +115,73 @@ describe("Edge_Set values in the plan", () => {
       { t: "list", of: INT }, { t: "map", key: STR, value: FLOAT }, { t: "set", of: STR },
     ];
     const plan = planCases(sig(STR, ...others, FLOAT), { seed: 2, caseBudget: 3 });
-    expect(plan.summary).toMatchObject({ edgeCases: 6 + 14, tupleCases: 0, randomCases: 3 });
+    expect(plan.summary).toMatchObject({ edgeCases: 40 + 2 + 27, tupleCases: 0, randomCases: 3 });
     expect(plan.planned.filter((p) => p.kind === "edge").map((p) => p.param)).toEqual([
-      ...Array(6).fill(0),
-      ...Array(14).fill(others.length + 1),
+      ...Array(40).fill(0),
+      // A list has no Edge_Set; it gets a short and a long list with repeated elements.
+      ...Array(2).fill(6),
+      ...Array(27).fill(others.length + 1),
     ]);
+  });
+});
+
+describe("lists", () => {
+  const NAMED: CanonicalType = { t: "map", key: STR, value: { t: "union", of: [STR, INT] }, object: true, fields: [{ name: "name", type: STR }, { name: "age", type: INT }] } as CanonicalType;
+
+  it("come short and long, with a repeat that is no neighbour", () => {
+    for (const of of [INT, STR, NAMED]) {
+      const plan = planCases(sig({ t: "list", of }), { seed: 3, caseBudget: 0 });
+      const lists = plan.planned.filter((p) => p.kind === "edge").map((p) => (p.case.args[0] as { v: Canonical[] }).v);
+      expect(lists.map((l) => l.length)).toEqual([3, 24]);
+      for (const l of lists) expect(l.at(-1)).toEqual(l[0]);
+      // An unstable sort by one property only shows when two elements share it and differ elsewhere.
+      expect(new Set(lists[1].map((v) => JSON.stringify(v))).size).toBeLessThan(24);
+    }
+  });
+
+  it("hold an edge value beside plain ones, NaN as the last", () => {
+    const plan = planCases(sig({ t: "list", of: FLOAT }), { seed: 3, caseBudget: 0 });
+    const lists = plan.planned.filter((p) => p.kind === "related").map((p) => (p.case.args[0] as { v: { v: string }[] }).v);
+    expect(lists.map((l) => l.length)).toEqual([3, 3, 2, 3, 3]);
+    expect(lists.map((l) => l[1].v)).toEqual(["0", "-0", "nan", "inf", "-inf"]);
+  });
+
+  it("keep the declared shape of an object when one property of a repeat changes", () => {
+    const plan = planCases(sig({ t: "list", of: NAMED }), { seed: 4, caseBudget: 40 });
+    const people = plan.planned.flatMap((p) => (p.case.args[0] as { v: Canonical[] }).v);
+    expect(people.length).toBeGreaterThan(60);
+    for (const p of people) expect((p as { v: [Canonical, Canonical][] }).v.map(([k, v]) => [(k as { v: string }).v, v.t])).toEqual([["name", "str"], ["age", "int"]]);
+  });
+});
+
+describe("literal types", () => {
+  it("are the only values passed", () => {
+    const only = (type: CanonicalType): string[] => [...new Set(planCases(sig(type), { seed: 5, caseBudget: 60 }).cases.map((c) => String((c.args[0] as { v: unknown }).v)))].sort();
+    expect(only({ t: "str", values: ["asc", "desc"] })).toEqual(["asc", "desc"]);
+    expect(only({ t: "bool", values: ["true"] })).toEqual(["true"]);
+    expect(only({ t: "float", values: ["4", "8"] }).map(Number)).toEqual([4, 8]);
+    expect(only({ t: "int", values: ["-1", "1"] })).toEqual(["-1", "1"]);
+  });
+});
+
+describe("a second seed", () => {
+  it("adds a quarter as many random Cases and changes nothing else", () => {
+    const one = planCases(sig(STR, INT), { seed: 1, caseBudget: 40 });
+    const two = planCases(sig(STR, INT), { seed: 1, caseBudget: 40, secondSeed: 99 });
+    expect(two.planned.slice(0, one.planned.length)).toEqual(one.planned);
+    expect(two.summary.randomCases).toBe(50);
+    const added = two.planned.slice(one.planned.length);
+    expect(added.map((p) => p.case.seed)).toEqual(Array(10).fill(99));
+    expect(planCases(sig(STR, INT), { seed: 1, caseBudget: 40, secondSeed: 100 }).planned.slice(one.planned.length)).not.toEqual(added);
+  });
+});
+
+describe("strings a program needs", () => {
+  it("reach every text parameter once", () => {
+    const plan = planCases(sig(STR, INT, STR), { seed: 1, caseBudget: 0, dictionary: { params: [], strings: [], edges: ["\u0130", "abc"] } });
+    for (const i of [0, 2]) expect(plan.planned.filter((p) => p.param === i && (p.case.args[i] as { v: string }).v === "\u0130")).toHaveLength(1);
+    // "abc" is in the Edge_Set already.
+    expect(plan.planned.filter((p) => p.param === 0 && p.kind === "edge")).toHaveLength(41);
   });
 });
 
@@ -126,14 +193,14 @@ describe("integer tuples", () => {
 
   it("apply to the first two int parameters only, even with a third", () => {
     const plan = planCases(sig(FLOAT, INT, STR, INT, INT), { seed: 1, caseBudget: 0 });
-    expect(plan.summary).toMatchObject({ edgeCases: 14 + 10 + 6 + 10 + 10 + 4, tupleCases: 4 });
+    expect(plan.summary).toMatchObject({ edgeCases: 27 + 10 + 40 + 10 + 10 + 4, tupleCases: 4 });
     const tuples = plan.planned.filter((p) => p.kind === "tuple");
     expect(tuples.map((p) => [p.case.args[1], p.case.args[3]])).toEqual(TUPLES);
     // The third int parameter keeps its seeded random value.
     expect(tuples.every((p) => p.case.args[4].t === "int")).toBe(true);
     expect(tuples.map((p) => p.param)).toEqual([undefined, undefined, undefined, undefined]);
     // Tuples follow every edge Case and come before the random Cases.
-    expect(plan.planned.findIndex((p) => p.kind === "tuple")).toBe(14 + 10 + 6 + 10 + 10);
+    expect(plan.planned.findIndex((p) => p.kind === "tuple")).toBe(27 + 10 + 40 + 10 + 10);
   });
 
   it("are absent with fewer than two parameters declared exactly int", () => {
@@ -281,9 +348,9 @@ describe("Fuzzer in the engine run", () => {
     if (r.status !== "verdict") throw new Error(r.message);
     const json = JSON.parse(readFileSync(r.files.reportJson, "utf8"));
     expect(json.seed).toBe(4_294_967_295);
-    expect(json.fuzz).toEqual({ seed: 4_294_967_295, edgeCases: 24, tupleCases: 4, randomCases: 0, unrepresentable: 0 });
-    // 24 Edge_Set Cases and 2 Real_Inputs, under 2 zones.
-    expect(json.counts).toMatchObject({ real: 4, generated: 48 });
+    expect(json.fuzz).toEqual({ seed: 4_294_967_295, edgeCases: 24, tupleCases: 4, relatedCases: 1, randomCases: 0, unrepresentable: 0 });
+    // 24 Edge_Set Cases, 1 with equal arguments and 2 Real_Inputs, under 2 zones.
+    expect(json.counts).toMatchObject({ real: 4, generated: 50 });
     const md = readFileSync(r.files.reportMarkdown, "utf8");
     expect(md).toContain("- Fuzzer seed: 4294967295\n");
     expect(md).toContain("## Fuzzer\n\nSeed 4294967295: 24 Edge_Set Cases (4 integer tuples), 0 random Cases, 0 unrepresentable.\n");
@@ -339,7 +406,7 @@ describe("Fuzzer in the engine run", () => {
     const r = await runEngine(options(project, "add", { typeMap: INT32, log, config: { caseBudget: 5 } }));
     if (r.status !== "verdict") throw new Error(r.message);
     expect(r).toMatchObject({ verdict: "failed", failingCheck: "divergence" });
-    expect(r.report.fuzz).toMatchObject({ edgeCases: 24, randomCases: 5, unrepresentable: 10 });
+    expect(r.report.fuzz).toMatchObject({ edgeCases: 24, randomCases: 5 + 2, unrepresentable: 10 });
 
     const tooWide = ["-9223372036854775808", "9223372036854775807", "9007199254740991", "9007199254740992", "9007199254740993"];
     const listed = r.report.divergences
@@ -359,7 +426,7 @@ describe("Fuzzer in the engine run", () => {
     expect(md).toContain(
       '- Not sent: `args[1]` (b) = `{"t":"int","v":"9223372036854775807"}` (int) cannot be represented as target type int32: outside the int32 range -2147483648 to 2147483647',
     );
-    expect(md).toContain("Seed 7: 24 Edge_Set Cases (4 integer tuples), 5 random Cases, 10 unrepresentable.");
+    expect(md).toContain("Seed 7: 24 Edge_Set Cases (4 integer tuples), 7 random Cases, 10 unrepresentable.");
   });
 });
 
@@ -380,7 +447,7 @@ describe("unrepresentable per Type_Map", () => {
     }
     // Only empty lists carry no undefined member and are sent.
     expect(nested.cases.every((c) => (c.args[0] as { v: Canonical[] }).v.length === 0)).toBe(true);
-    expect(nested.cases.length + nested.unrepresentable.length).toBe(40);
+    expect(nested.cases.length + nested.unrepresentable.length).toBe(2 + 40);
 
     const noRow = fixtureTypeMap().filter((r) => r.canonical !== "datetime");
     const dt = planCases(sig(BOOL, DATETIME), { seed: 1, caseBudget: 2, typeMap: noRow });
@@ -401,10 +468,70 @@ describe("unrepresentable per Type_Map", () => {
     const long = plan.unrepresentable[5].unrepresentable!;
     expect(long.valueText).toBe(`${`{"t":"str","v":"${"a".repeat(10_000)}"}`.slice(0, 200)}...`);
     expect(plan.unrepresentable[0].unrepresentable!.valueText).toBe('{"t":"str","v":""}');
-    expect(plan.summary.unrepresentable).toBe(6);
+    expect(plan.summary.unrepresentable).toBe(41);
     expect(plan.cases).toEqual([]);
   });
 });
+
+describe("related Cases", () => {
+  const related = (params: CanonicalType[], strings: string[] = []) =>
+    planCases(sig(...params), { seed: 3, caseBudget: 0, dictionary: { strings: [], params: params.map(() => strings), edges: [] } }).planned.filter((p) => p.kind === "related");
+
+  it("give two parameters, and two properties, of one type the same value", () => {
+    const pairs = related([FLOAT, BOOL, FLOAT]);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0].case.args[2]).toEqual(pairs[0].case.args[0]);
+    const range: CanonicalType = { t: "map", key: STR, value: INT, fields: [{ name: "start", type: INT }, { name: "end", type: INT }, { name: "name", type: STR }] };
+    const [span] = related([range]).map((p) => new Map((p.case.args[0] as { v: [{ v: string }, Canonical][] }).v.map(([k, v]) => [k.v, v])));
+    expect(span.get("end")).toEqual(span.get("start"));
+    expect([...span.keys()]).toEqual(["start", "end", "name"]);
+  });
+
+  it("swap and repeat the parts of a known text, one text per shape", () => {
+    const texts = related([STR], ["1-5", "20-30", "x", "ab, cd"]).map((p) => (p.case.args[0] as { v: string }).v);
+    expect(texts).toEqual(["20-20", "ab, ab", "30-30", "cd, cd", "30-20", "cd, ab", "020-30", SIGNS]);
+  });
+
+  it("show a list of characters joined with a comma instead of nothing, whatever the seed", () => {
+    const options: CanonicalType = { t: "map", key: STR, value: STR, fields: [{ name: "all", type: BOOL, optional: true }, { name: "keep", type: { t: "list", of: STR }, optional: true }] };
+    type Options = { all?: boolean; keep?: string[] };
+    const clean = (separator: string, text: string, o: Options): string => (o.all === true ? text : [...text].filter((c) => /[a-z0-9]/i.test(c) || (o.keep ?? []).join(separator).includes(c)).join(""));
+    for (let seed = 0; seed < 20; seed++) {
+      const calls = planCases(sig(STR, options), { seed, caseBudget: 0 }).cases.map((c) => decodeArgs(c.args) as [string, Options]);
+      expect(calls.some(([text, o]) => clean(",", text, o) !== clean("", text, o))).toBe(true);
+    }
+  });
+
+  it("make two parts of one object or tuple equal, also inside a list", () => {
+    const point: CanonicalType = { t: "map", key: STR, value: INT, fields: [{ name: "x", type: INT }, { name: "y", type: INT }] };
+    const pair: CanonicalType = { t: "list", of: STR, items: [STR, STR] };
+    const equalParts = (v: unknown): boolean => {
+      const [a, b] = Object.values(v as Record<string, unknown>);
+      return a !== undefined && a === b;
+    };
+    for (const part of [point, pair]) {
+      expect(related([part]).some((p) => equalParts(decodeArgs(p.case.args)[0]))).toBe(true);
+      const lists = related([{ t: "list", of: part }]).map((p) => decodeArgs(p.case.args)[0] as unknown[]);
+      expect(lists.some((l) => l.length === 3 && equalParts(l[1]))).toBe(true);
+    }
+  });
+
+  it("try the text with all signs once with every option of the same object, and inside a list", () => {
+    const one: CanonicalType = { t: "map", key: STR, value: STR, fields: [{ name: "text", type: STR }, { name: "mode", type: { t: "str", values: ["html", "url"] } }, { name: "strict", type: BOOL, optional: true }] };
+    const calls = planCases(sig(one), { seed: 1, caseBudget: 0 }).planned.filter((p) => p.kind === "related").map((p) => decodeArgs(p.case.args)[0] as Record<string, unknown>);
+    const signs = calls.filter((c) => c.text === SIGNS);
+    expect(signs.map((c) => c.mode)).toEqual(expect.arrayContaining(["html", "url"]));
+    expect(signs.map((c) => c.strict)).toEqual(expect.arrayContaining([true, false]));
+    const lists = planCases(sig({ t: "list", of: STR }), { seed: 1, caseBudget: 0 }).planned.map((p) => JSON.stringify(decodeArgs(p.case.args)[0]));
+    expect(lists).toContain(JSON.stringify([SIGNS, "-"]));
+  });
+});
+
+/** Arguments as plain values. */
+function decodeArgs(args: readonly Canonical[]): unknown[] {
+  const plain = (c: Canonical): unknown => (c.t === "list" ? c.v.map(plain) : c.t === "map" ? Object.fromEntries(c.v.map(([k, v]) => [(k as { v: string }).v, plain(v)])) : c.t === "null" || c.t === "undefined" ? undefined : c.v);
+  return args.map(plain);
+}
 
 // ---------------------------------------------------------------------------
 // Golden Cases for seed 1 (Requirement 7.9)
@@ -440,6 +567,8 @@ function goldenText(): string {
 
 describe("golden Cases for seed 1", () => {
   it("match tests/fixtures/fuzzer/golden-seed-1.json byte for byte", () => {
+    // REWA_UPDATE_GOLDEN=1 rewrites the file after a wanted change of the generator.
+    if (process.env.REWA_UPDATE_GOLDEN === "1") writeFileSync(GOLDEN_PATH, goldenText());
     const expected = readFileSync(GOLDEN_PATH);
     const actual = Buffer.from(goldenText(), "utf8");
     expect(expected.includes(0x0d)).toBe(false);
@@ -449,8 +578,8 @@ describe("golden Cases for seed 1", () => {
 
   it("cover every Case kind of the fixed signature", () => {
     const doc = JSON.parse(readFileSync(GOLDEN_PATH, "utf8"));
-    expect(doc.summary).toEqual({ seed: 1, edgeCases: 10 + 10 + 14 + 6 + 8 + 4, tupleCases: 4, randomCases: 12, unrepresentable: 0 });
-    expect(doc.cases).toHaveLength(64);
-    expect(doc.cases.map((c: { kind: string }) => c.kind)).toEqual([...Array(48).fill("edge"), ...Array(4).fill("tuple"), ...Array(12).fill("random")]);
+    expect(doc.summary).toEqual({ seed: 1, edgeCases: 10 + 10 + 27 + 40 + 8 + 2 + 4, tupleCases: 4, relatedCases: 1 + 3, randomCases: 12, unrepresentable: 0 });
+    expect(doc.cases).toHaveLength(117);
+    expect(doc.cases.map((c: { kind: string }) => c.kind)).toEqual([...Array(97).fill("edge"), ...Array(4).fill("tuple"), "related", ...Array(12).fill("random"), ...Array(3).fill("related")]);
   });
 });

@@ -17,8 +17,8 @@
 // 4. Each entry in file order. An "unrecordable" entry is not replayed and is
 //    listed (Requirement 5.1). Every other entry runs under the Trace_File's
 //    instant, seed and variables and under the entry's own zone and locale
-//    (Requirement 6.4), twice, in two separate `runCase` calls; each adapter
-//    call starts a fresh child with the 10 s limit (Requirement 2.7). Two
+//    (Requirement 6.4), twice, in two separate processes, as the Recorder does
+//    (`observePairs`), with the 10 s limit per Case (Requirement 2.7). Two
 //    runs that differ in any field give a Nondeterminism_Signal naming the
 //    Case and the fields; the port fails, and replay goes on so every Case is
 //    still compared (Requirement 6.7). An adapter that returns no Observation
@@ -36,15 +36,15 @@
 //
 // Language-neutral by rule (Requirement 2.2): nothing here names a language.
 
-import type { CaseEnv, TargetAdapter } from "../adapters/types.js";
+import type { CaseEnv, SourceAdapter, TargetAdapter } from "../adapters/types.js";
 import type { AuditLog } from "../audit.js";
 import { type Canonical, hasHoles, hasUndefinedElement } from "./canonical.js";
 import { type CaseComparison, type DifferOptions, compareCases } from "./differ.js";
 import { combinations } from "./pinned-env.js";
-import { type NondeterminismSignal, observationDiff } from "./recorder.js";
+import { type NondeterminismSignal, caseBatch, observationDiff, observePairs } from "./recorder.js";
 import { unitId } from "./run-config.js";
 import { TRACE_FORMAT_VERSION, type TraceError, type TraceMeta, parseTrace, traceDigest } from "./trace-codec.js";
-import type { CaseOrigin, Divergence, Observation, ObservationView, TraceEntry, UnitSignature } from "./types.js";
+import type { Case, CaseOrigin, Divergence, Observation, ObservationView, TraceEntry, UnitSignature } from "./types.js";
 
 /** Audit_Log `engine` field of every Replayer event. */
 export const REPLAYER_ENGINE = "replayer";
@@ -134,6 +134,8 @@ export type ReplayResult =
       notReplayed: NotReplayedCase[];
       counts: ReplayCounts;
       byCombo: ReplayComboCount[];
+      /** Answers of the port in one process depend on the calls made there before them. */
+      orderMatters?: true;
     };
 
 // ---------------------------------------------------------------------------
@@ -274,6 +276,7 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
   const comparisons: CaseComparison[] = [];
   const nondeterminism: NondeterminismSignal[] = [];
   const notReplayed: NotReplayedCase[] = [];
+  const jobs: { e: RecordedEntry; cs: Case; env: CaseEnv }[] = [];
 
   for (const e of entries) {
     if (!isRecorded(e)) {
@@ -294,8 +297,23 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
     }
     const env: CaseEnv = { instant: meta.env.instant, zone: e.zone, locale: e.locale, seed: meta.env.seed, vars: { ...meta.env.vars } };
     const cs = { origin: e.origin, ...(e.seed !== undefined ? { seed: e.seed } : {}), args: e.args };
-    const first: ObservationView = await opts.adapter.runCase(opts.portDir, opts.signature, cs, env);
-    const second: ObservationView = await opts.adapter.runCase(opts.portDir, opts.signature, cs, env);
+    jobs.push({ e, cs, env });
+  }
+
+  let orderMatters = false;
+  const pairs = await observePairs(jobs, ({ cs, env }) => opts.adapter.runCase(opts.portDir, opts.signature, cs, env), {
+    together: caseBatch(opts.adapter, opts.portDir, opts.signature),
+    stopAtHang: true,
+    orderMatters: () => (orderMatters = true),
+  });
+  for (let i = 0; i < jobs.length; i++) {
+    const { e } = jobs[i];
+    const pair = pairs[i];
+    if (pair === undefined) {
+      notReplayed.push({ origin: e.origin, args: e.args, zone: e.zone, locale: e.locale, reason: "not run: the port did not finish an earlier Case" });
+      continue;
+    }
+    const [first, second] = pair;
     const fields = observationDiff(first, second);
     if (fields.length > 0) {
       nondeterminism.push({
@@ -342,5 +360,41 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
     notReplayed,
     counts,
     byCombo,
+    ...(orderMatters ? { orderMatters } : {}),
   };
+}
+
+/**
+ * The compared Cases once more, all calls in one process on each side and in
+ * the same order: what either side keeps between calls (a counter, a list that
+ * is not cleared) shows only here, because every compared Case ran in a
+ * process of its own. Undefined where an adapter cannot run Cases together.
+ */
+export async function replayInOneProcess(o: {
+  comparisons: readonly CaseComparison[];
+  source: SourceAdapter;
+  repoRoot: string;
+  target: TargetAdapter;
+  portDir: string;
+  signature: UnitSignature;
+  env: TraceMeta["env"];
+  differ: DifferOptions;
+}): Promise<Divergence[] | undefined> {
+  const source = caseBatch(o.source, o.repoRoot, o.signature);
+  const target = caseBatch(o.target, o.portDir, o.signature);
+  if (source === undefined || target === undefined) return undefined;
+  const found: Divergence[] = [];
+  for (const { zone, locale } of combinations(o.env)) {
+    const calls = o.comparisons.filter((c) => c.zone === zone && c.locale === locale);
+    const env: CaseEnv = { instant: o.env.instant, zone, locale, seed: o.env.seed, vars: { ...o.env.vars } };
+    const jobs = calls.map((c) => ({ cs: { origin: c.origin, args: c.case }, env }));
+    const [want, got] = [await source(jobs), await target(jobs)];
+    calls.forEach((c, i) => {
+      const [s, t] = [want[i], got[i]];
+      if (s === undefined || s.kind === "missing" || t === undefined) return;
+      const d = compareCases([{ ...c, source: s, target: t }], o.differ)[0];
+      if (d !== undefined) found.push({ ...d, after: i });
+    });
+  }
+  return found;
 }

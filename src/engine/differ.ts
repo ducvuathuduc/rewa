@@ -28,6 +28,7 @@
 import type { AdapterPair, ErrorMapRow } from "../adapters/types.js";
 import type { Canonical } from "./canonical.js";
 import { type NumericPolicy, type ValueDiff, diffValues, intBoundsFromTypeMap } from "./numeric-policy.js";
+import { TIMEOUT_KIND } from "./child-runner.js";
 import { type RunConfig, matchesMessages } from "./run-config.js";
 import { encodeCanonical } from "./trace-codec.js";
 import type { CaseOrigin, Divergence, DivergenceDetail, DivergenceKind, MutatedArg, Observation, ObservationView } from "./types.js";
@@ -38,10 +39,14 @@ export interface DifferOptions {
   policy: NumericPolicy;
   /** Message matching set for the Unit in the run configuration (Requirement 9.4). */
   messageMatching: boolean;
+  /** Whether the program's own source wrote this error message; such a message is compared without being asked for. */
+  authored?: (message: string) => boolean;
+  /** `AdapterPair.utf8Text`. */
+  utf8Text?: true;
 }
 
 /** Differ options for one Unit from its Adapter_Pair and the run configuration. */
-export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap">, config: RunConfig, unit: string): DifferOptions {
+export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "utf8Text">, config: RunConfig, unit: string): DifferOptions {
   const t = config.floatTolerance[unit];
   const intBounds = intBoundsFromTypeMap(pair.typeMap);
   return {
@@ -51,7 +56,32 @@ export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap">, c
       ...(intBounds === undefined ? {} : { intBounds }),
     },
     messageMatching: matchesMessages(config, unit),
+    ...(pair.utf8Text === undefined ? {} : { utf8Text: pair.utf8Text }),
   };
+}
+
+/** What a UTF-8 string holds in place of a lone surrogate. */
+const utf8 = (s: string): string => s.replace(/\p{Cs}/gu, "\ufffd");
+
+function utf8Value(c: Canonical): Canonical {
+  switch (c.t) {
+    case "str":
+      return { ...c, v: utf8(c.v) };
+    case "list":
+    case "set":
+      return { ...c, v: c.v.map(utf8Value) } as Canonical;
+    case "map":
+      return { ...c, v: c.v.map(([k, v]): [Canonical, Canonical] => [utf8Value(k), utf8Value(v)]) };
+    default:
+      return c;
+  }
+}
+
+/** The Observation as a language with UTF-8 strings can give it; the same object when nothing changes. */
+export function utf8Observation(o: Observation): Observation {
+  if (!/\\ud[89a-f][0-9a-f]{2}/i.test(JSON.stringify(o))) return o;
+  const rest = { stdout: utf8(o.stdout), mutated: o.mutated.map((m) => ({ ...m, value: utf8Value(m.value) })) };
+  return o.kind === "return" ? { ...o, value: utf8Value(o.value), ...rest } : { ...o, error: { ...o.error, message: utf8(o.error.message) }, ...rest };
 }
 
 /** One replayed Case: the recorded source Observation and what the target gave. */
@@ -73,6 +103,25 @@ export function normalizeStdout(s: string): string {
 /** Target kind the Error_Map gives for a source kind (exact type name), or undefined when unmapped. */
 export function expectedTargetKind(errorMap: readonly ErrorMapRow[], sourceKind: string): string | undefined {
   return errorMap.find((r) => r.source === sourceKind)?.target;
+}
+
+/** What a runner calls a Rust panic. */
+const PANIC_KIND = "panic";
+
+/** An error class by the name its author gave it: InvalidVersionError and InvalidVersionException are one. */
+const authoredName = (kind: string): string => kind.replace(/(?<=.)(?:Error|Exception)$/, "").toLowerCase();
+
+/**
+ * Whether a port may answer `target` where the original threw `source`: as
+ * mapped, or its own class of the same name. Two runs that REWA had to stop
+ * show nothing about each other, so a time limit is not such a name.
+ */
+export function sameError(errorMap: readonly ErrorMapRow[], source: string, target: string): boolean {
+  const row = errorMap.find((r) => r.source === source) ?? (source === TIMEOUT_KIND ? undefined : errorMap.find((r) => r.source === "*"));
+  if (row?.target === target || row?.accepts?.includes(target) === true) return true;
+  // `*`: any error the port's author named, but not another one the original's language has, and not a crash.
+  if (row?.accepts?.includes("*") === true && target !== PANIC_KIND && !errorMap.some((r) => r.source === target)) return true;
+  return source !== TIMEOUT_KIND && (row === undefined || row.accepts !== undefined) && authoredName(source) === authoredName(target);
 }
 
 /** Trace_Codec text of a value (Requirement 8.9). */
@@ -97,9 +146,9 @@ function valueDetail(d: ValueDiff, policy: NumericPolicy): NonNullable<Divergenc
   };
 }
 
-function mutationDiffs(c: CaseComparison, target: Observation, policy: NumericPolicy): NonNullable<DivergenceDetail["mutated"]> {
+function mutationDiffs(c: CaseComparison, source: Observation, target: Observation, policy: NumericPolicy): NonNullable<DivergenceDetail["mutated"]> {
   const byPos = (xs: readonly MutatedArg[]) => new Map(xs.map((m) => [m.position, m]));
-  const src = byPos(c.source.mutated);
+  const src = byPos(source.mutated);
   const tgt = byPos(target.mutated);
   const positions = [...new Set([...src.keys(), ...tgt.keys()])].sort((a, b) => a - b);
   const out: NonNullable<DivergenceDetail["mutated"]> = [];
@@ -121,7 +170,7 @@ function mutationDiffs(c: CaseComparison, target: Observation, policy: NumericPo
 
 /** Compare one Case. Returns its one Divergence, or undefined when the Observations agree. */
 export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence | undefined {
-  const src = c.source;
+  const src = opts.utf8Text ? utf8Observation(c.source) : c.source;
   const tgt = c.target;
   const fields: string[] = [];
   const detail: DivergenceDetail = {};
@@ -138,9 +187,8 @@ export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence 
   // Errors (Requirements 9.3-9.5).
   const expected = src.kind === "throw" ? expectedTargetKind(opts.errorMap, src.error.kind) : undefined;
   if (src.kind === "throw" && tgt.kind === "throw") {
-    if (expected === undefined) hit("error kind", "unmapped error");
-    else if (expected !== tgt.error.kind) hit("error kind", "error kind");
-    else if (opts.messageMatching && src.error.message !== tgt.error.message) hit("error message", "error message");
+    if (!sameError(opts.errorMap, src.error.kind, tgt.error.kind)) hit("error kind", expected === undefined ? "unmapped error" : "error kind");
+    else if (src.error.message !== tgt.error.message && (opts.messageMatching || opts.authored?.(src.error.message))) hit("error message", "error message");
   }
 
   // Returned value (Requirements 8.1-8.5, 8.8).
@@ -154,7 +202,7 @@ export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence 
     // Stdout (Requirement 5.2).
     if (normalizeStdout(src.stdout) !== normalizeStdout(tgt.stdout)) hit("stdout", "value");
     // Mutable-argument post-call state (Requirement 36.2).
-    const mutated = mutationDiffs(c, tgt, opts.policy);
+    const mutated = mutationDiffs(c, src, tgt, opts.policy);
     for (const m of mutated) hit(`mutated[${m.position}]`, "mutation");
     if (mutated.length > 0) detail.mutated = mutated;
   }
@@ -182,7 +230,7 @@ export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence 
     locale: c.locale,
     kind,
     fields,
-    source: src,
+    source: c.source,
     target: tgt,
     ...(c.shrunkFrom === undefined ? {} : { shrunkFrom: c.shrunkFrom }),
     detail,

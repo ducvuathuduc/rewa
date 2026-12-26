@@ -28,7 +28,7 @@ import {
   float,
   int,
   list,
-  map,
+  entriesOf,
   parseFloatText,
   set,
   str,
@@ -180,21 +180,22 @@ export function shrinkCandidates(c: Canonical): Canonical[] {
       return [...shorter(c.v), ...memberSteps(c.v).filter(unique)].map((v) => set(v));
     case "map": {
       const entries = c.v;
-      const out: [Canonical, Canonical][][] = shorter(entries);
+      // The properties of an object belong to its declared type; only their values get simpler.
+      const out: [Canonical, Canonical][][] = c.object === undefined ? shorter(entries) : [];
       entries.forEach(([k, v], i) => {
         for (const cv of shrinkCandidates(v).slice(0, MEMBER_CANDIDATES)) {
           const next = [...entries];
           next[i] = [k, cv];
           out.push(next);
         }
-        for (const ck of shrinkCandidates(k).slice(0, MEMBER_CANDIDATES)) {
+        for (const ck of c.object === undefined ? shrinkCandidates(k).slice(0, MEMBER_CANDIDATES) : []) {
           if (entries.some(([o], j) => j !== i && canonicalEquals(o, ck))) continue;
           const next = [...entries];
           next[i] = [ck, v];
           out.push(next);
         }
       });
-      return out.map((e) => map(e));
+      return out.map((e) => entriesOf(e, c));
     }
   }
 }

@@ -1,9 +1,9 @@
-// Child-process runner for one Case (task 4.1; Requirements 2.7, 2.8, 3.2, 3.7, 6.9;
+// Child-process runner for Cases (task 4.1; Requirements 2.7, 2.8, 3.2, 3.7, 6.9;
 // design "Runner harness protocol and pinned-environment injection").
 //
-// The parent starts a fresh child per Case, writes one Case line to its stdin,
-// closes stdin and reads one Observation line from its stdout. Rules enforced
-// here, for every adapter:
+// The parent writes Case lines to a child's stdin, closes stdin and reads one
+// Observation line per Case from its stdout: one Case per child, or a list of
+// them (`runCasesInChild`). Rules enforced here, for every adapter:
 //
 // - Environment (Requirement 6.9): the child gets only the user-declared
 //   Pinned_Environment variables and the toolchain variables named in the
@@ -148,16 +148,33 @@ export interface RunChildOptions {
   stdin: string;
   env: Record<string, string>;
   timeoutMs?: number;
+  /**
+   * The child runs several Cases and answers each one. The wall limit is then
+   * `FIRST_OUTPUT_MS` for the first answer and `LATER_OUTPUT_MS` for each
+   * answer after it, when `timeoutMs` is not shorter: a Case that needs more
+   * gets the full limit in a child of its own.
+   */
+  limitPerOutput?: boolean;
   /** Raw stdout bytes after which the child is stopped. */
   rawStdoutLimitBytes?: number;
+  /** Raw stderr bytes to keep, the last ones. Default: 64 KiB, enough for a reason. */
+  keepStderrBytes?: number;
   platform?: NodeJS.Platform;
 }
 
+/** The stderr bytes that were kept; `cut` when there were more. */
+export interface RawStderr {
+  bytes: Buffer;
+  cut: boolean;
+}
+
 export type ChildRun =
-  | { kind: "exited"; code: number | null; signal: NodeJS.Signals | null; stdout: Buffer; stderr: string; elapsedMs: number }
+  | { kind: "exited"; code: number | null; signal: NodeJS.Signals | null; stdout: Buffer; stderr: string; stderrRaw: RawStderr; elapsedMs: number }
   | {
       kind: "timeout";
+      stdout: Buffer;
       stderr: string;
+      stderrRaw: RawStderr;
       elapsedMs: number;
       /** Milliseconds from the kill to the closing of the child's pipes; undefined if they did not close within the grace. */
       treeEndedMs: number | undefined;
@@ -170,6 +187,7 @@ export function runChild(cmd: ChildCommand, opts: RunChildOptions): Promise<Chil
   const platform = opts.platform ?? process.platform;
   const timeoutMs = opts.timeoutMs ?? CASE_TIME_LIMIT_MS;
   const rawLimit = opts.rawStdoutLimitBytes ?? rawStdoutLimit();
+  const keepStderr = opts.keepStderrBytes ?? STDERR_KEEP_BYTES;
 
   return new Promise<ChildRun>((resolve) => {
     const started = Date.now();
@@ -191,6 +209,7 @@ export function runChild(cmd: ChildCommand, opts: RunChildOptions): Promise<Chil
     const out: Buffer[] = [];
     let outBytes = 0;
     let err = Buffer.alloc(0);
+    let errCut = false;
     let stopped: "timeout" | "stdout limit" | undefined;
     let killedAt = 0;
     let settled = false;
@@ -215,14 +234,23 @@ export function runChild(cmd: ChildCommand, opts: RunChildOptions): Promise<Chil
         child.stdout?.destroy();
         child.stderr?.destroy();
         const elapsedMs = Date.now() - started;
-        finish(why === "timeout" ? { kind: "timeout", stderr: stderrText(), elapsedMs, treeEndedMs: undefined } : { kind: "stdout limit", stderr: stderrText(), elapsedMs });
+        finish(why === "timeout" ? { kind: "timeout", stdout: Buffer.concat(out), stderr: stderrText(), stderrRaw: { bytes: err, cut: errCut }, elapsedMs, treeEndedMs: undefined } : { kind: "stdout limit", stderr: stderrText(), elapsedMs });
       }, KILL_GRACE_MS);
     };
 
-    const wallTimer = setTimeout(() => stop("timeout"), timeoutMs);
+    let wallTimer = setTimeout(() => stop("timeout"), opts.limitPerOutput ? Math.min(timeoutMs, FIRST_OUTPUT_MS) : timeoutMs);
+    const restart = (): void => {
+      if (!opts.limitPerOutput || stopped !== undefined) return;
+      if (outBytes > 0) wallTimer.refresh();
+      else {
+        clearTimeout(wallTimer);
+        wallTimer = setTimeout(() => stop("timeout"), Math.min(timeoutMs, LATER_OUTPUT_MS));
+      }
+    };
 
     child.stdout!.on("data", (chunk: Buffer) => {
       if (stopped !== undefined) return;
+      restart();
       outBytes += chunk.length;
       if (outBytes > rawLimit) {
         stop("stdout limit");
@@ -232,7 +260,10 @@ export function runChild(cmd: ChildCommand, opts: RunChildOptions): Promise<Chil
     });
     child.stderr!.on("data", (chunk: Buffer) => {
       err = Buffer.concat([err, chunk]);
-      if (err.length > STDERR_KEEP_BYTES) err = err.subarray(err.length - STDERR_KEEP_BYTES);
+      if (err.length > keepStderr) {
+        err = err.subarray(err.length - keepStderr);
+        errCut = true;
+      }
     });
     // A child that exits before reading its stdin gives EPIPE; the exit is what counts.
     child.stdin!.on("error", () => undefined);
@@ -241,9 +272,9 @@ export function runChild(cmd: ChildCommand, opts: RunChildOptions): Promise<Chil
     });
     child.on("close", (code, signal) => {
       const elapsedMs = Date.now() - started;
-      if (stopped === "timeout") finish({ kind: "timeout", stderr: stderrText(), elapsedMs, treeEndedMs: Date.now() - killedAt });
+      if (stopped === "timeout") finish({ kind: "timeout", stdout: Buffer.concat(out), stderr: stderrText(), stderrRaw: { bytes: err, cut: errCut }, elapsedMs, treeEndedMs: Date.now() - killedAt });
       else if (stopped === "stdout limit") finish({ kind: "stdout limit", stderr: stderrText(), elapsedMs });
-      else finish({ kind: "exited", code, signal, stdout: Buffer.concat(out), stderr: stderrText(), elapsedMs });
+      else finish({ kind: "exited", code, signal, stdout: Buffer.concat(out), stderr: stderrText(), stderrRaw: { bytes: err, cut: errCut }, elapsedMs });
     });
 
     child.stdin!.end(opts.stdin, "utf-8");
@@ -316,4 +347,52 @@ export async function runCaseInChild(
       return observationFromLine(parsed.line, request, cap);
     }
   }
+}
+
+/** Limits for a child that runs several Cases (`limitPerOutput`). */
+const FIRST_OUTPUT_MS = 5_000;
+const LATER_OUTPUT_MS = 2_500;
+
+/** Says whether one more child may be started for a list of Cases, after `starts` of them of which some hung for `lostMs` together. */
+export const mayStartAgain = (starts: number, lostMs: number): boolean => starts < 40 && lostMs < 15_000;
+/** Raw stdout of a child that runs a list of Cases. */
+export const BATCH_STDOUT_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Runs Cases of one Unit in one child, in order, under one zone and locale. An
+ * entry is undefined when that Case needs a child of its own: this one ended,
+ * hung or gave no valid answer at it. The Cases after it go to a new child.
+ */
+export async function runCasesInChild(
+  cmd: ChildCommand,
+  signature: UnitSignature,
+  cases: readonly Case[],
+  env: CaseEnv,
+  opts: RunCaseOptions,
+): Promise<(ObservationView | undefined)[]> {
+  const out: (ObservationView | undefined)[] = cases.map(() => undefined);
+  const requests = cases.map((cs) => buildCaseLine(signature, cs, env));
+  let at = 0;
+  let lostMs = 0;
+  for (let starts = 0; at < cases.length && mayStartAgain(starts, lostMs); starts++) {
+    const run = await runChild(cmd, {
+      stdin: requests.slice(at).map((r) => `${encodeCaseLine(r)}\n`).join(""),
+      env: childEnv({ toolchainVars: opts.toolchainVars, vars: env.vars, parentEnv: opts.parentEnv, keyValues: opts.keyValues, platform: opts.platform }),
+      timeoutMs: opts.timeoutMs ?? CASE_TIME_LIMIT_MS,
+      limitPerOutput: true,
+      rawStdoutLimitBytes: BATCH_STDOUT_BYTES,
+      platform: opts.platform,
+    });
+    if (run.kind !== "exited" && run.kind !== "timeout") break;
+    const lines = run.stdout.toString("utf-8").split("\n").slice(0, -1);
+    if (run.kind === "timeout") lostMs += lines.length > 0 ? LATER_OUTPUT_MS : FIRST_OUTPUT_MS;
+    for (const line of lines) {
+      const parsed = at < cases.length ? parseObservationLine(line.replace(/\r$/, "")) : undefined;
+      if (parsed === undefined || !parsed.ok) break;
+      out[at] = observationFromLine(parsed.line, requests[at], opts.stdoutCapBytes ?? STDOUT_CAP_BYTES);
+      at++;
+    }
+    at++; // the Case it stopped at
+  }
+  return out;
 }

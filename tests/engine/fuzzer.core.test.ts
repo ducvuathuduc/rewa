@@ -48,6 +48,7 @@ describe("Edge_Set", () => {
     ]);
     expect(FLOAT_EDGES.map((c) => (c as { v: string }).v)).toEqual([
       "0", "-0", "nan", "inf", "-inf", "5e-324", "1.7976931348623157e308", "0.1", "0.5", "1.5", "2.5", "-0.5", "2.675", "1e21",
+      "1", "-1", "2", "10", "100", "-2.5", "1.005", "1e-7", "123456789.125", "2147483648", "4294967295", "9007199254740991", "10000000000000000",
     ]);
     const strs = STRING_EDGES.map((c) => (c as { v: string }).v);
     expect(strs.slice(0, 2)).toEqual(["", " "]);
@@ -78,10 +79,10 @@ describe("Edge_Set", () => {
 });
 
 describe("planCases", () => {
-  it("emits edges per parameter, then the integer tuples, then N random Cases", () => {
+  it("emits edges per parameter, then the integer tuples, then equal values, then N random Cases", () => {
     const plan = planCases(sig(INT, { t: "bool" }, INT), { seed: 1, caseBudget: 5 });
-    expect(plan.summary).toEqual({ seed: 1, edgeCases: 24, tupleCases: 4, randomCases: 5, unrepresentable: 0 });
-    expect(plan.planned.map((p) => p.kind)).toEqual([...Array(20).fill("edge"), ...Array(4).fill("tuple"), ...Array(5).fill("random")]);
+    expect(plan.summary).toEqual({ seed: 1, edgeCases: 24, tupleCases: 4, relatedCases: 1, randomCases: 5, unrepresentable: 0 });
+    expect(plan.planned.map((p) => p.kind)).toEqual([...Array(20).fill("edge"), ...Array(4).fill("tuple"), "related", ...Array(5).fill("random")]);
     expect(plan.planned.slice(0, 10).map((p) => p.case.args[0])).toEqual(INT_EDGES);
     expect(plan.planned.slice(10, 20).map((p) => p.case.args[2])).toEqual(INT_EDGES);
     expect(plan.planned.slice(20, 24).map((p) => [p.case.args[0], p.case.args[2]])).toEqual([
@@ -147,7 +148,7 @@ describe("planCases", () => {
   it("serves the Recorder as a CaseSource", () => {
     const f = new Fuzzer({ seed: 5, caseBudget: 2 });
     const cases = f.cases(sig(INT, INT));
-    expect(cases).toHaveLength(26);
-    expect(cases[25].args.every((a: Canonical) => a.t === "int")).toBe(true);
+    expect(cases).toHaveLength(27);
+    expect(cases[26].args.every((a: Canonical) => a.t === "int")).toBe(true);
   });
 });

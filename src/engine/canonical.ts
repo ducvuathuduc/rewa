@@ -14,19 +14,22 @@ export type Canonical =
   | { t: "undefined" }
   | { t: "bool"; v: boolean }
   /** Arbitrary precision integer as decimal digits with an optional leading "-". */
-  | { t: "int"; v: string }
+  /** `big`: on the wire only; the port declares a big integer here, so a small value is sent as one too. */
+  | { t: "int"; v: string; big?: true }
   /** IEEE-754 binary64: "nan", "inf", "-inf", "-0", or the shortest round-trip decimal text. */
   | { t: "float"; v: string }
   /**
    * Unicode code points. In memory this is a JS string; a lone surrogate is kept
    * as its own code unit (the Trace_Codec escapes it as \uXXXX on the wire).
    */
-  | { t: "str"; v: string }
+  /** `name`: on the wire only; the text is the name of an enum member as its program spells it. */
+  | { t: "str"; v: string; name?: true }
   /** Base64 of the bytes. */
   | { t: "bytes"; v: string }
   /** `holes`: sorted indices of array holes (JavaScript sparse arrays); the element there is undefined. */
   | { t: "list"; v: Canonical[]; holes?: number[] }
-  | { t: "map"; v: [Canonical, Canonical][] }
+  /** `object`: a plain object with string keys, for languages where that is not the same as a map. Not part of equality. */
+  | { t: "map"; v: [Canonical, Canonical][]; object?: true }
   | { t: "set"; v: Canonical[] }
   /** Milliseconds since the Unix epoch as an integer string, plus an optional IANA zone. */
   | { t: "datetime"; v: { ms: string; zone?: string } }
@@ -115,6 +118,9 @@ export const bytes = (b: Uint8Array): Canonical => ({ t: "bytes", v: Buffer.from
 export const list = (v: Canonical[]): Canonical => ({ t: "list", v });
 export const map = (v: [Canonical, Canonical][]): Canonical => ({ t: "map", v });
 export const set = (v: Canonical[]): Canonical => ({ t: "set", v });
+export const object = (v: [string, Canonical][]): Canonical => ({ t: "map", v: v.map(([k, x]) => [str(k), x]), object: true });
+/** `v` as the entries of `of`: a plain object stays one. */
+export const entriesOf = (v: [Canonical, Canonical][], of: { object?: true }): Canonical => (of.object === undefined ? { t: "map", v } : { t: "map", v, object: true });
 export const datetime = (ms: bigint | number | string, zone?: string): Canonical => ({
   t: "datetime",
   v: zone === undefined ? { ms: intValue(String(ms)).toString() } : { ms: intValue(String(ms)).toString(), zone },

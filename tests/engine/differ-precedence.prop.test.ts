@@ -173,7 +173,9 @@ function build(m: Material): Built {
   const hits: [string, DivergenceKind][] = [];
   if (target.kind === "missing" || target.kind !== source.kind) hits.push(["outcome", "outcome"]);
   if (source.kind === "throw" && target.kind === "throw") {
-    if (p.error === "unmapped") hits.push(["error kind", "unmapped error"]);
+    // A class the author named the same in both languages stands for itself; a time limit is no such name.
+    const bare = (kind: string): string => kind.replace(/(?<=.)(?:Error|Exception)$/, "").toLowerCase();
+    if (p.error === "unmapped" && (sk === "timeout" || bare(sk) !== bare(mappedTarget))) hits.push(["error kind", "unmapped error"]);
     else if (p.error === "mapped-mismatch") hits.push(["error kind", "error kind"]);
     else if (p.messageMatching && p.messageDiffers) hits.push(["error message", "error message"]);
   }

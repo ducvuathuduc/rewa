@@ -13,6 +13,7 @@
 //   any Stub_Gate marker                       -> "failed", check "stub"
 //   zero Cases replayed (or no usable trace)   -> "failed", check "no cases"
 //   any Divergence or target nondeterminism    -> "failed", check "divergence"
+//   every recorded Case threw in the source    -> "failed", check "no cases"
 //   otherwise                                  -> "parity"
 //
 // The checks are taken in that order and the first failing one is named
@@ -48,6 +49,12 @@ export interface GateInput {
    * array holes, a target without holes). Parity over the rest is not parity.
    */
   uncompared?: { count: number; reason: string };
+  /**
+   * How the recorded source runs ended, for a Unit with parameters. When every
+   * one threw, no returned value was compared and parity would only cover the
+   * error path.
+   */
+  outcomes?: { returned: number; threw: number };
 }
 
 export interface GateDecision {
@@ -91,6 +98,9 @@ export function decideVerdict(input: GateInput): GateDecision {
   }
   if (input.uncompared !== undefined && input.uncompared.count > 0) {
     return failed("no cases", `${input.uncompared.count} recorded Case${input.uncompared.count === 1 ? "" : "s"} could not be compared: ${input.uncompared.reason}`);
+  }
+  if (input.outcomes !== undefined && input.outcomes.returned === 0 && input.outcomes.threw > 0) {
+    return failed("no cases", `every recorded Case threw in the source (${input.outcomes.threw}), so no returned value was compared: add a fixture with inputs the function accepts`);
   }
   return { verdict: "parity", reason: `${input.replayed} Case run${input.replayed === 1 ? "" : "s"} replayed with zero Divergences`, exitCode: 0 };
 }

@@ -14,8 +14,11 @@
 //    task 9.1, under the case budget of Requirement 7.6). They are not deduped.
 // 4. Every Case runs once per (zone, locale) of the Pinned_Environment cross
 //    product, zone-major (Requirement 6.4). Each run is done twice, in two
-//    separate `runCase` calls (each adapter call starts a fresh child). Any
-//    field that differs between the two is a Nondeterminism_Signal: the run
+//    separate processes (`observePairs`). An adapter with `runCases` runs a list
+//    of Cases per process: one process takes them in order, one backwards, and a
+//    sample is repeated in processes of its own. Any difference there, or a Case
+//    such a process cannot finish, falls back to a process per Case. Any
+//    field that differs between the two runs is a Nondeterminism_Signal: the run
 //    stops, writes no Trace_File and sends the Unit to the Refuse_Path
 //    (Requirement 6.6). When both runs give no Observation the entry is
 //    "unrecordable" with the adapter's reason (Requirement 3.7).
@@ -37,11 +40,13 @@ import { readFileSync } from "node:fs";
 import type { CaseEnv, SourceAdapter } from "../adapters/types.js";
 import { currentKeyValues } from "../config.js";
 import { type Canonical, canonicalEquals } from "./canonical.js";
+import { TIMEOUT_KIND } from "./child-runner.js";
 import { type FixtureFileError, fixtureEvidence, parseFixtureFile } from "./fixture-file.js";
+import { inParallel } from "./parallel.js";
 import { combinations } from "./pinned-env.js";
 import { unitId } from "./run-config.js";
 import { GuardBlockedError, type Sandbox } from "./sandbox.js";
-import { type Toolchain, type TraceCounts, TraceCodecError, countEntries, parseTrace, printTrace, traceDigest, TRACE_FORMAT_HOLES } from "./trace-codec.js";
+import { type Toolchain, type TraceCounts, TraceCodecError, countEntries, parseTrace, printTrace, traceDigest, TRACE_FORMAT_HOLES, TRACE_LIMITS } from "./trace-codec.js";
 import type { Case, CaseOrigin, MutatedArg, ObservationView, PinnedEnv, TraceEntry, UnitRef, UnitSignature } from "./types.js";
 
 /** Audit_Log `engine` field of every Recorder event. */
@@ -119,6 +124,12 @@ interface Summary {
   skippedRealInputs: number;
   /** Real_Inputs dropped as equal to an earlier one. */
   duplicateRealInputs: number;
+  /** Runs of Generated_Inputs the source did not answer in time; they are not in the Trace_File. */
+  unansweredGenerated: number;
+  /** Runs of Generated_Inputs whose answer is too large to keep; they are not in the Trace_File. */
+  oversizedGenerated: number;
+  /** Answers of the source in one process depend on the calls made there before them. */
+  orderMatters?: true;
 }
 
 export type RecordResult =
@@ -206,20 +217,167 @@ function caseText(args: readonly Canonical[]): string {
   return s.length > 200 ? `${s.slice(0, 200)}...` : s;
 }
 
+type ObservedPair = [first: ObservationView, second: ObservationView];
+
+const unstable = ([a, b]: ObservedPair): boolean => observationDiff(a, b).length > 0;
+const timedOut = (o: ObservationView): boolean => o.kind === "throw" && o.error.kind === TIMEOUT_KIND;
+
+/** One Case under one zone and locale. */
+export interface CaseRun {
+  cs: Case;
+  env: CaseEnv;
+}
+
+/** Runs jobs that share a zone and a locale in one process, in the given order; undefined where a job needs its own. */
+type RunTogether<J> = (jobs: readonly J[]) => Promise<(ObservationView | undefined)[]>;
+
+export interface PairOptions<J> {
+  together?: RunTogether<J>;
+  /** End at the first job confirmed unstable. */
+  untilUnstable?: boolean;
+  /** Jobs nobody asked for: one that does not finish is left out instead of run again. */
+  optional?: (job: J) => boolean;
+  /** Once a job hangs even with the machine to itself, the jobs without an answer are left out. */
+  stopAtHang?: boolean;
+  /** Told when answers in one process depend on the calls made there before them. */
+  orderMatters?: () => void;
+}
+
+/** Below this many jobs, a process for each costs less than the check of a shared one. */
+const MIN_TOGETHER = 10;
+/** Jobs repeated in processes of their own to confirm the shared ones. */
+const SAMPLE = 6;
+
 /**
- * Runs one Case under one (zone, locale) twice (Requirement 6.6) and returns
- * its Trace entry, or the Nondeterminism_Signal when the two runs differ.
+ * Runs all jobs in two processes, one in order and one backwards, and repeats
+ * a sample in processes of their own. A Unit whose result depends on the calls
+ * before it gives different answers in the two orders; undefined then, and the
+ * caller runs every job by itself. Jobs a shared process could not finish are
+ * run by `observePairs`.
  */
-async function observeTwice(
-  adapter: SourceAdapter,
-  repoRoot: string,
-  signature: UnitSignature,
+async function observeTogether<J extends CaseRun>(
+  jobs: readonly J[],
+  run: (job: J) => Promise<ObservationView>,
+  together: RunTogether<J>,
+  { optional, stopAtHang, orderMatters }: PairOptions<J>,
+): Promise<(ObservedPair | undefined)[] | undefined> {
+  if (jobs.length < MIN_TOGETHER) return undefined;
+  const groups = new Map<string, number[]>();
+  jobs.forEach((job, i) => {
+    const key = `${job.env.zone}|${job.env.locale}`;
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  });
+  const orders = [...groups.values()].flatMap((ids) => {
+    const back = [...ids].reverse();
+    // One extra call when the count is odd: no job may keep the parity of its position, or a toggle would look stable.
+    return [{ ids, extra: false }, { ids: back.length % 2 === 1 ? [back[0], ...back] : back, extra: back.length % 2 === 1 }];
+  });
+  const answers = await inParallel(orders, ({ ids }) => together(ids.map((i) => jobs[i])));
+  const seen: (ObservationView | undefined)[][] = jobs.map(() => []);
+  orders.forEach(({ ids, extra }, n) => ids.forEach((i, k) => {
+    if (!(extra && k === 0)) seen[i].push(answers[n][k]);
+  }));
+
+  const pairs: (ObservedPair | undefined)[] = jobs.map(() => undefined);
+  let alone: number[] = [];
+  const silent: number[] = [];
+  for (let i = 0; i < jobs.length; i++) {
+    const [first, second] = seen[i];
+    if (first === undefined && second === undefined) {
+      if (!optional?.(jobs[i])) silent.push(i);
+    } else if (first === undefined || second === undefined) alone.push(i);
+    else if (unstable([first, second])) return void orderMatters?.();
+    else pairs[i] = [first, second];
+  }
+  const done = [...pairs.keys()].filter((i) => pairs[i] !== undefined);
+  const sample = [...new Set(Array.from({ length: SAMPLE }, (_, k) => done[Math.floor((k * (done.length - 1)) / (SAMPLE - 1))]))].filter((i) => i !== undefined);
+  const checks = await inParallel(sample, (i) => run(jobs[i]));
+  if (checks.some((o, k) => unstable([o, pairs[sample[k]]![0]]))) return void orderMatters?.();
+  if (stopAtHang && silent.length > 0) {
+    const last = await run(jobs[silent[0]]);
+    if (timedOut(last)) pairs[silent[0]] = [last, last];
+  }
+  if (silent.length > 0 && pairs[silent[0]] === undefined) alone = [...alone, ...silent].sort((a, b) => a - b);
+  const rest = await observePairs(alone.map((i) => jobs[i]), run, { optional, stopAtHang });
+  alone.forEach((i, k) => (pairs[i] = rest[k]));
+  return pairs;
+}
+
+/**
+ * Runs every job twice (Requirement 6.6), together when the adapter can, else
+ * several at a time in processes of their own, and returns the two Observations
+ * of each in job order. A job that looks unstable or timed out
+ * is run again with no other job beside it, so a busy machine never decides an
+ * outcome. When that makes it stable, the jobs disturb each other (a shared
+ * file, for example) and all of them run again one by one. An entry is
+ * undefined for a job that was left out (`optional`, `stopAtHang`): a Unit that
+ * loops forever would otherwise cost its time limit on every one of them.
+ */
+export async function observePairs<J extends CaseRun>(
+  jobs: readonly J[],
+  run: (job: J) => Promise<ObservationView>,
+  opts: PairOptions<J> = {},
+): Promise<(ObservedPair | undefined)[]> {
+  const { together, untilUnstable = false, optional, stopAtHang = false, orderMatters } = opts;
+  const quick = together === undefined ? undefined : await observeTogether(jobs, run, together, { optional, stopAtHang, orderMatters });
+  if (quick !== undefined) return quick;
+  const alone = async (job: J, before?: ObservationView): Promise<ObservedPair> => {
+    const first = await run(job);
+    return before !== undefined && timedOut(before) && timedOut(first) ? [before, first] : [first, await run(job)];
+  };
+  let late = 0;
+  const flat = await inParallel(jobs.flatMap((job) => [job, job]), async (job) => {
+    if (stopAtHang && late >= 2) return undefined;
+    const seen = await run(job);
+    if (timedOut(seen)) late++;
+    return seen;
+  });
+  const pairs = jobs.map((_, i): ObservedPair | undefined => {
+    const [first, second] = [flat[2 * i], flat[2 * i + 1]];
+    return first === undefined || second === undefined ? undefined : [first, second];
+  });
+  let hangs = false;
+  for (let i = 0; i < jobs.length; i++) {
+    const seen = pairs[i];
+    const suspect = seen !== undefined && unstable(seen);
+    if (!suspect) {
+      // Without a confirmed hang the machine was only busy, and a job left out for it runs after all.
+      if (seen !== undefined && !timedOut(seen[0]) || stopAtHang && hangs) continue;
+      if (seen !== undefined && optional?.(jobs[i])) {
+        pairs[i] = undefined;
+        continue;
+      }
+    }
+    const again = await alone(jobs[i], suspect ? undefined : seen?.[0]);
+    pairs[i] = again;
+    hangs ||= timedOut(again[0]) && timedOut(again[1]);
+    if (unstable(again)) {
+      if (untilUnstable) return pairs.slice(0, i + 1);
+    } else if (suspect) {
+      const calm: ObservedPair[] = [];
+      for (const job of jobs) {
+        calm.push(await alone(job));
+        if (untilUnstable && unstable(calm[calm.length - 1])) break;
+      }
+      return calm;
+    }
+  }
+  return pairs;
+}
+
+/** The adapter's `runCases` for jobs that share a zone and a locale; undefined when it has none. */
+export function caseBatch(adapter: Pick<SourceAdapter, "runCases">, root: string, signature: UnitSignature): RunTogether<CaseRun> | undefined {
+  if (adapter.runCases === undefined) return undefined;
+  return (jobs) => adapter.runCases!(root, signature, jobs.map((j) => j.cs), jobs[0].env);
+}
+
+/** The Trace entry of one Case under one (zone, locale), or the Nondeterminism_Signal when its two runs differ. */
+function traceEntry(
+  [first, second]: ObservedPair,
   cs: Case,
   env: CaseEnv,
   id: string,
-): Promise<{ entry: TraceEntry } | { signal: NondeterminismSignal; message: string }> {
-  const first = await adapter.runCase(repoRoot, signature, cs, env);
-  const second = await adapter.runCase(repoRoot, signature, cs, env);
+): { entry: TraceEntry } | { signal: NondeterminismSignal; message: string } {
   const fields = observationDiff(first, second);
   if (fields.length > 0) {
     const signal: NondeterminismSignal = {
@@ -252,7 +410,7 @@ async function observeTwice(
  */
 export async function record(opts: RecordOptions): Promise<RecordResult> {
   const id = unitId(opts.unit);
-  const summary: Summary = { unit: id, skippedRealInputs: 0, duplicateRealInputs: 0 };
+  const summary: Summary = { unit: id, skippedRealInputs: 0, duplicateRealInputs: 0, unansweredGenerated: 0, oversizedGenerated: 0 };
   const audit = (type: "refusal" | "verdict", detail: Record<string, unknown>): void => {
     opts.sandbox.audit.append(RECORDER_ENGINE, type, { unit: id, ...detail });
   };
@@ -289,27 +447,48 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   const unrecordable: UnrecordableCase[] = [];
   const byCombo: ComboCount[] = combos.map((c) => ({ zone: c.zone, locale: c.locale, real: 0, generated: 0 }));
 
-  for (const cs of [...real.cases, ...generated]) {
-    for (let ci = 0; ci < combos.length; ci++) {
-      const env = combos[ci];
-      const run = await observeTwice(opts.adapter, opts.repoRoot, signature, cs, env, id);
-      if ("signal" in run) {
-        audit("refusal", { reason: "nondeterminism", origin: cs.origin, args: cs.args, zone: env.zone, locale: env.locale, fields: run.signal.fields });
-        return { ...summary, status: "nondeterminism", exitCode: 1, signal: run.signal, message: run.message };
+  let bytes = 0;
+  const jobs = [...real.cases, ...generated].flatMap((cs) => combos.map((env, ci) => ({ cs, env, ci })));
+  const pairs = await observePairs(jobs, ({ cs, env }) => opts.adapter.runCase(opts.repoRoot, signature, cs, env), {
+    together: caseBatch(opts.adapter, opts.repoRoot, signature),
+    untilUnstable: true,
+    optional: ({ cs }) => cs.origin === "generated",
+    orderMatters: () => (summary.orderMatters = true),
+  });
+  for (let i = 0; i < pairs.length; i++) {
+    const { cs, env, ci } = jobs[i];
+    const pair = pairs[i];
+    if (pair === undefined) {
+      summary.unansweredGenerated++;
+      continue;
+    }
+    const run = traceEntry(pair, cs, env, id);
+    if (cs.origin === "generated" && "entry" in run) {
+      // One huge answer, such as a text padded to a million characters, must not keep the others from being compared.
+      const size = Buffer.byteLength(JSON.stringify(run.entry), "utf8");
+      if (size > TRACE_LIMITS.lineBytes / 2 || bytes + size > TRACE_LIMITS.fileBytes / 2) {
+        summary.oversizedGenerated++;
+        continue;
       }
-      entries.push(run.entry);
-      if ("unrecordable" in run.entry) {
-        unrecordable.push({ origin: cs.origin, args: cs.args, zone: env.zone, locale: env.locale, reason: run.entry.unrecordable.reason });
-      } else {
-        byCombo[ci][cs.origin]++;
-      }
+      bytes += size;
+    }
+    if ("signal" in run) {
+      audit("refusal", { reason: "nondeterminism", origin: cs.origin, args: cs.args, zone: env.zone, locale: env.locale, fields: run.signal.fields });
+      return { ...summary, status: "nondeterminism", exitCode: 1, signal: run.signal, message: run.message };
+    }
+    entries.push(run.entry);
+    if ("unrecordable" in run.entry) {
+      unrecordable.push({ origin: cs.origin, args: cs.args, zone: env.zone, locale: env.locale, reason: run.entry.unrecordable.reason });
+    } else {
+      byCombo[ci][cs.origin]++;
     }
   }
 
   // 5. Zero recorded Cases: refuse, no Trace_File.
   const recorded = entries.length - unrecordable.length;
   if (recorded === 0) {
-    const why = entries.length === 0 ? "no Real_Inputs and no Generated_Inputs" : `all ${entries.length} Case run(s) unrecordable`;
+    const why = entries.length > 0 ? `all ${entries.length} Case run(s) unrecordable`
+      : summary.unansweredGenerated > 0 ? `the source did not answer any of the ${summary.unansweredGenerated} generated Case run(s) in time` : summary.oversizedGenerated > 0 ? `the answers to all ${summary.oversizedGenerated} generated Case run(s) are too large to keep` : "no Real_Inputs and no Generated_Inputs";
     const message = `${id}: no recordable cases (${why}); no Trace_File written`;
     audit("refusal", { reason: "no recordable cases", cases: entries.length, unrecordable: unrecordable.length });
     return { ...summary, status: "no recordable cases", exitCode: 1, unrecordable, message };
@@ -420,16 +599,22 @@ export async function appendCases(opts: AppendOptions): Promise<AppendResult> {
   }
 
   const appended: TraceEntry[] = [];
-  for (const c of opts.cases) {
+  const jobs = opts.cases.flatMap((c) => {
     const cs: Case = { origin: "generated", seed: c.seed ?? meta.seed, args: c.args };
-    for (const env of combinations(meta.env)) {
-      const run = await observeTwice(opts.adapter, opts.repoRoot, opts.signature, cs, env, id);
-      if ("signal" in run) {
-        audit("refusal", { reason: "nondeterminism", stage: "append", origin: cs.origin, args: cs.args, zone: env.zone, locale: env.locale, fields: run.signal.fields });
-        return { status: "nondeterminism", exitCode: 1, unit: id, signal: run.signal, message: run.message };
-      }
-      appended.push(run.entry);
+    return combinations(meta.env).map((env) => ({ cs, env }));
+  });
+  const pairs = await observePairs(jobs, ({ cs, env }) => opts.adapter.runCase(opts.repoRoot, opts.signature, cs, env), {
+    together: caseBatch(opts.adapter, opts.repoRoot, opts.signature),
+    untilUnstable: true,
+  });
+  for (let i = 0; i < pairs.length; i++) {
+    const { cs, env } = jobs[i];
+    const run = traceEntry(pairs[i]!, cs, env, id);
+    if ("signal" in run) {
+      audit("refusal", { reason: "nondeterminism", stage: "append", origin: cs.origin, args: cs.args, zone: env.zone, locale: env.locale, fields: run.signal.fields });
+      return { status: "nondeterminism", exitCode: 1, unit: id, signal: run.signal, message: run.message };
     }
+    appended.push(run.entry);
   }
 
   const entries = [...parsed.entries, ...appended];

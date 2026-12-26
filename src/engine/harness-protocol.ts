@@ -1,9 +1,10 @@
 // Runner harness protocol (task 4.1; Requirements 2.7, 3.2, 3.7, 4.8; design "Runner harness protocol").
 //
-// The parent and a runner harness speak JSON lines. For each Case the parent
-// starts a fresh child, writes one Case line to its stdin and closes stdin.
-// The harness applies the Pinned_Environment, runs the Unit once and writes
-// exactly one Observation line to stdout (diagnostics go to stderr only). The
+// The parent and a runner harness speak JSON lines. The parent starts a child,
+// writes one Case line per Case to its stdin (one, or a list for one Unit) and
+// closes stdin. For each line the harness applies the Pinned_Environment, runs
+// the Unit once and writes exactly one Observation line to stdout before it
+// reads the next (diagnostics go to stderr only). The
 // Unit's own stdout is captured by the harness and carried in the `stdout`
 // field, so the child's stdout holds nothing but the Observation line.
 //
@@ -84,7 +85,9 @@ const floatPayload = z.string().transform((v, ctx) => {
     return z.NEVER;
   }
   const text = floatText(n);
-  if (Number.isFinite(n) && canonicalDecimal(v) !== canonicalDecimal(text)) return notBinary64();
+  // Half way between two shortest texts, languages choose differently: ...020.8125 is ...020.812 in JavaScript and ...020.813 in Rust.
+  const digits = (s: string): number => canonicalDecimal(s).replace(/e.*$/, "").replace(/\D/g, "").replace(/^0+|0+$/g, "").length;
+  if (Number.isFinite(n) && canonicalDecimal(v) !== canonicalDecimal(text) && digits(v) !== digits(text)) return notBinary64();
   return text;
 });
 
@@ -94,17 +97,20 @@ const bytesPayload = z
   .transform((v) => Buffer.from(v, "base64").toString("base64"));
 
 /** Canonical_Value schema; the output is normalised (see the header comment). */
-export const canonicalSchema: z.ZodType<Canonical, z.ZodTypeDef, unknown> = z.lazy(() =>
+export const canonicalSchema: z.ZodType<Canonical, z.ZodTypeDef, unknown> = z.lazy(() => (values ??= canonicalValues()));
+/** Built once: z.lazy asks again for every value, and building the schema costs far more than checking with it. */
+let values: z.ZodType<Canonical, z.ZodTypeDef, unknown> | undefined;
+const canonicalValues = (): z.ZodType<Canonical, z.ZodTypeDef, unknown> =>
   z.discriminatedUnion("t", [
     z.object({ t: z.literal("null") }).strict(),
     z.object({ t: z.literal("undefined") }).strict(),
     z.object({ t: z.literal("bool"), v: z.boolean() }).strict(),
-    z.object({ t: z.literal("int"), v: intPayload }).strict(),
+    z.object({ t: z.literal("int"), v: intPayload, big: z.literal(true).optional() }).strict(),
     z.object({ t: z.literal("float"), v: floatPayload }).strict(),
-    z.object({ t: z.literal("str"), v: z.string() }).strict(),
+    z.object({ t: z.literal("str"), v: z.string(), name: z.literal(true).optional() }).strict(),
     z.object({ t: z.literal("bytes"), v: bytesPayload }).strict(),
     z.object({ t: z.literal("list"), v: z.array(canonicalSchema), holes: z.array(z.number().int().nonnegative()).optional() }).strict(),
-    z.object({ t: z.literal("map"), v: z.array(z.tuple([canonicalSchema, canonicalSchema])) }).strict(),
+    z.object({ t: z.literal("map"), v: z.array(z.tuple([canonicalSchema, canonicalSchema])), object: z.literal(true).optional() }).strict(),
     z.object({ t: z.literal("set"), v: z.array(canonicalSchema) }).strict(),
     z
       .object({
@@ -115,8 +121,7 @@ export const canonicalSchema: z.ZodType<Canonical, z.ZodTypeDef, unknown> = z.la
     z
       .object({ t: z.literal("decimal"), v: z.string().regex(DECIMAL_TEXT, "decimal payload must be a digit string") })
       .strict(),
-  ]),
-) as z.ZodType<Canonical, z.ZodTypeDef, unknown>;
+  ]) as z.ZodType<Canonical, z.ZodTypeDef, unknown>;
 
 /** Nesting depth of a Canonical_Value: a scalar is 1, a list of scalars 2. */
 export function canonicalDepth(c: Canonical): number {
@@ -204,7 +209,8 @@ export function encodeCaseLine(line: CaseLine): string {
 // ---------------------------------------------------------------------------
 // Observation line
 
-const mutatedSchema = z.object({ position: z.number().int().min(0), value: canonicalSchema }).strict();
+/** `same`: the call left the argument as it was, so its state is the one the Case gave, however the type of the port writes it. */
+const mutatedSchema = z.object({ position: z.number().int().min(0), value: canonicalSchema, same: z.boolean().optional() }).strict();
 
 export const observationLineSchema = z.discriminatedUnion("kind", [
   z
@@ -278,16 +284,19 @@ export function observationFromLine(
   }
   const want = request.mutable.map((m) => m.position);
   const got = line.mutated.map((m) => m.position);
-  if (want.length !== got.length || want.some((p, i) => p !== got[i])) {
+  // A harness may add an argument nobody asked for when the call changed it, such as text in a language that changes it in place.
+  const name = new Map(request.mutable.map((m) => [m.position, m.name]));
+  const known = got.filter((p) => name.has(p));
+  if (want.length !== known.length || want.some((p, i) => p !== known[i]) || got.some((p, i) => p >= request.args.length || got.indexOf(p) !== i)) {
     return {
       kind: "missing",
       reason: `mutated positions [${got.join(",")}] do not match the requested positions [${want.join(",")}]`,
     };
   }
-  const mutated: MutatedArg[] = line.mutated.map((m, i) => ({
+  const mutated: MutatedArg[] = line.mutated.map((m) => ({
     position: m.position,
-    name: request.mutable[i].name,
-    value: m.value,
+    name: name.get(m.position) ?? `argument ${m.position + 1}`,
+    value: m.same === true ? request.args[m.position]! : m.value,
   }));
   return line.kind === "return"
     ? { kind: "return", value: line.value, stdout: line.stdout, mutated }

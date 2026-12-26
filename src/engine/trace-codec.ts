@@ -222,7 +222,7 @@ function normalizeValue(x: unknown, depth: number, holes = true): Canonical {
     if (!keysOk(x, ["t"])) throw bad(`${tag} value takes no payload`);
     return { t: tag };
   }
-  if (!keysOk(x, ["t", "v"], tag === "list" ? ["holes"] : [])) throw bad(`${tag} value needs exactly the keys t and v`);
+  if (!keysOk(x, ["t", "v"], tag === "list" ? ["holes"] : tag === "map" ? ["object"] : [])) throw bad(`${tag} value needs exactly the keys t and v`);
   const v = x.v;
   switch (tag) {
     case "bool":
@@ -291,7 +291,9 @@ function normalizeValue(x: unknown, depth: number, holes = true): Canonical {
           throw new Fail("duplicate map key or set member", "duplicate map key");
         }
       }
-      return { t: tag, v: entries };
+      if (!Object.prototype.hasOwnProperty.call(x, "object")) return { t: tag, v: entries };
+      if (x.object !== true || entries.some(([k]) => k.t !== "str")) throw bad("an object value needs string keys and object: true");
+      return { t: tag, v: entries, object: true };
     }
   }
   throw bad(`unhandled value type ${show(tag)}`);

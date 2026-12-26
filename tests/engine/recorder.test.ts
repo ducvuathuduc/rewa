@@ -199,9 +199,8 @@ describe("record: Nondeterminism_Signal (Requirement 6.6)", () => {
       second: { kind: "return", value: ALTERNATE_VALUE, stdout: "" },
     });
     expect(r.message).toMatch(/^Nondeterminism_Signal: src\/math\.fx#flaky: .*differ in value, stdout; no Trace_File written, Unit refused$/);
-    // Two real Cases and one generated Case ran twice before the refusal; the last Case never ran.
-    expect(log.count("source")).toBe(8);
-    expect(log.calls.some((c) => ints(c) === "6+7")).toBe(false);
+    // Every Case ran twice, then the unstable one twice more with no other Case beside it.
+    expect(log.count("source")).toBe(2 * 5 + 2);
     expect(noTraces(o.sandbox)).toBe(true);
     const events = auditOf(o.sandbox);
     expect(events.map((e) => [e.type, e.detail.reason])).toEqual([["refusal", "nondeterminism"]]);
@@ -250,6 +249,31 @@ describe("record: unrecordable Cases (Requirement 3.7)", () => {
     expect(parsed.meta.counts).toEqual({ real: 2, generated: 0, unrecordable: 4 });
     const marks = parsed.entries.map((e: TraceEntry) => ("unrecordable" in e ? e.unrecordable.reason : "obs"));
     expect(marks).toEqual([reason, reason, "obs", "obs", reason, reason]);
+  });
+});
+
+describe("record: huge answers", () => {
+  const huge = (over: Partial<RecordOptions>): Promise<RecordResult> => {
+    const source = createFixtureSource({ units: [addUnit("add", { realInputs: [] })] });
+    const adapter: SourceAdapter = {
+      ...source,
+      runCase: async (root, signature, cs, env) =>
+        (cs.args[0] as { v: string }).v === "7" ? { kind: "return", value: str("x".repeat(600_000)), stdout: "", mutated: [] } : source.runCase(root, signature, cs, env),
+    };
+    return record(opts(adapter, { file: "src/math.fx", symbol: "add" }, over));
+  };
+
+  it("leaves out a generated Case with a huge answer and keeps the others", async () => {
+    const r = recorded(await huge({ generated: [7, 1, 2].map((n) => ({ origin: "generated", seed: n, args: [int(n), int(1)] })) }));
+    expect(r.oversizedGenerated).toBe(1);
+    expect(r.entries.map(ints)).toEqual(["1+1", "2+1"]);
+    expect(r.counts.generated).toBe(2);
+  });
+
+  it("says why when no Case is left", async () => {
+    const r = await huge({ generated: [{ origin: "generated", seed: 1, args: [int(7), int(1)] }] });
+    expect(r.status).toBe("no recordable cases");
+    expect("message" in r && r.message).toContain("too large to keep");
   });
 });
 
@@ -409,8 +433,8 @@ describe("record with the real Node runner", () => {
     expect(unsettled.entries[0]).toMatchObject({ obs: { kind: "throw", error: { kind: "timeout" } } });
     expect(unsettled.counts).toEqual({ real: 1, generated: 0, unrecordable: 0 });
 
-    // Each Case ran in two separate children (Requirement 6.6).
-    expect(adapter.runs).toBe(6);
+    // Each Case ran in two separate children (Requirement 6.6); the timeout was confirmed by one more.
+    expect(adapter.runs).toBe(7);
   }, 60_000);
 
   it("leaves the source checkout's file list and SHA-256 of every file unchanged and writes the Trace_File only in the sandbox (Requirement 3.8)", async () => {

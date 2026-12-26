@@ -11,6 +11,8 @@ import {
   KILL_GRACE_MS,
   childEnv,
   runCaseInChild,
+  mayStartAgain,
+  runCasesInChild,
   runChild,
   timeoutObservation,
   type ChildCommand,
@@ -205,5 +207,36 @@ describe("child runner", () => {
       kind: "missing",
       reason: stdoutLimitReason(),
     });
+  });
+});
+
+describe("several Cases in one child", () => {
+  // Answers each Case with its argument and its place in this process; some arguments misbehave.
+  const child = node(`
+    const lines = require("fs").readFileSync(0, "utf8").trim().split("\\n").map((l) => JSON.parse(l));
+    (async () => { let n = 0; for (const c of lines) {
+      const v = c.args[0].v;
+      if (v === "exit") process.exit(3);
+      if (v === "hang") await new Promise(() => setInterval(() => {}, 1000));
+      if (v === "slow") await new Promise((r) => setTimeout(r, 700));
+      process.stdout.write(v === "junk" ? "not an answer\\n" : JSON.stringify({ v: 1, kind: "return", value: { t: "str", v: v + n++ }, stdout: "", mutated: [] }) + "\\n");
+    } })();`);
+  const one: UnitSignature = { ...sig, params: [{ name: "s", type: { t: "str" } }] };
+  const ask = async (...args: string[]) =>
+    (await runCasesInChild(child, one, args.map((v) => ({ ...cs, args: [{ t: "str", v }] })), env, { toolchainVars: [], timeoutMs: 1_500 }))
+      .map((o) => (o === undefined ? undefined : o.kind === "return" && o.value.t === "str" ? o.value.v : o.kind));
+
+  it("answers in order and leaves out only the Case a child ended, hung or wrote junk at", async () => {
+    expect(await ask("a", "b", "c")).toEqual(["a0", "b1", "c2"]);
+    expect(await ask("a", "exit", "b", "junk", "c", "hang", "d", "e")).toEqual(["a0", undefined, "b0", undefined, "c0", undefined, "d0", "e1"]);
+  });
+
+  it("gives each Case the time limit, not the whole list", async () => {
+    expect(await ask("slow", "slow", "slow")).toEqual(["slow0", "slow1", "slow2"]);
+  });
+
+  it("goes on after children that ended, but not after 40 of them or 15 seconds of hanging", async () => {
+    expect(await ask("exit", "exit", "exit", "exit", "a", "b")).toEqual([undefined, undefined, undefined, undefined, "a0", "b1"]);
+    expect([mayStartAgain(39, 0), mayStartAgain(40, 0), mayStartAgain(5, 12_500), mayStartAgain(6, 15_000)]).toEqual([true, false, true, false]);
   });
 });

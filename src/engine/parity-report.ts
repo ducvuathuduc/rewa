@@ -249,7 +249,7 @@ export function renderParityReportMarkdown(report: ParityReport, keyValues: read
     `| Generated_Input | ${r.counts.generated} | ${r.replayedByOrigin.generated} |`,
     `| Unrecordable | ${r.counts.unrecordable} | 0 |`,
     "",
-    `Replayed: ${r.counts.replayed}. Not replayed: ${r.counts.notReplayed}. Non-literal test calls skipped: ${r.skippedRealInputs}. Duplicate Real_Inputs dropped: ${r.duplicateRealInputs}.`,
+    `Replayed: ${r.counts.replayed}. Not replayed: ${r.counts.notReplayed}. Test calls not used (arguments not literal, or outside the declared types): ${r.skippedRealInputs}. Duplicate Real_Inputs dropped: ${r.duplicateRealInputs}.`,
     "",
     "## Counts per zone and locale",
     "",

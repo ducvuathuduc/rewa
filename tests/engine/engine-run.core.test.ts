@@ -101,12 +101,12 @@ describe("runEngine", () => {
     if (r.status !== "verdict") return;
     expect(r).toMatchObject({ verdict: "parity", exitCode: 0 });
     const rep = r.report;
-    // 2 Real_Inputs + 20 Edge_Set + 4 tuples + 3 random, under 2 zones.
-    expect(rep.counts).toEqual({ real: 4, generated: 54, unrecordable: 0, replayed: 58, notReplayed: 0 });
-    expect(rep.fuzz).toMatchObject({ seed: 7, edgeCases: 24, tupleCases: 4, randomCases: 3, unrepresentable: 0 });
+    // 2 Real_Inputs + 20 Edge_Set + 4 tuples + 3 random + 1 random from the port's own seed, under 2 zones.
+    expect(rep.counts).toEqual({ real: 4, generated: 58, unrecordable: 0, replayed: 62, notReplayed: 0 });
+    expect(rep.fuzz).toMatchObject({ seed: 7, edgeCases: 24, tupleCases: 4, randomCases: 4, unrepresentable: 0 });
     expect(rep.byCombo).toEqual([
-      { zone: "UTC", locale: "vi-VN", real: 2, generated: 27, replayed: 29 },
-      { zone: "Asia/Ho_Chi_Minh", locale: "vi-VN", real: 2, generated: 27, replayed: 29 },
+      { zone: "UTC", locale: "vi-VN", real: 2, generated: 29, replayed: 31 },
+      { zone: "Asia/Ho_Chi_Minh", locale: "vi-VN", real: 2, generated: 29, replayed: 31 },
     ]);
     expect(rep).toMatchObject({ numericPolicyText: "exact", context: "no SIE", divergenceCount: 0 });
 
@@ -118,7 +118,7 @@ describe("runEngine", () => {
     expect(v[0].detail).toMatchObject({
       unit: "src/math.fx#add",
       verdict: "parity",
-      counts: { real: 4, generated: 54, unrecordable: 0 },
+      counts: { real: 4, generated: 58, unrecordable: 0 },
       divergences: 0,
       traceDigest: rep.traceDigest,
       numericPolicy: "exact",
@@ -130,7 +130,7 @@ describe("runEngine", () => {
     expect(body).toContain(rep.traceDigest);
     expect(body).toContain("- Divergences: 0");
     expect(body).toContain("- Fuzzer seed: 7");
-    expect(body).toContain("4 Real_Input, 54 Generated_Input");
+    expect(body).toContain("4 Real_Input, 58 Generated_Input");
     expect(readFileSync(r.files.patch!.patchPath, "utf8")).toContain("+fn add(a, b) = a + b");
 
     const cost = JSON.parse(readFileSync(r.files.costLedger, "utf8"));
@@ -139,7 +139,7 @@ describe("runEngine", () => {
 
     const md = readFileSync(r.files.reportMarkdown, "utf8");
     expect(md).toContain("Verdict: **parity**");
-    expect(md).toContain("| Asia/Ho_Chi_Minh | vi-VN | 2 | 27 | 29 |");
+    expect(md).toContain("| Asia/Ho_Chi_Minh | vi-VN | 2 | 29 | 31 |");
   });
 
   it("fails a mutant on divergence, lists every Divergence, shrinks and writes no patch", async () => {
@@ -155,7 +155,7 @@ describe("runEngine", () => {
     // The shrunk Case was recorded: the report digest is the rewritten file's.
     const trace = parseTrace(readFileSync(r.tracePath!));
     expect(trace.ok && trace.meta.digest).toBe(r.report.traceDigest);
-    expect(r.report.counts.generated).toBe(54 + 2);
+    expect(r.report.counts.generated).toBe(58 + 2);
     expect(verdicts()[0].detail).toMatchObject({ verdict: "failed", failingCheck: "divergence", divergences: r.report.divergenceCount });
   });
 

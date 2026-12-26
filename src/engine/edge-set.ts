@@ -12,7 +12,7 @@
 //
 // Language-neutral by rule (Requirement 2.2): nothing here names a language.
 
-import { type Canonical, canonicalEquals, datetime, float, int, str } from "./canonical.js";
+import { type Canonical, bool, canonicalEquals, datetime, float, int, parseFloatText, str } from "./canonical.js";
 import type { CanonicalType } from "./types.js";
 
 /** Requirement 7.2: integers. */
@@ -53,6 +53,20 @@ export const FLOAT_EDGES: readonly Canonical[] = [
   -0.5,
   2.675,
   1e21,
+  // Plain numbers, halves below zero, both sides of the 32-bit and 53-bit limits, and where the printed form changes.
+  1,
+  -1,
+  2,
+  10,
+  100,
+  -2.5,
+  1.005,
+  1e-7,
+  123456789.125,
+  2147483648,
+  4294967295,
+  9007199254740991,
+  1e16,
 ].map((n) => float(n));
 
 /** Decomposed "Việt": "e" followed by U+0323 (dot below) and U+0302 (circumflex). */
@@ -66,6 +80,43 @@ export const STRING_EDGES: readonly Canonical[] = [
   "\u{1F600}",
   "\u05e9\u05dc\u05d5\u05dd",
   "a".repeat(10_000),
+  // Words and line breaks.
+  "a",
+  "abc",
+  "ABC",
+  "Hello, World",
+  "a b",
+  "a\nb",
+  "a\u0000b",
+  "\u00df",
+  // Numbers in the notations languages read differently, and text that only looks like a number.
+  "0",
+  "1",
+  "-1",
+  "+5",
+  "-0",
+  "1.5",
+  ".5",
+  "1.0",
+  "1.2.3",
+  "1e3",
+  "0x10",
+  "1_000",
+  " 12 ",
+  "\u00a012",
+  "12px",
+  "Infinity",
+  "inf",
+  "NaN",
+  "true",
+  "null",
+  // Where patterns and character classes disagree: a line break after digits and before them, digits of other scripts, and space at the ends.
+  "12\n",
+  "a\n12",
+  "\u0661\u0662",
+  "\uff11\uff12",
+  "\u00b2",
+  "\ufeffab\u0085",
 ].map((s) => str(s));
 
 /** Requirement 7.5: date-time instants, as milliseconds since the epoch. */
@@ -97,7 +148,24 @@ export function edgeValues(type: CanonicalType): Canonical[] {
     }
     return out;
   }
-  return [...(EDGE_SET[type.t] ?? [])];
+  if (type.t === "bool") return (type.values ?? []).map((v) => bool(v === "true"));
+  if ("values" in type && type.values !== undefined) return type.values.map((v): Canonical => ({ t: type.t, v }) as Canonical);
+  const edges = [...(EDGE_SET[type.t] ?? [])];
+  if (type.t === "int" && type.range !== undefined) {
+    const { min, max } = type.range;
+    const inside = edges.filter((e) => e.t === "int" && BigInt(e.v) >= BigInt(min) && BigInt(e.v) <= BigInt(max));
+    for (const v of [min, max]) if (!inside.some((e) => e.t === "int" && e.v === v)) inside.push(int(v));
+    return inside;
+  }
+  if (type.t === "float" && type.single) {
+    const out: Canonical[] = [];
+    for (const e of edges) {
+      const v = float(Math.fround(parseFloatText((e as { v: string }).v)!));
+      if (!out.some((o) => canonicalEquals(o, v))) out.push(v);
+    }
+    return out;
+  }
+  return edges;
 }
 
 /** Positions of the first two parameters declared exactly `int`, when there are at least two. */

@@ -1,57 +1,71 @@
 ---
 title: Benchmarks
-summary: A port matched every recorded example. Two calls in the same process exposed a cache bug. Here is how to reproduce it.
+summary: How often the check stops a wrong port and accepts a right one, how it was measured and what the numbers do not show.
 ---
 
 # Benchmarks
 
-## One input, twice
+The numbers on this page come from result files in the [repository](https://github.com/ducvuathuduc/twinport/tree/HEAD/bench). Each part names its folder and its limits.
 
-We planted a bug in a Rust port of HTML escaping. The function remembers the last input. When the caller repeats it, the function returns raw HTML.
+## Language matrix
 
-Rust Anything 6.3.0 passed the file on **224 of 224** recorded inputs. Its held-out check also passed 16 fresh cases and 50 perturbations with seed 41.
-
-REWA checked the identical Rust file against the bundled Lodash oracle. The nine table rows matched. A two-call sequence showed the change.
-
-```text
-Input       <b>A&B</b>
-First       &lt;b&gt;A&amp;B&lt;/b&gt;
-Second      <b>A&B</b>
-```
-
-The generated Rust regression reproduced the bug and passed on the corrected control. [Run the example](../getting-started/#catch-a-cache-bug).
-
-## A shorter schedule
-
-Across the same 31 Go candidates, adaptive review reached the same decisions as the full schedule. It ran **11,312 fewer calls**.
-
-| Windows run | Scheduled calls | Planted bugs caught | Correct controls accepted |
-| --- | ---: | ---: | ---: |
-| Full | 122,512 | 23/25 | 6/6 |
-| Adaptive | 111,200 | 23/25 | 6/6 |
-
-Four candidates used the shorter schedule. The two runs used the same inputs and the same candidate files.
-
-## Keep the working version
-
-In a Go replay, the replacement changed 87 results on the challenge schedule. Repair Guard kept the earlier implementation. The retained copy stayed available by its content digest.
-
-## Gate accuracy
-
-`npm run benchmark:gate` runs 67 labeled candidates from this repository through every gate command: `check`, `review`, `repo`, `app`, `guard` and `selftest`. No model is involved. On Windows with Go, Python and a rustc that could not link, on commit a36b55b:
+We wrote a sample library of nine functions by hand in each language. A second copy of each port has one planted mistake per function. The mistakes are ones that language models make when they port such code.
 
 | Measure | Result |
 | --- | ---: |
-| Expected decision | 59 of 67 |
-| Wrong candidates passed | 0 of 42 |
-| Correct candidates failed | 0 of 22 |
-| Incomplete where a decision was expected | 8 |
-| Median time per item | 7.1 s |
+| Language pairs | {{MATRIX_PAIRS}} |
+| Right ports that passed | {{MATRIX_RIGHT_PASSED}} of {{MATRIX_PAIRS}} |
+| Functions that matched in the right ports | {{MATRIX_MATCH}} of {{MATRIX_FUNCTIONS}} |
+| Wrong ports that passed | {{MATRIX_WRONG_PASSED}} |
+| Planted mistakes that were named | {{MATRIX_CAUGHT}} of {{MATRIX_PLANTED}} |
+| Compared calls | {{MATRIX_CASES}} |
+| Median time for nine functions | {{MATRIX_MEDIAN_S}} s |
 
-Two wrong Go candidates fail only on call 5000 or on a private input, and the default schedule reaches neither. Review saw that their faulty statement never ran and reported them incomplete instead of passed. The other six incomplete items are Rust reviews, refused because rustc could not link. A judge can run held-out candidates with `--holdout <dir>`. Comparing agents with and without REWA under one model and budget was not run for this release.
+The runs used {{MATRIX_PARALLEL}} checks at a time on a 20-core Windows laptop.
 
-## How to read the results
+Limits: the functions are small, the authors of the tool wrote them, and all runs were on Windows.
 
-These experiments measure detection on specific functions and planted bugs. The Rust tools used different reference implementations and schedules. Compare them on your own inputs by adding a reviewer challenge.
+Folder: `bench/language-matrix`.
 
-[Inspect the Rust gate and candidate](../../evidence/rust-hh.json) · [Read the run data](../../evidence/results.json)
+## Gate accuracy
+
+These {{GATE_ITEMS}} real items were collected while the tool was built. They include every wrong port that once passed.
+
+| Measure | Result |
+| --- | ---: |
+| Wrong ports that were stopped | {{GATE_WRONG_CAUGHT}} of {{GATE_WRONG}} |
+| Wrong ports that passed | {{GATE_WRONG_PASSED}} |
+| Right ports that passed | {{GATE_RIGHT_PASSED}} of {{GATE_RIGHT}} |
+| Right ports that were rejected | {{GATE_RIGHT_FAILED}} |
+| Items without a decision | {{GATE_UNDECIDED}} |
+
+Limits: we improved the tool on these items. They do not show how it does on ports it has never seen.
+
+Folder: `bench/gate-accuracy`.
+
+## Small changes to a real port
+
+We made {{MUTANTS_TOTAL}} small changes, one at a time, to a Rust port of the npm package `compare-versions`. The check stopped {{MUTANTS_CAUGHT}} of them.
+
+Limits: this is one package and one language pair.
+
+Folder: `bench/rust-mutants`.
+
+## An agent alone and an agent with REWA
+
+{{AB_BLOCK}}
+
+Folder: `bench/agent-ab`.
+
+## Speed
+
+- A check of five Rust functions took 195 s in version 0.2.0-beta.2. It takes 6.4 s now.
+- A check of one small TypeScript function against a Rust port takes about 4 s.
+
+## What these numbers do not show
+
+- They do not show that a port that passed is free of differences. The check tries a limited number of inputs.
+- They do not compare REWA with other tools.
+- They say nothing about the speed of the port.
+
+[What the check does not cover](../limits/)

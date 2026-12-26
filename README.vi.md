@@ -1,109 +1,203 @@
 <div align="center">
 
-<img src="site/assets/rewa.png" alt="REWA" width="104" height="104">
+<img src="site/assets/rewa.png" alt="Logo REWA" width="96" height="96">
 
 # REWA: Rewrite Anything
 
-**Đổi ngôn ngữ, giữ nguyên cách chương trình hoạt động.**
+**REWA chạy chương trình gốc và bản viết lại bằng ngôn ngữ khác trên cùng đầu vào, rồi chỉ ra từng lời gọi cho kết quả khác nhau.**
 
-Bạn nói với agent muốn viết lại phần nào. REWA chạy bản mới và bản gốc, tìm lời gọi cho ra kết quả khác rồi tạo bài kiểm thử để bạn dùng lại.
+Agent của bạn viết bản port. REWA nêu tên từng hàm chạy khác bản gốc, kèm đúng lời gọi đó, kết quả của bản gốc và kết quả của bản port.
 
 <p><a href="README.md">English</a> · Tiếng Việt</p>
 
-<img src="site/assets/claude-date-fns.gif" alt="Claude Code uses REWA to repair the date-fns Go port and verify the result" width="900">
-
 </div>
 
-## Bắt đầu
+## Ví dụ
 
-Cần Node.js 22 trở lên. Mở terminal trong thư mục dự án và chạy
+Hàm TypeScript này cắt tiêu đề còn 12 ký tự.
 
-~~~sh
-npx rewa-agents setup
-~~~
-
-Chọn agent, xem những tệp sẽ thay đổi rồi xác nhận. Mở lại agent và thử nhắn
-
-> Dùng REWA chuyển hàm escape của Lodash sang Go. Thử gọi hai lần với cùng một đoạn HTML và giữ lại bản chạy đúng.
-
-[Xem các agent đã thử](docs/agents.md) · [Tự tạo gói từ mã nguồn](#chạy-thử)
-
-## Hai lần gọi, một lỗi bộ nhớ đệm
-
-Bản Rust của hàm chuyển ký tự HTML cho kết quả đúng trên **224/224** ví dụ đã ghi. REWA gọi lại hàm với đúng chuỗi vừa dùng.
-
-| Lần gọi | Đầu vào | Kết quả |
-| --- | --- | --- |
-| Lần đầu | `<b>A&B</b>` | `&lt;b&gt;A&amp;B&lt;/b&gt;` |
-| Lần hai | `<b>A&B</b>` | `<b>A&B</b>` |
-
-Bộ nhớ đệm trả về chuỗi gốc ở lần gọi thứ hai. [Bài kiểm thử Rust do REWA tạo](bench/upstream-compare/rust-hh/rewa_regression.rs) tái hiện lỗi trên bản cũ và chạy qua trên bản đã sửa.
-
-[Tài liệu](https://rewriteanything.tech/) · [Preview](https://preview.twinport.pages.dev/)
-
-## Thử với dự án của bạn
-
-**Chạy thử với Claude Code hoặc Codex**
-
-> Trong thư mục trống, chạy `npx rewa-agents demo`. Cho tôi xem đầu vào gây lỗi, kết quả mong đợi, kết quả thực tế và đường dẫn đến bản kiểm tra đã xác minh.
-
-**Sửa bản Go trong GIF**
-
-> Trong repo REWA, sao chép review/date/bad sang thư mục port mới. Chạy bộ kiểm tra date. Chỉ sửa hàm định dạng Go, chạy lại và xác minh kết quả. Cho tôi xem phần code đã đổi.
-
-**Chuyển một package TypeScript sang Go**
-
-> Dùng REWA chuyển toàn bộ repo này từ TypeScript sang Go, gồm thư viện và CLI. Viết code trong go-port/, giữ nguyên bản gốc và kiểm thử hai phiên bản từ đầu đến cuối.
-
-[Quy trình tự động](docs/package-go.md) sinh test từ TypeScript gốc và so sánh bản Go do Claude Code viết. Với ứng dụng HTTP được hỗ trợ, REWA chạy các dependency đã cài và so sánh hai máy chủ. Chỉ bật trong thư mục tin cậy.
-
-**Chuyển một hàm sang Rust**
-
-> Dùng REWA chuyển hàm xử lý HTML sang Rust. Thử cả emoji và hai lần gọi liên tiếp với cùng đầu vào. Nếu có sai khác, giữ lại bài kiểm thử.
-
-**Nâng cấp Node.js**
-
-> Chạy bản gốc trên Node 22 và 24. So sánh bản sửa trên Node 24. Chỉ ra kết quả nào thay đổi do phiên bản Node.
-
-**Kiểm tra bản sửa của agent**
-
-> Giữ lại bản Go đang chạy đúng. Chạy bản mới trên cùng các đầu vào và chỉ ra trường hợp nào có kết quả khác.
-
-## Xem thử trong terminal
-
-Nếu máy có Go, chạy ví dụ có sẵn.
-
-```bash
-npx rewa-agents demo
+```ts
+export function shorten(title: string): string {
+  return title.length > 12 ? title.slice(0, 12) + "..." : title;
+}
 ```
 
-REWA tìm lỗi, chạy bài kiểm thử vừa tạo rồi xác minh lại bản sửa. Bạn có thể chạy bài kiểm thử đó trực tiếp trong dự án.
+Bản Rust dưới đây biên dịch được và nhìn qua thì đúng.
+
+```rust
+pub fn shorten(title: &str) -> String {
+    if title.len() > 12 {
+        title.chars().take(12).collect::<String>() + "..."
+    } else {
+        title.to_string()
+    }
+}
+```
+
+REWA chạy cả hai và tìm ra chỗ khác.
+
+```bash
+rewa gate --port-dir rust-port --approve
+```
+
+```text
+✗ 1 of 2 functions differs   typescript -> rust   594 cases   2.4 s
+
+✗ shorten   76 of 310 cases differ
+    shorten("Crème brûlée")   original returns "Crème brûlée", port returns "Crème brûlée..."
+
+✓ 1 matches: stars
+
+Next: fix shorten in rust-port/src/lib.rs, then run the same command again.
+Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json
+```
+
+Trong Rust, `len()` đếm byte. Trong TypeScript, `length` đếm đơn vị UTF-16. Sửa xong, chạy lại đúng lệnh đó thì REWA in ra:
+
+```text
+✓ PASSED   2 of 2 functions match   typescript -> rust   594 cases   2.4 s
+```
+
+## Cài đặt
+
+Máy cần có [Node.js](https://nodejs.org/en/download) 22 trở lên và trình biên dịch hoặc môi trường chạy của cả hai ngôn ngữ. Chạy lệnh này trong thư mục dự án.
+
+```bash
+npx -y rewa-agents setup
+```
+
+Lệnh này tìm các agent có trên máy, chẳng hạn Claude Code, Codex và Cursor. Nó cho bạn xem những tệp sẽ thay đổi và hỏi lại trước khi ghi. Mở lại agent rồi nhắn:
+
+> Dùng REWA chuyển package này sang Go.
+
+Bạn có thể chọn bất kỳ ngôn ngữ nào trong bảng bên dưới. Nếu đã có sẵn bản port, hãy nhắn:
+
+> Dùng REWA kiểm tra bản port trong thư mục rust-port so với package này.
+
+Muốn xem REWA bắt một lỗi cài sẵn trước đã, hãy chạy bản demo. Máy cần có Go.
+
+```bash
+npx -y rewa-agents demo
+```
+
+## REWA làm việc thế nào
+
+1. **Lên kế hoạch.** REWA in ra khai báo mà mỗi hàm công khai cần có trong bản port. REWA cũng chỉ ra những lời gọi trong mã của bạn sẽ chạy khác ở ngôn ngữ mới.
+2. **Viết.** Agent viết trọn bản port trong một thư mục riêng.
+3. **Chạy cả hai.** REWA gọi từng hàm công khai ở cả hai chương trình. Đầu vào lấy từ bài kiểm thử của bạn, các giá trị biên, hằng số trong mã nguồn và giá trị ngẫu nhiên có seed.
+4. **So sánh.** REWA so giá trị trả về, lỗi, tham số bị thay đổi và nội dung in ra. Nó nêu tên từng hàm khác bản gốc và từng hàm chưa được kiểm tra.
+
+## Ngôn ngữ
+
+| Ngôn ngữ | Bản gốc | Bản port | Máy cần có |
+| --- | :---: | :---: | --- |
+| TypeScript | ✓ | ✓ | Node.js 22 trở lên |
+| JavaScript | ✓ | | Node.js 22 trở lên |
+| Python | ✓ | ✓ | Python 3 |
+| Go | ✓ | ✓ | Go 1.23 trở lên |
+| Rust | ✓ | ✓ | `rustc`, `cargo` và một trình liên kết |
+| Java | ✓ | ✓ | JDK 21 trở lên |
+| Kotlin | ✓ | ✓ | JDK 21 trở lên và `kotlinc` |
+| C# | ✓ | ✓ | .NET SDK 8 trở lên |
+| C++ | ✓ | ✓ | `clang++`, `g++` hoặc Zig, hỗ trợ C++20 |
+| PHP | ✓ | ✓ | PHP 8.2 trở lên |
+| Ruby | ✓ | ✓ | Ruby 3.2 trở lên |
+| Dart | ✓ | ✓ | Dart SDK 3.4 trở lên |
+| Rattle | | thử nghiệm | Chỉ từ TypeScript và Python |
+
+Mỗi ngôn ngữ gốc đi được với mọi ngôn ngữ đích khác nó. `rewa doctor` cho biết máy còn thiếu gì và cách cài.
+
+Hai loại kiểm tra sau không phụ thuộc vào bảng trên:
+
+- Chương trình dòng lệnh viết bằng hai ngôn ngữ bất kỳ: `rewa app` so tham số, stdin, tệp, mã thoát, stdout và stderr.
+- Ứng dụng web: `rewa web` ghi lại những gì trang web làm trong trình duyệt rồi lặp lại trên bản viết lại.
 
 ## Kết quả đo
 
-Trên cùng **31 bản Go**, lịch kiểm tra thích ứng đưa ra cùng kết luận với lịch đầy đủ và giảm **11.312 lượt gọi**. Cả sáu bản đối chứng đúng đều qua.
+Các con số này lấy từ những bộ đo nằm ngay trong repo. Mỗi trang có cách đo, tệp kết quả và giới hạn.
 
-Trên bộ đo độ chính xác của cổng kiểm tra (67 bản có nhãn, không dùng mô hình), REWA cho đúng kết luận ở 59 bản. REWA không cho qua bản sai nào trong 42 bản sai và không đánh trượt bản đúng nào trong 22 bản. Hai bản Go sai có câu lệnh lỗi mà không lời gọi nào trong lịch kiểm chạy tới bị báo `incomplete` thay vì cho qua, và 6 bản Rust bị báo `incomplete` vì máy đo không liên kết được rustc. [Chi tiết](bench/gate-accuracy/README.md)
+### Ma trận ngôn ngữ
 
-[Xem cách đo và kết quả](https://rewriteanything.tech/docs/benchmark/) · [Hướng dẫn lệnh](https://rewriteanything.tech/docs/parity-engine/) · [Danh sách agent](https://rewriteanything.tech/docs/catalog/)
+Một thư viện chín hàm, viết tay bằng từng ngôn ngữ. Mỗi cặp ngôn ngữ có một bản port đúng và một bản port cài sẵn chín lỗi.
 
-## REWA kiểm tra những gì
+| Chỉ số | Kết quả |
+| --- | ---: |
+| Số cặp ngôn ngữ | {{MATRIX_PAIRS}} |
+| Bản port đúng được cho qua | {{MATRIX_RIGHT_PASSED}} trên {{MATRIX_PAIRS}} |
+| Bản port sai lọt qua | {{MATRIX_WRONG_PASSED}} |
+| Lỗi cài sẵn được REWA nêu tên | {{MATRIX_CAUGHT}} trên {{MATRIX_PLANTED}} |
+| Số lời gọi đã so | {{MATRIX_CASES}} |
+| Thời gian trung vị cho chín hàm | {{MATRIX_MEDIAN_S}} giây |
 
-| Việc cần làm | Lệnh |
+Giới hạn: chỉ chín hàm nhỏ, do chính tác giả REWA viết, và chỉ đo trên Windows. [Cách đo và kết quả](bench/language-matrix/README.md)
+
+### Độ chính xác của lệnh gate
+
+{{GATE_ITEMS}} trường hợp thật thu thập trong lúc xây dựng REWA, gồm cả những bản port sai từng lọt qua.
+
+| Chỉ số | Kết quả |
+| --- | ---: |
+| Bản port sai bị chặn | {{GATE_WRONG_CAUGHT}} trên {{GATE_WRONG}} |
+| Bản port sai lọt qua | {{GATE_WRONG_PASSED}} |
+| Bản port đúng được cho qua | {{GATE_RIGHT_PASSED}} trên {{GATE_RIGHT}} |
+| Bản port đúng bị đánh trượt | {{GATE_RIGHT_FAILED}} |
+| Không kết luận được | {{GATE_UNDECIDED}} |
+
+REWA cũng chặn {{MUTANTS_CAUGHT}} trên {{MUTANTS_TOTAL}} thay đổi nhỏ cài vào bản Rust của gói npm `compare-versions`.
+
+Giới hạn: REWA đã được sửa dựa trên chính các trường hợp này, nên chúng nói rất ít về mã mà REWA chưa từng gặp. [Độ chính xác](bench/gate-accuracy/README.md) · [Thay đổi nhỏ trong Rust](bench/rust-mutants/README.md)
+
+### Agent làm một mình và agent dùng REWA
+
+Cùng một agent, một mô hình, một đề bài: một lần làm một mình, một lần có cài REWA. Cả hai bản port được chấm bằng bộ kiểm tra ẩn.
+
+{{AB_BLOCK}}
+
+Giới hạn: vài đề bài và vài lượt chạy mỗi bên chỉ cho biết chuyện đã xảy ra ở đây. Kết quả của bạn có thể khác. Khi agent tự viết đúng ngay từ đầu, REWA chỉ làm tốn thêm thời gian và token. [Cách đo và mọi lượt chạy](bench/agent-ab/README.md)
+
+### Tốc độ
+
+| Việc | Thời gian |
+| --- | ---: |
+| Kiểm tra năm hàm Rust ở bản 0.2.0-beta.2 | 195 giây |
+| Cũng việc đó ở bản này | 6,4 giây |
+| Một hàm TypeScript nhỏ so với bản Rust | khoảng 4 giây |
+
+## Các lệnh
+
+| Lệnh | Tác dụng |
 | --- | --- |
-| Kiểm một hàm, hoặc nhóm hàm do chủ dự án ghim, với hành vi đã ghi của bản gốc | `rewa record`, `rewa check`, `rewa verify` |
-| So mọi export và CLI của package TypeScript từ dữ liệu người gọi | `rewa repo`, `rewa project` |
-| Kiểm cả một chương trình dòng lệnh: mã thoát, stdout, stderr và thay đổi tệp | `rewa app record`, `rewa app replay`, `rewa app verify` |
-| Không cho bản sửa làm hỏng trường hợp đã qua | `rewa guard accept` |
-| Đo độ mạnh của bộ trường hợp đã ghi: cài thay đổi nhỏ vào bản đang qua và liệt kê thay đổi mà cổng kiểm tra vẫn cho qua | `rewa mutate` |
-| Xem câu trả lời đã ghi nào đã đổi ở bản gốc, cho trace của một hàm hoặc bản ghi của chương trình | `rewa drift`, `rewa app drift` |
-| Xem REWA có bắt được các bản sai cài sẵn trên máy này không | `rewa selftest` |
-| Xem tác vụ cần công cụ nào | `rewa doctor --task review-go` |
+| `rewa plan --pair "typescript->rust"` | In ra những gì bản port cần, trước khi bạn viết |
+| `rewa gate --port-dir <port> --approve` | Kiểm tra mọi hàm công khai của bản port |
+| `rewa app replay --config rewa.app.json` | Kiểm tra một chương trình dòng lệnh |
+| `rewa web check --config rewa.web.json` | Kiểm tra một ứng dụng web trong trình duyệt |
+| `rewa pairs` | In bảng ngôn ngữ |
+| `rewa doctor` | Liệt kê trình biên dịch và môi trường chạy đã sẵn sàng |
+| `rewa setup` | Kết nối với agent của bạn |
+| `rewa mcp` | Cung cấp năm trong số các lệnh kiểm tra này cho agent qua MCP |
 
-Trường hợp REWA không chạy được hoặc từ chối so sánh được báo `incomplete` (mã thoát 3), không bao giờ được tính là qua. Repair Guard mặc định so từng trường hợp: bản sửa làm trượt một trường hợp mà bản đang giữ đã qua sẽ bị từ chối. `--retention count` chỉ so số lỗi. `check`, `project`, `review` và `app replay` ghi được JUnit (`--junit`) và SARIF (`--sarif`) cho CI.
+Nếu chưa cài REWA vào máy, hãy viết `npx -y rewa-agents` thay cho `rewa`. `--approve` cho phép REWA chạy cả bản gốc lẫn bản port, nên chỉ dùng với mã bạn tin cậy.
 
-Máy chủ MCP (`npx rewa-agents mcp`) có 19 công cụ, gồm `check`, `verify`, `review`, `guard`, `project`, `doctor`, `selftest` và `app_replay`. Công cụ tạo lượt chạy mới cần quyền ghi, và máy chủ chỉ nhận quyền này khi khởi động. Hook cho agent chỉ bật khi bạn chọn: `rewa setup --hooks`.
+`rewa gate` thoát với mã 0 khi bản port đạt và mã 1 khi bản port chạy khác hoặc không biên dịch được. Mã 3 nghĩa là còn phần chưa được kiểm tra. [Mọi lệnh, cờ và mã thoát](docs/usage.md)
 
-Mỗi kết quả áp dụng cho mã nguồn, môi trường, đầu vào và thứ tự gọi đã kiểm tra. Chỉ chạy mã bạn tin cậy.
+## Những gì REWA không kiểm tra
 
-[Đóng góp](CONTRIBUTING.md) · [Giấy phép MIT](LICENSE)
+- Đầu vào chưa chạy tới. Kết quả "passed" dựa trên các lần chạy thử, không phải một chứng minh.
+- Phương thức của lớp có hàm khởi tạo cần tham số. REWA ghi chúng là chưa kiểm tra và thoát với mã 3.
+- Thứ tự phần tử trong map, nội dung một hàm ghi ra stderr, tệp do hàm ghi và tốc độ của hàm.
+
+REWA không phải môi trường cách ly. Cả hai chương trình chạy với quyền của bạn.
+
+## Tài liệu
+
+Các trang dưới đây viết bằng tiếng Anh.
+
+- [Tra cứu lệnh](docs/usage.md)
+- [Cài đặt cho từng agent](docs/agents.md)
+- [Nâng cấp từ 0.2.0-beta.2](docs/upgrade.md)
+- [Một lượt gate chạy ra sao và cách thêm ngôn ngữ](docs/architecture.md)
+- [Mọi tài liệu](docs/README.md) · [Trang web](https://rewriteanything.tech/) · [Nhật ký thay đổi](CHANGELOG.md)
+
+## Giấy phép
+
+[MIT](LICENSE) · [Giấy phép của bên thứ ba](THIRD_PARTY_NOTICES.md) · [Đóng góp](CONTRIBUTING.md) · [Bảo mật](SECURITY.md)

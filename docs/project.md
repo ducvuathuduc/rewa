@@ -1,58 +1,63 @@
-# Review a port before merge
+# Project checks
 
-A passing helper does not certify its callers. Ask the reviewer to pin the required entry points, then let REWA check all their contracts and independently replay each provisional pass. This beta adds `rewa project` to the CLI and a `project` tool with the same arguments (`manifest`, `sha256`) to the local MCP server started with `--approve`. It makes no model call. The published `rewa-mcp@0.1.0` has neither.
+Use `rewa project` when an owner must decide which functions of a port are required before a merge. It checks several contracts, repeats each pass on its own and returns one decision. To check a port while you write it, `rewa gate` is enough.
 
-## Reproduce the two decisions
+## Try both decisions
 
-Use the **beta source tree** with Node 22+, Git and Go 1.23+. Run commands from its root. Initial setup downloads dependencies and the examples' original repositories. Read the example code first and run only trusted ports on an isolated machine.
+This needs a source checkout, Git, Node.js 22 or later and Go 1.23 or later. The first commands download dependencies and the original repositories.
 
-```sh
+```bash
 npm ci
 npm run build
 node examples/second/smoke.mjs
 ```
 
-The [es-toolkit example](../examples/second/README.md) covers two public functions. The helper `sum` can pass even when the port of its caller `mean` changes what happens to an empty array. Try the regression first. Expect exit 1.
+The [example](../examples/second/README.md) has two public functions of es-toolkit. The helper `sum` passes, but its caller `mean` returns zero for an empty array where the original returns NaN. This command exits with 1:
 
-```sh
+```bash
 node dist/rewa-cli.js project --manifest examples/second/project-regression.json --sha256 aab96a7f047a6331992250caa56a18b4384bdedfb3e9edf848bc61c53f4584b5
 ```
 
-The original returns NaN. The broken port returns zero. Compare the correct implementation on the same cases. Expect exit 0 and check the generated report for `verified: true`.
+The corrected port exits with 0:
 
-```sh
-node dist/rewa-cli.js project --manifest examples/second/project-correct.json --sha256 ed56a97f3b5e390ddd60ab30ea137c0e3504045e4a279ccfd5ca61dc28aca19f --json
+```bash
+node dist/rewa-cli.js project --manifest examples/second/project-correct.json --sha256 ed56a97f3b5e390ddd60ab30ea137c0e3504045e4a279ccfd5ca61dc28aca19f
 ```
 
-For a missing caller check, use the [date-fns walkthrough](../examples/date-fns-isvalid/README.md).
+## Write a manifest
 
-```sh
-npm run rewa:demo
-npm run rewa:project
-```
+A manifest is a `rewa.project/1` JSON file. Each row of `contracts` has these fields:
 
-The second command intentionally exits **3**. Both `isValid` traces can match while the public `format` exception still lacks a reference trace. Keep the review open. Try changing one byte of a **copy** of the manifest and supplying its old SHA-256 to the CLI. Expect exit 2 before any candidate runs.
+- the path of a contract and its `digest`
+- the folder of the port, in `candidate`
+- the functions that are required, in `entries`, as `file#symbol`
 
-## Bring your own agent
+Look at the [manifest of the example](../examples/second/project-correct.json) for the exact form. Paths start at the current folder. `loadContract(path).digest` from `dist/rewa/contract.js` prints the digest of a contract.
 
-Give a coding agent the repository, the approved manifest, and its digest from a trusted reviewer. Start with this instruction.
+`--sha256` is the SHA-256 of the manifest file. The owner keeps it in the protected settings of CI. Never compute it from the pull request that you check.
 
-> Run the pinned project command. Identify the first required failure and the caller. Use the replay arguments in the report. Change only the candidate. Preserve all contracts, traces and the manifest. Rerun the original project command. Return the decision, tree digest, proof path and any unverified behavior.
+To find missing files before any code runs, add `--preflight`. It exits with 0 when everything is ready and with 3 when something is missing.
 
-The agent proposes a patch. The host owns the check. Keep the verifier, approved manifest hash and reference material outside the agent's writable scope. In CI, run a trusted installation of REWA in a separate job on a frozen checkout. Never compute a trusted hash from the pull request itself.
+## Read the result
 
-## What a pin covers
+| Code | Meaning |
+| ---: | --- |
+| 0 | Every required function passed, and each pass was repeated. |
+| 1 | A required function differs. |
+| 2 | The command line, the manifest or its digest is wrong. |
+| 3 | A recording, a required function or a compiler is missing. |
+| 4 | A contract, a receipt or a checked file changed. |
 
-Each [manifest](../examples/second/project-correct.json) uses `rewa.project/1`. Its `contracts` array names one or more contracts. Each row contains the path to the contract, its canonical JSON `digest`, the `candidate` directory and mandatory `entries` in file#symbol form. Resolve paths from the current working directory. Use ordinary files in this directory. The manifest pin is SHA-256 over exact file bytes. For a new trusted contract use `loadContract(path).digest` from `dist/rewa/contract.js`. Keep the owner's manifest pin in protected CI configuration.
+The report names the first differing call and the command that repeats it. After a repair, run the whole project command again.
 
-The JSON report includes the full candidate tree digest, per-contract decisions, a receipt path when available, missing entries and the first recorded witness. Replay arguments are an array to preserve quoting. Rerun the full project after a local fix. A successful partial replay is not project approval.
+## Give the task to an agent
 
-| Exit | Meaning |
-| --- | --- |
-| 0 | All required items passed their checks and independent reruns. |
-| 1 | A required behavior failed. This takes precedence over other gaps. |
-| 2 | Check invocation, manifest shape or trusted manifest digest. |
-| 3 | Evidence, required coverage or a usable execution environment is missing. |
-| 4 | A contract pin, receipt or checked input was invalidated. |
+> Run the pinned project command. Find the first required failure and its caller. Change only the port. Keep every contract, trace and the manifest as they are. Run the same command again and report the decision, the report path and what was not checked.
 
-The owner decides how much of the project is in scope. This checks a finite set of recorded observations. It does not discover every caller, validate the provenance of a maliciously supplied oracle, isolate hostile code or guarantee equivalence for all inputs. Use a clean pinned source checkout and locked dependencies. Run untrusted work in a disposable environment without credentials or network access. Process-level controls alone do not provide that isolation.
+Keep REWA, the manifest digest and the recordings outside the folder that the agent can write. In CI, use a separate installation of REWA.
+
+A pass covers the recorded calls of the required functions. It does not find other callers, and it is not a sandbox.
+
+## History
+
+REWA grew out of an earlier tool named Twinport. The commands `twinport`, `twinport-mcp` and `migration-agent` remain in the package for old scripts.

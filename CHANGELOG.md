@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.3.0-beta.1
+
+[How to upgrade from 0.2.0-beta.2](docs/upgrade.md)
+
+### Added
+
+- Seven new languages: Java, Kotlin, C#, PHP, Ruby, C++ and Dart work as originals and as ports. Go and Rust now also work as originals. Rust and Python now work as ports of every original.
+- `rewa gate` checks a whole package in one command and prints a short summary. The full list of differing calls is in `.rewa/last/report.md` and `.rewa/last/report.json`.
+- `rewa plan` prints the declaration of each function in the port, the conventions and the calls in the source that behave differently in the target language.
+- `rewa web` records what a web application does in a browser and repeats it against the rewrite.
+- `rewa doctor` lists the compilers of every language and how to install the missing ones.
+- `rewa` without a command prints a start screen. Long commands print progress to stderr.
+- More inputs: values next to the numbers in the source, equal values, swapped parts of known texts, special values inside lists, regular-expression edge texts, and a text with every ASCII sign tried with each option. A second random seed comes from the port.
+- The check of a TypeScript package in Go tries values of the declared types: unions, tuples, records, nested objects and options. Before, it mostly repeated the calls of the tests.
+- `rewa plan` and `rewa gate` name what no call gives, such as a callback, and the enums that are only compared through other functions.
+- Notes on what behaves differently in C++ and Dart, for 26 and 27 topics.
+- Java, C# and Ruby originals are also called with null when their code answers it.
+- Named types of Python originals: `NamedTuple`, `TypedDict`, `dataclass`, `Enum`, `Literal` and type aliases.
+- Public functions that another call makes, such as `export const upper = alias(pascal)`, are checked too.
+- An app whose `package.json` names no entry is checked function by function.
+- A program that keeps something between calls is also compared call by call in one process.
+- Benchmarks: a [language matrix](bench/language-matrix/README.md), [Rust mutants](bench/rust-mutants/README.md) and a comparison of an [agent alone and an agent with REWA](bench/agent-ab/README.md).
+
+### Changed
+
+- **Exit codes.** 0 passed, 1 the port differs or does not build, 2 wrong command line, 3 incomplete, 4 invalid receipt. Before, 2 meant several things.
+- **MCP tools.** The server offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. `--tools all` adds the older ones. `plan` and `gate` do their work in one call and send progress. The list of tools costs an agent about {{MCP_LIST_TOKENS}} tokens. It was about 4,535.
+- **Skills.** Two skills remain: `rewa-port` writes a port and `rewa-gate` checks one. There is one reference file per target language. `rewa-review`, `rewa-go` and the other old skills are gone, and `rewa setup` replaces them.
+- **Error texts.** REWA compares the text of an error that the original wrote itself. It does not compare a text that comes from the runtime, such as "Cannot read properties of undefined".
+- **Errors in a Go port.** A `panic` with an error or a text counts as a throw, as a returned `error` does. A crash, such as an index out of range, still fails.
+- **Literal types.** A parameter of type `"asc" | "desc"` or `4 | 8` only gets those values.
+- **Huge answers.** A generated call whose answer is larger than 512 KB is left out and counted, so the other calls are still compared.
+- **Classes that cannot be called.** REWA names public classes that no call can reach, so the result is incomplete instead of passed.
+- **Speed.** The gate of five Rust functions takes 6.4 s. It took 195 s in 0.2.0-beta.2.
+- **Time limits.** The check of a TypeScript package in Go waits up to 5 minutes for a build and 15 seconds for a command. It was 90 and 3 seconds.
+- The MCP server writes its logs to `~/.rewa/runs`, not to the folder of the project.
+- The repository moved to `https://github.com/ducvuathuduc/twinport`.
+
+### Security
+
+- `rewa plan` no longer runs code of C#, PHP and Ruby originals without `--approve`.
+
+### Fixed
+
+- A right port was reported as different when an optional argument was left out, because `undefined` was compared with null.
+- A right port was reported as different when a list held NaN.
+- A right port was reported as different when a parameter was a list of `bigint`.
+- A right port was reported as changing an argument that it never touched, because the runner wrote the argument back in the shape of the port.
+- A right Rust or C++ port with a plain field was refused when the original left the property out.
+- A right Rust port with `T: Into<Input>` was reported as not building.
+- A right port was reported as different when a parameter took one of a few texts or numbers, because REWA passed other values.
+- A right Go port was reported as different when a test of the original cast its argument to a type that the port does not have.
+- A right Go port did not build in the check when the package exported an enum.
+- A wrong port that joined a list option with a comma instead of nothing could pass.
+- A wrong Go port of a package could pass when only two equal parts of an object or a tuple show the mistake.
+- `rewa plan` printed declarations that do not compile: destructured parameters, reserved words and named types. All eleven target languages are fixed.
+- `rewa app` and `rewa web` stopped with an error when a command named a folder.
+- On Windows, a program that still held its folder open could cost the answer of a finished check.
+
 ## 0.2.0-beta.3 (unreleased)
 
 Built from tracked source. 0.2.0-beta.2 on npm was packed from a working tree that was never committed, so its package planner existed only in the tarball (bug 8 below).

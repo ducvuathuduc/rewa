@@ -1,52 +1,78 @@
-# Automatic TypeScript package checks for Go
+# TypeScript packages to Go
 
-Available in 0.2.0-beta.3. The earlier beta.2 release had a verifier specific to a single UUID revision.
+A TypeScript package with a `package.json` gets a deeper check when you port it to Go. REWA generates Go tests from the original and runs them against the port. They cover the exports, the command-line entry points and a local HTTP service.
 
-## Use from Claude Code
+## Check a package
 
-Run setup at the root of a trusted package and choose Claude Code. Opt in to automatic Go checks, confirm the files and restart with editing enabled. The local server ties test execution to the canonical directory and a digest of the package manifest and TypeScript inputs. Run setup again after changing those files. The verifier runs source and generated code with the user's OS permissions. Its temporary directory and restricted child environment do not provide an OS sandbox.
+Write the port in its own folder inside the package, for example `go-port/`. Then run this in the package:
 
-> Use REWA to port this TypeScript repository to Go. Analyze the exports, generate tests and fix the port until the checks pass. Keep the original files intact.
+```bash
+rewa gate --port-dir go-port --approve
+```
 
-The agent calls generate_go_tests to inspect the module and write an external Go test suite. It implements the public functions, constants, namespaces and commands under go-port/ and adds native tests. It then calls verify_go_port. The server captures the TypeScript results again, builds a copy of the Go candidate, runs native tests and vet, and runs the independent generated caller. It reports differences with case identifiers and example inputs. Calls without the setup opt-in cannot activate execution by adding an approval parameter.
+You do not choose this path. `rewa gate` takes it when the original has a `package.json` and the port is in Go. When the generated tests cannot cover the package, REWA compares it function by function, as for every other language.
 
-## Reproduce from the CLI
+To see what the port needs first:
 
-Run the built REWA CLI from this checkout. These examples use a separate package in ../project.
+```bash
+rewa plan --pair "typescript->go"
+```
 
-~~~sh
-node dist/rewa-cli.js repo --repo ../project
-node dist/rewa-cli.js repo --repo ../project --generate-go-tests --approve
-node dist/rewa-cli.js repo --repo ../project --verify-go --approve
-node dist/rewa-cli.js repo --repo ../project --verify-go --seed 92831 --extra-inputs calls.jsonl --approve
-~~~
+## What the port needs
 
-Optional input rows contain a public API name and an array of arguments. A subpath symbol uses the form ./subpath#exportName. REWA calculates the expected results by running the original.
+- `go.mod` and an importable package at the root of the port folder, with the standard library only.
+- Every public name of the original, constants included. A missing name fails the check.
+- For each enum, a type of its own with one constant per member. REWA compares an enum through the functions that take or return it.
+- For a function that throws, a second result of type `error`. A `panic` with an error or a text counts as a throw too.
+- `cmd/<name>/main.go` for each command in the `bin` field of `package.json`.
+- Go tests of its own are optional. REWA runs `go vet` and the tests that the port has. A failing test fails the check, and a skipped one is named in the result.
 
-~~~json
-{"api":"sum","args":[[1,2,3]]}
-~~~
+## Which inputs it tries
 
-The reported directory contains generated_test.go, cases.json, source.jsonl, a candidate copy during verification, native and external logs, target.jsonl and report.json. These files can contain source and test data. Keep them local unless they have been reviewed. Generated inputs include test literals, boundary values and seeded combinations derived from the signatures. Namespace aliases can exercise the same behavior more than once. Changing the seed adds variety but can repeat inputs.
+- The calls in the tests of the package, and the texts and numbers written in its source.
+- Values of the declared types: each text of `"asc" | "desc"`, each member of a union, options objects with and without each property.
+- Edge values, equal parts and random values with a seed, as in the [other checks](usage.md#rewa-gate).
 
-## Coverage limits
+A callback or another value that JSON cannot hold is never given. The result names each one, so you know what to test yourself.
 
-The library workflow targets self-contained TypeScript packages whose public entries resolve to TypeScript source. It understands common package.json exports, entry aliases, local star re-exports and bins. It transpiles source using TypeScript and loads the result in Node. It checks JSON-compatible functions and values. It samples CLI calls with fixed arguments. It does not install project dependencies or run arbitrary package scripts.
+Some tests cast an argument, as in `parse(null as any)`. REWA compares such a call only when the type in the port can hold the value. Otherwise the result counts it as not compared.
 
-Numbers are compared by exact decimal value on both sides (the generated Go test decodes JSON with UseNumber), so an int64 2^53+1 does not match a TypeScript 2^53. A sparse array result is refused, because JSON and Go slices have no holes. Each call runs with a fresh scratch directory as its working and temp directory; the files and directories it leaves there (path, size, SHA-256) are part of the observation, so a port that copies where the original moves a file fails. Writes to absolute paths outside that directory are not captured. Each check is per public entry: function-level parity reported by `rewa check` is not package parity, and a Go port that drops a public export fails to compile the generated caller.
+## What REWA compares
 
-`rewa repo --expected source.jsonl --actual target.jsonl` exits 0 when every row matches, 1 on a difference and 3 (incomplete) when a row was refused or a public entry has no row; an incomplete run is never reported as a pass. To check a whole command-line program by its exit code, output and file effects instead of its exports, use `rewa app record` and `rewa app replay` with a `rewa.app/1` configuration (schema in `schemas/rewa.app-1.json`).
+- Results of functions and values of constants, as JSON. Numbers are compared by their exact decimal value, so a large `int64` cannot pass for a rounded number.
+- Errors. The port must throw where the original throws. The text must be equal when the original wrote it itself, but not when it comes from JavaScript. A crash of the port, such as an index out of range, always fails.
+- Files that a call leaves in its working folder. Each call starts in an empty folder.
+- Commands, with fixed arguments: output and exit code.
+- An HTTP service: status, media type, JSON or text, the data file after a write and reads after a restart.
 
-Class instances, remote services, user interfaces, monorepo orchestration, path plugins, dynamic exports, native extensions, non-JSON inputs, callbacks and unpinned time or randomness may require additional contracts. The Go verifier expects a self-contained module and copies Go source, go.mod and supported text assets. An unsupported or untested entry should be reviewed manually. Passing a finite set of examples cannot prove equivalence for all inputs.
+Sparse arrays are refused, because JSON and Go slices have no holes. Files that a function writes outside its working folder are not seen.
 
-## Source provenance
+## HTTP services
 
-npm 0.2.0-beta.2 was built from a working tree that was never committed; its inline package planner exists only in that tarball. 0.2.0-beta.3 is built from tracked source: the planner is src/port-project/analyze.ts. For the same packages it differs from beta.2 in two ways, pinned by tests/release/beta2-planner-delta.test.ts. It plans the entries declared in package.json exports instead of src/index.ts, and it skips `declare` statements, so a file with 5 runtime exports lists 5 names instead of 9. Alias and default exports are unchanged. Before a release, `npm run release-check` refuses a dirty tree, packs two fresh clones and compares their SHA-256, checks that every packed dist file has tracked source, then installs the tarball and runs the demo and the regression scenarios.
+Install the dependencies of the original first. REWA starts the TypeScript command from `package.json` with its installed packages. It reads routes and sample requests from the source, tests and documents. Then it sends the same requests to both programs on this computer.
 
-## Local HTTP applications
+It supports a service with one command, literal routes and a port option or a `PORT` variable. Page layout, timing, log text and live updates need a check of their own, for example with `rewa web`.
 
-For a trusted TypeScript application, install the dependencies from its lockfile first. Use Node 22.15+ with synchronous module hooks and Go 1.23+. The current service workflow detects a single executable declared in package.json, a TypeScript entry using a listening server, literal HTTP routes, and a port option or PORT environment variable. It targets CLIs accepting a JSON fixture and supports simple services without a fixture. Other server frameworks may need explicit configuration.
+## Add your own inputs
 
-The generator reads routes, documentation examples, test tables and sample JSON files. It runs the TypeScript CLI twice on fresh copies with its installed packages. It checks whether the observations repeat. The verifier builds cmd/<bin> from the Go module, runs native Go tests and vet and sends the same requests to the Go process. It checks CLI output, status, media type, CORS, JSON or text, the JSON file after writes and reads after restart. For HTML it compares title, links and visible words. Generated IDs on successful POST responses are compared by shape and reuse across requests. Static layout, timing, log text, arbitrary headers and live updates require separate checks.
+The older command `rewa repo` runs the same check and accepts more inputs. It expects the port in `go-port/`.
 
-Use --extra-inputs with JSONL rows such as {"api":"http","args":["GET","/items?limit=2"]}. Calls use loopback only. Protect sample data and audit installed dependencies before running. The process can read files or access the network under the current account. The source digest covers selected source files, documentation, manifests, fixtures, assets and lockfiles. It does not attest installed dependency bytes. Uninstall or rerun setup to revoke the opt-in.
+```bash
+rewa repo --verify-go --extra-inputs calls.jsonl --approve
+```
+
+Each line of `calls.jsonl` names a public function and its arguments:
+
+```json
+{"api":"stars","args":[3.5]}
+```
+
+For a service, write `{"api":"http","args":["GET","/items?limit=2"]}`. REWA runs the original to get the expected answer.
+
+## What this check does not cover
+
+- Class instances, callbacks and values that JSON cannot hold.
+- Packages that belong to a monorepo and need its build, native extensions and dynamic exports.
+- Remote services and code that reads the time or random values.
+
+Check a command-line program as a whole with [`rewa app`](usage.md#command-line-programs) when its exports do not tell enough.

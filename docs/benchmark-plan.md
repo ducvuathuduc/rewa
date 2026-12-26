@@ -1,111 +1,62 @@
 # Benchmark plan
 
-## Reproduce a port review
+This page says which questions the benchmarks answer, how to run them and which rules they follow. The results are on the page of each benchmark.
 
-From a built checkout, use `npm run benchmark` for every target or `npm run benchmark -- rust` for just Rust. Use Node 22+, Go 1.23+, rustc with a linker and Python 3 for the full run. This offline check needs no model or network. Each JSON line identifies the port, its digest, expected and observed decisions, table and sequence failures, and whether a native regression was verified.
+## Questions
 
-| Seeded case | Mistake | Expected observation |
+| Question | Benchmark | Status |
 | --- | --- | --- |
-| correct | Unchanged implementation | Pass |
-| entity | Apostrophe encoded as hex instead of decimal | Fail exact text comparison |
-| unicode | Non-ASCII character discarded | Fail Unicode input |
-| debug | Extra logging | Fail side-effect policy |
-| cache | Repeated call returns raw input | Pass table, fail ordered calls |
-| boundary | Special case for `a<&` | Pass table, fail required reviewer sequence |
+| Does the gate work for every language pair? | [Language matrix](../bench/language-matrix/README.md) | Measured |
+| Does REWA stop wrong ports and pass right ones? | [Gate accuracy](../bench/gate-accuracy/README.md) | Measured |
+| Does the gate notice a small change in a real port? | [Rust mutants](../bench/rust-mutants/README.md) | Measured |
+| Does an agent write better ports with REWA, and at what cost? | [Agent comparison](../bench/agent-ab/README.md) | Measured on a few tasks |
+| Does a short failing test help an agent to repair a port? | None yet | Open |
+| Is the port faster than the original? | None yet | Open. REWA does not measure speed. |
 
-On Windows x64, Go, Rust and Python each accepted their control, rejected the five faulty ports and emitted four native regressions. Output-only failures have no value mismatch to reduce. These are deliberately constructed examples. They measure detection on this caller and cannot estimate an AI model's error rate. A missing compiler or a broken fixture fails the benchmark.
+## Run them
 
-## Agent-written ports
+All of these work without a model and without a network. They need a source checkout and `npm run build`.
 
-Run `npm run benchmark:agents` from a built source checkout. This command replays frozen submissions without making new model calls. The source folder `bench/agent-ports` contains the exact inputs, both submissions per task, license notices, SHA-256 pins and the scorer. The npm package omits the benchmark corpus.
+| Command | What it runs |
+| --- | --- |
+| `node bench/language-matrix/run.mjs` | Every language pair. Name languages with `--from` and `--to`. |
+| `npm run benchmark:gate` | Every item of gate accuracy |
+| `npm run benchmark -- rust` | The bundled right and wrong Rust ports. Leave out `rust` for every language. |
+| `npm run benchmark:go` | 31 Go ports of one function, with several schedules |
+| `npm run benchmark:agents` | Ten Rust ports that two agents wrote earlier |
+| `npm run benchmark:paired` | Saved Rust ports of an earlier model comparison |
 
-Two coding agents independently translated public functions from toidentifier, encodeurl, range-parser, negotiator and ipaddr.js. The first four allowed local comparisons. The last was a separate first-draft task with just the source, compiler and three examples. On Windows with Rust 1.100.1 and Node 22.23.5, all ten submissions matched 22 example checks and 272 additional checks across both agents. No counterexample was found in this pilot. It does not measure the effect of REWA on an agent. Only the original tasks were new to the evaluation set. These inputs are now public regression data.
+The agent comparison needs a coding agent with a model account, so it is not a command of this repository.
 
-## Step 5 paired pilot
+## Rules
 
-From the source checkout, `npm run benchmark:paired` replays saved Rust outputs locally. Add `-- --audit` to test new inputs or `-- --audit --control` to compare the same development inputs with and without scheduled replay. No inference runs in these commands. The fixtures and full method are in `bench/paired/` in the source tree.
+- A right answer is known before the run. The page says how.
+- Every run counts, also failures, time limits and refusals. A missing run counts as not passed.
+- "Not decided" is never counted as passed.
+- A result names the version of REWA, the compilers, the computer and the seed.
+- Items that helped to repair REWA say so. They cannot show how REWA does on new code.
+- A number appears in a document only when its result file is in the repository.
 
-One repair per side yielded eight of twelve tasks on both sides. The two arms disagreed on Axios and Marked. A follow-up using the same tasks and a second repair plus a development-test fallback yielded eight and ten. On a separate set of 240 inputs collected after freezing the submissions the corresponding scores were nine and eight after one repair, then nine and ten after the fallback. This is a small function-level experiment. It does not establish better migration accuracy across projects.
+## Rules for the agent comparison
 
-## Research questions
+- Both sides use the same agent, model, reasoning effort, task, source files, compilers and time limit.
+- The only difference is REWA, installed by `rewa setup`.
+- The hidden checks are not in the task or in the folder. They run after the agent stops.
+- The score comes from the hidden checks. What the agent says about its own port is a separate measure.
+- The page shows score, time and tokens together, also where REWA loses.
 
-| Question | Experiment | Status |
-| --- | --- | --- |
-| A. Does REWA catch wrong candidates better? | Benchmark 1, fixed candidates | Run offline, [results](../bench/fixed-candidates/README.md) |
-| A2. Does every REWA gate command give the right decision on labeled candidates? | Gate accuracy | Run offline, [results](../bench/gate-accuracy/README.md) |
-| B. Does REWA help an agent fix code correctly? | Benchmark 2, agent arms | Designed, needs a model budget |
-| C. Does REWA save time, tokens or money? | Benchmark 2 and 3 secondary metrics | Designed |
-| D. Does the rewritten software run better? | Benchmark 4, runtime performance on passed candidates only | Designed |
+## What is still open
 
-## Gate accuracy (offline)
+- Tasks on which the agent alone fails some hidden checks. On tasks that it solves alone, a check can only add cost.
+- At least five runs per side for each task.
+- Items for gate accuracy from people who did not build REWA.
+- Linux and macOS.
 
-`npm run benchmark:gate` runs 67 labeled candidates through the built CLI: `check`, `review`, `repo`, `app`, `guard` and `selftest` items built from fixtures in this repository. Each item gets a fresh folder. The summary (`rewa.bench.gate/1`) counts false PASS, false FAIL, incomplete results where a decision was expected, and time per item. `--holdout <dir>` runs an external corpus with the same item shape, so held-out candidates never have to enter the repository. `--compare <summary>` exits 1 when false PASS grew or a previously caught item is no longer caught; CI runs it against the committed results file.
+## Earlier studies
 
-Result on 2026-12-25, commit a36b55b, Windows 11 x64, Node 22.23.5, Go 1.27.4, Python 3.15.2, rustc without a working linker ([results file](../bench/gate-accuracy/results/2026-12-25-a36b55b.json)):
+These pages describe tests of earlier versions. Their numbers do not apply to the current version.
 
-| Measure | Value |
-| --- | ---: |
-| Items with the expected decision | 59 of 67 |
-| False PASS | 0 of 42 wrong candidates |
-| False FAIL | 0 of 22 correct candidates |
-| Incomplete where a decision was expected | 8 (2 Go candidates with a statement no call ran; 6 Rust review items, rustc could not link) |
-| Median and 95th percentile time per item | 7.1 s and 16.2 s |
-| Total time | 475 s |
-
-At fc377b2 two wrong candidates passed: the documented misses of Benchmark 1, a fault on call 5000 and a fault on a private input. Since a36b55b, review builds Go candidates with statement coverage and reports a candidate statement that no scheduled call ran as incomplete (`uncovered-code`). Both are now incomplete. These items are dev and regression data, not a holdout.
-
-## Model arm protocol (not run in this release)
-
-The question is whether an agent that uses REWA ships correct ports more often than the same agent without it. Both arms use the same model, reasoning effort, prompt, task, starting code, toolchain, token budget, cost cap and wall limit. The holdout checks stay hidden from the agent and run after it stops, on an immutable copy, with the network off. Metrics, reported per arm: false PASS rate (the agent reported done and a holdout check fails), port success (every holdout check passes), wall time and cost.
-
-This arm was not run for 0.2.0-beta.3. The agent used for development could not run model sessions on this machine during the release work (its model gateway returned HTTP 402), and no other model budget was approved. The gate-accuracy numbers above measure the gate alone, not its effect on an agent.
-
-## Benchmark 1 · fixed candidates (offline)
-
-Same candidates, oracle, toolchain, seed and timeout for every arm. Script baselines get the call and process budget the unified review spent on each candidate. Arms: REWA unified, REWA 6d2d1fe, REWA 378150a, table once, table twice, random calls in one process, random sessions in fresh processes. Metrics: true positives, false PASS, true negatives, false FAIL, incomplete, witness length, calls, time. Candidates seen during development are Dev data, not a holdout. Run with `node bench/fixed-candidates/run.mjs OUT`.
-
-## Benchmark 2 · agent effectiveness (needs approval)
-
-Arms: A agent with ordinary test tools, B agent with Twinport at af24bfb, C agent with REWA unified pinned by commit and binary hash. Optional D, a later REWA release. Identical model, reasoning effort, prompt, task, starting code, runtime, permissions, wall limit, token budget, cost cap, repair attempts and stop rule. User-level instructions isolated per arm and recorded. Arm order randomized per block with a stored seed. Requested and returned model names recorded. The scorer runs separately, network off, on an immutable copy, with hidden checks the agent never sees.
-
-Reported separately: agent claimed done; candidate builds; passes public tests; passes hidden checks; passes every required obligation. The agent's exit code is never the score.
-
-## Benchmark 3 · does a reduced test help repair (needs approval)
-
-Matched pairs: arm A gets the ordinary failure message, arm B the same failure plus the reduced sequence and native Go test. Everything else equal. Metrics: correct on first attempt, correct at the end, repair rounds, tokens, time to a verified fix, new regressions, whether the test is kept, fixes that overfit the public data.
-
-## Benchmark 4 · runtime performance
-
-Only candidates that passed the correctness gate. Original vs candidate (vs optimized candidate). Same inputs, warm-up, sample count, alternating order and output checksum. Report p50/p95/p99 latency, throughput, CPU time, peak memory, allocations, startup, binary size and build time separately from process start, serialization and I/O. No language-level conclusion from one fixture.
-
-## Pilot, Dev and Final (Requirements 18–21)
-
-- The 27 Twinport tasks are regression and Dev data only.
-- Pilot: the first 6 Dev repositories. Dev grows to 24. Final: 100 repositories disjoint by upstream, fork and dataset family.
-- Before any Final run, commit a preregistration: sampling frame, strata, inclusion and exclusion rules, seeds, run order, primary metrics, scoring policy, budget, stop rules, contract and oracle digests.
-- Every project passes a source-against-source control and catches its seeded regressions before it enters a split.
-- Append-only ledger: one record per planned cell and per attempt, including failures, timeouts, refusals, retries, missing cells and infrastructure errors. Missing cells count as non-passes.
-- Pilot → Dev gate: complete ledgers, at least 95% valid direct-check responses on supported probes, every seeded critical regression caught, every stale receipt rejected.
-- Dev → Final gate: at least three more qualified Dev projects than arm B, no new critical failure, total cost and restricted mean time-to-pass no worse than arm A.
-- Analysis: exact McNemar on paired pass/fail, paired bootstrap by stratum for cost and time, Holm correction across the three primary metrics, confidence intervals and effect sizes.
-- Targets, not results: +10 percentage points project pass rate, −15% total cost, −15% time. "90/100" is stated only with at least 90 passes on exactly 100 eligible Final projects.
-
-## Relate vs flat retrieval pilot (Requirement 18.7)
-
-Twelve blind paired Dev tasks, equal facts, 2,000 retrieval tokens, at most three retrieval calls, identical agent budgets, expected caller and witness hidden, with clean, stale-edge and multiple-caller controls. Measure confirmed catches, false alerts, critical misses, index cost, context use and time to a qualifying fix. Continue graph investment only on two more confirmed catches, or equal detection with at least 20% improvement on the preregistered context or time metric and no new critical miss. Otherwise keep the flat backend and simplify the graph path.
-
-## Budget
-
-The public regression benchmark runs locally without a model. Agent experiments require separate authorization and spending limits. Report quota separately from cash cost.
-
-## Adaptive review
-
-On the same 31 Windows Go candidates, the full and adaptive schedules both caught 23 of 25 planted errors and accepted all six correct controls. Four candidates used the shorter schedule. Total scheduled calls dropped from 122,512 to 111,200. The two misses required either a later call or an input outside the sample. End-to-end wall time was 329.520 seconds before and 307.689 seconds after. These single runs shared the machine with other work. Use the call counts when comparing effort.
-
-Reproduce from source with `npm run build` followed by `npm run benchmark:go`. The baseline was c5cb036. The measured change was the Go schedule. Rust and Cargo syntax checks were added later.
-
-## Repair retention
-
-A post-hoc check of 60 frozen Step 5 attempts found three regressions in 48 adjacent comparisons. The Axios draft to A lost held-out behavior. Axios B to B2 regressed on sequence and held-out checks. The jQuery draft to B stopped building. Only 11 transitions had comparable sequence data. Missing dimensions were omitted for each pair. This analysis uses saved observations and cannot predict the next output an agent would produce after a rejection.
-
-From the built source checkout run `node tests/rewa/guard-step5.mjs` to see all pairs.
+- [31 Go ports of one function](../bench/fixed-candidates/README.md)
+- [Ports that two agents wrote](../bench/agent-ports/README.md)
+- [A paired model comparison](../bench/paired/README.md)
+- [An upstream comparison](../bench/upstream-compare/README.md)

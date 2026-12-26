@@ -1,13 +1,60 @@
 # REWA
 
-> REWA documentation. Each page is listed once with its absolute URL and a one-line summary.
+> REWA checks rewritten code against the original. It runs both on the same inputs and lists every call that differs. npm package `rewa-agents`, command `rewa`, Node.js 22 or later. Without an install, write `npx -y rewa-agents` instead of `rewa`.
+
+## Port a package and check it
+
+1. Print the declarations the port needs and the traps in this source, once. A C#, PHP or Ruby original also needs `--approve`:
+   `rewa plan --pair "typescript->rust" --repo <original>`
+2. Write the whole port in its own folder and build it. Do not check after each function.
+3. Check every public function in one run:
+   `rewa gate --repo <original> --port-dir <port> --approve`
+4. Fix the cause of every listed difference, then run step 3 again.
+5. Stop when the first line says PASSED. Tell the user how many cases were compared and every name under "not checked".
+
+## Read the answer
+
+| Exit | First line | Meaning | Do this |
+| ---: | --- | --- | --- |
+| 0 | `✓ PASSED` | Everything was compared and nothing differs | Report it as passed, not as proven |
+| 1 | `✗ 1 of 5 functions differs` | The port behaves differently | Fix each listed function. All calls: `.rewa/last/report.md` and `.json` |
+| 1 | `✗ The port does not build` | Nothing was compared | Fix the build. Full output: `.rewa/last/build.txt` |
+| 2 | `rewa gate: ...` | The command line is wrong | Fix the flag or path it names |
+| 3 | `! INCOMPLETE` | Nothing differs, but something was not compared | Report the names as not checked. This is not a pass |
+| 3 | `approval required` | `--approve` is missing | Ask the user, then add `--approve`. It runs the original and the port on this computer |
+| 4 | | REWA itself failed, or a receipt does not match the files | Report the message |
+
+When a function still differs after two repairs, write it again from the source. If it differs again, stop and report it.
+
+Never change the original, a recorded case or a report to get a pass. Never add a branch for one listed input.
+
+## Languages
+
+- From: typescript, javascript, python, java, kotlin, csharp, php, ruby, rust, cpp, dart, go.
+- To: typescript, python, java, kotlin, csharp, php, ruby, rust, cpp, dart, go.
+- A compiler is missing: `rewa doctor` names it and the fix.
+- Any other language, or a whole command-line program: `rewa app replay --config rewa.app.json`.
+- A web application: `rewa web check --config rewa.web.json`.
+
+## MCP
+
+`rewa mcp` offers five tools: `plan`, `gate`, `app_replay`, `web_check`, `doctor`. `gate` needs only `portDir` in most cases. `accepted: true` is the only pass.
+
+## Not compared
+
+Order of map entries, stderr of a function, files a function writes, speed, and methods of classes whose constructor needs arguments. The last ones are listed as not checked.
 
 ## Docs
 
-- [Getting Started](https://preview.twinport.pages.dev/docs/getting-started/): Go from a working port to a test that catches the first behavior change. You can follow along with your agent or run the example yourself.
-- [Installation](https://preview.twinport.pages.dev/docs/install/): Connect REWA to your coding agent with one command. Choose an agent and review the changes before saving.
-- [Skills and agents](https://preview.twinport.pages.dev/docs/catalog/): Choose your agent during setup. REWA shows the files it will change before it writes anything.
-- [Language pairs](https://preview.twinport.pages.dev/docs/language-pairs/): Pick the language you want to ship. Start with a bundled example or record the behavior of a function in your own project.
-- [CLI reference](https://preview.twinport.pages.dev/docs/parity-engine/): Run REWA from your terminal or let your agent choose the command. Start with a demo, then check a candidate against your own inputs.
-- [Benchmarks](https://preview.twinport.pages.dev/docs/benchmark/): A port matched every recorded example. Two calls in the same process exposed a cache bug. Here is how to reproduce it.
-- [Running code safely](https://preview.twinport.pages.dev/docs/safety/): Choose what your agent may execute and which files it can change. Keep your reference inputs under your control.
+- [Getting started](https://preview.twinport.pages.dev/docs/getting-started/): Connect your coding agent, ask for a port and read the first answer. Or do the same steps yourself.
+- [Install](https://preview.twinport.pages.dev/docs/install/): One command adds the skill, the MCP server and the settings to the coding agents on your computer.
+- [Check a port](https://preview.twinport.pages.dev/docs/gate/): Run one command to compare every public function of a port with the original, and learn what each answer means.
+- [Plan a port](https://preview.twinport.pages.dev/docs/plan/): See what the port must declare and which calls behave differently in the new language, before anyone writes it.
+- [Programs in any language](https://preview.twinport.pages.dev/docs/apps/): Compare two command-line programs by arguments, input, files, exit code and output. No language support is needed.
+- [Web applications](https://preview.twinport.pages.dev/docs/web/): Repeat the same user flows on the original site and on the rewrite, in a real browser, and compare what the user gets.
+- [Languages and pairs](https://preview.twinport.pages.dev/docs/language-pairs/): Twelve languages to port from, eleven to port to, and what each one needs on your computer.
+- [MCP server](https://preview.twinport.pages.dev/docs/mcp/): Five tools for a coding agent, how to allow them to run code, and how to add the server by hand.
+- [Exit codes and CI](https://preview.twinport.pages.dev/docs/exit-codes/): What each exit code means and how to stop a build when a port no longer matches the original.
+- [Benchmarks](https://preview.twinport.pages.dev/docs/benchmark/): How often the check stops a wrong port and accepts a right one, how it was measured and what the numbers do not show.
+- [Limits](https://preview.twinport.pages.dev/docs/limits/): What a pass means, what is never compared and what to know before you let REWA run code.
+- [Upgrade](https://preview.twinport.pages.dev/docs/upgrade/): Move from version 0.2 to 0.3. Run setup again and check three things in your scripts.

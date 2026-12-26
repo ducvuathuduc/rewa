@@ -4,15 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>Rewrite Anything · REWA docs</title>
-<meta name="description" content="Port code with your agent. Catch behavior changes, keep the regression test and replay the fix.">
+<title>REWA · Check rewritten code against the original</title>
+<meta name="description" content="REWA runs a rewritten program and its original on the same inputs and shows every call that behaves differently. For coding agents, the command line and CI.">
 <link rel="canonical" href="https://preview.twinport.pages.dev/">
 <link rel="icon" href="assets/rewa-icon.png" type="image/png">
 <link rel="stylesheet" href="styles.css">
 <script src="theme.js"></script>
 <script src="copy.js" defer></script>
 <script src="search.js" defer></script>
-<script src="demo.js" defer></script>
 </head>
 <body id="top">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -41,76 +40,114 @@
 
 <div class="page">
   <main id="main" class="main" data-twinport-home>
-    <h1>New language. Same behavior.</h1>
-    <p class="lede">Ask your coding agent to port a function, rewrite a module, or upgrade Node.js. REWA finds the calls that behave differently and checks the fix.</p>
-    <figure class="recording">
-      <img src="assets/claude-date-fns.gif" width="1088" height="612" alt="Claude Code fixes the error message in the date-fns Go port and REWA verifies the new receipt.">
-      <figcaption><a href="docs/getting-started/#prompts">Try the prompt</a> · Claude Code with REWA · Edited for time
-        <button type="button" hidden aria-label="Pause recording">Pause</button>
-      </figcaption>
-    </figure>
+    <h1>Check rewritten code against the original</h1>
+    <p class="lede">You or your coding agent rewrites code in another language. REWA runs both versions on the same inputs and shows every call that behaves differently.</p>
     <div class="prose">
-      <div class="callout" role="note">
-        <p class="callout-title">Note</p>
-        <p>Give your agent the <a href="llms.txt">docs index</a> or the <a href="llms-full.txt">full guide</a> so it can run the checks for you.</p>
+      <div class="install"><code id="setup" data-command>npx -y rewa-agents setup</code><button class="copy" type="button" data-copy="setup" hidden>Copy</button></div>
+      <p class="install-note">Adds REWA to Claude Code, Codex, Cursor and other agents. Needs Node.js <span data-ev="rewa-npm-node">22</span><!--@rewa-npm-node--> or later. <a href="docs/install/">All agents</a></p>
+      <figure class="term">
+        <p class="term-cmd">rewa gate --port-dir rust-port --approve</p>
+        <pre><span class="t-bad">✗ 1 of 2 functions differs</span>   typescript -&gt; rust   570 cases   2.7 s
+
+<span class="t-bad">✗ cardTitle</span>   85 of 308 cases differ
+    cardTitle("Crème brûlée")   original returns "Crème brûlée", port returns "Crème brûlé…"
+
+<span class="t-ok">✓ 1 matches:</span> joinTags
+
+<span class="t-dim">Next: fix cardTitle in rust-port/src/lib.rs, then run the same command again.
+Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json</span></pre>
+        <figcaption>Real output. The Rust port measured the title in bytes. An accented letter takes two bytes, so a short title looked too long.</figcaption>
+      </figure>
+      <h2 id="how-it-works">How it works</h2>
+      <ol>
+        <li><strong>Plan.</strong> <code>rewa plan</code> prints what the port must declare and which calls in this source behave differently in the new language.</li>
+        <li><strong>Write.</strong> You or your agent writes the whole port in its own folder.</li>
+        <li><strong>Check.</strong> <code>rewa gate</code> calls every public function on both sides and lists each call that differs. Fix the cause and run it again.</li>
+      </ol>
+      <p>REWA compares returned values, thrown errors, changed arguments and printed text. The inputs come from the tests of the original, edge values, values in the source and random values.</p>
+      <p>With an agent, ask in your own words:</p>
+      <div class="code-block"><div class="code-head"><span class="code-lang">Prompt</span><button class="copy" type="button" data-copy="example-prompt" hidden>Copy</button></div><pre><code id="example-prompt">Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.</code></pre></div>
+      <p><a href="docs/getting-started/">Get started</a> · <a href="docs/gate/">How to read the answer</a></p>
+      <h2 id="languages">Languages</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">You want to</th><th scope="col">Supported</th></tr></thead>
+          <tbody>
+            <tr><td>Port from</td><td>TypeScript, JavaScript, Python, Java, Kotlin, C#, PHP, Ruby, Rust, C++, Dart, Go</td></tr>
+            <tr><td>Port to</td><td>TypeScript, Python, Java, Kotlin, C#, PHP, Ruby, Rust, C++, Dart, Go. Rattle is experimental</td></tr>
+            <tr><td>Compare whole programs</td><td>Any two languages, with <a href="docs/apps/"><code>rewa app</code></a></td></tr>
+            <tr><td>Compare web applications</td><td>In a browser, with <a href="docs/web/"><code>rewa web</code></a></td></tr>
+          </tbody>
+        </table>
       </div>
-      <h2 id="features">Features</h2>
+      <p>The compiler or runtime of both languages must be installed. <code>rewa doctor</code> says what is missing. <a href="docs/language-pairs/">Languages and pairs</a></p>
+      <h2 id="results">Results</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">What was tested</th><th scope="col">Result</th><th scope="col">Limits</th></tr></thead>
+          <tbody>
+            <tr><td>Right and wrong ports in {{MATRIX_PAIRS}} language pairs</td><td>{{MATRIX_RIGHT_PASSED}} of {{MATRIX_PAIRS}} right ports passed. {{MATRIX_CAUGHT}} of {{MATRIX_PLANTED}} planted mistakes were named</td><td>Nine small functions, written by the authors of the tool. Windows only</td></tr>
+            <tr><td>{{GATE_ITEMS}} items collected while the tool was built</td><td>{{GATE_WRONG_CAUGHT}} of {{GATE_WRONG}} wrong ports were stopped. {{GATE_RIGHT_PASSED}} of {{GATE_RIGHT}} right ports passed</td><td>The tool was improved on these items</td></tr>
+            <tr><td>{{MUTANTS_TOTAL}} small changes to a Rust port of <code>compare-versions</code></td><td>{{MUTANTS_CAUGHT}} were stopped</td><td>One package and one language pair</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A pass means that no difference was found on the inputs that were tried. It is not a proof. <a href="docs/benchmark/">All results and how they were measured</a></p>
+      <h2 id="commands">Commands</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+          <tbody>
+            <tr><td><a href="docs/plan/"><code>rewa plan</code></a></td><td>Lists what the port must declare, before you write it</td></tr>
+            <tr><td><a href="docs/gate/"><code>rewa gate</code></a></td><td>Checks every public function of a port</td></tr>
+            <tr><td><a href="docs/apps/"><code>rewa app</code></a></td><td>Compares two command-line programs</td></tr>
+            <tr><td><a href="docs/web/"><code>rewa web</code></a></td><td>Compares two web applications in a browser</td></tr>
+            <tr><td><a href="docs/language-pairs/"><code>rewa pairs</code></a></td><td>Prints the language pairs</td></tr>
+            <tr><td><a href="docs/getting-started/#when-a-compiler-is-missing"><code>rewa doctor</code></a></td><td>Shows which compilers are ready here</td></tr>
+            <tr><td><a href="docs/mcp/"><code>rewa mcp</code></a></td><td>Offers the same checks to an agent over MCP</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h2 id="not-checked">What it does not check</h2>
       <ul>
-        <li><strong>Find the call that matters.</strong> Run the same inputs in fresh processes and in sequence. A cache bug can hide until the second call.</li>
-        <li><strong>Keep a test.</strong> REWA reduces the failing sequence and writes a regression test you can run in the target language.</li>
-        <li><strong>Keep a working repair.</strong> Repair Guard rejects an attempt that fails any case the stored copy passes, even when its total failures drop, and keeps the earlier copy.</li>
-        <li><strong>Trace a runtime change.</strong> Run the original on both Node versions before comparing the rewrite.</li>
+        <li>The order of map entries, what a function prints to stderr, files that a function writes, and speed.</li>
+        <li>Methods of a class whose constructor needs arguments. REWA lists them as not checked, and the result is incomplete.</li>
+        <li>Inputs that it did not try.</li>
       </ul>
-      <h2 id="installation">Installation</h2>
-      <p>Open a terminal in your project with Node.js <span data-ev="rewa-npm-node">22</span><!--@rewa-npm-node--> or later.</p>
-      <div class="install"><code id="setup" data-command>npx rewa-agents setup</code><button class="copy" type="button" data-copy="setup" hidden>Copy</button></div>
-      <p>Choose your agent, review the files and confirm. Restart the agent and <a href="docs/getting-started/#review-a-migration">try your first port</a>.</p>
-      <h2 id="examples">Try it with your agent</h2>
-      <p>Copy this prompt into Claude Code, Codex or your preferred agent.</p>
-      <div class="code-block"><div class="code-head"><span class="code-lang">Prompt</span><button class="copy" type="button" data-copy="example-prompt" hidden>Copy</button></div><pre><code id="example-prompt">Run the REWA demo in a fresh folder. Show me what changed, the test that catches it and the verified repair.</code></pre></div>
-      <p><a href="docs/getting-started/#prompts">More prompts for real projects</a></p>
-      <p>On our Rust example, every recorded input matched. REWA found the cache bug in two calls. <a href="docs/benchmark/">See the benchmark</a>.</p>
+      <p>REWA runs the original and the port on your computer. It is not a sandbox, so check only code you trust. <a href="docs/limits/">All limits</a></p>
+      <div class="callout" role="note">
+        <p class="callout-title">For coding agents</p>
+        <p>Read <a href="llms.txt">llms.txt</a>: the exact commands and the meaning of each answer. The <a href="llms-full.txt">full text</a> holds every page.</p>
+      </div>
     </div>
   </main>
 
   <aside class="side" aria-label="Site navigation">
     <nav class="docs-nav" aria-label="Docs pages">
           <ul class="nav-list">
-            <li><a href="./" aria-current="page">New language. Same behavior.</a>
-              <ul class="nav-toc"><li><a href="#features">Features</a></li><li><a href="#installation">Installation</a></li><li><a href="#examples">Try it with your agent</a></li></ul>
+            <li><a href="./" aria-current="page">Overview</a>
+              <ul class="nav-toc"><li><a href="#how-it-works">How it works</a></li><li><a href="#languages">Languages</a></li><li><a href="#results">Results</a></li><li><a href="#commands">Commands</a></li><li><a href="#not-checked">What it does not check</a></li></ul>
             </li>
-            <li><a href="docs/install/">Installation</a></li>
-            <li><a href="docs/getting-started/">Getting Started</a></li>
-            <li><a href="docs/getting-started/#prompts">Agent prompts</a></li>
-            <li><a href="docs/getting-started/#questions">Q&amp;A</a></li>
+            <li><a href="docs/getting-started/">Getting started</a></li>
+            <li><a href="docs/install/">Install</a></li>
           </ul>
-          <details class="nav-group" open><summary>Porting</summary><ul class="nav-list">
-            <li><a href="docs/language-pairs/">Language pairs</a></li>
-            <li><a href="docs/language-pairs/#go">Go</a></li>
-            <li><a href="docs/language-pairs/#rust-and-cargo">Rust and Cargo</a></li>
-            <li><a href="docs/language-pairs/#python">Python</a></li>
-            <li><a href="docs/language-pairs/#typescript">TypeScript</a></li>
-            <li><a href="docs/language-pairs/#runtime-upgrades">Runtime upgrades</a></li>
+          <details class="nav-group" open><summary>Checks</summary><ul class="nav-list">
+            <li><a href="docs/gate/">Check a port</a></li>
+            <li><a href="docs/plan/">Plan a port</a></li>
+            <li><a href="docs/apps/">Programs in any language</a></li>
+            <li><a href="docs/web/">Web applications</a></li>
           </ul></details>
-          <details class="nav-group" open><summary>Commands</summary><ul class="nav-list">
-            <li><a href="docs/parity-engine/">CLI reference</a></li>
-            <li><a href="docs/parity-engine/#review">Review a port</a></li>
-            <li><a href="docs/parity-engine/#verify">Replay a receipt</a></li>
-            <li><a href="docs/parity-engine/#guard">Repair Guard</a></li>
-            <li><a href="docs/parity-engine/#project">Project checks</a></li>
-            <li><a href="docs/parity-engine/#handoff">Reconstruction</a></li>
+          <details class="nav-group" open><summary>Reference</summary><ul class="nav-list">
+            <li><a href="docs/language-pairs/">Languages and pairs</a></li>
+            <li><a href="docs/mcp/">MCP server</a></li>
+            <li><a href="docs/exit-codes/">Exit codes and CI</a></li>
+            <li><a href="docs/upgrade/">Upgrade</a></li>
           </ul></details>
-          <details class="nav-group" open><summary>Integrations</summary><ul class="nav-list">
-            <li><a href="docs/catalog/">Skills and agents</a></li>
-            <li><a href="docs/install/#agent-access">MCP</a></li>
-            <li><a href="docs/safety/#hooks">Hooks</a></li>
-          </ul></details>
-          <details class="nav-group" open><summary>Verification</summary><ul class="nav-list">
+          <details class="nav-group" open><summary>Results</summary><ul class="nav-list">
             <li><a href="docs/benchmark/">Benchmarks</a></li>
-            <li><a href="docs/safety/">Safety</a></li>
+            <li><a href="docs/limits/">Limits</a></li>
           </ul></details>
     </nav>
-
   </aside>
 </div>
 
@@ -123,38 +160,27 @@
   <div class="menu-panel">
     <nav class="menu-nav" aria-label="Docs pages (menu)">
           <ul class="nav-list">
-            <li><a href="./" aria-current="page">New language. Same behavior.</a>
-              <ul class="nav-toc"><li><a href="#features">Features</a></li><li><a href="#installation">Installation</a></li><li><a href="#examples">Try it with your agent</a></li></ul>
+            <li><a href="./" aria-current="page">Overview</a>
+              <ul class="nav-toc"><li><a href="#how-it-works">How it works</a></li><li><a href="#languages">Languages</a></li><li><a href="#results">Results</a></li><li><a href="#commands">Commands</a></li><li><a href="#not-checked">What it does not check</a></li></ul>
             </li>
-            <li><a href="docs/install/">Installation</a></li>
-            <li><a href="docs/getting-started/">Getting Started</a></li>
-            <li><a href="docs/getting-started/#prompts">Agent prompts</a></li>
-            <li><a href="docs/getting-started/#questions">Q&amp;A</a></li>
+            <li><a href="docs/getting-started/">Getting started</a></li>
+            <li><a href="docs/install/">Install</a></li>
           </ul>
-          <details class="nav-group" open><summary>Porting</summary><ul class="nav-list">
-            <li><a href="docs/language-pairs/">Language pairs</a></li>
-            <li><a href="docs/language-pairs/#go">Go</a></li>
-            <li><a href="docs/language-pairs/#rust-and-cargo">Rust and Cargo</a></li>
-            <li><a href="docs/language-pairs/#python">Python</a></li>
-            <li><a href="docs/language-pairs/#typescript">TypeScript</a></li>
-            <li><a href="docs/language-pairs/#runtime-upgrades">Runtime upgrades</a></li>
+          <details class="nav-group" open><summary>Checks</summary><ul class="nav-list">
+            <li><a href="docs/gate/">Check a port</a></li>
+            <li><a href="docs/plan/">Plan a port</a></li>
+            <li><a href="docs/apps/">Programs in any language</a></li>
+            <li><a href="docs/web/">Web applications</a></li>
           </ul></details>
-          <details class="nav-group" open><summary>Commands</summary><ul class="nav-list">
-            <li><a href="docs/parity-engine/">CLI reference</a></li>
-            <li><a href="docs/parity-engine/#review">Review a port</a></li>
-            <li><a href="docs/parity-engine/#verify">Replay a receipt</a></li>
-            <li><a href="docs/parity-engine/#guard">Repair Guard</a></li>
-            <li><a href="docs/parity-engine/#project">Project checks</a></li>
-            <li><a href="docs/parity-engine/#handoff">Reconstruction</a></li>
+          <details class="nav-group" open><summary>Reference</summary><ul class="nav-list">
+            <li><a href="docs/language-pairs/">Languages and pairs</a></li>
+            <li><a href="docs/mcp/">MCP server</a></li>
+            <li><a href="docs/exit-codes/">Exit codes and CI</a></li>
+            <li><a href="docs/upgrade/">Upgrade</a></li>
           </ul></details>
-          <details class="nav-group" open><summary>Integrations</summary><ul class="nav-list">
-            <li><a href="docs/catalog/">Skills and agents</a></li>
-            <li><a href="docs/install/#agent-access">MCP</a></li>
-            <li><a href="docs/safety/#hooks">Hooks</a></li>
-          </ul></details>
-          <details class="nav-group" open><summary>Verification</summary><ul class="nav-list">
+          <details class="nav-group" open><summary>Results</summary><ul class="nav-list">
             <li><a href="docs/benchmark/">Benchmarks</a></li>
-            <li><a href="docs/safety/">Safety</a></li>
+            <li><a href="docs/limits/">Limits</a></li>
           </ul></details>
     </nav>
   </div>
@@ -180,15 +206,15 @@
       <ul>
         <li><a href="docs/getting-started/">Getting started</a></li>
         <li><a href="docs/install/">Install</a></li>
-        <li><a href="docs/catalog/">Skills and agents</a></li>
+        <li><a href="docs/gate/">Check a port</a></li>
       </ul>
     </div>
     <div class="footer-col">
-      <h2>Verification</h2>
+      <h2>Reference</h2>
       <ul>
-        <li><a href="docs/language-pairs/">Language pairs</a></li>
-        <li><a href="docs/benchmark/">Benchmark</a></li>
-        <li><a href="docs/safety/">Safety</a></li>
+        <li><a href="docs/language-pairs/">Languages</a></li>
+        <li><a href="docs/benchmark/">Benchmarks</a></li>
+        <li><a href="docs/limits/">Limits</a></li>
       </ul>
     </div>
     <div class="footer-col">

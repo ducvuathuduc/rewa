@@ -1,52 +1,95 @@
-# Compare a Node upgrade
+# Upgrade from 0.2.0-beta.2 to 0.3.0-beta.1
 
-Start with two trusted Node executables and two self-contained ESM programs.
-Each program receives a JSON array on stdin and writes a JSON array on stdout,
-with one result per input in order. REWA runs each in a fresh directory.
-Run only code you trust. The process can access your operating system.
+Do these steps in order. Most people need only steps 1 to 3.
 
-Save this as `before.mjs` and copy it to `after.mjs`. Save `[1.0001,2]` in
-`inputs.json`. Adjust the two executable paths to your installation.
+## 1. Run setup again
 
-~~~js
-import { readFileSync } from "node:fs";
-const inputs = JSON.parse(readFileSync(0, "utf8"));
-const convert = x => typeof Float16Array === "function" ? new Float16Array([x])[0] : x;
-console.log(JSON.stringify(inputs.map(convert)));
-~~~
+```bash
+npx -y rewa-agents setup
+```
 
-~~~sh
-rewa upgrade --old-node ./node22 --new-node ./node24 --original before.mjs --candidate after.mjs --inputs inputs.json
-~~~
+Setup replaces the REWA entry and the skill of each agent that you select. Restart those agents afterwards. The new skill writes the whole port first and then checks it with one command.
 
-On Node 22.23.5 and 24.24.0 the first value changed from 1.0001 to 1.
-Look at `runtime` for changes to the unchanged program, `code` for differences
-between programs on the new runtime, and `endToEnd` for the overall change.
-A code change that cancels a runtime change still needs review.
+To see the changes without writing anything, preview one agent:
 
-A match exits 0. Unapproved differences exit 1. Invalid arguments exit 2.
-Incomplete observations exit 3. To approve an intentional change, pass
-`--approvals file.json` containing an array of objects. For each reviewed
-difference, copy the complete output `scope`, set `version` to 1, provide
-`reviewer` and a YYYY-MM-DD `date`, and choose `pair` of `runtime` or `code`.
-The `predicate` object must have `kind` equal to `equals` and the exact
-`index`, `before` and `after` values. An approved run exits 0 with
-`approved-deltas`. Keep this file under reviewer control. Names are unsigned.
-Only JSON values are compared. Logs, filesystem effects and timing are outside
-this comparison.
+```bash
+npx -y rewa-agents setup --agent claude-code --dry-run
+```
 
-## Separate a reconstruction error from a translation error
+## 2. Remove the old skills
 
-~~~sh
-rewa handoff --source examples/recovered/Recovered.cs
-rewa handoff --source examples/recovered/Recovered.cs --evidence evidence.json --observations rows.json
-~~~
+The skills `rewa-review`, `rewa-go` and the other old ones are gone. Two skills remain:
 
-The preview prints a Go port and the required probe values for the bundled
-C# Charge template. Run the original, reconstruction and port independently.
-Supply one row per probe, for example
-`{"units":1001,"original":"35","reconstruction":"35","target":"35"}`
-inside a JSON array. Results are signed integer strings. Evidence is an
-optional REA analysis record or MCP tool result. REWA compares the supplied
-observations pairwise. It does not authenticate their origin. An incomplete
-observation set exits 3 and stays unverified. A complete mismatch exits 1.
+- `rewa-port` writes a port and checks it. It has one reference file for each target language.
+- `rewa-gate` checks a port when an owner asks for contracts and receipts.
+
+`rewa setup` replaces the skills that it installed. Delete copies that you added by hand. When your own instructions name an old skill, write `rewa-port`.
+
+## 3. Check a port with one command
+
+Replace the loop of recording and checking one function at a time with this command:
+
+```bash
+rewa gate --repo <original> --port-dir <port> --approve
+```
+
+It checks every public function. Before you write a port, run `rewa plan` once for the whole package:
+
+```bash
+rewa plan --pair "typescript->go" --repo <original>
+```
+
+`rewa plan` now needs `--approve` for originals in C#, PHP and Ruby, because listing their functions runs code in them.
+
+## 4. Change scripts that read exit codes
+
+In beta.2, exit code 2 meant several things. Now each code has one meaning:
+
+| Code | Meaning |
+| ---: | --- |
+| 0 | Passed. |
+| 1 | The port differs or does not build. |
+| 2 | The command line is wrong. |
+| 3 | Incomplete: something was not compared. |
+| 4 | A receipt is not valid. |
+
+A CI job that accepted code 2 as "not decided" must now look for 3. A job that fails on every code other than 0 needs no change.
+
+## 5. Change scripts that read the output
+
+`rewa gate` prints a short summary. It writes every differing call to `.rewa/last/report.md` and `.rewa/last/report.json`. Read the JSON file, or add `--json`. Do not parse the summary.
+
+Add `.rewa/` to `.gitignore` when you do not want these files in your repository.
+
+## 6. Change your MCP configuration
+
+The server now offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. When your instructions call another tool, choose one of these:
+
+- Use `gate` in place of `record`, `replay`, `fuzz` and `check`. One call checks the whole package.
+- Start the server with `--tools all` to get the older tools back.
+
+The tools that run your code need `--approve` in the start command of the server. See [agents](agents.md#let-the-mcp-server-run-code).
+
+## 7. Expect new results for the same port
+
+A port that passed in beta.2 can fail or be incomplete now. These are the usual reasons:
+
+- REWA compares the text of errors that the original wrote itself. Copy the message exactly.
+- REWA tries more inputs, such as numbers next to the constants in your source, equal values and regular-expression edge texts.
+- REWA also runs both programs call by call in one process. A cache that returns the wrong answer the second time now fails.
+- REWA names public classes that no call can reach. The result is then incomplete instead of passed.
+
+Some right ports that beta.2 reported as different pass now. This applies when an optional argument was left out, when a list held NaN and when a parameter was a list of `bigint`.
+
+## 8. Change old addresses
+
+The repository moved to `https://github.com/ducvuathuduc/twinport`. Update plugin sources, submodules and links that use the old address.
+
+## Go back
+
+The configuration that setup writes names the exact version. To return, remove the entries and set up the old version:
+
+```bash
+npx -y rewa-agents setup --uninstall
+npx -y rewa-agents@0.2.0-beta.2 setup
+```

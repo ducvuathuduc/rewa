@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report vulnerabilities privately through GitHub private vulnerability reporting:
-https://github.com/ducvuathuduc/inferathon-migration-agent/security/advisories/new
+https://github.com/ducvuathuduc/twinport/security/advisories/new
 
 Do not open a public issue for a vulnerability. Public issues are for bugs that carry no security risk.
 

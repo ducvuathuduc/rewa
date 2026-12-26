@@ -42,6 +42,10 @@
    warn #ffb35c on warn-bg #2a2018 8.99      warn #975000 on warn-bg #fbefe0 5.35
    ok #5be0a4 on bg #16151c 10.92            ok #0b7a4b on bg #f7f6fb 5.01
    ok #5be0a4 on plate #0f0e14 11.56         ok #0b7a4b on plate #ecebf0 4.54
+   term-fg #dcd9e2 on term-bg #0f0e14 13.78  term-fg #dcd9e2 on term-bg #0f0e14 13.78
+   term-muted #aba8b6 on term-bg #0f0e14 8.24 term-muted #aba8b6 on term-bg #0f0e14 8.24
+   term-ok #5be0a4 on term-bg #0f0e14 11.56  term-ok #5be0a4 on term-bg #0f0e14 11.56
+   term-bad #ff9c9c on term-bg #0f0e14 9.63  term-bad #ff9c9c on term-bg #0f0e14 9.63
    on-accent #16151c on pink #ff80d9 8.07    on-accent #ffffff on pink #b8137f 6.11
    on-accent #16151c on purple #bb9cff 8.04  on-accent #ffffff on purple #6430e8 6.71
    Large text, controls and focus (3:1)
@@ -83,6 +87,10 @@
   --ok: #5be0a4;
   --ring: #bb9cff;
   --term-bg: #0f0e14;
+  --term-fg: #dcd9e2;
+  --term-muted: #aba8b6;
+  --term-ok: #5be0a4;
+  --term-bad: #ff9c9c;
   --selection: #4a3580;
   --overlay: #16151cf2;
 
@@ -1520,6 +1528,12 @@ body {
 .nav-list .nav-toc a::before {
   display: none;
 }
+.nav-group .nav-list .nav-toc a {
+  padding-left: 0;
+}
+.nav-group .nav-list .nav-toc .toc-h3 a {
+  padding-left: 14px;
+}
 .nav-list a[aria-current="page"] {
   font-weight: 500;
 }
@@ -1796,21 +1810,24 @@ body {
     border-top: 1px solid var(--rule);
   }
   .table-wrap.stacked td {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
+    display: block;
+    position: relative;
     border: 0;
-    padding: 0.1rem 0;
+    padding: 0.15rem 0 0.15rem 6.25rem;
+    text-align: left;
   }
   .table-wrap.stacked td:first-child {
     font-size: 16px;
     font-weight: 650;
     margin-bottom: 0.2rem;
+    padding-left: 0;
   }
   .table-wrap.stacked td:not(:first-child)::before {
     content: attr(data-label);
-    font: 400 13px var(--font-sans);
+    position: absolute;
+    left: 0;
+    width: 5.75rem;
+    font: 400 13px/1.7 var(--font-sans);
     color: var(--muted);
   }
   .prose .install .copy {
@@ -1888,4 +1905,60 @@ body {
   .brand .brand-tag { font-size: 16px; margin-left: 3px; padding-left: 8px; }
   .recording figcaption { font-size: .78rem; }
   .recording button { display: block; float: none; margin-top: 6px; padding: 0; }
+}
+
+/* ---------- Terminal example on the homepage; dark in both themes ---------- */
+.prose .install-note {
+  margin: 0.55rem 0 0;
+  font-size: var(--text-sm);
+}
+.term {
+  margin: var(--space-5) 0 0;
+}
+.term-cmd,
+.term pre {
+  margin: 0;
+  background: var(--term-bg);
+  color: var(--term-fg);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.prose .term-cmd {
+  margin: 0;
+  padding: 0.8rem 1.15rem;
+  border-bottom: 1px solid #ffffff24;
+  border-radius: 12px 12px 0 0;
+  font-weight: 600;
+}
+.term pre {
+  padding: 0.9rem 1.15rem 1rem;
+  border-radius: 0 0 12px 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.term .t-bad {
+  color: var(--term-bad);
+}
+.term .t-ok {
+  color: var(--term-ok);
+}
+.term .t-dim {
+  color: var(--term-muted);
+}
+.term figcaption {
+  margin-top: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+@media (max-width: 768px) {
+  .term-cmd,
+  .term pre {
+    font-size: 12px;
+  }
+  .prose .term-cmd,
+  .term pre {
+    padding-inline: 0.9rem;
+  }
 }

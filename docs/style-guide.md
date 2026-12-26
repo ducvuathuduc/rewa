@@ -41,7 +41,7 @@ Bad, 31 words:
 
 Good, two sentences of 8 and 6 words:
 
-> Run `twinport gate` to replay your recorded Cases. It reports every answer that changed.
+> Run `rewa gate` to replay your recorded Cases. It reports every answer that changed.
 
 ## Voice
 
@@ -55,7 +55,7 @@ Write to the reader as "you", in the active voice, with a named actor.
 
 Bad: "The port can be checked by running the gate command."
 
-Good: "Run `twinport gate` to check your port."
+Good: "Run `rewa gate` to check your port."
 
 Bad: "Once configured, the plugin will be loaded by Cursor."
 
@@ -80,7 +80,7 @@ Example of the shape:
 The parity gate replays every recorded and fuzzed Case and fails your port if any answer differs.
 
 ```bash
-twinport gate
+rewa gate
 ```
 ````
 
@@ -105,7 +105,7 @@ Commands:
 Inline code:
 
 - Wrap command names, flags, file paths, environment variable names, exit codes and verdicts in backticks.
-  Examples: `twinport gate`, `--approve`, `.cursor/mcp.json`, `FIREWORKS_API_KEY`, `parity`.
+  Examples: `rewa gate`, `--approve`, `.cursor/mcp.json`, `FIREWORKS_API_KEY`, `parity`.
 - Name a secret only by its variable name. Never show a key value, not even a fake one.
 
 Flags:
@@ -117,7 +117,7 @@ Errors and exit codes:
 
 - Quote the error text exactly, in a `text` code block or inline code. Do not paraphrase it.
 - Then say what the error means in one sentence, and what to do in the next.
-- Name an exit code with its meaning: "`twinport gate` exits with code 1 at every verdict other than `parity`."
+- Name an exit code with its meaning: "`rewa gate` exits with code 1 when the port differs."
 - State a limit flatly: "REWA does not check concurrency parity."
 
 ## Headings

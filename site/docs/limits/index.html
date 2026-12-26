@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Limits · REWA docs</title>
+<meta name="description" content="What a pass means, what is never compared and what to know before you let REWA run code.">
+<link rel="canonical" href="https://preview.twinport.pages.dev/docs/limits/">
+<link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
+<link rel="stylesheet" href="../../styles.css">
+<script src="../../theme.js"></script>
+<script src="../../copy.js" defer></script>
+<script src="../../search.js" defer></script>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../" aria-label="REWA docs home">
+      <img class="brand-logo" src="../../assets/rewa.png" width="40" height="40" alt="">
+      <span class="rw-name">REWA</span>
+      <span class="brand-tag">Docs</span>
+    </a>
+    <div class="top-actions">
+      <a class="icon-btn github" href="https://github.com/ducvuathuduc/twinport" aria-label="REWA on GitHub">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.3.8-1.6-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0C17.3 4.8 18.3 5 18.3 5c.7 1.7.3 3 .1 3.3.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.5 5.8.5.4.9 1.1.9 2.2v3.3c0 .4.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></svg>
+      </a>
+      <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#search"></use></svg>
+      </button>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle hidden aria-label="Switch theme">
+        <svg class="icon icon-sun" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#sun"></use></svg>
+        <svg class="icon icon-moon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#moon"></use></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="page">
+  <main id="main" class="main">
+    <h1>Limits</h1>
+    <p class="lede">What a pass means, what is never compared and what to know before you let REWA run code.</p>
+    <div class="prose">
+<p>REWA checks by running tests. A pass means that no difference was found on the inputs it tried. It is not a proof.</p>
+<details class="toc-mobile">
+<summary>On this page</summary>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#never-compared">Never compared</a></li>
+<li class="toc-h2"><a href="#listed-as-not-checked">Listed as not checked</a></li>
+<li class="toc-h2"><a href="#can-still-be-missed">Can still be missed</a></li>
+<li class="toc-h2"><a href="#it-runs-your-code">It runs your code</a></li>
+<li class="toc-h2"><a href="#tested-on">Tested on</a></li>
+</ul>
+</details>
+<h2 id="never-compared">Never compared</h2>
+<ul>
+<li>The order of entries in a map.</li>
+<li>What a function prints to stderr.</li>
+<li>Files that a function writes. Use <a href="../apps/"><code>rewa app</code></a> for a program that writes files.</li>
+<li>Speed and memory use.</li>
+<li>Canvas, video, frames, WebSockets, colors and layout in <code>rewa web</code>.</li>
+</ul>
+<h2 id="listed-as-not-checked">Listed as not checked</h2>
+<p>REWA names these in the result, and the exit code is <code>3</code>.</p>
+<ul>
+<li>Methods of a class whose constructor needs arguments.</li>
+<li>Exports that are not functions.</li>
+<li>Commands of the package. Check them with <a href="../apps/"><code>rewa app</code></a>.</li>
+<li>Functions that reject every input REWA tried. Add one test to the original with a valid call.</li>
+</ul>
+<p>Cover them with tests in the port, and tell your reviewer about them.</p>
+<h2 id="can-still-be-missed">Can still be missed</h2>
+<ul>
+<li>A difference that shows only on an input REWA did not try.</li>
+<li>A difference that appears only after thousands of calls.</li>
+<li>Behavior that depends on the time, the network or another service.</li>
+</ul>
+<p>Keep the tests of the original and port them too.</p>
+<h2 id="it-runs-your-code">It runs your code</h2>
+<p>The checks run the original and the port on your computer with your rights. REWA is not a sandbox. The process can read files and use the network.</p>
+<ul>
+<li>Check only code you trust, or use a virtual machine or container without secrets.</li>
+<li>Nothing runs before you allow it with <code>--approve</code>. <code>rewa app</code> and <code>rewa web</code> run the commands in your own configuration file.</li>
+<li>Reports in <code>.rewa/</code> and <code>runs/</code> contain the inputs and answers. Do not commit them when they hold private data.</li>
+</ul>
+<h2 id="tested-on">Tested on</h2>
+<p>The published measurements ran on Windows only. See <a href="../benchmark/">benchmarks</a> for the details.</p>
+    </div>
+    <nav class="pager" aria-label="Previous and next page">
+<a href="../benchmark/"><span class="pager-label">Previous</span><span class="pager-title">Benchmarks</span><span class="pager-desc">How often the check stops a wrong port and accepts a right one, how it was measured and what the numbers do not show.</span></a>
+<a class="pager-next" href="../upgrade/"><span class="pager-label">Next</span><span class="pager-title">Upgrade</span><span class="pager-desc">Move from version 0.2 to 0.3. Run setup again and check three things in your scripts.</span></a>
+    </nav>
+  </main>
+
+  <aside class="side" aria-label="Site navigation">
+    <nav class="docs-nav" aria-label="Docs pages">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Checks</summary>
+            <ul class="nav-list">
+            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/" aria-current="page">Limits</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#never-compared">Never compared</a></li>
+                <li class="toc-h2"><a href="#listed-as-not-checked">Listed as not checked</a></li>
+                <li class="toc-h2"><a href="#can-still-be-missed">Can still be missed</a></li>
+                <li class="toc-h2"><a href="#it-runs-your-code">It runs your code</a></li>
+                <li class="toc-h2"><a href="#tested-on">Tested on</a></li>
+              </ul>
+            </li>
+            </ul>
+          </details>
+    </nav>
+  <nav class="docs-toc" aria-label="On this page">
+<p class="toc-title">On this page</p>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#never-compared">Never compared</a></li>
+<li class="toc-h2"><a href="#listed-as-not-checked">Listed as not checked</a></li>
+<li class="toc-h2"><a href="#can-still-be-missed">Can still be missed</a></li>
+<li class="toc-h2"><a href="#it-runs-your-code">It runs your code</a></li>
+<li class="toc-h2"><a href="#tested-on">Tested on</a></li>
+</ul>
+  </nav>
+  </aside>
+</div>
+
+<details class="menu">
+  <summary aria-label="Menu">
+    <svg class="icon icon-menu" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#menu"></use></svg>
+    <svg class="icon icon-close" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#close"></use></svg>
+    <span aria-hidden="true">Menu</span>
+  </summary>
+  <div class="menu-panel">
+    <nav class="menu-nav" aria-label="Docs pages (menu)">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Checks</summary>
+            <ul class="nav-list">
+            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/" aria-current="page">Limits</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#never-compared">Never compared</a></li>
+                <li class="toc-h2"><a href="#listed-as-not-checked">Listed as not checked</a></li>
+                <li class="toc-h2"><a href="#can-still-be-missed">Can still be missed</a></li>
+                <li class="toc-h2"><a href="#it-runs-your-code">It runs your code</a></li>
+                <li class="toc-h2"><a href="#tested-on">Tested on</a></li>
+              </ul>
+            </li>
+            </ul>
+          </details>
+    </nav>
+  </div>
+</details>
+
+<div id="search" class="search" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Find a page">
+    <label for="search-input">Find a page or a section</label>
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false">
+    <ul class="search-results"></ul>
+    <p class="search-empty" hidden>No page or section matches. Try a shorter word.</p>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="../../"><img class="brand-logo" src="../../assets/rewa.png" alt="" width="40" height="40"><span class="rw-name">REWA</span></a>
+      <p>Rewrite Anything</p>
+    </div>
+    <div class="footer-col">
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="../../docs/getting-started/">Getting started</a></li>
+        <li><a href="../../docs/install/">Install</a></li>
+        <li><a href="../../docs/gate/">Check a port</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="../../docs/language-pairs/">Languages</a></li>
+        <li><a href="../../docs/benchmark/">Benchmarks</a></li>
+        <li><a href="../../docs/limits/">Limits</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Project</h2>
+      <ul>
+        <li><a href="https://github.com/ducvuathuduc/twinport">GitHub</a></li>
+        <li><a href="https://github.com/ducvuathuduc/twinport/blob/HEAD/LICENSE">MIT license</a></li>
+        <li><a href="https://www.npmjs.com/package/rewa-agents">npm</a></li>
+        <li><a href="../../llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="site-footer-bar">
+    <p>REWA docs, open source under the MIT license.</p>
+    <a href="#top">Top</a>
+  </div>
+</footer>
+<p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

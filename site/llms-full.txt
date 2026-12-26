@@ -1,428 +1,691 @@
 https://preview.twinport.pages.dev/docs/getting-started/
 
-# Getting Started
+# Getting started
 
-[Connect your agent](https://preview.twinport.pages.dev/docs/install/) and open a project you trust. Install Go to run the bundled demo.
+You need [Node.js](https://nodejs.org/en/download) 22 or later and the compiler or runtime of both languages.
 
-## Prompts
+## With a coding agent
 
-Pick a task and copy the prompt into your agent. Ask it to show the exact command, the changed files and the result.
-
-### Try REWA without a checkout
-
-```text
-Run npx rewa-agents demo in a clean folder. Show the failing input, the expected and actual results, and the verified receipt. Leave my project untouched.
-```
-
-### Reproduce the date-fns repair
-
-In the REWA repository, start with the supplied Go fixture. The recording used Claude Code with the same fixture alongside a pinned date-fns checkout.
-
-```text
-Copy review/date/bad to a new directory named port. Stop if port already exists. Run npx rewa-agents review --suite date --candidate port. Compare the exact RangeError message. Edit only port/format.go, rerun the review and execute the verification command it prints. Show the patch and both counts.
-```
-
-Claude Code changed `Invalid date` to `Invalid time value`. The repaired Go port matched all 153 table rows and 36,739 ordered calls. The GIF shows selected tool events from a live terminal recording with pauses shortened.
-
-### Port a TypeScript package to Go
-
-Run setup, choose Claude Code and restart it in a trusted package. Have Go available for native tests.
-
-```text
-Use REWA to port this entire TypeScript repository to Go. Write the library, CLI and tests in go-port/. Keep the original intact and test both versions end to end.
-```
-
-REWA resolves the package entry points declared in package.json (exports, main, module, types), follows local exports and captures original return values, errors and the files each call leaves in its working directory. A declared entry that does not resolve to TypeScript source is reported as unresolved; it never falls back to src/index.ts. Claude Code implements the public API in Go. The verifier generates Go tests, checks the candidate and reports remaining differences. Use it for trusted, self-contained packages with JSON-compatible interfaces.
-
-From 0.2.0-beta.3, choose automatic verification during Claude Code setup to use generate_go_tests and verify_go_port (beta.2 offered it only for the pinned UUID example). The opt-in is bound to the selected checkout and source digest. Package scope supports typescript->go only. Both workflows execute code without an OS sandbox.
-
-Run `npx rewa-agents repo` to inspect the inventory. Capture both consumers separately as JSONL with one row per case, such as `{"api":"parse","id":"empty","value":{"error":"Invalid UUID"}}`. For a command use `cli:<bin>` as the API. Compare with `npx rewa-agents repo --expected source.jsonl --actual target.jsonl`. The comparison flags missing entries, differing values and extra cases. Numbers are compared by their exact decimal value, so 9007199254740992 and 9007199254740993 differ; a source value that no JavaScript number can hold is refused. It exits 0 on a match, 1 on a difference and 3 when a row is refused or an entry is not covered. It checks supplied observations. It cannot establish who produced them or whether they cover every input.
-
-### Port your own function
-
-```text
-Find the public callers of [function] in [file]. Write the [target language] port in a separate folder. Compare empty inputs, Unicode and repeated calls against the original. If recording is blocked, continue with independent caller tests and identify the missing check. Keep the smallest failing test and show me what you verified.
-```
-
-### Keep an earlier repair
-
-```text
-Use the REWA escape suite on the Go package in port/. Save the baseline with guard accept in a new store outside port/. Check every repair with the same store and inputs. If it regresses, keep the earlier copy. Report the retained path and independently verify the passing receipt.
-```
-
-### Upgrade a runtime
-
-```text
-Use REWA upgrade with the two Node executables I provide. Run the original on both versions first. Compare the replacement on the new version. Separate runtime changes from code changes and let me review every proposed exception.
-```
-
-## Review a migration
-
-Give your agent a small, concrete task. Tell it what to keep the same.
-
-> Use REWA to port Lodash escape to Go. Pass the same HTML twice. If a result changes, save a test and fix the port.
-
-Prefer to try it yourself? Run the built-in example.
+Open a terminal in your project and run the [setup](https://preview.twinport.pages.dev/docs/install/).
 
 ```bash
-npx rewa-agents demo
+npx -y rewa-agents setup
 ```
 
-The demo checks a Go implementation, runs a native regression test and replays a corrected version. Look for the line `Corrected port PASSED and independently replayed`.
+Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a port in your own words.
 
-## Catch a cache bug
-
-Try a different example with Rust installed. This port works the first time you call it.
-
-```bash
-npx rewa-agents review --suite escape --target rust --example bad
-```
-
-The table matches all nine cases. On the second call, the cache returns the original HTML. REWA exits with code 1 and prints a short sequence.
+### Prompts
 
 ```text
-Calls      ["<b>A&B</b>", "<b>A&B</b>"]
-Expected   &lt;b&gt;A&amp;B&lt;/b&gt;
-Actual     <b>A&B</b>
+Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.
 ```
 
-## Verify the repair
+```text
+Check the Rust port in rust-port/ against this package with REWA. Fix every difference it finds. Add one test for each cause.
+```
 
-Run the corrected implementation against the same contract.
+```text
+Rewrite this command-line program in Python with REWA. Compare exit codes, output and files for every option.
+```
+
+The agent writes the port. REWA tells it which functions behave differently and shows the exact call.
+
+## By hand
+
+The examples write `rewa`. If it is not installed, write `npx -y rewa-agents` instead.
+
+See what the port must declare:
 
 ```bash
-npx rewa-agents review --suite escape --target rust --example good
+rewa plan --pair "typescript->rust" --repo .
 ```
 
-Use the replay command printed at the end. REWA checks the files and reruns the recorded inputs. Share the receipt with your reviewer.
-
-## Questions
-
-### Can I bring my own code?
-
-Yes. For a matching interface, pass your implementation as a candidate. For a different interface, [record the original](https://preview.twinport.pages.dev/docs/parity-engine/#record-and-replay) or supply a contract.
-
-### What should I commit?
-
-Commit the repaired source and the regression test that reproduces the bug. Keep private inputs and generated receipts out of public commits.
-
-### Which runtime do I need?
-
-Use the compiler or interpreter for your target. Check what one task needs on your machine; the command exits 5 when a toolchain is missing.
+Write the whole port in its own folder, here `rust-port/`. Then check every public function:
 
 ```bash
-npx rewa-agents doctor --task review-go
+rewa gate --repo . --port-dir rust-port --approve
 ```
+
+Fix each listed difference and run the check again until it prints `PASSED`. [How to read the answer](https://preview.twinport.pages.dev/docs/gate/) explains each result.
+
+## See it work first
+
+The demo needs Go and no project of yours. It checks a port with one planted mistake, then the corrected port.
+
+```bash
+npx -y rewa-agents demo
+```
+
+The first part prints the call that differs:
+
+```text
+✗ escape("'")   original "&#39;"   port "&#x27;"
+```
+
+## When a compiler is missing
+
+`rewa doctor` lists the compilers on this computer, the languages they make ready and how to fix each problem.
+
+```bash
+rewa doctor
+```
+
+## Choose the right check
+
+| You have | Use |
+| --- | --- |
+| Functions or a package in a [supported pair](https://preview.twinport.pages.dev/docs/language-pairs/) | [`rewa gate`](https://preview.twinport.pages.dev/docs/gate/) |
+| A whole command-line program, in any language | [`rewa app`](https://preview.twinport.pages.dev/docs/apps/) |
+| A web application | [`rewa web`](https://preview.twinport.pages.dev/docs/web/) |
 
 ---
 
 https://preview.twinport.pages.dev/docs/install/
 
-# Installation
+# Install
 
-Open a terminal in your project. With [Node.js](https://nodejs.org/en/download) 22 or later, run
+You need [Node.js](https://nodejs.org/en/download) 22 or later. Open a terminal in your project and run:
 
 ```bash
-npx rewa-agents setup
+npx -y rewa-agents setup
 ```
 
-## Choose your agent
+REWA lists the agents it finds. Choose by number or ID, read the list of file changes and confirm with `y`. Then restart the agent.
 
-If npm asks to download `rewa-agents`, confirm. Pick an agent by number or ID. Type `more` to see the full list when REWA shows detected agents first.
+In a folder with a `package.json`, setup asks one more question for Claude Code. It asks whether REWA may run this package and its Go port without asking again. Say yes only for a project you trust.
 
-## Review the changes
+Setup adds the REWA server next to the servers you already have. If you changed a REWA entry yourself, setup leaves it alone.
 
-Check the proposed file paths. Confirm with `y` to add REWA, then restart the selected agent. Existing servers stay in place.
+## Choose an agent by name
 
-> [!NOTE]
-> A user configuration follows you across projects. A project configuration applies to this folder. [Find your agent](https://preview.twinport.pages.dev/docs/catalog/).
+Name the agent with `--agent`. Preview the changes with `--dry-run`, which writes nothing.
 
-## Agent access
+```bash
+npx -y rewa-agents setup --agent claude-code --dry-run
+```
 
-In Claude Code, look for the `rewa-port` skill and the REWA MCP tools such as `plan`, `check` and `verify`. Setup leaves MCP write approval off. Claude can still write the requested library, CLI and tests using its own editor permissions. For a trusted project, an individually approved CLI command can record one unit. The MCP server takes write approval only as a startup option. Never pass approval as a tool argument. `verify`, `doctor` and the other read-only tools work without approval.
+User settings follow you to every project. Project settings belong to the current folder.
 
-Run setup again to refresh a managed Claude Code skill and server. If you edited a managed entry, setup leaves it in place. A project-level server in `.mcp.json` can point to a different build, so check which REWA server the client loaded.
+| Agent | ID | Settings |
+| --- | --- | --- |
+| Claude Code | `claude-code` | User |
+| Codex CLI | `codex` | User |
+| Cursor | `cursor` | User |
+| Gemini CLI | `gemini-cli` | User |
+| VS Code with Copilot | `vscode` | Project |
+| Kiro | `kiro` | User |
+| OpenCode | `opencode` | User |
+| Windsurf | `windsurf` | User |
+| Cline CLI | `cline` | User |
+| Zed | `zed` | Project |
+| Roo Code | `roo-code` | Project |
+| Kilo Code | `kilo-code` | Project |
+| Continue | `continue` | Project |
+| Goose | `goose` | User |
+| Amp | `amp` | Project |
+| Qwen Code | `qwen-code` | User |
+| Crush | `crush` | Project |
+| Claude Desktop | `claude-desktop` | User |
+| JetBrains Junie CLI | `junie` | User |
+| Augment CLI | `augment` | User |
+| Warp | `warp` | User |
+| Antigravity | `antigravity` | User |
+| Factory Droid | `factory-droid` | User |
+| GitHub Copilot CLI | `copilot-cli` | User |
+| Grok Build | `grok-build` | User |
+| Aider | `aider` | Project, instructions only |
 
-Check that your machine has what a task needs with `npx rewa-agents doctor --task review-go` (exit 0 ready, 5 missing), and see REWA catch planted wrong candidates with `npx rewa-agents selftest`.
+Your agent is not in the list? Any client that supports MCP can start [the REWA server](https://preview.twinport.pages.dev/docs/mcp/). Any agent with a terminal can run `rewa gate`.
 
-[Run your first example](https://preview.twinport.pages.dev/docs/getting-started/).
+## What setup adds
+
+- The `rewa-port` skill, for agents that read skills. It tells the agent when to plan, when to check and when to stop.
+- The [MCP server](https://preview.twinport.pages.dev/docs/mcp/) with five tools.
+
+The plugins for Claude Code, Codex and Cursor add a second skill, `rewa-gate`. It keeps receipts and contracts for a port that other people must trust.
+
+## Install the command
+
+To type `rewa` instead of `npx -y rewa-agents`:
+
+```bash
+npm install --global rewa-agents
+```
+
+## Check the compilers
+
+REWA runs both programs, so it needs the tools of both languages.
+
+```bash
+npx -y rewa-agents doctor
+```
+
+## Remove it
+
+This removes only the files and entries that setup added.
+
+```bash
+npx -y rewa-agents setup --uninstall
+```
 
 ---
 
-https://preview.twinport.pages.dev/docs/catalog/
+https://preview.twinport.pages.dev/docs/gate/
 
-# Skills and agents
+# Check a port
 
-## Find your agent
+`rewa gate` runs the original and the port on the same inputs and lists every call that differs.
 
-Use the name in the menu or enter the ID below. User settings follow you between projects. Project settings belong to the current folder.
+```bash
+rewa gate --repo . --port-dir rust-port --approve
+```
 
-| Agent | ID | Scope | Checked |
-| --- | --- | --- | --- |
-| Claude Code | `claude-code` | User | Setup and MCP |
-| Codex CLI | `codex` | User | Setup and MCP |
-| Cursor | `cursor` | User | Setup |
-| Gemini CLI | `gemini-cli` | User | Setup and MCP |
-| VS Code + Copilot | `vscode` | Project | Setup |
-| Kiro | `kiro` | User | Setup |
-| OpenCode V2 | `opencode` | User | Setup and MCP |
-| Windsurf Cascade | `windsurf` | User | Setup |
-| Cline CLI | `cline` | User | Setup |
-| Zed | `zed` | Project | Setup |
-| Roo Code | `roo-code` | Project | Config |
-| Kilo Code | `kilo-code` | Project | Config |
-| Continue | `continue` | Project | Config |
-| Goose | `goose` | User | Config |
-| Amp | `amp` | Project | Config |
-| Qwen Code | `qwen-code` | User | Config |
-| Crush | `crush` | Project | Config |
-| Claude Desktop | `claude-desktop` | User | Config |
-| JetBrains Junie CLI | `junie` | User | Config |
-| Augment Auggie CLI | `augment` | User | Config |
-| Warp | `warp` | User | Config |
-| Antigravity | `antigravity` | User | Config |
-| Factory Droid | `factory-droid` | User | Config |
-| GitHub Copilot CLI | `copilot-cli` | User | Config |
-| Grok Build Terminal UI | `grok-build` | User | Config |
-| Aider | `aider` | Project | Instructions |
+`--repo` is the original and `--port-dir` is the port. REWA reads both folders and finds the language pair itself. `--approve` allows it to run the two programs on your computer.
 
-## What we checked
+Write the whole port first. Then check it in one run, fix every listed difference and run the same command again.
 
-- **Setup and MCP** means we installed twice, removed the integration and called the configured server over stdio.
-- **Setup** means we checked installation, repeat installation and removal in a temporary home directory.
-- **Config** means we generated and read back the configuration file.
+> [!NOTE]
+> The examples write `rewa`. If it is not installed, write `npx -y rewa-agents` instead.
 
-Aider reads the instructions in AGENTS.md. These checks ran on Windows. The editor may ask you to trust the server before it starts.
+## Read the answer
 
-## Ask for a port
+The first line holds the result. The examples below are real output from a package with two functions and a Rust port.
 
-The `rewa-port` skill that setup installs guides your agent through a rewrite. The plugins add four gate Skills: `rewa-gate`, `rewa-review`, `rewa-repair-guard` and `rewa-package-port`. Start with a function, a language and a caller you want to protect.
+### Passed
 
-> Move the HTML escaping function to Go. Use REWA to check repeated calls and save the regression test.
+```text
+✓ PASSED   2 of 2 functions match   typescript -> rust   570 cases   2.6 s
 
-## Work with tools
+Nothing was left unchecked. Generated and test inputs only: this is strong evidence, not a proof.
+```
 
-The MCP server exposes 19 tools. Use `record` and `check` to compare a port with the original, `evidence_show` to page a witness group, `verify` to check a receipt, `review` for a bundled suite, `guard` to keep a better repair, `app_replay` for a whole command-line program, `doctor` for toolchains and `selftest` to see REWA catch planted wrong candidates. [Review access settings](https://preview.twinport.pages.dev/docs/install/#agent-access).
+Exit code `0`. Every public function was compared and no call differed.
+
+### Differs
+
+```text
+✗ 1 of 2 functions differs   typescript -> rust   570 cases   2.7 s
+
+✗ cardTitle   85 of 308 cases differ
+    cardTitle("Crème brûlée")   original returns "Crème brûlée", port returns "Crème brûlé…"
+
+✓ 1 matches: joinTags
+
+Next: fix cardTitle in rust-port/src/lib.rs, then run the same command again.
+Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json
+```
+
+Exit code `1`. REWA shows one differing call for each function. Read `.rewa/last/report.md` for the others. Use `.rewa/last/report.json` in a script.
+
+Here the port measured the title in bytes. An accented letter takes two bytes, so a short title looked too long.
+
+### Does not build
+
+```text
+✗ The port does not build, so nothing was compared   typescript -> rust   2.3 s
+
+    error[E0308]: mismatched types
+     --> src/lib.rs:4:16
+```
+
+Exit code `1`. The full compiler output is in `.rewa/last/build.txt`.
+
+### Incomplete
+
+```text
+! INCOMPLETE   double matches, 1 not checked   typescript -> go   277 cases   2.8 s
+
+! not checked: Counter   not a function declaration; compare it in a native test
+
+✓ 1 matches: double
+
+Next: nothing to fix from this result. Report the names above as unchecked, or cover them with tests in the port.
+```
+
+Exit code `3`. Nothing differs, but REWA could not compare everything. Each missing name comes with its reason. "Not checked" is not a pass.
+
+## What is compared
+
+- The returned value.
+- The thrown error: its closest class in the other language, and its text when the original wrote that text itself.
+- Arguments that the function changes in place.
+- Text printed to stdout.
+- Answers that depend on earlier calls. REWA then also runs both sides in one process, in order.
+
+## Where the inputs come from
+
+- Calls found in the tests of the original.
+- Edge values for each parameter type.
+- Numbers and texts written in the source, and the values one below and one above each number.
+- Equal values and swapped parts of known texts.
+- Random values from a fixed seed. A second run on the same files uses the same inputs.
+
+A function usually gets 250 to 350 inputs. 200 of them are random by default.
+
+> [!TIP]
+> Some functions reject almost every generated input, such as a parser. Add one test to the original that calls the function with a valid value. REWA reads that call.
+
+## Useful options
+
+| Option | What it does |
+| --- | --- |
+| `--pair "typescript->rust"` | Names the languages when REWA cannot tell them apart |
+| `--unit cardTitle` | Checks one function |
+| `--budget 1000` | Sets the number of random inputs for each function |
+| `--seed 7` | Chooses other random inputs |
+| `--json` | Prints the result as one JSON document |
+
+Run `rewa gate --help` for the full list.
+
+## Next steps
+
+- [Every exit code, and how to use the check in CI](https://preview.twinport.pages.dev/docs/exit-codes/)
+- [What the check does not cover](https://preview.twinport.pages.dev/docs/limits/)
+
+---
+
+https://preview.twinport.pages.dev/docs/plan/
+
+# Plan a port
+
+`rewa plan` lists every public function of the original with the declaration the port needs.
+
+```bash
+rewa plan --pair "typescript->rust" --repo .
+```
+
+Run it once, before you write the port. It writes no files.
+
+## Read the plan
+
+This is real output for a package with two functions. The list of traps is shortened.
+
+```text
+REWA plan  typescript->rust  2 public functions
+
+src/index.ts#cardTitle
+  original  cardTitle(title: string): string
+  port      pub fn card_title(title: &str) -> String
+
+src/index.ts#joinTags
+  original  joinTags(tags: string[]): string
+  port      pub fn join_tags(tags: &[String]) -> String
+
+- Calls in this source that behave differently in Rust:
+  - `"é😀".length` gives 3. In the port, `"é😀".len()` gives 6. Use `s.encode_utf16().count()`.
+```
+
+The plan has three parts:
+
+- **Declarations.** Write the port with these names and types, so that the check can call it.
+- **Conventions.** How to return an error, an optional value or an object in the new language.
+- **Traps in this source.** Calls that give another answer in the new language, with both values and a replacement.
+
+## When it asks for approval
+
+For most originals the plan only reads files. For C#, PHP and Ruby, REWA must load the files to list the functions, and that runs code in them. Allow it with `--approve`.
+
+```bash
+rewa plan --pair "php->go" --repo . --approve
+```
+
+## Options
+
+| Option | What it does |
+| --- | --- |
+| `--pair` | The two languages, as `rewa pairs` lists them. Required |
+| `--repo` | Folder of the original. Default: the current folder |
+| `--json` | Prints the plan as one JSON document |
+| `--approve` | Allows the plan of a C#, PHP or Ruby original |
+
+Next, write the whole port and [check it](https://preview.twinport.pages.dev/docs/gate/).
+
+---
+
+https://preview.twinport.pages.dev/docs/apps/
+
+# Programs in any language
+
+`rewa app` runs the original program and the rewrite on the same cases and compares what they do from the outside.
+
+```bash
+rewa app replay --config rewa.app.json
+```
+
+Use it for a whole command-line program, or for a language that `rewa gate` does not know.
+
+> [!WARNING]
+> `rewa app` runs the commands in the configuration as they are written. Use it for programs you trust.
+
+## Describe the two programs
+
+Create `rewa.app.json`. This example compares a Node.js program with its Python rewrite.
+
+```json
+{
+  "schema": "rewa.app/1",
+  "source": { "run": ["node", "wc.js"] },
+  "candidate": { "run": ["python", "wc.py"] },
+  "fresh": ["data"],
+  "cases": "cases.jsonl",
+  "normalize": ["crlf"]
+}
+```
+
+- `source` is the original and `candidate` is the rewrite. Add a `build` command to `candidate` when it must be compiled.
+- `fresh` names the folders that each run gets as a new copy. REWA compares the files a program changes there.
+- `normalize` removes expected differences: `crlf`, `timestamps` or `uuids`.
+
+## Write the cases
+
+Put one case on each line of `cases.jsonl`. Cover every option and every error message.
+
+```json
+{"name": "note", "args": ["data/note.txt"], "stdin": ""}
+{"name": "no-file", "args": [], "stdin": ""}
+```
+
+A name holds letters, digits, dots, dashes and underscores.
+
+## Read the answer
+
+The first run also records the original. This is real output for a rewrite with a wrong exit code:
+
+```text
+REWA app replay   FAILED   1/2 cases matched in 362 ms
+no-file   exit: 2 (source) vs 1 (candidate)
+Detail    runs/app-20261226-154955-f68e62/replay.json
+Receipt   runs/app-20261226-154955-f68e62/receipt.json
+```
+
+After the fix:
+
+```text
+REWA app replay   PASSED   2/2 cases matched in 106 ms
+```
+
+Exit code `0` means every case matched. `1` means a case differs. `3` means something could not be compared, and the output says why.
+
+## After the original changes
+
+Record it again:
+
+```bash
+rewa app record --config rewa.app.json
+```
+
+REWA runs the original twice for each case. When the two runs give different answers, such as a printed date, the command exits with `3`. Add a normalizer or remove the changing value.
+
+## What is compared
+
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Speed is not compared. Files outside those folders are not compared.
+
+---
+
+https://preview.twinport.pages.dev/docs/web/
+
+# Web applications
+
+`rewa web` opens the original and the rewrite in Chromium, repeats the same steps on both and compares each checkpoint.
+
+```bash
+rewa web check --config rewa.web.json
+```
+
+> [!WARNING]
+> `rewa web` starts the servers in the configuration as they are written. Use it for applications you trust.
+
+## Describe the two applications
+
+Create `rewa.web.json` with one server for each side.
+
+```json
+{
+  "schema": "rewa.web/1",
+  "source": {
+    "serve": { "name": "original", "run": ["node", "serve.mjs", "original", "5311"], "ready": "http://127.0.0.1:5311/", "fresh": ["original"] }
+  },
+  "candidate": {
+    "serve": { "name": "port", "run": ["node", "serve.mjs", "port", "5312"], "ready": "http://127.0.0.1:5312/", "fresh": ["port"] }
+  },
+  "flows": "flows.json"
+}
+```
+
+- `run` starts the server. It works in an empty folder, so list the folders it needs in `fresh`.
+- `ready` is the local address that answers when the server is up.
+
+## Write the flows
+
+A flow is what a user does. A `snapshot` step is a checkpoint.
+
+```json
+{
+  "schema": "rewa.web-flows/1",
+  "flows": [
+    {
+      "name": "add-two",
+      "steps": [
+        { "goto": "/" },
+        { "fill": { "label": "Quantity" }, "value": "2" },
+        { "click": { "role": "button", "name": "Add" } },
+        { "snapshot": "after-click" }
+      ]
+    }
+  ]
+}
+```
+
+## Read the answer
+
+The first run also records the original. In this real example the rewrite adds text instead of numbers:
+
+```text
+REWA web check   FAILED   0/1 flows, 0/1 checkpoints matched in 4659 ms
+add-two   failed   add-two/after-click aria line 5: "- paragraph: \"Total: 2\"" (source) vs "- paragraph: \"Total: 02\"" (candidate)   (+1 more)
+```
+
+The original shows "Total: 2" and the rewrite shows "Total: 02". After the fix:
+
+```text
+REWA web check   PASSED   1/1 flows, 1/1 checkpoints matched in 1645 ms
+```
+
+Exit code `0` means every checkpoint matched. `1` means one differs. `3` means something could not be compared.
+
+## What is compared
+
+At each checkpoint: the address, the title, the page structure, the text a screen reader gets, API calls and page errors.
+
+Canvas, video, frames and WebSockets are not compared. Neither are colors and layout. Report them as not checked.
+
+## After the original changes
+
+```bash
+rewa web record --config rewa.web.json
+```
+
+The command repeats every flow twice on the original. When the two runs differ, it exits with `3`. Remove the changing value, such as a clock, from the flow.
 
 ---
 
 https://preview.twinport.pages.dev/docs/language-pairs/
 
-# Language pairs
+# Languages and pairs
 
-## Go
+`rewa gate` and `rewa plan` work on functions in these languages.
 
-Review HTML escaping or date handling against a pinned JavaScript implementation. For your own TypeScript or Python functions, the recording workflow compares the original with Go.
+| Language | Port from | Port to | Needs |
+| --- | --- | --- | --- |
+| TypeScript | Yes | Yes | Node.js |
+| JavaScript | Yes | No | Node.js |
+| Python | Yes | Yes | Python |
+| Java | Yes | Yes | JDK |
+| Kotlin | Yes | Yes | Kotlin compiler and JDK |
+| C# | Yes | Yes | .NET SDK |
+| PHP | Yes | Yes | PHP |
+| Ruby | Yes | Yes | Ruby |
+| Rust | Yes | Yes | `rustc` and a linker |
+| C++ | Yes | Yes | A C++ compiler |
+| Dart | Yes | Yes | Dart SDK |
+| Go | Yes | Yes | Go |
 
-Ask your agent to check the same value in a fresh process and after earlier calls. Keep the generated Go test with the package.
-
-If `port/escape.go` defines `func Escape(value string) string` in package `port`, run
-
-```bash
-npx rewa-agents review --suite escape --candidate ./port
-```
-
-## Rust and Cargo
-
-Start with a standalone Rust file or a locked Cargo library. Select the package you want to check in a workspace. REWA reports compiler locations and errors to the agent. rustc needs a working native linker (on Windows the MSVC C++ build tools); without one REWA reports a missing toolchain instead of blaming the candidate. Types without a Rust mapping are refused at plan and record time.
-
-```bash
-npx rewa-agents review --suite integer --target cargo --example good
-```
-
-This example computes `a*b + a` for signed integers. The fixture includes values beyond the 32-bit boundary.
-
-### Floating point
-
-Use the float suite to check the sign of zero, infinities, NaN and the boundary between normal and subnormal values.
+Any language in the first column can go to any other language that has "Yes" under "Port to". This command prints every pair:
 
 ```bash
-npx rewa-agents review --suite float --target rust --example good
+rewa pairs
 ```
 
-### Unicode
+## Check what is ready here
 
-Check a port with emoji and accented text such as `Hải Phòng`. A JavaScript string index counts UTF-16 code units. A Rust string offset uses UTF-8 bytes.
-
-## Rattle (experimental)
-
-`typescript->rattle` and `python->rattle` are experimental and unverified on a real Rattle toolchain. REWA has not built or run a port with [Rattle](https://github.com/anthropics/rattle), Anthropic's research-preview systems language. The port is the same standalone `port.rs` as the Rust pairs, built by Rattle in its Rust dialect with `rattle build --unproved`, so no proof verdict is checked.
-
-Rattle runs only on x86-64 Linux and has no binary release. Bootstrap a checkout (32 GiB of memory), build its standard library with Bazel and set `REWA_RATTLE_HOME` to its `rattle/` folder. Without it, record, replay, fuzz, gate and port stop with a missing `rattle` toolchain and never report parity.
-
-In the Rust dialect a panic, overflow, division by zero or bad index aborts the process with SIGILL, integer casts truncate, float-to-integer casts saturate and `HashMap::new()` has a fixed seed. Replay always runs on the Rattle binary. Rattle is not a `review` target.
+`rewa doctor` tells you which languages this computer can run and what to install for the others.
 
 ```bash
-npx rewa-agents pairs --pair "typescript->rattle"
+rewa doctor
 ```
 
-## Python
+## Name a pair
 
-Use the escape suite with a standalone `port.py`. For arithmetic, the integer suite compares exact results on signed input pairs.
+REWA finds the pair from the files. When it cannot, name it. Use lower case, `csharp` for C# and `cpp` for C++.
 
 ```bash
-npx rewa-agents review --suite escape --target python --example good
+rewa gate --pair "typescript->rust" --port-dir rust-port --approve
 ```
 
-## TypeScript
+## See the rules of one pair
 
-Record JavaScript or Python functions before moving them to TypeScript. Replay the trace after each edit. Use the same input set to compare candidate implementations.
-
-List the language pairs registered for the recording workflow.
+This prints how types and errors map from one language to the other.
 
 ```bash
-npx rewa-agents pairs
+rewa pairs --pair "typescript->rust"
 ```
 
-## Runtime upgrades
+## A whole TypeScript package to Go
 
-Keep the code fixed first. Run the original with the old and new Node executables, then run the candidate on the new one. [See the upgrade workflow](https://preview.twinport.pages.dev/docs/parity-engine/#upgrade).
+For this pair, REWA also checks command-line entry points and HTTP services. It writes Go tests from the original and runs them against your module.
+
+## Rattle, experimental
+
+Rattle is a research-preview systems language. REWA has an experimental target for it, from TypeScript and Python. It has not been verified on a real Rattle toolchain.
+
+## Any other language
+
+Compare the two programs from the outside with [`rewa app`](https://preview.twinport.pages.dev/docs/apps/). For a site, use [`rewa web`](https://preview.twinport.pages.dev/docs/web/).
 
 ---
 
-https://preview.twinport.pages.dev/docs/parity-engine/
+https://preview.twinport.pages.dev/docs/mcp/
 
-# CLI reference
+# MCP server
 
-```bash
-npx rewa-agents --help
-```
+`rewa mcp` gives your agent the same checks as the command line. [Setup](https://preview.twinport.pages.dev/docs/install/) adds it for you.
 
-## Review
+## Tools
 
-Compare a candidate with the original and reduce the first mismatch to a regression test.
-
-```bash
-npx rewa-agents review --help
-```
-
-| Option | What it selects |
+| Tool | What the agent gets |
 | --- | --- |
-| `--suite` | `escape`, `date`, `integer` or `float` |
-| `--target` | `go`, `rust`, `cargo` or `python` for a compatible suite |
-| `--candidate` | Directory containing your implementation |
-| `--member` | Package in a Cargo workspace |
-| `--challenge` | Reviewer cases and required sequences |
-| `--schedule full` | Complete call schedule |
-| `--json` | Structured result for automation |
+| `plan` | Each public function with the declaration the port needs. Call it once, before writing |
+| `gate` | Every public function of the port, checked in one call. Call it after the whole port is written |
+| `app_replay` | A command-line program compared with its rewrite |
+| `web_check` | A web application compared with its rewrite in Chromium |
+| `doctor` | The compilers on this computer and how to fix a missing one |
 
-[Try a complete example](https://preview.twinport.pages.dev/docs/getting-started/#catch-a-cache-bug).
+The list of these five tools costs an agent about {{MCP_LIST_TOKENS}} tokens.
 
-## Verify
+`accepted: true` is the only pass. An agent must report every name listed as not checked.
 
-For a bundled review, use the printed `review --verify` command with the same suite, target and candidate. For a project contract, use `check` to create the receipt and `verify` to replay it. Use `evidence show` to inspect a group of differences.
+## Allow it to run code
 
-## Guard
+`gate`, `app_replay` and `web_check` run the original and the port on your computer. The server starts without that permission. The three tools then answer `approval required` and name the terminal command to run instead.
 
-For the Go escape example, save a copy outside the port. Reuse the same directory on the next attempt.
+To allow them for a project you trust, start the server with `--approve`. An agent cannot give this approval in a tool call.
+
+## Add the server by hand
+
+Use this for a client that setup does not know:
+
+```json
+{
+  "mcpServers": {
+    "rewa": {
+      "command": "npx",
+      "args": ["-y", "rewa-agents", "mcp"]
+    }
+  }
+}
+```
+
+Add `"--approve"` at the end of `args` to allow the checks that run code.
+
+## Older tools
+
+Version 0.2 offered one tool for each step, such as `record` and `verify`. Start the server with `--tools all` to get them back.
 
 ```bash
-npx rewa-agents guard accept ./port --suite escape --store ./repairs
+rewa mcp --help
 ```
 
-The result includes the retained path and score. Check the receipt for a passing result before merging.
+---
 
-A new attempt is kept only when it fails no case that the stored copy passes and no failure count rises. A repair that fixes two cases but breaks a third is rejected with `broken.count`, up to three short samples and `broken.detail`, a file under the store with every broken case. Pass `--retention count` (MCP `retention: "count"`) to compare failure counts only, as releases before 0.2.0-beta.3 did. The mode belongs to the store, so use a new store to switch. A store written by beta.2 is migrated on first use by scoring its stored copy once.
+https://preview.twinport.pages.dev/docs/exit-codes/
 
-## Project
+# Exit codes and CI
 
-Run several contracts from one manifest. Pin its digest before reviewing changes. Each passing result gets an independent replay. Add `--preflight` to list what blocks the run (missing or empty oracles, uncovered entries, missing candidates or source checkouts) without running any code; it exits 0 when ready and 3 when blocked.
+Every check uses the same codes.
+
+| Code | Meaning | What to do |
+| ---: | --- | --- |
+| `0` | Passed. Everything was compared and nothing differs | Continue |
+| `1` | The port differs or does not build | Fix the port |
+| `2` | The command line is wrong | Fix the command. The message names the flag or path |
+| `3` | Incomplete. Nothing differs, but something was not compared | Read the reason. Do not treat it as a pass |
+| `4` | REWA itself failed, or a receipt does not match the files | Read the message and run the check again |
+
+`--approve` is missing? The command stops with `3`, because nothing was compared.
+
+## In a CI job
+
+Run the check as a normal step. Any code other than `0` stops the job.
 
 ```bash
-npx rewa-agents project --help
+npx -y rewa-agents gate --repo . --port-dir go-port --approve
 ```
 
-## Command-line apps
+A step for GitHub Actions. This file is an example and was not run for these docs.
 
-Check a whole program by what it does: exit code, stdout, stderr and the files it creates, changes or removes. Write a `rewa.app/1` configuration with the source command, the candidate command, the folders each run starts from and a JSONL file of cases.
+```yaml
+- uses: actions/setup-node@v4
+  with:
+    node-version: 22
+- uses: actions/setup-go@v5
+  with:
+    go-version: stable
+- run: npx -y rewa-agents gate --repo . --port-dir go-port --approve
+```
+
+`--approve` runs the code of the pull request. Do not give this job any secrets.
+
+Pin a version, such as `rewa-agents@0.3.0-beta.1`, so that a new release cannot change the result of an old commit.
+
+## Accept an incomplete result
+
+Some packages have parts that REWA cannot call. Accept code `3` only when you test those parts another way.
 
 ```bash
-npx rewa-agents app record --config rewa.app.json
-npx rewa-agents app replay --config rewa.app.json
-npx rewa-agents app verify --receipt runs/app-ID/receipt.json
+rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]
 ```
 
-`app record` runs the source twice per case and exits 3 when the two runs differ; add `timestamps`, `uuids` or `crlf` to `normalize` when the difference is expected. `app replay` builds the candidate once, runs every recorded case in a fresh folder and exits 0, 1 or 3. `app verify` recomputes the receipt's digests (exit 4 when one changed; the reason says stale when the source moved on) and replays a pass again. `app drift --config rewa.app.json` runs the source and the candidate on every recorded case, also on a stale record, and lists each case whose answer changed: source changed, candidate still old, both differ, or a candidate regression. It exits 0 without drift and 1 with drift.
+This line is for bash. It still stops at `1`, `2` and `4`.
 
-## Drift
+## Read the result in a script
 
-`npx rewa-agents drift --pair <pair> --unit <unit> --repo <source> --trace <trace>` records the source again on exactly the inputs, zones and locales of a trace, under its pinned environment, and lists each recorded case whose answer changed, with the old and the new answer. Add `--candidate <dir>` to check the candidate against both recordings: the verdict says whether it is still old, follows the changed source, differs from both or regressed. `--out <file>` keeps the new recording. It exits 0 without drift, 1 with drift and 3 when the source could not be recorded again. `verify` of a receipt whose source changed stays `invalid` and says the receipt is stale.
-
-## Mutation testing
-
-`npx rewa-agents mutate --candidate port --suite escape` (or `--contract <file>` for `check`) copies a candidate that passes, plants one small change at a time (a flipped comparison, `+` for `-`, an integer one higher, `true` for `false`, `&&` for `||`) and runs the same gate on each copy. A change the gate still passes survived: no recorded case tells it apart. Add a case for each survivor, or confirm the change is equivalent. It exits 0 when every mutant was killed, 1 when one survived and 3 when the run was incomplete. Your files are never changed.
-
-## Self test and toolchains
-
-`npx rewa-agents selftest` plants wrong candidates and one correct candidate and runs each through REWA. It exits 0 when every plant got its expected decision, 1 when one was missed and 3 when one was skipped for a missing toolchain. `npx rewa-agents doctor --task review-go` checks only what a task needs (also `review-rust`, `review-python`, `project`, `hooks`) and exits 5 when something is missing.
-
-## CI reports and known failures
-
-`check`, `project`, `review` and `app replay` take `--junit <file>` and `--sarif <file>`. Writing them never changes the exit code. `check --known-failures <jsonl> --known-sha256 <digest>` lists the failing cases an owner already accepted; the status stays `failed`. `coverage --contract <file>` lists comparison constants in the code that no recorded case reaches at c-1, c or c+1, and can write fixture lines for them.
-
-## Upgrade
-
-Give REWA two Node executables, two standalone JavaScript modules and a JSON array of inputs. Each module reads the array from stdin and prints one result per input in a JSON array.
+`--json` prints one JSON document on stdout. Progress goes to stderr.
 
 ```bash
-npx rewa-agents upgrade --help
+rewa gate --repo . --port-dir go-port --approve --json
 ```
 
-Read `runtime` for changes caused by Node, `code` for changes introduced by the rewrite, and `endToEnd` for the result a caller sees.
-
-On Windows, try the command below with `node22.exe` and `node24.exe` in the current folder. Save `[1.0001,2]` in `inputs.json`. For a runtime-only comparison, use this same program in both `original.mjs` and `candidate.mjs`.
-
-```js
-import { readFileSync } from "node:fs";
-const values = JSON.parse(readFileSync(0, "utf8"));
-const convert = x => typeof Float16Array === "function"
-  ? new Float16Array([x])[0] : x;
-console.log(JSON.stringify(values.map(convert)));
-```
-
-```bash
-npx rewa-agents upgrade --old-node ./node22.exe --new-node ./node24.exe --original original.mjs --candidate candidate.mjs --inputs inputs.json
-```
-
-On Node 22.23.5 and 24.24.0, the first value changed from `1.0001` to `1`. The code comparison stayed empty. The command exits with code 1 to flag the runtime change.
-
-## Handoff
-
-Start from a reconstructed C# billing rule. An optional REA Evidence record identifies its origin. Supply observations from all three programs to compare the original, reconstruction and Go target.
-
-```bash
-npx rewa-agents handoff --help
-```
-
-With the supported `Recovered.cs` template in the current folder, preview the Go translation and the inputs to measure.
-
-```bash
-npx rewa-agents handoff --source Recovered.cs
-```
-
-## Record and replay
-
-Use these commands for your own [language pair](https://preview.twinport.pages.dev/docs/language-pairs/). Open the command's help for its required files and flags.
-
-| Command | Action |
-| --- | --- |
-| `init` | Create a run configuration |
-| `pairs` | Inspect available pairs and type mappings |
-| `plan` | Identify functions to move |
-| `record` | Capture the original answers, exceptions and output |
-| `replay` | Run the candidate on the same inputs |
-| `fuzz` | Generate edge cases and reduce differences |
-| `gate` | Decide whether the recorded cases match |
-| `port` | Generate and check a port with a configured model |
-| `report` | Read the comparison report |
-| `audit verify` | Verify a run's audit log |
-| `bench` | Compare benchmark runs |
-
-To reuse an existing recording, choose the Rust Anything or Go Anything engine. For the escape example, REWA can import unary string calls and replay their order.
-
-## Find affected callers
-
-Use `graph build` to index a contract and its recorded runs. Use `graph next` to prioritize callers, or `graph query` for a read-only query.
+`rewa app replay` can also write a report file with `--junit` or `--sarif`.
 
 ---
 
@@ -430,89 +693,170 @@ https://preview.twinport.pages.dev/docs/benchmark/
 
 # Benchmarks
 
-## One input, twice
+The numbers on this page come from result files in the [repository](https://github.com/ducvuathuduc/twinport/tree/HEAD/bench). Each part names its folder and its limits.
 
-We planted a bug in a Rust port of HTML escaping. The function remembers the last input. When the caller repeats it, the function returns raw HTML.
+## Language matrix
 
-Rust Anything 6.3.0 passed the file on **224 of 224** recorded inputs. Its held-out check also passed 16 fresh cases and 50 perturbations with seed 41.
-
-REWA checked the identical Rust file against the bundled Lodash oracle. The nine table rows matched. A two-call sequence showed the change.
-
-```text
-Input       <b>A&B</b>
-First       &lt;b&gt;A&amp;B&lt;/b&gt;
-Second      <b>A&B</b>
-```
-
-The generated Rust regression reproduced the bug and passed on the corrected control. [Run the example](https://preview.twinport.pages.dev/docs/getting-started/#catch-a-cache-bug).
-
-## A shorter schedule
-
-Across the same 31 Go candidates, adaptive review reached the same decisions as the full schedule. It ran **11,312 fewer calls**.
-
-| Windows run | Scheduled calls | Planted bugs caught | Correct controls accepted |
-| --- | ---: | ---: | ---: |
-| Full | 122,512 | 23/25 | 6/6 |
-| Adaptive | 111,200 | 23/25 | 6/6 |
-
-Four candidates used the shorter schedule. The two runs used the same inputs and the same candidate files.
-
-## Keep the working version
-
-In a Go replay, the replacement changed 87 results on the challenge schedule. Repair Guard kept the earlier implementation. The retained copy stayed available by its content digest.
-
-## Gate accuracy
-
-`npm run benchmark:gate` runs 67 labeled candidates from this repository through every gate command: `check`, `review`, `repo`, `app`, `guard` and `selftest`. No model is involved. On Windows with Go, Python and a rustc that could not link, on commit a36b55b:
+We wrote a sample library of nine functions by hand in each language. A second copy of each port has one planted mistake per function. The mistakes are ones that language models make when they port such code.
 
 | Measure | Result |
 | --- | ---: |
-| Expected decision | 59 of 67 |
-| Wrong candidates passed | 0 of 42 |
-| Correct candidates failed | 0 of 22 |
-| Incomplete where a decision was expected | 8 |
-| Median time per item | 7.1 s |
+| Language pairs | {{MATRIX_PAIRS}} |
+| Right ports that passed | {{MATRIX_RIGHT_PASSED}} of {{MATRIX_PAIRS}} |
+| Functions that matched in the right ports | {{MATRIX_MATCH}} of {{MATRIX_FUNCTIONS}} |
+| Wrong ports that passed | {{MATRIX_WRONG_PASSED}} |
+| Planted mistakes that were named | {{MATRIX_CAUGHT}} of {{MATRIX_PLANTED}} |
+| Compared calls | {{MATRIX_CASES}} |
+| Median time for nine functions | {{MATRIX_MEDIAN_S}} s |
 
-Two wrong Go candidates fail only on call 5000 or on a private input, and the default schedule reaches neither. Review saw that their faulty statement never ran and reported them incomplete instead of passed. The other six incomplete items are Rust reviews, refused because rustc could not link. A judge can run held-out candidates with `--holdout <dir>`. Comparing agents with and without REWA under one model and budget was not run for this release.
+The runs used {{MATRIX_PARALLEL}} checks at a time on a 20-core Windows laptop.
 
-## How to read the results
+Limits: the functions are small, the authors of the tool wrote them, and all runs were on Windows.
 
-These experiments measure detection on specific functions and planted bugs. The Rust tools used different reference implementations and schedules. Compare them on your own inputs by adding a reviewer challenge.
+Folder: `bench/language-matrix`.
 
-[Inspect the Rust gate and candidate](https://preview.twinport.pages.dev/evidence/rust-hh.json) · [Read the run data](https://preview.twinport.pages.dev/evidence/results.json)
+## Gate accuracy
+
+These {{GATE_ITEMS}} real items were collected while the tool was built. They include every wrong port that once passed.
+
+| Measure | Result |
+| --- | ---: |
+| Wrong ports that were stopped | {{GATE_WRONG_CAUGHT}} of {{GATE_WRONG}} |
+| Wrong ports that passed | {{GATE_WRONG_PASSED}} |
+| Right ports that passed | {{GATE_RIGHT_PASSED}} of {{GATE_RIGHT}} |
+| Right ports that were rejected | {{GATE_RIGHT_FAILED}} |
+| Items without a decision | {{GATE_UNDECIDED}} |
+
+Limits: we improved the tool on these items. They do not show how it does on ports it has never seen.
+
+Folder: `bench/gate-accuracy`.
+
+## Small changes to a real port
+
+We made {{MUTANTS_TOTAL}} small changes, one at a time, to a Rust port of the npm package `compare-versions`. The check stopped {{MUTANTS_CAUGHT}} of them.
+
+Limits: this is one package and one language pair.
+
+Folder: `bench/rust-mutants`.
+
+## An agent alone and an agent with REWA
+
+{{AB_BLOCK}}
+
+Folder: `bench/agent-ab`.
+
+## Speed
+
+- A check of five Rust functions took 195 s in version 0.2.0-beta.2. It takes 6.4 s now.
+- A check of one small TypeScript function against a Rust port takes about 4 s.
+
+## What these numbers do not show
+
+- They do not show that a port that passed is free of differences. The check tries a limited number of inputs.
+- They do not compare REWA with other tools.
+- They say nothing about the speed of the port.
+
+[What the check does not cover](https://preview.twinport.pages.dev/docs/limits/)
 
 ---
 
-https://preview.twinport.pages.dev/docs/safety/
+https://preview.twinport.pages.dev/docs/limits/
 
-# Running code safely
+# Limits
 
-## Trusted projects
+REWA checks by running tests. A pass means that no difference was found on the inputs it tried. It is not a proof.
 
-Review runs real code. Use a disposable, isolated environment for code you have not reviewed. Keep sensitive files, credentials and network access out of that environment.
+## Never compared
 
-## Private inputs
+- The order of entries in a map.
+- What a function prints to stderr.
+- Files that a function writes. Use [`rewa app`](https://preview.twinport.pages.dev/docs/apps/) for a program that writes files.
+- Speed and memory use.
+- Canvas, video, frames, WebSockets, colors and layout in `rewa web`.
 
-Keep the original, contract and private cases outside the candidate directory. Add a challenge when the caller depends on a specific order. Hold back cases that the agent should never see while writing a fix.
+## Listed as not checked
 
-## Hooks
+REWA names these in the result, and the exit code is `3`.
 
-Hooks are opt-in: `rewa setup --hooks`. For a trusted Go project, opt in to edit and end-of-turn checks for `port/`. An edit runs a short review. The end-of-turn check runs the full schedule and verifies the receipt. It never blocks twice in a row, and a missing toolchain never blocks.
+- Methods of a class whose constructor needs arguments.
+- Exports that are not functions.
+- Commands of the package. Check them with [`rewa app`](https://preview.twinport.pages.dev/docs/apps/).
+- Functions that reject every input REWA tried. Add one test to the original with a valid call.
 
-| Client | End of turn |
+Cover them with tests in the port, and tell your reviewer about them.
+
+## Can still be missed
+
+- A difference that shows only on an input REWA did not try.
+- A difference that appears only after thousands of calls.
+- Behavior that depends on the time, the network or another service.
+
+Keep the tests of the original and port them too.
+
+## It runs your code
+
+The checks run the original and the port on your computer with your rights. REWA is not a sandbox. The process can read files and use the network.
+
+- Check only code you trust, or use a virtual machine or container without secrets.
+- Nothing runs before you allow it with `--approve`. `rewa app` and `rewa web` run the commands in your own configuration file.
+- Reports in `.rewa/` and `runs/` contain the inputs and answers. Do not commit them when they hold private data.
+
+## Tested on
+
+The published measurements ran on Windows only. See [benchmarks](https://preview.twinport.pages.dev/docs/benchmark/) for the details.
+
+---
+
+https://preview.twinport.pages.dev/docs/upgrade/
+
+# Upgrade
+
+This page is for people who used version 0.2.
+
+## Update
+
+Run setup again. It replaces the old skills and the server entry.
+
+```bash
+npx -y rewa-agents setup
+```
+
+Restart your agent. If you installed the command, update it too:
+
+```bash
+npm install --global rewa-agents@latest
+```
+
+## Check your scripts
+
+| Before | Now |
 | --- | --- |
-| Claude Code | Requests a fix before stopping |
-| Codex CLI | Requests continuation after the hook is trusted |
-| Gemini CLI | Requests another attempt |
-| Cursor | Sends a follow-up within the client loop limit |
-| Kiro | Reports the result |
+| Exit code `2` had several meanings | `2` means only a wrong command line. An incomplete check is `3` |
+| One check for each function | `rewa gate` checks the whole package. Remove the loop, or keep `--unit` for one function |
+| The full result on the screen | A short summary on the screen, and every differing call in `.rewa/last/report.md` |
 
-Review the hook's command in your editor. Client permissions control whether it runs.
+All codes are on [exit codes and CI](https://preview.twinport.pages.dev/docs/exit-codes/).
 
-## Receipts
+## Check your agent settings
 
-A receipt identifies the code, contract, runtime and schedule used in a review. Replay it on the files you plan to merge. A match covers the observations in that run. Keep the full receipt private if inputs contain customer data.
+- The MCP server now offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. Add `--tools all` to get the older ones.
+- There are two skills now: `rewa-port` writes a port and `rewa-gate` checks one. `rewa-review`, `rewa-go` and the other old skills are gone.
+- `rewa plan` needs `--approve` for a C#, PHP or Ruby original, because listing the functions runs code.
 
-## Refuse path
+## A port that passed may now differ
 
-When REWA cannot build a candidate or reproduce the inputs, it reports `incomplete` (exit 3), never a pass. A Go candidate with a statement that no scheduled call ran is also `incomplete` (`uncovered-code`), because review cannot vouch for code it never ran: add a challenge case that reaches the named block, or remove the block. Inspect the reason before approving the change. A changed source or toolchain needs a new review.
+The check compares more than before, so it can find a difference that was always there:
+
+- The text of an error that the original wrote itself.
+- Values around the numbers in the source, equal values and swapped parts of known texts.
+- Answers that depend on earlier calls.
+
+Public classes that no call can reach are now named as not checked. The result is then incomplete instead of passed.
+
+## New
+
+- Java, Kotlin, C#, PHP, Ruby, C++ and Dart, as originals and as ports.
+- Go and Rust as originals. Rust and Python as ports of every original.
+- `rewa plan`, `rewa web` and `rewa doctor`.
+
+[All languages and pairs](https://preview.twinport.pages.dev/docs/language-pairs/)

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Plan a port · REWA docs</title>
+<meta name="description" content="See what the port must declare and which calls behave differently in the new language, before anyone writes it.">
+<link rel="canonical" href="https://preview.twinport.pages.dev/docs/plan/">
+<link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
+<link rel="stylesheet" href="../../styles.css">
+<script src="../../theme.js"></script>
+<script src="../../copy.js" defer></script>
+<script src="../../search.js" defer></script>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../" aria-label="REWA docs home">
+      <img class="brand-logo" src="../../assets/rewa.png" width="40" height="40" alt="">
+      <span class="rw-name">REWA</span>
+      <span class="brand-tag">Docs</span>
+    </a>
+    <div class="top-actions">
+      <a class="icon-btn github" href="https://github.com/ducvuathuduc/twinport" aria-label="REWA on GitHub">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.3.8-1.6-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0C17.3 4.8 18.3 5 18.3 5c.7 1.7.3 3 .1 3.3.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.5 5.8.5.4.9 1.1.9 2.2v3.3c0 .4.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></svg>
+      </a>
+      <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#search"></use></svg>
+      </button>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle hidden aria-label="Switch theme">
+        <svg class="icon icon-sun" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#sun"></use></svg>
+        <svg class="icon icon-moon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#moon"></use></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="page">
+  <main id="main" class="main">
+    <h1>Plan a port</h1>
+    <p class="lede">See what the port must declare and which calls behave differently in the new language, before anyone writes it.</p>
+    <div class="prose">
+<p><code>rewa plan</code> lists every public function of the original with the declaration the port needs.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">rewa plan --pair &quot;typescript-&gt;rust&quot; --repo .</code></pre></div>
+<p>Run it once, before you write the port. It writes no files.</p>
+<details class="toc-mobile">
+<summary>On this page</summary>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#read-the-plan">Read the plan</a></li>
+<li class="toc-h2"><a href="#when-it-asks-for-approval">When it asks for approval</a></li>
+<li class="toc-h2"><a href="#options">Options</a></li>
+</ul>
+</details>
+<h2 id="read-the-plan">Read the plan</h2>
+<p>This is real output for a package with two functions. The list of traps is shortened.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2">REWA plan  typescript-&gt;rust  2 public functions
+
+src/index.ts#cardTitle
+  original  cardTitle(title: string): string
+  port      pub fn card_title(title: &amp;str) -&gt; String
+
+src/index.ts#joinTags
+  original  joinTags(tags: string[]): string
+  port      pub fn join_tags(tags: &amp;[String]) -&gt; String
+
+- Calls in this source that behave differently in Rust:
+  - `&quot;é😀&quot;.length` gives 3. In the port, `&quot;é😀&quot;.len()` gives 6. Use `s.encode_utf16().count()`.</code></pre></div>
+<p>The plan has three parts:</p>
+<ul>
+<li><strong>Declarations.</strong> Write the port with these names and types, so that the check can call it.</li>
+<li><strong>Conventions.</strong> How to return an error, an optional value or an object in the new language.</li>
+<li><strong>Traps in this source.</strong> Calls that give another answer in the new language, with both values and a replacement.</li>
+</ul>
+<h2 id="when-it-asks-for-approval">When it asks for approval</h2>
+<p>For most originals the plan only reads files. For C#, PHP and Ruby, REWA must load the files to list the functions, and that runs code in them. Allow it with <code>--approve</code>.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa plan --pair &quot;php-&gt;go&quot; --repo . --approve</code></pre></div>
+<h2 id="options">Options</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Option</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>--pair</code></td><td>The two languages, as <code>rewa pairs</code> lists them. Required</td></tr>
+<tr><td><code>--repo</code></td><td>Folder of the original. Default: the current folder</td></tr>
+<tr><td><code>--json</code></td><td>Prints the plan as one JSON document</td></tr>
+<tr><td><code>--approve</code></td><td>Allows the plan of a C#, PHP or Ruby original</td></tr>
+</tbody>
+</table>
+</div>
+<p>Next, write the whole port and <a href="../gate/">check it</a>.</p>
+    </div>
+    <nav class="pager" aria-label="Previous and next page">
+<a href="../gate/"><span class="pager-label">Previous</span><span class="pager-title">Check a port</span><span class="pager-desc">Run one command to compare every public function of a port with the original, and learn what each answer means.</span></a>
+<a class="pager-next" href="../apps/"><span class="pager-label">Next</span><span class="pager-title">Programs in any language</span><span class="pager-desc">Compare two command-line programs by arguments, input, files, exit code and output. No language support is needed.</span></a>
+    </nav>
+  </main>
+
+  <aside class="side" aria-label="Site navigation">
+    <nav class="docs-nav" aria-label="Docs pages">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Checks</summary>
+            <ul class="nav-list">
+            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../plan/" aria-current="page">Plan a port</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#read-the-plan">Read the plan</a></li>
+                <li class="toc-h2"><a href="#when-it-asks-for-approval">When it asks for approval</a></li>
+                <li class="toc-h2"><a href="#options">Options</a></li>
+              </ul>
+            </li>
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  <nav class="docs-toc" aria-label="On this page">
+<p class="toc-title">On this page</p>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#read-the-plan">Read the plan</a></li>
+<li class="toc-h2"><a href="#when-it-asks-for-approval">When it asks for approval</a></li>
+<li class="toc-h2"><a href="#options">Options</a></li>
+</ul>
+  </nav>
+  </aside>
+</div>
+
+<details class="menu">
+  <summary aria-label="Menu">
+    <svg class="icon icon-menu" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#menu"></use></svg>
+    <svg class="icon icon-close" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#close"></use></svg>
+    <span aria-hidden="true">Menu</span>
+  </summary>
+  <div class="menu-panel">
+    <nav class="menu-nav" aria-label="Docs pages (menu)">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Checks</summary>
+            <ul class="nav-list">
+            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../plan/" aria-current="page">Plan a port</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#read-the-plan">Read the plan</a></li>
+                <li class="toc-h2"><a href="#when-it-asks-for-approval">When it asks for approval</a></li>
+                <li class="toc-h2"><a href="#options">Options</a></li>
+              </ul>
+            </li>
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </div>
+</details>
+
+<div id="search" class="search" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Find a page">
+    <label for="search-input">Find a page or a section</label>
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false">
+    <ul class="search-results"></ul>
+    <p class="search-empty" hidden>No page or section matches. Try a shorter word.</p>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="../../"><img class="brand-logo" src="../../assets/rewa.png" alt="" width="40" height="40"><span class="rw-name">REWA</span></a>
+      <p>Rewrite Anything</p>
+    </div>
+    <div class="footer-col">
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="../../docs/getting-started/">Getting started</a></li>
+        <li><a href="../../docs/install/">Install</a></li>
+        <li><a href="../../docs/gate/">Check a port</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="../../docs/language-pairs/">Languages</a></li>
+        <li><a href="../../docs/benchmark/">Benchmarks</a></li>
+        <li><a href="../../docs/limits/">Limits</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Project</h2>
+      <ul>
+        <li><a href="https://github.com/ducvuathuduc/twinport">GitHub</a></li>
+        <li><a href="https://github.com/ducvuathuduc/twinport/blob/HEAD/LICENSE">MIT license</a></li>
+        <li><a href="https://www.npmjs.com/package/rewa-agents">npm</a></li>
+        <li><a href="../../llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="site-footer-bar">
+    <p>REWA docs, open source under the MIT license.</p>
+    <a href="#top">Top</a>
+  </div>
+</footer>
+<p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

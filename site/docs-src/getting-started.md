@@ -1,118 +1,82 @@
 ---
-title: Getting Started
-summary: Go from a working port to a test that catches the first behavior change. You can follow along with your agent or run the example yourself.
+title: Getting started
+summary: Connect your coding agent, ask for a port and read the first answer. Or do the same steps yourself.
 ---
 
-# Getting Started
+# Getting started
 
-[Connect your agent](../install/) and open a project you trust. Install Go to run the bundled demo.
+You need [Node.js](https://nodejs.org/en/download) 22 or later and the compiler or runtime of both languages.
 
-## Prompts
+## With a coding agent
 
-Pick a task and copy the prompt into your agent. Ask it to show the exact command, the changed files and the result.
-
-### Try REWA without a checkout
-
-```text
-Run npx rewa-agents demo in a clean folder. Show the failing input, the expected and actual results, and the verified receipt. Leave my project untouched.
-```
-
-### Reproduce the date-fns repair
-
-In the REWA repository, start with the supplied Go fixture. The recording used Claude Code with the same fixture alongside a pinned date-fns checkout.
-
-```text
-Copy review/date/bad to a new directory named port. Stop if port already exists. Run npx rewa-agents review --suite date --candidate port. Compare the exact RangeError message. Edit only port/format.go, rerun the review and execute the verification command it prints. Show the patch and both counts.
-```
-
-Claude Code changed `Invalid date` to `Invalid time value`. The repaired Go port matched all 153 table rows and 36,739 ordered calls. The GIF shows selected tool events from a live terminal recording with pauses shortened.
-
-### Port a TypeScript package to Go
-
-Run setup, choose Claude Code and restart it in a trusted package. Have Go available for native tests.
-
-```text
-Use REWA to port this entire TypeScript repository to Go. Write the library, CLI and tests in go-port/. Keep the original intact and test both versions end to end.
-```
-
-REWA resolves the package entry points declared in package.json (exports, main, module, types), follows local exports and captures original return values, errors and the files each call leaves in its working directory. A declared entry that does not resolve to TypeScript source is reported as unresolved; it never falls back to src/index.ts. Claude Code implements the public API in Go. The verifier generates Go tests, checks the candidate and reports remaining differences. Use it for trusted, self-contained packages with JSON-compatible interfaces.
-
-From 0.2.0-beta.3, choose automatic verification during Claude Code setup to use generate_go_tests and verify_go_port (beta.2 offered it only for the pinned UUID example). The opt-in is bound to the selected checkout and source digest. Package scope supports typescript->go only. Both workflows execute code without an OS sandbox.
-
-Run `npx rewa-agents repo` to inspect the inventory. Capture both consumers separately as JSONL with one row per case, such as `{"api":"parse","id":"empty","value":{"error":"Invalid UUID"}}`. For a command use `cli:<bin>` as the API. Compare with `npx rewa-agents repo --expected source.jsonl --actual target.jsonl`. The comparison flags missing entries, differing values and extra cases. Numbers are compared by their exact decimal value, so 9007199254740992 and 9007199254740993 differ; a source value that no JavaScript number can hold is refused. It exits 0 on a match, 1 on a difference and 3 when a row is refused or an entry is not covered. It checks supplied observations. It cannot establish who produced them or whether they cover every input.
-
-### Port your own function
-
-```text
-Find the public callers of [function] in [file]. Write the [target language] port in a separate folder. Compare empty inputs, Unicode and repeated calls against the original. If recording is blocked, continue with independent caller tests and identify the missing check. Keep the smallest failing test and show me what you verified.
-```
-
-### Keep an earlier repair
-
-```text
-Use the REWA escape suite on the Go package in port/. Save the baseline with guard accept in a new store outside port/. Check every repair with the same store and inputs. If it regresses, keep the earlier copy. Report the retained path and independently verify the passing receipt.
-```
-
-### Upgrade a runtime
-
-```text
-Use REWA upgrade with the two Node executables I provide. Run the original on both versions first. Compare the replacement on the new version. Separate runtime changes from code changes and let me review every proposed exception.
-```
-
-## Review a migration
-
-Give your agent a small, concrete task. Tell it what to keep the same.
-
-> Use REWA to port Lodash escape to Go. Pass the same HTML twice. If a result changes, save a test and fix the port.
-
-Prefer to try it yourself? Run the built-in example.
+Open a terminal in your project and run the [setup](../install/).
 
 ```bash
-npx rewa-agents demo
+npx -y rewa-agents setup
 ```
 
-The demo checks a Go implementation, runs a native regression test and replays a corrected version. Look for the line `Corrected port PASSED and independently replayed`.
+Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a port in your own words.
 
-## Catch a cache bug
-
-Try a different example with Rust installed. This port works the first time you call it.
-
-```bash
-npx rewa-agents review --suite escape --target rust --example bad
-```
-
-The table matches all nine cases. On the second call, the cache returns the original HTML. REWA exits with code 1 and prints a short sequence.
+### Prompts
 
 ```text
-Calls      ["<b>A&B</b>", "<b>A&B</b>"]
-Expected   &lt;b&gt;A&amp;B&lt;/b&gt;
-Actual     <b>A&B</b>
+Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.
 ```
 
-## Verify the repair
+```text
+Check the Rust port in rust-port/ against this package with REWA. Fix every difference it finds. Add one test for each cause.
+```
 
-Run the corrected implementation against the same contract.
+```text
+Rewrite this command-line program in Python with REWA. Compare exit codes, output and files for every option.
+```
+
+The agent writes the port. REWA tells it which functions behave differently and shows the exact call.
+
+## By hand
+
+The examples write `rewa`. If it is not installed, write `npx -y rewa-agents` instead.
+
+See what the port must declare:
 
 ```bash
-npx rewa-agents review --suite escape --target rust --example good
+rewa plan --pair "typescript->rust" --repo .
 ```
 
-Use the replay command printed at the end. REWA checks the files and reruns the recorded inputs. Share the receipt with your reviewer.
-
-## Questions
-
-### Can I bring my own code?
-
-Yes. For a matching interface, pass your implementation as a candidate. For a different interface, [record the original](../parity-engine/#record-and-replay) or supply a contract.
-
-### What should I commit?
-
-Commit the repaired source and the regression test that reproduces the bug. Keep private inputs and generated receipts out of public commits.
-
-### Which runtime do I need?
-
-Use the compiler or interpreter for your target. Check what one task needs on your machine; the command exits 5 when a toolchain is missing.
+Write the whole port in its own folder, here `rust-port/`. Then check every public function:
 
 ```bash
-npx rewa-agents doctor --task review-go
+rewa gate --repo . --port-dir rust-port --approve
 ```
+
+Fix each listed difference and run the check again until it prints `PASSED`. [How to read the answer](../gate/) explains each result.
+
+## See it work first
+
+The demo needs Go and no project of yours. It checks a port with one planted mistake, then the corrected port.
+
+```bash
+npx -y rewa-agents demo
+```
+
+The first part prints the call that differs:
+
+```text
+✗ escape("'")   original "&#39;"   port "&#x27;"
+```
+
+## When a compiler is missing
+
+`rewa doctor` lists the compilers on this computer, the languages they make ready and how to fix each problem.
+
+```bash
+rewa doctor
+```
+
+## Choose the right check
+
+| You have | Use |
+| --- | --- |
+| Functions or a package in a [supported pair](../language-pairs/) | [`rewa gate`](../gate/) |
+| A whole command-line program, in any language | [`rewa app`](../apps/) |
+| A web application | [`rewa web`](../web/) |

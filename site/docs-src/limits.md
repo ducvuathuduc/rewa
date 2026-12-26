@@ -1,0 +1,47 @@
+---
+title: Limits
+summary: What a pass means, what is never compared and what to know before you let REWA run code.
+---
+
+# Limits
+
+REWA checks by running tests. A pass means that no difference was found on the inputs it tried. It is not a proof.
+
+## Never compared
+
+- The order of entries in a map.
+- What a function prints to stderr.
+- Files that a function writes. Use [`rewa app`](../apps/) for a program that writes files.
+- Speed and memory use.
+- Canvas, video, frames, WebSockets, colors and layout in `rewa web`.
+
+## Listed as not checked
+
+REWA names these in the result, and the exit code is `3`.
+
+- Methods of a class whose constructor needs arguments.
+- Exports that are not functions.
+- Commands of the package. Check them with [`rewa app`](../apps/).
+- Functions that reject every input REWA tried. Add one test to the original with a valid call.
+
+Cover them with tests in the port, and tell your reviewer about them.
+
+## Can still be missed
+
+- A difference that shows only on an input REWA did not try.
+- A difference that appears only after thousands of calls.
+- Behavior that depends on the time, the network or another service.
+
+Keep the tests of the original and port them too.
+
+## It runs your code
+
+The checks run the original and the port on your computer with your rights. REWA is not a sandbox. The process can read files and use the network.
+
+- Check only code you trust, or use a virtual machine or container without secrets.
+- Nothing runs before you allow it with `--approve`. `rewa app` and `rewa web` run the commands in your own configuration file.
+- Reports in `.rewa/` and `runs/` contain the inputs and answers. Do not commit them when they hold private data.
+
+## Tested on
+
+The published measurements ran on Windows only. See [benchmarks](../benchmark/) for the details.

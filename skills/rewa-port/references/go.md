@@ -11,7 +11,7 @@ rewa gate --repo <original> --port-dir <port> --approve
 
 - Put go.mod and an importable package at the root of the port directory. Standard library only.
 - When the original can throw, return (T, error). The message must equal the original message.
-- For an error name other than Error, declare var ErrRange = errors.New("...") at top level and panic(ErrRange) for RangeError, ErrType for TypeError.
+- For an error name other than Error, declare var ErrRange = errors.New("...") at top level and panic(ErrRange) for RangeError, ErrType for TypeError. An error class of the program is a type of the same name with an Error method.
 - Pass a missing or null argument as a nil pointer, slice, map or interface.
 - If the original reads the clock or randomness, declare var Now = time.Now or var Rand *rand.Rand and use them.
 

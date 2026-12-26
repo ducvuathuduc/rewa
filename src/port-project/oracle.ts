@@ -87,12 +87,12 @@ function thrown(e: unknown): { error: string; kind?: string } {
  * `null.x` or JSON.parse belong to the JavaScript runtime. Undefined for what
  * has no stack, such as a thrown text.
  */
-function ownError(e: unknown, source: string): boolean | undefined {
+function ownError(e: unknown, source: readonly string[]): boolean | undefined {
   const stack = (e as Error | null)?.stack;
   if (typeof stack !== "string") return undefined;
   const top = /\n\s+at (.*)/.exec(stack)?.[1] ?? "";
   const at = /^(?:.*\()?(.+):(\d+):(\d+)\)?$/.exec(top);
-  if (at === null || !at[1]!.replace(/^file:\/+/, "").startsWith(source)) return false;
+  if (at === null || !source.some((dir) => at[1]!.replace(/^file:\/+/, "").startsWith(dir))) return false;
   if (top.startsWith("new ")) return true;
   const line = readFileSync(at[1]!, "utf8").split("\n")[Number(at[2]) - 1] ?? "";
   const made = /^(?:new\s+)?[\w$.]*?([\w$]+)\s*\(/.exec(line.slice(Number(at[3]) - 1))?.[1];
@@ -259,7 +259,8 @@ export async function observe(
   const src = join(dir, "source");
   compile(files, src);
   const req = createRequire(pathToFileURL(join(src, "entry.js")));
-  const own = join(realpathSync.native(src), "/");
+  // A stack names a file the way Node loaded it: links followed, a short Windows name such as RUNNER~1 kept.
+  const own = [src, realpathSync(src), realpathSync.native(src)].map((path) => join(path, "/"));
   const corpus = mine(files);
   // Calls that did not come back in an earlier run of the same inputs.
   const endlessFile = join(dir, "endless.json");

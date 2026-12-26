@@ -17,6 +17,9 @@ import { createRequire } from "node:module";
 import { isDeepStrictEqual } from "node:util";
 import { snapshot, analyze } from "./analyze.js";
 import { authoredMessages } from "../adapters/authored.js";
+import { sameName, scanGoPort } from "../adapters/lang/go.js";
+import { sameKind } from "../engine/differ.js";
+import { LAST_DIGITS, floatsEqual } from "../engine/numeric-policy.js";
 import { httpPlan } from "./http-plan.js";
 import { packageTypes } from "./types.js";
 import { UNTYPED } from "./cases.js";
@@ -176,11 +179,61 @@ function neverRan(profile: string, module: string): string[] {
   return [...ran].filter(([at, yes]) => !yes && !at.startsWith("cmd/")).map(([at]) => at).slice(0, 5);
 }
 
-/** Two answers to one call are the same. The text of an error counts when the original wrote it, not when it comes from its runtime (`Unexpected token`). */
-function sameAnswer(want: unknown, got: unknown, authored: (message: string) => boolean): boolean {
-  if (sameExact(want, got)) return true;
-  const [a, b] = [want, got] as ({ error?: unknown } | undefined)[];
-  return typeof a?.error === "string" && typeof b?.error === "string" && !authored(a.error) && sameExact({ ...a, error: "" }, { ...b, error: "" });
+const isUndefined = (v: unknown): boolean => v !== null && typeof v === "object" && (v as { $undefined?: unknown }).$undefined === true;
+
+/** A value of the port as the original would write it: no property that holds undefined, and undefined for nil where null cannot be meant. */
+function asOriginal(want: unknown, got: unknown, undefinedOnly: boolean): unknown {
+  if (got === null) return undefinedOnly && isUndefined(want) ? want : got;
+  if (Array.isArray(got)) return got.map((x, i) => asOriginal(Array.isArray(want) ? want[i] : undefined, x, undefinedOnly));
+  if (typeof got !== "object" || Object.getPrototypeOf(got) !== Object.prototype || isUndefined(got)) return got;
+  const known = (want ?? {}) as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(got).filter(([, v]) => !isUndefined(v)).map(([k, v]) => [k, asOriginal(known[k], v, undefinedOnly)]));
+}
+
+/** What one call did (oracle.ts, compare_test.go.tmpl). */
+type Answer = { result?: unknown; error?: unknown; kind?: string; [more: string]: unknown };
+
+const lastDigits = (a: number, b: number): boolean => floatsEqual(a, b, LAST_DIGITS);
+
+/** What is known of one function when its answers are compared. */
+interface Known {
+  /** Its result can be undefined and never null. */
+  undefinedOnly: boolean;
+  /** It uses powers or functions such as sin. */
+  approximate: boolean;
+}
+
+/**
+ * Two answers to one call are the same. The words and the kind of an error
+ * count when the program made it; one of the JavaScript runtime, `Unexpected
+ * token`, only has to be an error.
+ */
+function sameAnswer(want: Answer, got: Answer | undefined, authored: (message: string) => boolean, own: boolean | undefined, { undefinedOnly, approximate }: Known): boolean {
+  if (got === null || typeof got !== "object") return false;
+  const close = approximate ? lastDigits : undefined;
+  if (typeof want.error !== "string" || typeof got.error !== "string") return sameExact(want, { ...got, ...("result" in got ? { result: asOriginal(want.result, got.result, undefinedOnly) } : {}) }, close);
+  const { error, kind = "Error", ...rest } = want;
+  const { error: text, kind: name = "error", ...others } = got;
+  if (!sameExact(rest, others, close)) return false;
+  return !(own ?? authored(error as string)) || (error === text && (kind === "Error" || kind === "NonError" || sameKind(kind, name)));
+}
+
+/** Names of the port for the names of the original, and its error variables: MAX_USERS can be MaxUsers or MAX_USERS in Go. */
+function goNames(port: string, bindings: readonly { api: string; symbol: string; target: string }[]): { targets: Map<string, string>; errors: string[] } {
+  const own: string[] = [];
+  let errors: string[] = [];
+  try {
+    const root = scanGoPort(port).packages.find((p) => p.dir === "");
+    own.push(...(root === undefined ? [] : [...root.functions.keys(), ...root.vars, ...root.consts].filter((n) => /^\p{Lu}/u.test(n))));
+    errors = [...(root?.vars ?? [])].filter((n) => /^Err\p{Lu}/u.test(n));
+  } catch {
+    // A port without a function: its build says what is missing.
+  }
+  const targets = bindings.map((b): [string, string] => {
+    const near = own.includes(b.target) ? [b.target] : own.filter((n) => sameName(n, b.target));
+    return [b.api, near.length === 1 ? near[0]! : b.target];
+  });
+  return { targets: new Map(targets), errors };
 }
 
 const lines = (rows: unknown[]) =>
@@ -443,7 +496,7 @@ export function runPort(
     const portSeed = verify ? parseInt(hash(JSON.stringify(goFiles(port))).slice(0, 8), 16) : undefined;
     writeFileSync(
       join(dir, "sources.json"),
-      JSON.stringify({ files: [...files], seed, portSeed, extra, params: types.params }),
+      JSON.stringify({ files: [...files], seed, portSeed, extra, params: types.params, near: types.near }),
     );
     const observe = () => {
       call(
@@ -463,7 +516,7 @@ export function runPort(
       );
     const { rows, contracts } = JSON.parse(original) as {
       rows: Case[];
-      contracts: { api: string; notCompared?: { calls: number } }[];
+      contracts: { api: string; notCompared?: { calls: number }; oneAnswer?: true; endless?: number }[];
     };
     if (
       !rows.length ||
@@ -471,12 +524,12 @@ export function runPort(
     )
       throw Error("Missing observations for a public export");
     // While the port runs, the folder it runs in holds the questions only.
-    const tests = JSON.stringify(rows.filter((r) => r.origin !== "cli").map(({ value, ...question }) => (verify ? question : { ...question, value })));
+    const tests = JSON.stringify(rows.filter((r) => r.origin !== "cli").map(({ value, own, ...question }) => (verify ? question : { ...question, value })));
     const expected = rows.map(({ api, id, value }) => ({ api, id, value }));
     // The same rows with every number kept as its exact token, for comparison.
     const exactRows = (parseExact(original) as { rows: Case[] }).rows;
     writeFileSync(join(dir, "cases.json"), tests);
-    const commands = rows.filter((r) => r.origin === "cli").map(({ value, ...question }) => question);
+    const commands = rows.filter((r) => r.origin === "cli").map(({ value, own, ...question }) => question);
     if (commands.length > 0) writeFileSync(join(dir, "cli-cases.json"), JSON.stringify(commands));
     const showAnswers = () => {
       writeFileSync(join(dir, "oracle.json"), original);
@@ -484,9 +537,6 @@ export function runPort(
     };
     if (verify) rmSync(join(dir, "oracle.json"));
     else showAnswers();
-    const imports = plan.bindings
-      .map((b) => JSON.stringify(b.api) + ": target." + b.target + ",")
-      .join("\n");
     const template = readFileSync(
       new URL(
         "../../templates/port-project/compare_test.go.tmpl",
@@ -496,11 +546,14 @@ export function runPort(
     );
     const target = join(dir, "candidate");
     const writeSuite = (module: string) => {
+      const { targets, errors } = goNames(target, plan.bindings);
+      const go = (list: [string, string][]): string => list.map(([name, id]) => `${JSON.stringify(name)}: target.${id},`).join("\n");
       writeFileSync(
         join(dir, "generated_test.go"),
         template
           .replace("__MODULE__", module)
-          .replace("__BINDINGS__", () => imports),
+          .replace("__BINDINGS__", () => go([...targets]))
+          .replace("__ERRORS__", () => go(errors.map((e) => [e, e]))),
       );
       const major = /\/v([2-9]|[1-9]\d+)$/.exec(module)?.[1] ?? "0";
       writeFileSync(
@@ -524,7 +577,11 @@ export function runPort(
       literalCalls: rows.filter((r) => r.origin === "test-literal").length,
       notCompared: Object.fromEntries(contracts.flatMap((c) => (c.notCompared ? [[c.api, c.notCompared.calls]] : []))),
       leftOut: types.leftOut,
+      oneAnswer: contracts.filter((c) => c.oneAnswer).map((c) => c.api),
+      endless: Object.fromEntries(contracts.flatMap((c) => (c.endless === undefined ? [] : [[c.api, c.endless]]))),
       enums: (plan.enums ?? []).map((e) => e.api),
+      errors: (plan.errors ?? []).map((e) => e.api),
+      approximate: plan.exports.filter((api) => types.near[api]?.approximate === true),
       entries: plan.entries,
     };
     if (!verify)
@@ -549,13 +606,13 @@ export function runPort(
       failed = (e as Error).message;
     }
     showAnswers();
-    let actual: { api: string; id: string; value: unknown }[];
+    let actual: { api: string; id: string; value: Answer }[];
     try {
       actual = readFileSync(join(dir, "observed.jsonl"), "utf8")
         .trim()
         .split("\n")
         .filter((line) => line !== "")
-        .map((line) => parseExact(line) as { api: string; id: string; value: unknown });
+        .map((line) => parseExact(line) as { api: string; id: string; value: Answer });
     } catch {
       throw Error(failed || "No complete observations from Go");
     }
@@ -615,8 +672,9 @@ export function runPort(
     }
     writeFileSync(join(dir, "target.jsonl"), lines(actual));
     const authored = authoredMessages(root, plan.entry);
+    const undefinedOnly = new Set(types.undefinedOnly);
     const mismatches = rows.flatMap((r, i) =>
-      actual[i]?.id === r.id && sameAnswer(utf8(exactRows[i].value), actual[i].value, authored)
+      actual[i]?.id === r.id && sameAnswer(utf8(exactRows[i].value) as Answer, actual[i].value, authored, r.own, { undefinedOnly: undefinedOnly.has(r.api), approximate: types.near[r.api]?.approximate === true })
         ? []
         : [
             {

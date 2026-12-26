@@ -108,13 +108,17 @@ function numeric(v: unknown): string | undefined {
   return undefined;
 }
 
+const numberOf = (v: unknown): number => Number(v instanceof ExactNumber ? v.token : v);
+
 /**
  * Deep equality of parsed JSON where numbers compare by exact decimal value
  * (-0 differs from 0). Arrays compare element-wise, including holes; objects
- * compare their own keys regardless of order.
+ * compare their own keys regardless of order. `close` says which other numbers
+ * may count as the same, when a JavaScript number holds both of them exactly.
  */
-export function sameExact(a: unknown, b: unknown): boolean {
+export function sameExact(a: unknown, b: unknown, close?: (a: number, b: number) => boolean): boolean {
   const na = numeric(a), nb = numeric(b);
+  if (na !== undefined && nb !== undefined && na !== nb && close !== undefined && unrepresentable([a, b]) === undefined) return close(numberOf(a), numberOf(b));
   if (na !== undefined || nb !== undefined) return na === nb;
   if (a === b) return true;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
@@ -124,7 +128,7 @@ export function sameExact(a: unknown, b: unknown): boolean {
     if (a.length !== y.length) return false;
     for (let i = 0; i < a.length; i++) {
       if ((i in a) !== (i in y)) return false;
-      if (!sameExact(a[i], y[i])) return false;
+      if (!sameExact(a[i], y[i], close)) return false;
     }
     return true;
   }
@@ -132,7 +136,7 @@ export function sameExact(a: unknown, b: unknown): boolean {
   if (ka.length !== kb.length) return false;
   for (const k of ka) {
     if (!Object.hasOwn(b, k)) return false;
-    if (!sameExact((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false;
+    if (!sameExact((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], close)) return false;
   }
   return true;
 }

@@ -61,6 +61,8 @@ export interface InputDictionary {
   edges?: readonly string[];
   /** Numbers the program is written with: values, lengths and counts on both sides of them are tried. */
   numbers?: readonly string[];
+  /** What the function itself says, and what it uses of its program: its texts, limits and regular expressions. */
+  near?: { strings: readonly string[]; numbers: readonly string[]; patterns: readonly string[]; approximate?: true } | undefined;
 }
 
 /** Runs a Unit in the source language and returns Observations. */

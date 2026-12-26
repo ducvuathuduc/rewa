@@ -17,7 +17,7 @@
 //   }
 
 import { ConfigError, type ConfigIssue, type EnvSupport, type SecretTest, isValidSeed, resolvePinnedEnv, showValue, SEED_MAX } from "./pinned-env.js";
-import type { PinnedEnv, UnitRef } from "./types.js";
+import type { ParityReport, PinnedEnv, UnitRef } from "./types.js";
 
 export const CASE_BUDGET_MIN = 0;
 export const CASE_BUDGET_MAX = 100_000;
@@ -207,7 +207,7 @@ export function loadRunConfig(raw: unknown, opts: RunConfigOptions): RunConfig {
 }
 
 /** Numeric policy text for the Parity_Report and the Audit_Log (Requirement 8.6). */
-export function numericPolicy(config: RunConfig, id: string): { kind: "exact" | "absolute" | "relative"; tolerance?: string; reason?: string } {
+export function numericPolicy(config: RunConfig, id: string): ParityReport["numericPolicy"] {
   const t = config.floatTolerance[id];
   return t === undefined ? { kind: "exact" } : { kind: t.kind, tolerance: String(t.value), reason: t.reason };
 }

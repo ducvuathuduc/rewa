@@ -1,10 +1,12 @@
 import ts from "typescript";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import { Script } from "node:vm";
+import type { Said } from "../adapters/lang/near.js";
 import { analyze, resolveFile, type Param, type Sources, type Binding } from "./analyze.js";
 import { UNTYPED, mine, outsideTypes, probes, type Data, type Probe } from "./cases.js";
 
@@ -65,9 +67,99 @@ function clean(value: unknown, depth = 0): Data {
     ![Object.prototype, null].includes(Object.getPrototypeOf(value))
   )
     throw Error("Unsupported result: " + typeof value);
+  // A property that holds undefined reads like one that is not there, and JSON does not write it.
   return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [k, clean(v, depth + 1)]),
+    Object.entries(value).filter(([, v]) => v !== undefined).map(([k, v]) => [k, clean(v, depth + 1)]),
   );
+}
+
+/** What a call throws: its text, and its kind unless it is a plain Error (named as harness/node/runner.mjs does). */
+function thrown(e: unknown): { error: string; kind?: string } {
+  if (e === null || typeof e !== "object" || typeof (e as Error).message !== "string") return { error: String(e) };
+  const { name, message } = e as Error;
+  const kind = typeof name === "string" && name !== "" && name !== "Error" ? name : (e.constructor?.name ?? "Error");
+  return { error: message, ...(kind === "Error" || kind === "Object" ? {} : { kind }) };
+}
+
+/**
+ * Whether the program made this error itself: its stack starts where the source
+ * says `new RangeError(`. The words of such an error are the program's, those of
+ * `null.x` or JSON.parse belong to the JavaScript runtime. Undefined for what
+ * has no stack, such as a thrown text.
+ */
+function ownError(e: unknown, source: string): boolean | undefined {
+  const stack = (e as Error | null)?.stack;
+  if (typeof stack !== "string") return undefined;
+  const top = /\n\s+at (.*)/.exec(stack)?.[1] ?? "";
+  const at = /^(?:.*\()?(.+):(\d+):(\d+)\)?$/.exec(top);
+  if (at === null || !at[1]!.replace(/^file:\/+/, "").startsWith(source)) return false;
+  if (top.startsWith("new ")) return true;
+  const line = readFileSync(at[1]!, "utf8").split("\n")[Number(at[2]) - 1] ?? "";
+  const made = /^(?:new\s+)?[\w$.]*?([\w$]+)\s*\(/.exec(line.slice(Number(at[3]) - 1))?.[1];
+  return made !== undefined && made === (e as Error).constructor?.name;
+}
+
+/** What the calls print. The text is part of what a function does, so a port has to print it too. */
+class Printed {
+  text = "";
+  private readonly write = process.stdout.write;
+  constructor() {
+    process.stdout.write = ((chunk: string | Uint8Array, encoding?: BufferEncoding | (() => void), done?: () => void) => {
+      if (this.text.length <= ANSWER_MAX) this.text += typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      const then = typeof encoding === "function" ? encoding : done;
+      if (then !== undefined) process.nextTick(then);
+      return true;
+    }) as typeof process.stdout.write;
+  }
+  take(): string {
+    const said = this.text;
+    this.text = "";
+    return said;
+  }
+  end(): void {
+    process.stdout.write = this.write;
+  }
+}
+
+/** A call that did not come back in time. */
+class Endless extends Error {}
+/** The longest a call from the tests may take, and one that REWA made up; the second run gives every call more. */
+const PATIENCE = { tests: 20_000, made: 1_000, tired: 25 };
+const CALL = "__rewaCall";
+const calling = new Script(`${CALL}()`);
+
+/** The answer of a call, or Endless: a loop that never ends would otherwise take the check of the whole package with it. */
+async function within(ms: number, run: () => unknown): Promise<unknown> {
+  (globalThis as Record<string, unknown>)[CALL] = run;
+  let answer: unknown;
+  try {
+    answer = calling.runInThisContext({ timeout: ms });
+  } catch (e) {
+    throw (e as { code?: string } | null)?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? new Endless() : e;
+  }
+  if (typeof (answer as { then?: unknown } | null | undefined)?.then !== "function") return answer;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise((_, fail) => (timer = setTimeout(() => fail(new Endless()), ms)));
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Whether an answer is longer than ANSWER_MAX, seen without writing it down: its JSON may be longer than any string can be. */
+function tooLong(value: unknown): boolean {
+  let room = ANSWER_MAX;
+  const take = (x: unknown): boolean => {
+    if (typeof x === "string") room -= x.length;
+    else if (typeof x === "object" && x !== null) {
+      const parts: ArrayLike<unknown> = Array.isArray(x) || x instanceof Uint8Array ? x : Object.entries(x).flat();
+      room -= parts.length;
+      for (let i = 0; room >= 0 && i < parts.length; i++) take(parts[i]);
+    } else room -= 1;
+    return room >= 0;
+  };
+  return !take(value);
 }
 
 /** Limits of the captured file effects of one call. */
@@ -127,11 +219,15 @@ export interface Case {
   args: Data[];
   origin: string;
   value: Data;
+  /** Whether the program made the error itself, so that its words and its kind count; absent when nobody can tell. */
+  own?: boolean;
 }
 
 export type Extra = { api: string; args: Data[] };
 /** Generated calls of all functions together, so that a large package stays far from the limit of one run. */
-const CALLS = 12_000;
+const CALLS = 24_000;
+/** More rows than this are no longer checked in a minute. */
+const ROWS = 60_000;
 /** A longer answer to a generated call, such as a text padded to a million characters, is not kept. */
 const ANSWER_MAX = 512 * 1024;
 const fromTests = (p: { origin: string }) => p.origin.startsWith("test-") || p.origin === "supplied";
@@ -151,6 +247,8 @@ export async function observe(
   portSeed?: number,
   /** By public name: what each parameter takes, read by the compiler (types.ts). */
   params: Record<string, Param[]> = {},
+  /** By public name: what each function says itself (SignatureCache.textOf). */
+  near: Record<string, Said> = {},
 ) {
   const plan = analyze(files);
   for (const b of plan.bindings) b.params = params[b.api] ?? b.params;
@@ -161,12 +259,18 @@ export async function observe(
   const src = join(dir, "source");
   compile(files, src);
   const req = createRequire(pathToFileURL(join(src, "entry.js")));
+  const own = join(realpathSync.native(src), "/");
   const corpus = mine(files);
+  // Calls that did not come back in an earlier run of the same inputs.
+  const endlessFile = join(dir, "endless.json");
+  const earlier = existsSync(endlessFile) ? new Set(JSON.parse(readFileSync(endlessFile, "utf8")) as string[]) : undefined;
+  const endless = new Set(earlier);
+  const printed = new Printed();
   const withMore = (b: Binding, arity: number) => {
-    const inputs = thinned(probes(b, arity, corpus, seed), Math.max(40, Math.floor(CALLS / plan.bindings.length)));
+    const inputs = thinned(probes(b, arity, corpus, seed, near[b.api]), Math.max(40, Math.floor(CALLS / plan.bindings.length)));
     if (portSeed === undefined) return inputs;
     const seen = new Set(inputs.map((p) => JSON.stringify(p.args)));
-    const more = probes(b, arity, corpus, portSeed).filter((p) => p.origin === "generated" && !seen.has(JSON.stringify(p.args)));
+    const more = probes(b, arity, corpus, portSeed, near[b.api]).filter((p) => p.origin === "generated" && !seen.has(JSON.stringify(p.args)));
     return [...inputs, ...more.slice(-40)];
   };
   // Most calls touch no file, and a directory for each of them costs more than the calls.
@@ -181,7 +285,7 @@ export async function observe(
     const known = plan.bindings.filter((b) => b.file === entry);
     // An exported type leaves an undefined property after transpilation.
     const extra = Object.keys(mod).filter(
-      (k) => mod[k] !== undefined && !known.some((b) => b.symbol === k) && !plan.enums?.some((e) => e.file === entry && e.symbol === k),
+      (k) => mod[k] !== undefined && !known.some((b) => b.symbol === k) && ![...(plan.enums ?? []), ...(plan.errors ?? [])].some((e) => e.file === entry && e.symbol === k),
     );
     if (extra.length)
       throw Error("Unplanned runtime exports: " + extra.join(", "));
@@ -242,40 +346,66 @@ export async function observe(
       const inputs = fn
         ? withMore(base, value.length)
         : [{ origin: "constant", args: [] }];
+      // A counter, a cache or a pattern that remembers its place shows when a call comes again.
+      if (fn) {
+        const first = inputs.filter((p) => p.origin !== UNTYPED);
+        const again = [...first, ...first].slice(0, Math.max(2, Math.min(3, first.length)));
+        inputs.push(...again.map(({ args }) => ({ args, origin: "again" })));
+      }
       if (fn && !member)
         for (const x of extra)
           if (x.api === binding.api)
             inputs.push({ args: x.args, origin: "supplied" });
       let returned = 0;
+      let lost = 0;
+      const answers = new Set<string>();
       for (const input of inputs) {
+        const made = fn && !fromTests(input);
+        const name = `${binding.api}${member && "." + member}`;
+        const call = `${name}(${JSON.stringify(input.args).slice(1, -1)})`;
+        if (made && earlier?.has(call)) {
+          lost++;
+          continue;
+        }
         const args = structuredClone(input.args);
         let output: unknown = value,
-          error: string | undefined;
+          error: { error: string; kind?: string } | undefined,
+          mine: boolean | undefined,
+          failed: unknown;
         const scratch = join(dir, "fs-ts", String(room));
+        printed.take();
         if (fn)
           await inScratch(scratch, async () => {
             try {
-              output = await Reflect.apply(
-                value,
-                member ? root : undefined,
-                args,
-              );
+              const patience = made ? (lost < 3 ? PATIENCE.made : PATIENCE.tired) : PATIENCE.tests;
+              output = await within(patience * (earlier === undefined ? 1 : 5), () => Reflect.apply(value, member ? root : undefined, args));
             } catch (e) {
-              error = e instanceof Error ? e.message : String(e);
+              failed = e;
+              if (e instanceof Endless) return;
+              error = thrown(e);
+              mine = ownError(e, own);
             }
           });
-        if (error === undefined) returned++;
-        const observation: Record<string, Data> =
-          error === undefined
-            ? { result: clean(output), after: clean(args) }
-            : { error, after: clean(args) };
-        // File effects are part of the observation: a copy is not a move.
-        const files = fn ? fileEffects(scratch) : [];
-        if (files.length) {
-          observation.files = files;
-          room++;
+        if (failed instanceof Endless) {
+          if (!made) throw Error(`${call.slice(0, 300)} did not return within ${PATIENCE.tests / 1000} seconds in the original`);
+          lost++;
+          endless.add(call);
+          continue;
         }
-        if (!fromTests(input) && fn && JSON.stringify(observation).length > ANSWER_MAX) continue;
+        // Deeper than the stack of the original goes: where that ends is a fact of the computer.
+        if (error?.kind === "RangeError" && error.error === "Maximum call stack size exceeded") continue;
+        const said = printed.take();
+        const files = fn ? fileEffects(scratch) : [];
+        if (files.length) room++;
+        if (made && (said.length > ANSWER_MAX || tooLong(output) || tooLong(args))) continue;
+        if (error === undefined) returned++;
+        const observation: Record<string, Data> = {
+          ...(error ?? { result: clean(output) }),
+          after: clean(args),
+          ...(said === "" ? {} : { stdout: said }),
+          // File effects are part of the observation: a copy is not a move.
+          ...(files.length ? { files } : {}),
+        };
         rows.push({
           api: binding.api,
           id: String(rows.length),
@@ -283,10 +413,15 @@ export async function observe(
           args: input.args,
           origin: input.origin,
           value: observation,
+          ...(mine === undefined ? {} : { own: mine }),
         });
-        if (rows.length > 20000)
+        const { after, ...answer } = observation;
+        answers.add(JSON.stringify([answer, JSON.stringify(after) === JSON.stringify(input.args) ? 0 : after]));
+        if (rows.length > ROWS)
           throw Error("Too many cases for one package run");
       }
+      if (lost > 0) details.endless = lost;
+      if (fn && answers.size === 1 && inputs.length > 8) details.oneAnswer = true;
       if (!returned)
         throw Error(
           "No successful calls for " +
@@ -339,6 +474,8 @@ export async function observe(
   }
   if (rows.filter((r) => r.origin === "supplied").length !== extra.length)
     throw Error("Extra inputs must name callable public exports");
+  printed.end();
+  writeFileSync(endlessFile, JSON.stringify([...endless]));
   for (const bin of plan.bins) {
     const file = plan.commands[bin];
     if (!file) throw Error("No TypeScript entry found for bin " + bin);
@@ -385,8 +522,8 @@ if (
   pathToFileURL(process.argv[1]).href === import.meta.url
 ) {
   const dir = process.cwd();
-  const { files, seed, portSeed, extra, params } = JSON.parse(
+  const { files, seed, portSeed, extra, params, near } = JSON.parse(
     readFileSync(join(dir, "sources.json"), "utf8"),
   );
-  await observe(new Map(files), dir, seed, extra, portSeed, params);
+  await observe(new Map(files), dir, seed, extra, portSeed, params, near);
 }

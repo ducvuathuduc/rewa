@@ -53,6 +53,7 @@ export function conforms(value: Canonical, type: CanonicalType): boolean {
     return type.items === undefined ? value.v.every((x) => conforms(x, type.of)) : value.v.length === type.items.length && value.v.every((x, i) => conforms(x, type.items![i]!));
   }
   if ((value.t === "bool" || value.t === "int" || value.t === "str" || value.t === "float") && type.t === value.t && type.values !== undefined) return type.values.includes(String(value.v));
+  if (value.t === "str" && type.t === "str" && type.like !== undefined) return new RegExp(`^(?:${type.like})$`, "u").test(value.v);
   if (value.t === "int" && type.t === "int" && type.range !== undefined) return BigInt(value.v) >= BigInt(type.range.min) && BigInt(value.v) <= BigInt(type.range.max);
   if (value.t === "set" && type.t === "set") return value.v.every((x) => conforms(x, type.of));
   if (value.t === "map" && type.t === "map") {

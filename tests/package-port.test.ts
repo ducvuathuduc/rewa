@@ -308,7 +308,7 @@ it.skipIf(!hasGo)(
     });
     const trust = { root, digest: snapshot(root).digest };
     const bad = projectTool(root, trust, "verify_go_port", {}).result;
-    expect(bad, JSON.stringify(bad)).toMatchObject({ accepted: false, differences: 1 });
+    expect(bad, JSON.stringify(bad)).toMatchObject({ accepted: false, differences: 3 });
     expect(readFileSync(join(String(bad.evidence), "target.jsonl"), "utf8")).toContain("9007199254740993");
     put(root, "go-port/big.go", "package port\n\nfunc MaxPlusOne() int64 { return 9007199254740992 }\n");
     expect(verify(root)).toMatchObject({ accepted: true, differences: 0 });
@@ -564,7 +564,7 @@ it.skipIf(!hasGo)(
       "package.json": '{"name":"casts","type":"module","exports":"./src/index.ts"}',
       "src/index.ts": "export function size(v: string | string[]): number { if (v === null || (typeof v !== \"string\" && !Array.isArray(v))) throw new TypeError(\"no text\"); return v.length > 0 ? 1 : 0; }",
       "test/size.test.ts": 'import { size } from "../src/index"; size("a"); size(["b"]); size(null as any); size({} as any);',
-      "go-port/port.go": 'package port\n\nimport "errors"\n\nfunc Size(v any) (float64, error) {\n\tn := 0\n\tswitch x := v.(type) {\n\tcase string:\n\t\tn = len(x)\n\tcase []any:\n\t\tn = len(x)\n\tdefault:\n\t\treturn 0, errors.New("no text")\n\t}\n\tif n > 0 {\n\t\treturn 1, nil\n\t}\n\treturn 0, nil\n}\n',
+      "go-port/port.go": 'package port\n\nimport "errors"\n\nvar ErrType = errors.New("no text")\n\nfunc Size(v any) (float64, error) {\n\tn := 0\n\tswitch x := v.(type) {\n\tcase string:\n\t\tn = len(x)\n\tcase []any:\n\t\tn = len(x)\n\tdefault:\n\t\treturn 0, ErrType\n\t}\n\tif n > 0 {\n\t\treturn 1, nil\n\t}\n\treturn 0, nil\n}\n',
     });
     expect(verify(root)).toMatchObject({ accepted: true, notCompared: {} });
     put(root, "go-port/port.go", 'package port\n\nfunc Size(v any) float64 {\n\tn := 0\n\tswitch x := v.(type) {\n\tcase string:\n\t\tn = len(x)\n\tcase []any:\n\t\tn = len(x)\n\t}\n\tif n > 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n');
@@ -704,4 +704,117 @@ it.skipIf(!hasGo)(
     expect(JSON.stringify(bad.examples)).toContain("201");
   },
   240000,
+);
+it.skipIf(!hasGo)(
+  "compares what a call prints, its kind of error and what it remembers, and leaves out calls that never return",
+  () => {
+    const source = `export const MAX_USERS = 100;
+export class NotFoundError extends Error {
+  constructor(id: number) { super(\`user \${id} not found\`); this.name = "NotFoundError"; }
+}
+let last = 0;
+export function nextId(): number { return ++last; }
+export function printTotal(n: number): void { console.log(\`total: \${n}\`); }
+export function checkAge(age: number): number { if (age < 0) throw new RangeError("age must not be negative"); return age; }
+export function find(id: number): string { if (id === 7) return "Ann"; throw new NotFoundError(id); }
+export function keys(json: string): number { return Object.keys(JSON.parse(json)).length; }
+export function countTo(n: number): number { let i = 0; while (i !== n) { if (i > 1e6) for (;;); i++; } return i; }
+export function isUser(name: string): boolean { return name === ["r", "o", "o", "t"].join(""); }
+export function area(r: number): number { return Math.PI * r ** 2.5; }
+`;
+    const port = (more: Partial<Record<"id" | "print" | "age" | "find", string>> = {}) => `package port
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+)
+
+const MaxUsers = 100
+
+type NotFoundError struct{ ID float64 }
+
+func (e *NotFoundError) Error() string { return "user " + number(e.ID) + " not found" }
+
+func number(n float64) string {
+	b, err := json.Marshal(n)
+	if err != nil {
+		return strconv.FormatFloat(n, 'g', -1, 64)
+	}
+	return string(b)
+}
+
+var last float64
+
+func NextID() float64 { ${more.id ?? "last++\n\treturn last"} }
+
+func PrintTotal(n float64) { ${more.print ?? 'fmt.Println("total: " + number(n))'} }
+
+func CheckAge(age float64) (float64, error) {
+	if age < 0 {
+		return 0, ${more.age ?? 'fmt.Errorf("%w", &RangeError{"age must not be negative"})'}
+	}
+	return age, nil
+}
+
+type RangeError struct{ text string }
+
+func (e *RangeError) Error() string { return e.text }
+
+func Find(id float64) (string, error) {
+	if id == 7 {
+		return "Ann", nil
+	}
+	return "", ${more.find ?? "&NotFoundError{id}"}
+}
+
+func Keys(text string) (float64, error) {
+	var v any
+	if err := json.Unmarshal([]byte(text), &v); err != nil {
+		return 0, errors.New("bad JSON")
+	}
+	switch x := v.(type) {
+	case nil:
+		return 0, errors.New("null has no keys")
+	case map[string]any:
+		return float64(len(x)), nil
+	case []any:
+		return float64(len(x)), nil
+	case string:
+		n := 0
+		for _, r := range x {
+			n++
+			if r > 0xffff {
+				n++
+			}
+		}
+		return float64(n), nil
+	}
+	return 0, nil
+}
+
+func CountTo(n float64) float64 { return n }
+
+func IsUser(name string) bool { return name == "root" }
+
+func Area(r float64) float64 { return math.Pi * math.Pow(r, 2.5) }
+`;
+    const root = goPackage({
+      "package.json": '{"name":"kit","type":"module","exports":"./src/index.ts"}',
+      "src/index.ts": source,
+      "tests/kit.test.ts": 'import { find } from "../src/index.ts";\nfind(7);\n',
+      "go-port/kit.go": port(),
+    });
+    const good = verify(root);
+    expect(good, JSON.stringify(good).slice(0, 2500)).toMatchObject({ accepted: true, errors: ["NotFoundError"], approximate: ["area"] });
+    expect(good.oneAnswer).toContain("isUser");
+    expect(Object.keys(good.endless as object)).toEqual(["countTo"]);
+    put(root, "go-port/kit.go", port({ id: "return 1", print: "_ = fmt.Sprint(n)", age: 'errors.New("age must not be negative")', find: 'errors.New("user " + number(id) + " not found")' }));
+    const bad = verify(root);
+    const wrong = Object.entries(bad.apis as Record<string, { differences: number }>).filter(([, r]) => r.differences > 0).map(([api]) => api);
+    expect(wrong.sort(), JSON.stringify(bad).slice(0, 2500)).toEqual(["checkAge", "find", "nextId", "printTotal"]);
+  },
+  180000,
 );

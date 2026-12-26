@@ -54,6 +54,7 @@ import { CANONICAL_TAGS, type Canonical, type CanonicalTag, entriesOf, floatText
 import { childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import type { Case, CanonicalType, ObjectField, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import { caseLetters, numberLiterals, stringsIn } from "./literals.js";
+import { saidOf } from "./near.js";
 import { testCalls } from "./test-rows.js";
 import type { BuildResult, CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 
@@ -241,11 +242,20 @@ function typeKey(t: CanonicalType): string {
   return JSON.stringify(t);
 }
 
+/** A text as a regular expression for itself. */
+const literally = (text: string): string => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/** A number as `${number}` writes it. */
+const WRITTEN_NUMBER = "-?(?:0|[1-9]\\d{0,5})(?:\\.\\d{0,2}[1-9])?";
+
 type Scalar = Extract<CanonicalType, { t: "bool" | "int" | "float" | "str" }>;
 const isScalar = (t: CanonicalType): t is Scalar => t.t === "bool" || t.t === "int" || t.t === "float" || t.t === "str";
 
 /** `"a" | "b"` is one text with two values, `true | false` any boolean. */
 function either(a: Scalar, b: Scalar): Scalar {
+  if (a.t === "str" && b.t === "str" && (a.like !== undefined || b.like !== undefined)) {
+    const likes = [a, b].map((x) => x.like ?? x.values?.map(literally).join("|"));
+    return likes.includes(undefined) ? { t: "str" } : { t: "str", like: [...new Set(likes)].join("|") };
+  }
   if (a.values === undefined || b.values === undefined) return { t: a.t };
   const values = [...new Set([...a.values, ...b.values])].sort((x, y) => (a.t === "str" ? (x < y ? -1 : 1) : Number(x) - Number(y)));
   return a.t === "bool" && values.length > 1 ? { t: "bool" } : { t: a.t, values };
@@ -267,8 +277,16 @@ function unionOf(members: CanonicalType[]): CanonicalType {
 
 /** A type that contains itself and was followed as far as it is useful. */
 class RecursiveType extends SignatureError {}
-/** Levels of a recursive type (a tree) that inputs are made for. */
-const RECURSION_LEVELS = 2;
+/** Levels of a recursive type (a tree) that inputs are made for: with three of them, one order of visiting it differs from another. */
+const LEVELS = 3;
+/** Object types that one type may be made of; a syntax tree with fifty kinds of nodes grows by all of them on every level. */
+const MOST_OBJECTS = 1500;
+class TooLarge extends Error {}
+const growth = { levels: LEVELS, objects: 0 };
+/** What a type parameter without a limit stands for, when the caller can pass values of several types (whole Go packages take `any`). */
+let anyT: CanonicalType | undefined;
+/** Types that contain themselves, as far as they were followed. */
+const recursive = new WeakSet<ts.Type>();
 
 /** An interface, type literal, Record or data class as a plain object with its declared properties. */
 function objectType(checker: ts.TypeChecker, type: ts.Type, where: string, depth: number, path: readonly ts.Type[], fail: (why: string) => never): CanonicalType {
@@ -278,13 +296,26 @@ function objectType(checker: ts.TypeChecker, type: ts.Type, where: string, depth
   // Promise, RegExp, Error and other built-ins are not data; Record and Partial are, under the name __type.
   const builtIn = symbol?.declarations?.some((d) => /[\\/]typescript[\\/]lib[\\/]lib\./.test(d.getSourceFile().fileName)) ?? false;
   if (builtIn && symbol?.getName() !== "__type") fail("has no Canonical_Value form");
-  if (path.filter((p) => p === type).length >= RECURSION_LEVELS) throw new RecursiveType(`${where}: type ${checker.typeToString(type)} contains itself`);
+  if (path.filter((p) => p === type).length >= growth.levels) {
+    recursive.add(type);
+    throw new RecursiveType(`${where}: type ${checker.typeToString(type)} contains itself`);
+  }
+  if (++growth.objects > MOST_OBJECTS) throw new TooLarge(where);
   const below = [...path, type];
   const index = checker.getIndexInfoOfType(type, ts.IndexKind.String);
+  const numbered = checker.getIndexInfoOfType(type, ts.IndexKind.Number);
   const props = checker.getPropertiesOfType(type);
   if (props.length === 0) {
-    if (index === undefined) fail("has no Canonical_Value form");
-    return { t: "map", key: { t: "str" }, value: canonicalTypeOf(checker, index!.type, where, depth + 1, below), object: true };
+    const named = index ?? numbered;
+    // `{}`, and Partial<T> of any object: properties that nobody named.
+    if (named === undefined) return ANY_OBJECT;
+    const key: CanonicalType = index === undefined ? { t: "str", like: "0|[1-9]\\d{0,3}" } : { t: "str" };
+    try {
+      return { t: "map", key, value: canonicalTypeOf(checker, named.type, where, depth + 1, below), object: true };
+    } catch (e) {
+      if (!(e instanceof RecursiveType)) throw e;
+      return { t: "map", key, value: { t: "null" }, object: true, fields: [] };
+    }
   }
   const fields: ObjectField[] = [];
   const omits: string[] = [];
@@ -302,11 +333,56 @@ function objectType(checker: ts.TypeChecker, type: ts.Type, where: string, depth
       if (!(e instanceof RecursiveType)) omits.push(p.getName());
     }
   }
-  return { t: "map", key: { t: "str" }, value: fields.length === 0 ? { t: "null" } : unionOf(fields.map((f) => f.type)), object: true, fields, ...(omits.length > 0 ? { omits } : {}) };
+  return { t: "map", key: { t: "str" }, value: fields.length === 0 ? { t: "null" } : unionOf(fields.map((f) => f.type)), object: true, fields, ...(omits.length > 0 ? { omits } : {}), ...selfOf(type) };
+}
+
+/** The name of a type that contains itself. */
+function selfOf(type: ts.Type): { self?: string } {
+  const name = type.aliasSymbol?.getName() ?? type.getSymbol()?.getName();
+  return recursive.has(type) && name !== undefined && name !== "__type" ? { self: name } : {};
+}
+
+/** An object of which only that much is known. */
+const ANY_OBJECT: CanonicalType = { t: "map", key: { t: "str" }, value: { t: "union", of: [{ t: "float" }, { t: "str" }] }, object: true };
+
+/** The texts of a type such as `${number}px` as a regular expression, or undefined when a part of it can be any text of another type. */
+function templateOf(checker: ts.TypeChecker, type: ts.Type): string | undefined {
+  const ts = compiler();
+  if (type.isStringLiteral()) return literally(type.value);
+  if (type.isNumberLiteral()) return literally(String(type.value));
+  if (type.isUnion()) {
+    const parts = type.types.map((t) => templateOf(checker, t));
+    return parts.includes(undefined) ? undefined : `(?:${parts.join("|")})`;
+  }
+  if (type.flags & ts.TypeFlags.BooleanLiteral) return checker.typeToString(type);
+  if (type.flags & ts.TypeFlags.Number) return WRITTEN_NUMBER;
+  if (type.flags & ts.TypeFlags.BigInt) return "-?(?:0|[1-9]\\d{0,20})";
+  if (type.flags & ts.TypeFlags.String) return "[\\s\\S]*";
+  if (type.flags & ts.TypeFlags.TemplateLiteral) {
+    const { texts, types } = type as ts.TemplateLiteralType;
+    const parts = types.map((t) => templateOf(checker, t));
+    return parts.includes(undefined) ? undefined : texts.map((text, i) => literally(text) + (parts[i] ?? "")).join("");
+  }
+  return undefined;
 }
 
 /** The Canonical_Value type of a checker type; throws SignatureError naming `where` when there is none. */
 export function canonicalTypeOf(checker: ts.TypeChecker, type: ts.Type, where: string, depth = 0, path: readonly ts.Type[] = []): CanonicalType {
+  if (depth === 0) {
+    for (growth.levels = LEVELS; ; growth.levels--) {
+      growth.objects = 0;
+      try {
+        return formOf(checker, type, where, 1, path);
+      } catch (e) {
+        if (!(e instanceof TooLarge)) throw e;
+        if (growth.levels === 1) throw new SignatureError(`${where}: type ${checker.typeToString(type)} has too many parts`);
+      }
+    }
+  }
+  return formOf(checker, type, where, depth, path);
+}
+
+function formOf(checker: ts.TypeChecker, type: ts.Type, where: string, depth: number, path: readonly ts.Type[]): CanonicalType {
   const ts = compiler();
   const fail = (why: string): never => {
     throw new SignatureError(`${where}: type ${checker.typeToString(type)} ${why}`);
@@ -315,9 +391,20 @@ export function canonicalTypeOf(checker: ts.TypeChecker, type: ts.Type, where: s
   const f = type.flags;
   if (f & ts.TypeFlags.TypeParameter) {
     const c = checker.getBaseConstraintOfType(type);
-    if (c === undefined || c === type || c.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) fail("is an unconstrained type parameter");
+    const free = c === undefined || c === type || (c.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) !== 0;
+    const declared = type.getSymbol()?.declarations?.[0];
+    if (declared !== undefined && ts.isTypeParameterDeclaration(declared)) {
+      // `K extends keyof T` names a property, and what has properties is an object.
+      const limit = declared.constraint;
+      if (limit !== undefined && ts.isTypeOperatorNode(limit) && limit.operator === ts.SyntaxKind.KeyOfKeyword && c !== undefined && !c.isUnion()) return { t: "str" };
+      if (limit !== undefined && ts.isTypeOperatorNode(limit) && limit.operator === ts.SyntaxKind.KeyOfKeyword && c?.isUnion() && c.types.some((m) => m.flags & ts.TypeFlags.ESSymbol)) return { t: "str" };
+      if (free && new RegExp(`\\bkeyof\\s+${declared.name.text}\\b`).test(declared.parent.getText())) return ANY_OBJECT;
+    }
+    if (free && anyT !== undefined) return anyT;
+    if (free) fail("is an unconstrained type parameter");
     return canonicalTypeOf(checker, c!, where, depth + 1, path);
   }
+  if (f & ts.TypeFlags.NonPrimitive) return ANY_OBJECT;
   if (f & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) fail("has no Canonical_Value form (declare a type or a JSDoc @param type)");
   if (f & ts.TypeFlags.EnumLike) {
     const members = type.isUnion() ? type.types : [type];
@@ -337,20 +424,31 @@ export function canonicalTypeOf(checker: ts.TypeChecker, type: ts.Type, where: s
     return plain === undefined ? objectType(checker, type, where, depth, path, fail) : canonicalTypeOf(checker, plain, where, depth + 1, path);
   }
   if (type.isUnion()) {
+    const named = type.aliasSymbol !== undefined;
+    if (named && path.filter((p) => p === type).length >= growth.levels) {
+      recursive.add(type);
+      throw new RecursiveType(`${where}: type ${checker.typeToString(type)} contains itself`);
+    }
+    const below = named ? [...path, type] : path;
     const members = type.types.flatMap((m) => {
       try {
-        return [canonicalTypeOf(checker, m, where, depth + 1, path)];
+        return [canonicalTypeOf(checker, m, where, depth + 1, below)];
       } catch (e) {
         if (e instanceof RecursiveType) return []; // the finite members of a tree type are enough
         throw e;
       }
     });
     if (members.length === 0) throw new RecursiveType(`${where}: type ${checker.typeToString(type)} contains itself`);
-    return unionOf(members);
+    const all = unionOf(members);
+    return all.t === "union" ? { ...all, ...selfOf(type) } : all;
   }
   if (f & ts.TypeFlags.Number) return { t: "float" };
   if (f & (ts.TypeFlags.BigInt | ts.TypeFlags.BigIntLiteral)) return { t: "int" };
-  if (f & (ts.TypeFlags.String | ts.TypeFlags.TemplateLiteral | ts.TypeFlags.StringMapping)) return { t: "str" };
+  if (f & ts.TypeFlags.TemplateLiteral) {
+    const like = templateOf(checker, type);
+    return like === undefined ? { t: "str" } : { t: "str", like };
+  }
+  if (f & (ts.TypeFlags.String | ts.TypeFlags.StringMapping)) return { t: "str" };
   if (f & ts.TypeFlags.Null) return { t: "null" };
   if (f & (ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Never)) return { t: "undefined" };
   if (f & ts.TypeFlags.Object) {
@@ -361,7 +459,15 @@ export function canonicalTypeOf(checker: ts.TypeChecker, type: ts.Type, where: s
       const items = args().map((a) => canonicalTypeOf(checker, a, where, depth + 1, path));
       return { t: "list", of: unionOf(items), items };
     }
-    if (checker.isArrayType(type)) return { t: "list", of: canonicalTypeOf(checker, args()[0], where, depth + 1, path) };
+    if (checker.isArrayType(type)) {
+      try {
+        return { t: "list", of: canonicalTypeOf(checker, args()[0], where, depth + 1, path) };
+      } catch (e) {
+        // The leaves of a tree: a list that has nothing in it.
+        if (e instanceof RecursiveType) return { t: "list", of: { t: "null" }, items: [] };
+        throw e;
+      }
+    }
     const name = type.getSymbol()?.getName();
     switch (name) {
       case "Date":
@@ -724,7 +830,7 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
   }
 
   const ret = sig.getReturnType();
-  const returns = canonicalTypeOf(checker, checker.getAwaitedType(ret) ?? ret, `${where} return`);
+  const returns = resultOf(checker, checker.getAwaitedType(ret) ?? ret, sig, `${where} return`);
   const signature: UnitSignature = { unit: { file: unit.file, symbol: unit.symbol }, params, returns };
   if (omitted.length > 0) signature.omitted = omitted;
   if (inferred.length > 0) signature.inferred = inferred;
@@ -781,6 +887,18 @@ export function retag(value: Canonical, type: CanonicalType): Canonical {
     return entriesOf(value.v.map(([k, x]) => [retag(k, member.key), retag(x, (k.t === "str" ? field.get(k.v) : undefined) ?? member.value)]), value);
   }
   return value;
+}
+
+/** What a result of a generic function may be: the value itself says more than `T[K]` does. */
+const ANY_RESULT: CanonicalType = { t: "union", of: [{ t: "null" }, { t: "undefined" }, { t: "bool" }, { t: "float" }, { t: "str" }, { t: "list", of: { t: "float" } }, ANY_OBJECT] };
+
+function resultOf(checker: ts.TypeChecker, type: ts.Type, sig: ts.Signature, where: string): CanonicalType {
+  try {
+    return canonicalTypeOf(checker, type, where);
+  } catch (e) {
+    if (e instanceof SignatureError && (sig.getTypeParameters()?.length ?? 0) > 0) return ANY_RESULT;
+    throw e;
+  }
 }
 
 /** Retags a Case outcome: the return value by `returns`, each mutated argument by its parameter type. */
@@ -1322,7 +1440,6 @@ export interface NodeAdapterOptions {
 /** Programs a SignatureCache keeps (one per Unit file). */
 const PROGRAM_CACHE_SIZE = 4;
 
-/** Unit_Signatures read from the files that run, keyed by absolute file, symbol and evidence; null when unreadable. */
 /** A parameter as the types of the original declare it. */
 export interface DeclaredParameter {
   name: string;
@@ -1331,9 +1448,16 @@ export interface DeclaredParameter {
   rest: boolean;
   /** A function, which has no form. */
   callback: boolean;
+  /** `any` or `unknown`: every value fits. */
+  mixed?: true;
   form?: CanonicalType;
 }
 
+/** How many declarations a function can bring along, and how much text. */
+const NEAR_PARTS = 80;
+const NEAR_TEXT = 200_000;
+
+/** Unit_Signatures read from the files that run, keyed by absolute file, symbol and evidence; null when unreadable. */
 export class SignatureCache {
   private readonly programs = new Map<string, ts.Program>();
   private readonly reads = new Map<string, UnitSignature>();
@@ -1384,6 +1508,41 @@ export class SignatureCache {
     return resolveUnit(this.program(abs).getTypeChecker(), sf, symbol)?.access;
   }
 
+  /**
+   * The text of a function and of what it uses of its program: helpers, tables,
+   * constants and types, in its own file and in those it imports.
+   */
+  textOf(abs: string, symbol: string): string {
+    const ts = compiler();
+    const program = this.program(abs);
+    const checker = program.getTypeChecker();
+    const sf = program.getSourceFile(abs);
+    const start = sf === undefined ? undefined : resolveUnit(checker, sf, symbol)?.decl;
+    if (start === undefined) return "";
+    const parts: ts.Node[] = [start];
+    let text = "";
+    const reach = (n: ts.Node): void => {
+      if (ts.isIdentifier(n)) {
+        const named = ts.isShorthandPropertyAssignment(n.parent) ? checker.getShorthandAssignmentValueSymbol(n.parent) : checker.getSymbolAtLocation(n);
+        const sym = named !== undefined && named.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(named) : named;
+        for (const d of sym?.declarations ?? []) {
+          const file = d.getSourceFile();
+          if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file) || ts.isSourceFile(d)) continue;
+          // `const { a } = table`, and the member of an enum: what holds it says more.
+          let whole: ts.Node = d;
+          while (ts.isBindingElement(whole) || ts.isObjectBindingPattern(whole) || ts.isArrayBindingPattern(whole) || ts.isEnumMember(whole)) whole = whole.parent;
+          if (parts.length < NEAR_PARTS && !parts.some((p) => p.getSourceFile() === file && p.pos <= whole.pos && whole.end <= p.end)) parts.push(whole);
+        }
+      }
+      ts.forEachChild(n, reach);
+    };
+    for (let i = 0; i < parts.length && text.length < NEAR_TEXT; i++) {
+      text += `${parts[i]!.getText()}\n`;
+      reach(parts[i]!);
+    }
+    return text;
+  }
+
   /** What a function takes, parameter by parameter: one without a Canonical form does not hide the others. Undefined when `symbol` names no function. */
   parameters(abs: string, symbol: string): DeclaredParameter[] | undefined {
     const ts = compiler();
@@ -1399,19 +1558,38 @@ export class SignatureCache {
       const at = p.valueDeclaration !== undefined && ts.isParameter(p.valueDeclaration) ? p.valueDeclaration : undefined;
       const own = checker.getTypeOfSymbolAtLocation(p, at ?? decl);
       let form: CanonicalType | undefined;
+      anyT = { t: "union", of: [{ t: "float" }, { t: "str" }] };
       try {
         form = canonicalTypeOf(checker, own, p.getName());
       } catch (e) {
         if (!(e instanceof SignatureError)) throw e;
+      } finally {
+        anyT = undefined;
       }
       return {
         name: p.getName(),
         optional: at !== undefined && (checker.isOptionalParameter(at) || at.initializer !== undefined),
         rest: at?.dotDotDotToken !== undefined,
         callback: checker.getNonNullableType(own).getCallSignatures().length > 0,
+        ...((own.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 ? { mixed: true } : {}),
         ...(form === undefined ? {} : { form }),
       };
     });
+  }
+
+  /** Whether the declared result has undefined in it and no null, so that a caller cannot mistake one for the other. */
+  undefinedOnly(abs: string, symbol: string): boolean {
+    const ts = compiler();
+    const program = this.program(abs);
+    const checker = program.getTypeChecker();
+    const sf = program.getSourceFile(abs);
+    const decl = sf === undefined ? undefined : resolveUnit(checker, sf, symbol)?.decl;
+    const sig = decl === undefined ? undefined : checker.getTypeAtLocation(decl).getCallSignatures()[0];
+    if (decl === undefined || sig === undefined) return false;
+    const result = checker.getReturnTypeOfSignature(sig);
+    const text = checker.typeToString(checker.getAwaitedType(result) ?? result, decl, ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.InTypeAlias);
+    // A type parameter never stands for null here: no input gives it one.
+    return !/\b(?:null|any|unknown)\b/.test(text) && (/\b(?:undefined|void)\b/.test(text) || (sig.typeParameters ?? []).length > 0);
   }
 
   /** The signature as the file itself declares it, or null when it has no Canonical form. */
@@ -1668,7 +1846,7 @@ export class NodeSourceAdapter implements SourceAdapter {
     };
     const own = readFileSync(unitAbs, "utf-8");
     visit(ts.createSourceFile(unitAbs, own, ts.ScriptTarget.Latest, true));
-    return { params, strings: [...strings], edges: caseLetters(own), numbers: numberLiterals(own) };
+    return { params, strings: [...strings], edges: caseLetters(own), numbers: numberLiterals(own), near: saidOf(this.sigs.textOf(unitAbs, signature.unit.symbol)) };
   }
 
   async runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult> {

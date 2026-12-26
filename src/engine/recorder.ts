@@ -221,6 +221,8 @@ type ObservedPair = [first: ObservationView, second: ObservationView];
 
 const unstable = ([a, b]: ObservedPair): boolean => observationDiff(a, b).length > 0;
 const timedOut = (o: ObservationView): boolean => o.kind === "throw" && o.error.kind === TIMEOUT_KIND;
+/** Deeper than the stack goes. Where that ends is a fact of the computer and the language, so a port says nothing about it. */
+const tooDeep = (o: ObservationView): boolean => o.kind === "throw" && (/^(?:RecursionError|StackOverflowError|SystemStackError)$/.test(o.error.kind) || /^Maximum call stack size exceeded/.test(o.error.message));
 
 /** One Case under one zone and locale. */
 export interface CaseRun {
@@ -458,7 +460,7 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   for (let i = 0; i < pairs.length; i++) {
     const { cs, env, ci } = jobs[i];
     const pair = pairs[i];
-    if (pair === undefined) {
+    if (pair === undefined || (cs.origin === "generated" && tooDeep(pair[0]))) {
       summary.unansweredGenerated++;
       continue;
     }

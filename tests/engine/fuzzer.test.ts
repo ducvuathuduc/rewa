@@ -179,7 +179,7 @@ describe("a second seed", () => {
 describe("strings a program needs", () => {
   it("reach every text parameter once", () => {
     const plan = planCases(sig(STR, INT, STR), { seed: 1, caseBudget: 0, dictionary: { params: [], strings: [], edges: ["\u0130", "abc"] } });
-    for (const i of [0, 2]) expect(plan.planned.filter((p) => p.param === i && (p.case.args[i] as { v: string }).v === "\u0130")).toHaveLength(1);
+    for (const i of [0, 2]) expect(plan.planned.filter((p) => p.kind === "edge" && p.param === i && (p.case.args[i] as { v: string }).v === "\u0130")).toHaveLength(1);
     // "abc" is in the Edge_Set already.
     expect(plan.planned.filter((p) => p.param === 0 && p.kind === "edge")).toHaveLength(41);
   });

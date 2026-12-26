@@ -9,7 +9,7 @@ import type { AdapterPair } from "../adapters/types.js";
 import { languageTitle } from "../catalog/targets.js";
 import { trapsFor } from "../catalog/traps.js";
 import { unitId } from "../engine/run-config.js";
-import { type Param, analyze, snapshot } from "./analyze.js";
+import { type Binding, type Param, analyze, snapshot } from "./analyze.js";
 import { gateUnits, isGoPackage } from "./package-gate.js";
 
 export interface BriefUnit {
@@ -38,7 +38,8 @@ export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (pa
     const files = [...new Set(found.units.map(({ unit }) => join(repoRoot, unit.file)))];
     const sources = sourcesAround(files, check);
     const reached = new Set<string>();
-    const mixed = new Map((whole ? analyze(snapshot(repoRoot, check).files).bindings : []).map((b) => [b.api, b.params] as const));
+    const bindings = whole ? analyze(snapshot(repoRoot, check).files).bindings : [];
+    const known = new Map(bindings.map((b) => [b.api, b] as const));
     const declare = pair.style?.signatures();
     const units: BriefUnit[] = [];
     for (const { api, unit } of found.units) {
@@ -48,11 +49,14 @@ export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (pa
       const throws = bodies.some((body) => /\b(?:throw|raise)\b/.test(body));
       try {
         const sig = await source.readSignature(repoRoot, unit);
-        units.push({ ...row, original: originalSignature(pair.sourceLang, sig), ...(declare === undefined ? {} : { port: declare(sig, throws) }) });
+        // The port offers the name that the package gives its users, which is not always the one of the function.
+        const named = known.get(api)?.target;
+        const inPort = named === undefined ? sig : { ...sig, unit: { ...sig.unit, symbol: named } };
+        units.push({ ...row, original: originalSignature(pair.sourceLang, sig), ...(declare === undefined ? {} : { port: declare(inPort, throws) }) });
       } catch (e) {
         // The generated Go tests call a whole package through reflection, so mixed types are no obstacle there.
-        const params = mixed.get(api);
-        units.push(whole ? { ...row, ...(params === undefined ? {} : { port: mixedGo(unit.symbol, params, throws) }) } : { ...row, error: (e as Error).message });
+        const { params, target } = known.get(api) ?? {};
+        units.push(whole ? { ...row, ...(params === undefined ? {} : { port: mixedGo(target ?? unit.symbol, params, throws) }) } : { ...row, error: (e as Error).message });
       }
     }
     return {
@@ -60,7 +64,7 @@ export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (pa
       repoRoot,
       units,
       notChecked: whole ? [] : found.notChecked,
-      rules: [...(pair.style?.rules ?? []), ...(whole ? GO_PACKAGE_RULES : []), ...traps(pair, [...files.map((file) => readFileSync(check?.(file) ?? file, "utf8")), ...reached].join("\n"))],
+      rules: [...(pair.style?.rules ?? []), ...(whole ? GO_PACKAGE_RULES : []), ...values(bindings), ...traps(pair, [...files.map((file) => readFileSync(check?.(file) ?? file, "utf8")), ...reached].join("\n"))],
       next: "Write the whole port, then run gate with its directory. Repair every function listed as failed, then run gate once more.",
     };
   } finally {
@@ -110,6 +114,12 @@ function mixedGo(symbol: string, params: readonly Param[], throws: boolean): str
   const more = params.find((p) => p.optional || p.rest);
   const list = [...required.map((p) => `${p.name} any`), ...(more === undefined ? [] : [`${more.name} ...any`])];
   return `func ${symbol[0]!.toUpperCase()}${symbol.slice(1)}(${list.join(", ")}) ${throws ? "(any, error)" : "any"}`;
+}
+
+/** The public values that are no functions, by the names the port gives them. */
+function values(bindings: readonly Binding[]): string[] {
+  const named = bindings.filter((b) => b.params === undefined).map((b) => `${b.target} for ${b.api}`);
+  return named.length === 0 ? [] : [`Public values: ${named.join(", ")}.`];
 }
 
 /** The calls of the original that give another result in the language of the port, as one rule. */

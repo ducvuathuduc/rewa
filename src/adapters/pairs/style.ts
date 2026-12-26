@@ -4,6 +4,7 @@
 import type { CanonicalType, UnitSignature } from "../../engine/types.js";
 import type { PortStyle } from "../types.js";
 import { go } from "../lang/go-kit.js";
+import { goName } from "../lang/go.js";
 import { NamedTypes, inCase, notWord, portNames } from "../lang/kit.js";
 import { snakeCase } from "../lang/rust.js";
 import { rust } from "../lang/rust-kit.js";
@@ -66,6 +67,7 @@ function tsType(t: CanonicalType): string {
   }
   if (t.t === "list") return t.of.t === "union" || ("values" in t.of && (t.of.values?.length ?? 0) > 1) ? `(${tsType(t.of)})[]` : `${tsType(t.of)}[]`;
   if (t.t === "set") return `Set<${tsType(t.of)}>`;
+  if ((t.t === "map" || t.t === "union") && t.self !== undefined) return t.self;
   if (t.t === "map" && t.fields !== undefined) return `{ ${t.fields.map((f) => `${f.name}${f.optional ? "?" : ""}: ${tsType(f.type)}`).join("; ")} }`;
   if (t.t === "map") return t.object ? `Record<${tsType(t.key)}, ${tsType(t.value)}>` : `Map<${tsType(t.key)}, ${tsType(t.value)}>`;
   if (t.t === "union") return t.of.map(tsType).join(" | ");
@@ -90,7 +92,7 @@ export const goStyle: PortStyle = {
   signatures: () => {
     const types = new GoTypes();
     return (sig, throws) => {
-      const name = upper(last(sig.unit.symbol));
+      const name = goName(last(sig.unit.symbol));
       types.begin(name);
       const names = portNames(sig.params, go.words, (n) => (/[_$]/.test(n) ? inCase(n, "camel") : n));
       const params = sig.params.map((p, i) => `${names[i]} ${types.type(p.type, p.name)}`);
@@ -101,7 +103,7 @@ export const goStyle: PortStyle = {
   rules: [
     "Put go.mod and an importable package at the root of the port directory. Standard library only.",
     "When the original can throw, return (T, error). The message must equal the original message.",
-    'For an error name other than Error, declare var ErrRange = errors.New("...") at top level and panic(ErrRange) for RangeError, ErrType for TypeError.',
+    'For an error name other than Error, declare var ErrRange = errors.New("...") at top level and panic(ErrRange) for RangeError, ErrType for TypeError. An error class of the program is a type of the same name with an Error method.',
     "Pass a missing or null argument as a nil pointer, slice, map or interface.",
     "If the original reads the clock or randomness, declare var Now = time.Now or var Rand *rand.Rand and use them.",
   ],
@@ -113,7 +115,7 @@ class RustTypes extends NamedTypes {
     switch (t.t) {
       case "union": {
         const rest = t.of.filter((m) => m.t !== "null" && m.t !== "undefined");
-        const inner = rest.length === 0 ? "()" : rest.length === 1 ? this.type(rest[0]!, hint) : this.named(hint, t, (name) => `pub enum ${name} { ${rest.map((m, i) => `${VARIANT[m.t] ?? "Value"}${rest.findIndex((x) => x.t === m.t) === i ? "" : i + 1}(${this.type(m, `${hint}_${VARIANT[m.t] ?? "value"}`)})`).join(", ")} }`);
+        const inner = rest.length === 0 ? "()" : rest.length === 1 ? this.type(rest[0]!, hint) : this.named(hint, t, (name) => `pub enum ${name} { ${rest.map((m, i) => `${VARIANT[m.t] ?? "Value"}${rest.findIndex((x) => x.t === m.t) === i ? "" : i + 1}(${this.held(this.type(m, `${hint}_${VARIANT[m.t] ?? "value"}`))})`).join(", ")} }`);
         return rest.length > 0 && rest.length < t.of.length ? `Option<${inner}>` : inner;
       }
       case "list":
@@ -121,12 +123,19 @@ class RustTypes extends NamedTypes {
       case "map":
         if (t.fields === undefined) return `HashMap<${this.type(t.key, hint)}, ${this.type(t.value, hint)}>`;
         return this.named(hint, t, (name) => `pub struct ${name} { ${t.fields!.map((f) => {
-          const type = this.type(f.type, f.name);
+          const type = this.held(this.type(f.type, f.name));
           return `pub ${rustName(f.name)}: ${f.optional && !type.startsWith("Option<") ? `Option<${type}>` : type}`;
         }).join(", ")} }`);
       default:
         return t.t === "undefined" ? rust.types.null : rust.types[t.t].replace("<T>", () => (t.t === "set" ? `<${this.type(t.of, hint)}>` : ""));
     }
+  }
+
+  /** A type inside itself needs a box: without one it has no size. */
+  private held(type: string): string {
+    const [, inner] = /^Option<(.*)>$/.exec(type) ?? [];
+    if (inner !== undefined) return `Option<${this.held(inner)}>`;
+    return this.open.has(type) ? `Box<${type}>` : type;
   }
 
   /** How a parameter of this type is passed. A function that returns nothing is called for what it does to its arguments. */

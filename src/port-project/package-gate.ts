@@ -14,9 +14,10 @@ import { utf8Observation } from "../engine/differ.js";
 import { type EngineRunResult, runEngine } from "../engine/engine-run.js";
 import type { Canonical } from "../engine/canonical.js";
 import type { RunConfig } from "../engine/run-config.js";
+import { LAST_DIGITS } from "../engine/numeric-policy.js";
 import type { Sandbox } from "../engine/sandbox.js";
 import type { Toolchain } from "../engine/trace-codec.js";
-import type { Divergence, ObservationView, UnitRef } from "../engine/types.js";
+import type { Divergence, ObservationView, ParityReport, UnitRef } from "../engine/types.js";
 import { ExactNumber, parseExact, sameExact } from "../rewa/exact-json.js";
 
 /** Cases of different Units run in child processes of their own; more than this only queues on the CPU. */
@@ -130,6 +131,12 @@ export interface PackageUnits {
 const NO_FUNCTION = "not a function; compare its value in a native test";
 const enumNote = (names: readonly string[]): string[] =>
   names.length === 0 ? [] : [`${names.join(", ")}: an enum is compared through the functions that take or return it, not by its own names`];
+const errorNote = (names: readonly string[]): string[] =>
+  names.length === 0 ? [] : [`${names.join(", ")}: an error class is compared through the calls that throw it`];
+const oneAnswerNote = (names: readonly string[]): string[] =>
+  names.length === 0 ? [] : [`${names.join(", ")}: every input gave the same answer in the original, so this says little about the port. Add a test there with the values it looks for`];
+const lastDigitsNote = (names: readonly string[]): string[] =>
+  names.length === 0 ? [] : [`${names.join(", ")}: numbers are compared to ${LAST_DIGITS.value} significant digits, because every language rounds powers and functions such as sin its own way`];
 const neverGiven = (api: string, names: readonly string[]): string => `no call of ${api} gives ${names.join(", ")}: REWA cannot write such a value`;
 
 /** The public functions of a TypeScript package as Units of the files that declare them. */
@@ -142,7 +149,7 @@ export function packageUnits(repoRoot: string, check?: (path: string) => string)
     else units.push({ api: b.api, unit: b.declared ?? { file: b.file, symbol: b.symbol } });
   }
   for (const bin of plan.bins) notChecked.push({ api: `cli:${bin}`, reason: "a command; check it with `rewa app`" });
-  return { units, notChecked, notes: enumNote((plan.enums ?? []).map((e) => e.api)) };
+  return { units, notChecked, notes: [...enumNote((plan.enums ?? []).map((e) => e.api)), ...errorNote((plan.errors ?? []).map((e) => e.api))] };
 }
 
 /** True for a TypeScript package; an app whose package.json names no entry has no public list, so every exported function counts. */
@@ -195,9 +202,13 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
     differences?: number;
     apis?: Record<string, { cases: number; differences: number }>;
     neverRan?: string[];
+    oneAnswer?: string[];
+    endless?: Record<string, number>;
     notCompared?: Record<string, number>;
     leftOut?: Record<string, string[]>;
     enums?: string[];
+    errors?: string[];
+    approximate?: string[];
     nativeSkipped?: number;
   };
   if (r.step !== undefined) return { ...stopped(r.step, r.reason ?? "not accepted"), evidence: r.evidence };
@@ -212,8 +223,12 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
   const notes = [
     ...(r.neverRan === undefined ? [] : [`no case ran ${r.neverRan.join(", ")} of the port`]),
     ...Object.entries(r.notCompared ?? {}).map(([api, n]) => `${n === 1 ? "1 test call" : `${n} test calls`} of ${api} not compared: a value outside its declared types`),
+    ...oneAnswerNote(r.oneAnswer ?? []),
+    ...lastDigitsNote(r.approximate ?? []),
+    ...Object.entries(r.endless ?? {}).map(([api, n]) => `${api} did not return within a second in the original for ${n === 1 ? "1 generated input" : `${n} generated inputs`}; ${n === 1 ? "it was" : "these were"} left out`),
     ...Object.entries(r.leftOut ?? {}).map(([api, names]) => neverGiven(api, names)),
     ...enumNote(r.enums ?? []),
+    ...errorNote(r.errors ?? []),
     ...((r.nativeSkipped ?? 0) > 0 ? [`${r.nativeSkipped} of the port's own Go tests are skipped`] : []),
   ];
   return {
@@ -293,13 +308,16 @@ function recordedOutcome(value: unknown, other: unknown, constant: boolean): str
   if (value === null || typeof value !== "object") return "gives no result";
   const mine = value as Record<string, unknown>;
   const theirs = (other ?? {}) as Record<string, unknown>;
-  const said = Object.keys(mine).filter((k) => !sameExact(mine[k], theirs[k])).flatMap((k): string[] => {
+  // The kind of an error reads with its text, and only when one of them is what differs.
+  const failed = mine.error === undefined || (theirs.error !== undefined && sameExact(mine.error, theirs.error) && sameExact(mine.kind, theirs.kind)) ? [] : [`throws ${mine.kind === undefined ? "Error" : String(mine.kind)}: ${dataText(mine.error)}`];
+  const said = failed.concat(Object.keys(mine).filter((k) => !sameExact(mine[k], theirs[k])).flatMap((k): string[] => {
     const v = mine[k];
     switch (k) {
       case "result":
         return [`${constant ? "is" : "returns"} ${dataText(v)}`];
       case "error":
-        return [`throws ${dataText(v)}`];
+      case "kind":
+        return [];
       case "adapterError":
         return [`cannot be called: ${String(v)}`];
       case "exit":
@@ -319,7 +337,8 @@ function recordedOutcome(value: unknown, other: unknown, constant: boolean): str
       default:
         return [`${k} ${dataText(v)}`];
     }
-  });
+  }));
+  if (mine.stdout === undefined && theirs.stdout !== undefined) said.push("prints nothing");
   if (mine.files === undefined && theirs.files !== undefined) said.push("leaves no files");
   return said.join(", ") || "gives no result";
 }
@@ -519,5 +538,10 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, units.length) }, worker));
+  const named = (which: (report: ParityReport) => boolean): string[] => units.flatMap(({ api }) => {
+    const run = runs.get(api)?.run;
+    return run?.status === "verdict" && which(run.report) ? [api] : [];
+  });
+  notes.push(...oneAnswerNote(named((r) => r.oneAnswer === true)), ...lastDigitsNote(named((r) => r.numericPolicy.kind === "digits")));
   return { ...gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked), ...(notes.length === 0 ? {} : { notes }) };
 }

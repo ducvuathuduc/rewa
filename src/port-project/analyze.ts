@@ -1,4 +1,5 @@
 import type * as ts from "typescript";
+import { goName } from "../adapters/lang/go.js";
 import { compiler } from "../compiler.js";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
@@ -30,7 +31,7 @@ export type Binding = {
   declared?: { file: string; symbol: string };
 };
 export type Sources = Map<string, string>;
-type Exported = { params?: Param[]; file: string; typeOnly?: true; enumeration?: true; symbol?: string };
+type Exported = { params?: Param[]; file: string; typeOnly?: true; enumeration?: true; failure?: true; symbol?: string };
 
 export function snapshot(root: string, check = (path: string) => path) {
   const files: Sources = new Map();
@@ -103,13 +104,6 @@ function conditions(value: unknown): string[] {
   if (typeof value === "string") return [value];
   if (!value || typeof value !== "object") return [];
   return Object.values(value).flatMap(conditions);
-}
-
-function exportedName(name: string) {
-  return name
-    .split(/[^a-zA-Z0-9]+/)
-    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
-    .join("");
 }
 
 /** Where a parameter's type node sits, for `resolveTypes`. */
@@ -336,6 +330,12 @@ function entriesOf(files: Sources) {
   return { pkg, entries, unresolved, commandOnly, none };
 }
 
+/** `class NotFoundError extends Error`, or extends another class with such a name. */
+const isErrorClass = (ts: typeof import("typescript"), n: ts.ClassDeclaration): boolean => {
+  const base = n.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  return base !== undefined && ts.isIdentifier(base) && /(?:Error|Exception)$/.test(base.text);
+};
+
 export function analyze(files: Sources) {
   const ts = compiler();
   const { pkg, entries, unresolved, commandOnly, none } = entriesOf(files);
@@ -346,6 +346,8 @@ export function analyze(files: Sources) {
   const types: string[] = [];
   // A port writes an enum as a type of its own, so there is no value of that name to look up.
   const enums: { api: string; file: string; symbol: string }[] = [];
+  // Error classes: the calls that throw them show what they are.
+  const errors: { api: string; file: string; symbol: string }[] = [];
   const targets = new Set<string>();
   function scan(
     file: string,
@@ -424,6 +426,10 @@ export function analyze(files: Sources) {
       else if (ts.isEnumDeclaration(n)) {
         values.set(n.name.text, { file, enumeration: true });
         if (exposed) declared.set(n, [n.name.text]);
+      } else if (ts.isClassDeclaration(n) && isErrorClass(ts, n)) {
+        const name = n.name?.text ?? "default";
+        values.set(name, { file, failure: true });
+        if (exposed) declared.set(n, [name]);
       } else if (exposed && ts.isClassDeclaration(n))
         add(n.name?.text ?? "default");
       else if (exposed && !ts.isExportDeclaration(n))
@@ -505,8 +511,12 @@ export function analyze(files: Sources) {
         enums.push({ api, file, symbol });
         continue;
       }
-      let target = exportedName(symbol);
-      if (targets.has(target)) target = exportedName(path) + target;
+      if (info.failure) {
+        errors.push({ api, file, symbol });
+        continue;
+      }
+      let target = goName(symbol);
+      if (targets.has(target)) target = goName(path) + target;
       if (!/^[A-Z]/.test(target) || targets.has(target)) unresolved.push(api);
       targets.add(target);
       bindings.push({
@@ -585,6 +595,7 @@ export function analyze(files: Sources) {
     exports: bindings.map((b) => b.api),
     ...(types.length ? { types } : {}),
     ...(enums.length ? { enums } : {}),
+    ...(errors.length ? { errors } : {}),
     bins,
     commands,
     unresolved,

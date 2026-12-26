@@ -91,7 +91,7 @@ describe("TypeScript -> Rust, offline", () => {
     const args = { pair, repoRoot, unit, tracePath, configPath };
     const good = await call("replay", { ...args, portDir: correct });
     expect(good, JSON.stringify(good)).toMatchObject({ verdict: "parity", accepted: true, counts: { real: 3 }, divergenceCount: 0 });
-    expect(good.counts).toMatchObject({ generated: 40, replayed: 43, unrecordable: 0 });
+    expect(good.counts).toMatchObject({ generated: 65, replayed: 68, unrecordable: 0 });
     expect(good.patchPath).toBeTruthy();
     const bad = await call("gate", { ...args, portDir: mutant });
     expect(bad).toMatchObject({ verdict: "failed", accepted: false, failingCheck: "divergence", traceDigest: good.traceDigest });
@@ -202,7 +202,7 @@ it.runIf(links)("Python -> Rust preserves floor division, including a mapped zer
   expect(artifact(tracePath)).toContain("ZeroDivisionError");
   const good = await call("gate", { ...base, tracePath, portDir: join(fixtures, "py-rust", "correct") });
   expect(good, artifact(good.reportPath).slice(0, 3000)).toMatchObject({
-    verdict: "parity", counts: { real: 7, generated: 45, replayed: 52, unrecordable: 0 }, divergenceCount: 0,
+    verdict: "parity", counts: { real: 7, generated: 144, replayed: 151, unrecordable: 0 }, divergenceCount: 0,
   });
   const bad = await call("replay", { ...base, tracePath, portDir: join(fixtures, "py-rust", "mutant") });
   expect(bad).toMatchObject({ verdict: "failed", failingCheck: "divergence", traceDigest: good.traceDigest });

@@ -1,7 +1,8 @@
 import type * as ts from "typescript";
 import { compiler } from "../compiler.js";
 import { testCalls } from "../adapters/lang/test-rows.js";
-import { caseLetters, numberLiterals } from "../adapters/lang/literals.js";
+import { caseLetters, numberLiterals, stringLiterals } from "../adapters/lang/literals.js";
+import type { Said } from "../adapters/lang/near.js";
 import { conforms } from "../adapters/pairs/shared.js";
 import type { InputDictionary } from "../adapters/types.js";
 import { type Canonical, bool, float, list, nul, object, parseFloatText, str } from "../engine/canonical.js";
@@ -390,6 +391,8 @@ export function probes(
   arity: number,
   corpus: ReturnType<typeof mine>,
   seed: number,
+  /** What the function says itself: the values it looks for. */
+  near?: Said,
 ): Probe[] {
   let state = seed >>> 0;
   const next = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0);
@@ -455,7 +458,8 @@ export function probes(
   for (const args of corpus.calls.get(b.symbol) ?? [])
     add(args, fitsAll(b.params, args) ? "test-literal" : UNTYPED);
   const own = b.params && corpus.files.get((b.declared ?? b).file) || "";
-  const dictionary: InputDictionary = { params: [], strings: corpus.strings, edges: [...words, ...caseLetters(own)], numbers: numberLiterals(own) };
+  const strings = [...new Set([...corpus.strings, ...stringLiterals(own).filter((s) => s.length <= 64)])];
+  const dictionary: InputDictionary = { params: [], strings, edges: [...words, ...caseLetters(own)], numbers: numberLiterals(own), near };
   if (params.length && params.every((p) => p.form)) {
     if (params.every((p) => p.optional || p.rest)) add([], "arity");
     for (const args of typedCalls(params, dictionary, seed)) add(args, "generated");

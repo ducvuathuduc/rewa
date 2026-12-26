@@ -36,6 +36,7 @@ import type { Case, CanonicalType, ParamSignature, UnitRef, UnitSignature } from
 import type { CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, ToolchainReq } from "../types.js";
 import { marked } from "./kit.js";
 import { caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
+import { NearReader } from "./near.js";
 
 /** Directory of the Python harness programs (`<package root>/harness/python`). */
 export const PYTHON_HARNESS_DIR = fileURLToPath(new URL("../../../harness/python/", import.meta.url));
@@ -263,6 +264,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     return { cases, skipped: out.skipped, files: out.files };
   }
 
+  const near = new NearReader();
   const runner = (repoRoot: string): ChildCommand => ({ command: python, args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
   const pinned = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars } });
   /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
@@ -308,7 +310,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       });
       const own = readFileSync(join(repoRoot, signature.unit.file), "utf8");
       const text = [own, ...files.map((f) => readFileSync(join(repoRoot, f), "utf8"))].flatMap(stringLiterals);
-      return { params, strings: [...new Set(text)].filter((s) => s.length <= 64).slice(0, 200), edges: caseLetters(own), numbers: numberLiterals(own) };
+      return { params, strings: [...new Set(text)].filter((s) => s.length <= 64).slice(0, 200), edges: caseLetters(own), numbers: numberLiterals(own), near: near.read(repoRoot, signature.unit.file, own, signature.unit.symbol) };
     },
 
     async runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult> {

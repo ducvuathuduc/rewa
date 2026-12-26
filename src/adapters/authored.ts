@@ -14,8 +14,7 @@ const TEST_FILE = /(?:^|[._-])(?:tests?|spec)[._-]|(?:Tests?|Spec)\.\w+$/;
 /** Languages that share one program: a TypeScript unit may import a JavaScript helper. */
 const FAMILIES = [[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"], [".java", ".kt"]];
 
-/** The unit's own file first, then the other source files of its language. */
-function* sourceFiles(root: string, unitFile: string): Generator<string> {
+function* walked(root: string, unitFile: string): Generator<string> {
   yield join(root, unitFile);
   const own = extname(unitFile).toLowerCase();
   const kinds = FAMILIES.find((f) => f.includes(own)) ?? [own];
@@ -28,22 +27,30 @@ function* sourceFiles(root: string, unitFile: string): Generator<string> {
   }
 }
 
+/** The unit's own file first, then the other source files of its language, up to a size that is read in a moment. */
+export function sourceFiles(root: string, unitFile: string): string[] {
+  const files: string[] = [];
+  let bytes = 0;
+  try {
+    for (const file of walked(root, unitFile)) {
+      bytes += statSync(file).size;
+      if (files.length >= MAX_FILES || bytes > MAX_BYTES) break;
+      files.push(file);
+    }
+  } catch {
+    // A folder that cannot be read only makes fewer files known.
+  }
+  return files;
+}
+
 /** Says of a message whether the program under `root` wrote it: all of it, or the words around the values in it. */
 export function authoredMessages(root: string, unitFile: string): (message: string) => boolean {
   const whole = new Set<string>();
   const parts = new Set<string>();
-  let files = 0;
-  let bytes = 0;
-  try {
-    for (const file of sourceFiles(root, unitFile)) {
-      bytes += statSync(file).size;
-      if (++files > MAX_FILES || bytes > MAX_BYTES) break;
-      const text = fixedText(readFileSync(file, "utf8"));
-      for (const s of text.whole) whole.add(s);
-      for (const s of text.parts) parts.add(s);
-    }
-  } catch {
-    // A folder that cannot be read only makes fewer messages known.
+  for (const file of sourceFiles(root, unitFile)) {
+    const text = fixedText(readFileSync(file, "utf8"));
+    for (const s of text.whole) whole.add(s);
+    for (const s of text.parts) parts.add(s);
   }
   return (message) => whole.has(message) || [...parts].some((p) => message.includes(p));
 }

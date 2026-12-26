@@ -23,6 +23,9 @@
 //   6. With a second seed, a quarter as many random Cases again from it. The
 //      engine takes that seed from the text of the port, so a changed port also
 //      meets inputs that no earlier run showed.
+//   7. With a dictionary, Cases made of what the program itself says, put where
+//      its parameters meet, and once more N random ones from the same stock
+//      (source-inputs.ts). What an earlier Case showed already is left out.
 // Case number k (0-based, over the whole list) draws from its own splitmix64
 // stream, `new Prng(seed).derive(k)`, so a Case depends only on (seed,
 // signature, k) and the list is identical on every machine (Requirement 7.9).
@@ -58,10 +61,12 @@ import {
 } from "./canonical.js";
 import { INT_TUPLES, edgeValues, tupleParams } from "./edge-set.js";
 import { intBoundsFromTypeMap } from "./numeric-policy.js";
+import { allowed } from "./patterns.js";
 import { ConfigError, type ConfigIssue, SEED_MAX, isValidSeed, showValue } from "./pinned-env.js";
 import { Prng } from "./prng.js";
 import type { CaseSource } from "./recorder.js";
 import { CASE_BUDGET_MAX, CASE_BUDGET_MIN, DEFAULT_CASE_BUDGET } from "./run-config.js";
+import { around, sourceInputs } from "./source-inputs.js";
 import { encodeCanonical } from "./trace-codec.js";
 import type { Case, CanonicalType, Divergence, FuzzSummary, UnitSignature, UnrepresentableInput } from "./types.js";
 
@@ -78,7 +83,7 @@ export interface FuzzerOptions {
   secondSeed?: number;
 }
 
-export type PlannedKind = "edge" | "tuple" | "related" | "random";
+export type PlannedKind = "edge" | "tuple" | "related" | "random" | "source";
 
 export interface PlannedCase {
   /** 0-based position in the full plan; also the key of the Case's PRNG stream. */
@@ -205,8 +210,9 @@ export function unrepresentableInput(
 // ---------------------------------------------------------------------------
 // Random values
 
-const MAX_DEPTH = 3;
 const MAX_COLLECTION = 4;
+/** How many members a list, set or map may have at this depth: few further down, so that a tree has branches and stays small. */
+const mostAt = (depth: number): number => (depth < 3 ? MAX_COLLECTION : depth < 6 ? 2 : 0);
 /** Lengths of the two lists every list parameter gets. */
 const EDGE_LISTS = [3, 24];
 /** Words, names and separators: random text built from them looks like what programs split, join and rename. */
@@ -216,8 +222,7 @@ const MAX_STRING = 12;
 const MAX_BYTES = 12;
 /** Edge values tried in one property of an object parameter. */
 const FIELD_EDGES = 6;
-/** Numbers of the program tried in one parameter, longest text and longest list made from them, and known texts tried on two lines. */
-const NUMBERS = 40;
+/** Longest text and longest list made from the numbers of the program, and known texts tried on two lines. */
 const LONGEST = { str: 5_000, list: 200 };
 const LINES = 6;
 /** Edge values tried inside a list; pairs of parameters or properties made equal; texts with changed parts. */
@@ -229,19 +234,10 @@ export const SIGNS = "aB1 c,D;e:F.g/H\\i-J_k|l&m=n+o*p?q!r(s)t[u]v{w}x<y>z\"A'B`
 /** Cases per text with all signs: alone, and with one option each. */
 const SIGN_CASES = 32;
 
-/** Both sides of every number and the number itself, one step of its last digit apart. */
-function around(numbers: readonly string[], max = NUMBERS): number[] {
-  return [...new Set(numbers.slice(0, max).flatMap((s) => {
-    const digits = s.split(".")[1]?.length ?? 0;
-    const step = 10 ** -digits;
-    return [Number(s) - step, Number(s), Number(s) + step].map((n) => Number(n.toFixed(digits)));
-  }))];
-}
-
 /** The numbers a program is written with as values of a type: its limits, one below and one above. */
 function limits(type: CanonicalType, numbers: readonly string[], max?: number): Canonical[] {
   if (type.t === "union") return type.of.flatMap((m) => limits(m, numbers, max));
-  if ("values" in type && type.values !== undefined) return [];
+  if (allowed(type) !== undefined) return [];
   if (type.t === "float") return around(numbers, max).map((n) => float(type.single ? Math.fround(n) : n));
   if (type.t === "int") return around(numbers.filter((s) => !s.includes(".")), max).filter((n) => Number.isSafeInteger(n) && (type.range === undefined || BigInt(n) >= BigInt(type.range.min) && BigInt(n) <= BigInt(type.range.max))).map((n) => int(BigInt(n)));
   if (type.t === "str") return around(numbers.filter((s) => !s.includes(".") && Number(s) > 2 && Number(s) < LONGEST.str), max).map((n) => str("a".repeat(n)));
@@ -305,7 +301,7 @@ class Generator {
       case "decimal":
         return decimal(this.decimal(rng));
       case "str":
-        if (type.values !== undefined) return str(rng.pick(type.values));
+        if (allowed(type) !== undefined) return str(rng.pick(allowed(type)!));
         return str(words === undefined ? this.string(rng) : this.known(rng, words));
       case "bytes": {
         const n = rng.intIn(0, MAX_BYTES);
@@ -320,10 +316,10 @@ class Generator {
       case "list": {
         if (type.items !== undefined) return list(type.items.map((t) => this.value(t, rng, depth + 1, words)));
         const long = depth === 1 && rng.chance(1, 12);
-        return this.listOf(type.of, depth >= MAX_DEPTH ? 0 : long ? rng.intIn(MAX_COLLECTION, 30) : rng.intIn(0, MAX_COLLECTION), rng, depth, words);
+        return this.listOf(type.of, long ? rng.intIn(MAX_COLLECTION, 30) : mostAt(depth) === 0 ? 0 : rng.intIn(0, mostAt(depth)), rng, depth, words);
       }
       case "set": {
-        const n = depth >= MAX_DEPTH ? 0 : rng.intIn(0, MAX_COLLECTION);
+        const n = mostAt(depth) === 0 ? 0 : rng.intIn(0, mostAt(depth));
         const out: Canonical[] = [];
         for (let i = 0; i < n; i++) {
           const v = this.value(type.of, rng, depth + 1, words);
@@ -336,7 +332,7 @@ class Generator {
           const present = type.fields.filter((f) => f.optional !== true || rng.chance(2, 3));
           return object(present.map((f) => [f.name, this.value(f.type, rng, depth + 1, words)]));
         }
-        const n = depth >= MAX_DEPTH ? 0 : rng.intIn(0, MAX_COLLECTION);
+        const n = mostAt(depth) === 0 ? 0 : rng.intIn(0, mostAt(depth));
         const out: [Canonical, Canonical][] = [];
         for (let i = 0; i < n; i++) {
           const k = this.value(type.key, rng, depth + 1, words);
@@ -363,7 +359,9 @@ class Generator {
       const old = rng.pick(out);
       const at = old.t === "map" && next.t === "map" && old.object === true && old.v.length > 1 ? rng.intIn(0, old.v.length) : 0;
       const change = next.t === "map" ? next.v[at] : undefined;
-      out.push(old.t === "map" && change !== undefined ? { ...old, v: old.v.map((e) => (canonicalEquals(e[0], change[0]) ? change : e)) } : old);
+      const changed: Canonical = old.t === "map" && change !== undefined ? { ...old, v: old.v.map((e) => (canonicalEquals(e[0], change[0]) ? change : e)) } : old;
+      // The tag of a circle with the sides of a rectangle is neither of them.
+      out.push(of.t === "union" && !of.of.some((m) => holdsFields(changed, m)) ? old : changed);
     }
     // The first element comes back at the end, so a repeat is never only a neighbour.
     if (n > 2) out[n - 1] = out[0];
@@ -410,7 +408,9 @@ class Generator {
       const n = rng.intIn(1, 4);
       for (let i = 0; i < n; i++) frac += String(rng.intIn(0, 9));
     }
-    return frac === "" ? `${sign}${whole}` : `${sign}${whole}.${frac}`;
+    // Zero has no sign in most decimal types.
+    const minus = /[1-9]/.test(whole + frac) ? sign : "";
+    return frac === "" ? `${minus}${whole}` : `${minus}${whole}.${frac}`;
   }
 
   /** A known string: unchanged in two of three draws, else with one edit by code point. */
@@ -462,6 +462,18 @@ class Generator {
   }
 }
 
+/** Whether an object has every property that a member of a union asks for, with the values it allows. */
+function holdsFields(value: Canonical, type: CanonicalType): boolean {
+  if (value.t !== "map" || type.t !== "map" || type.fields === undefined) return value.t === type.t;
+  const own = new Map(value.v.map(([k, v]) => [k.t === "str" ? k.v : "", v]));
+  return type.fields.every((f) => {
+    const v = own.get(f.name);
+    if (v === undefined) return f.optional === true;
+    const values = allowed(f.type);
+    return values === undefined || !("v" in v) || values.includes(String(v.v));
+  });
+}
+
 /** Types whose values code compares with each other. */
 const COMPARED: ReadonlySet<CanonicalType["t"]> = new Set(["int", "float", "decimal", "str", "datetime", "list"]);
 
@@ -495,7 +507,7 @@ interface Slot {
 }
 
 const membersOf = (type: CanonicalType): readonly CanonicalType[] => (type.t === "union" ? type.of : [type]);
-const isText = (type: CanonicalType): boolean => type.t === "str" && type.values === undefined;
+const isText = (type: CanonicalType): boolean => type.t === "str" && allowed(type) === undefined;
 const isTexts = (type: CanonicalType): boolean => type.t === "list" && type.items === undefined && isText(type.of);
 
 const slotsOf = (params: readonly { type: CanonicalType }[]): Slot[] =>
@@ -509,7 +521,7 @@ const slotsOf = (params: readonly { type: CanonicalType }[]): Slot[] =>
 function optionsOf(type: CanonicalType): Canonical[] {
   if (type.t === "bool") return (type.values ?? ["true", "false"]).map((v) => bool(v === "true"));
   if (isTexts(type)) return [["-", "_"], ["$", "@"]].map((signs) => list(signs.map((s) => str(s))));
-  if (type.t === "str") return (type.values?.slice(0, 6) ?? ["-", ","]).map((s) => str(s));
+  if (type.t === "str") return (allowed(type)?.slice(0, 6) ?? ["-", ","]).map((s) => str(s));
   return [];
 }
 
@@ -550,7 +562,7 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
 
   params.forEach((p, i) => {
     const own = edgeValues(p.type);
-    const text = own.some((e) => e.t === "str") && !("values" in p.type && p.type.values !== undefined);
+    const text = own.some((e) => e.t === "str") && allowed(p.type) === undefined;
     const numbers = dict?.numbers ?? [];
     const more = [...(text ? [...(dict?.edges ?? []), ...(numbers.length > 0 || dict?.edges !== undefined ? variants(words[i] ?? []) : [])].map((s) => str(s)) : []), ...limits(p.type, numbers)]
       .filter((e, k, all) => !own.some((o) => canonicalEquals(o, e)) && all.findIndex((o) => canonicalEquals(o, e)) === k);
@@ -573,8 +585,9 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
         for (const edge of [...edgeValues(f.type).slice(0, FIELD_EDGES), ...limits(f.type, numbers, 12)]) {
           const args = base(planned.length);
           const whole = gen.value(shape, root.derive(planned.length), 1, words[i]);
-          const rest = whole.t === "map" ? whole.v.filter(([k]) => k.t === "str" && k.v !== f.name).map(([k, v]): [string, Canonical] => [(k as { v: string }).v, v]) : [];
-          args[i] = object([...rest, [f.name, edge]]);
+          const given = new Map(whole.t === "map" ? whole.v.map(([k, v]) => [(k as { v: string }).v, v]) : []).set(f.name, edge);
+          // In the order of the declaration: a type of another language has no other one.
+          args[i] = object(shape.fields.flatMap(({ name }): [string, Canonical][] => (given.has(name) ? [[name, given.get(name)!]] : [])));
           add("edge", args, i);
         }
       }
@@ -623,7 +636,7 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
         }
       }
       for (const make of twins(shape, words[i])) related(i, (args, rng) => (args[i] = make(rng)));
-      if (shape.t === "str" && shape.values === undefined) {
+      if (isText(shape)) {
         for (const text of partEdits(words[i] ?? [])) related(i, (args) => (args[i] = str(text)));
       }
     }
@@ -654,10 +667,22 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
   relatedCases += planned.length - before;
   const extra = opts.secondSeed === undefined ? 0 : Math.ceil(budget / 4);
   for (let n = 0; n < extra; n++) add("random", base(n, n % 2 === 1, new Prng(opts.secondSeed!)), undefined, opts.secondSeed);
+  let sourceCases = 0;
+  if (dict !== undefined) {
+    const seen = new Set(planned.map((p) => JSON.stringify(p.case.args)));
+    const first = planned.length;
+    for (const row of sourceInputs(params, dict, budget, root, (n) => root.derive(first + n), (type, rng) => gen.value(type, rng, 2))) {
+      const text = JSON.stringify(row.args);
+      if (seen.has(text)) continue;
+      seen.add(text);
+      add("source", row.args, row.param);
+      sourceCases++;
+    }
+  }
 
   const unrepresentable = planned.filter((p) => p.unrepresentable !== undefined);
   return {
-    summary: { seed: opts.seed, edgeCases, tupleCases, ...(relatedCases > 0 ? { relatedCases } : {}), randomCases: budget + extra, unrepresentable: unrepresentable.length },
+    summary: { seed: opts.seed, edgeCases, tupleCases, ...(relatedCases > 0 ? { relatedCases } : {}), randomCases: budget + extra, ...(sourceCases > 0 ? { sourceCases } : {}), unrepresentable: unrepresentable.length },
     planned,
     cases: planned.filter((p) => p.unrepresentable === undefined).map((p) => p.case),
     unrepresentable,

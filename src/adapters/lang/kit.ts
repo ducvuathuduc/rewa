@@ -27,6 +27,7 @@ import { type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCa
 import type { Case, CanonicalType, MutatedArg, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import type { BuildResult, CaseEnv, HarvestResult, InputDictionary, IntRange, PortStyle, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 import { bodyOf, caseLetters, literalCalls, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
+import { NearReader } from "./near.js";
 import { typeShown } from "./node.js";
 
 /** What an error stands for, so an idiomatic port may use its own language's class. */
@@ -312,6 +313,7 @@ function takesNull(kit: LanguageKit, code: string, name: string): boolean {
 export function createKitSource(kit: LanguageKit): SourceAdapter {
   const project = new KitProject(kit);
   const shared = sharedBy(kit);
+  const near = new NearReader();
   const find = async (root: string, unit: UnitRef): Promise<KitFunction> => {
     const { functions } = await project.prepare(root);
     const f = functions.find((x) => x.symbol === unit.symbol && x.file === unit.file) ?? functions.find((x) => x.symbol === unit.symbol || (x.file === unit.file && x.name === unit.symbol));
@@ -368,7 +370,8 @@ export function createKitSource(kit: LanguageKit): SourceAdapter {
         for (const c of cases) if (c.args[i] !== undefined) stringsIn(c.args[i], seen);
         return [...seen];
       });
-      return { params, strings: [...new Set([...tests(root).flatMap(stringLiterals), ...stringLiterals(own)])].filter((s) => s.length <= 200).slice(0, 200), edges: caseLetters(own), numbers: numberLiterals(own) };
+      const strings = [...new Set([...tests(root).flatMap(stringLiterals), ...stringLiterals(own)])].filter((s) => s.length <= 200).slice(0, 200);
+      return { params, strings, edges: caseLetters(own), numbers: numberLiterals(own), near: near.read(resolve(root), signature.unit.file, own, signature.unit.symbol) };
     },
     async runCase(root, signature, cs, env): Promise<ObservationView> {
       const { command } = await project.prepare(root, false);
@@ -545,6 +548,8 @@ export class NamedTypes {
   private readonly names = new Map<string, string>();
   private declared: string[] = [];
   private owner = "";
+  /** The types whose parts are being written now. */
+  protected readonly open = new Set<string>();
 
   /** The types that follow belong to this function. */
   begin(owner: string): void {
@@ -558,15 +563,19 @@ export class NamedTypes {
 
   /** `members` are names of the type's own parts, which it must not share in some languages. */
   protected named(hint: string, t: CanonicalType, body: (name: string) => string, members: readonly string[] = []): string {
-    const key = JSON.stringify(t);
+    // A type that contains itself has one name on every level.
+    const self = t.t === "map" || t.t === "union" ? t.self : undefined;
+    const key = self === undefined ? JSON.stringify(t) : `self ${self}`;
     const known = this.names.get(key);
     if (known !== undefined) return known;
-    const word = inCase(hint, "pascal");
+    const word = inCase(self ?? hint, "pascal");
     const used = new Set([...TAKEN, ...this.names.values(), ...members]);
     let name = used.has(word) || !/^[A-Z]/.test(word) ? `${this.owner}${word}` : word;
     for (let n = 2; used.has(name); n++) name = `${this.owner}${word}${n}`;
     this.names.set(key, name);
+    this.open.add(name);
     this.declared.push(body(name));
+    this.open.delete(name);
     return name;
   }
 }

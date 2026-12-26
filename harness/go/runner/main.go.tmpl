@@ -639,25 +639,29 @@ func encode(v reflect.Value, depth int) (any, error) {
 	return nil, fmt.Errorf("a %s has no Canonical_Value form", t)
 }
 
+// errName: the name of an error, or of the first named one inside it.
 func errName(err error) string {
 	for _, s := range sentinels {
 		if s.err != nil && errors.Is(err, s.err) {
 			return s.name
 		}
 	}
-	if k, ok := err.(interface{ Kind() string }); ok && k.Kind() != "" {
-		return k.Kind()
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if k, ok := e.(interface{ Kind() string }); ok && k.Kind() != "" {
+			return k.Kind()
+		}
+		t := reflect.TypeOf(e)
+		for t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.PkgPath() == "runtime" {
+			return "runtime.Error"
+		}
+		if t.PkgPath() != "errors" && t.PkgPath() != "fmt" && t.Name() != "" {
+			return t.Name()
+		}
 	}
-	t := reflect.TypeOf(err)
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	switch {
-	case t.PkgPath() == "runtime":
-		return "runtime.Error"
-	case t.PkgPath() != "errors" && t.PkgPath() != "fmt" && t.Name() != "":
-		return t.Name()
-	case original:
+	if original {
 		return "Error"
 	}
 	return "error"

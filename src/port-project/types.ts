@@ -5,6 +5,7 @@
 // a port with those types cannot receive a text. Here the compiler answers.
 
 import { join } from "node:path";
+import { type Said, saidOf } from "../adapters/lang/near.js";
 import { type DeclaredParameter, SignatureCache } from "../adapters/lang/node.js";
 import type { CanonicalType } from "../engine/types.js";
 import type { Binding, Param } from "./analyze.js";
@@ -14,6 +15,10 @@ export interface PackageTypes {
   params: Record<string, Param[]>;
   /** By public name: what the declared types allow and no call gives. */
   leftOut: Record<string, string[]>;
+  /** By public name: the texts, limits and patterns the function uses. */
+  near: Record<string, Said>;
+  /** Public names whose result can be undefined and never null: a port without undefined answers null. */
+  undefinedOnly: string[];
 }
 
 /** The part of a type that JSON can write, undefined when there is none; `left` hears the names of the rest. */
@@ -64,11 +69,15 @@ const KINDS: Partial<Record<CanonicalType["t"], string>> = { int: "bigint", byte
  */
 export function packageTypes(root: string, bindings: readonly Binding[]): PackageTypes {
   const cache = new SignatureCache();
-  const found: PackageTypes = { params: {}, leftOut: {} };
+  const found: PackageTypes = { params: {}, leftOut: {}, near: {}, undefinedOnly: [] };
   try {
     for (const b of bindings) {
       const at = b.declared ?? b;
-      const declared = cache.parameters(join(root, at.file), at.symbol);
+      const file = join(root, at.file);
+      const said = saidOf(cache.textOf(file, at.symbol));
+      if (said !== undefined) found.near[b.api] = said;
+      if (cache.undefinedOnly(file, at.symbol)) found.undefinedOnly.push(b.api);
+      const declared = cache.parameters(file, at.symbol);
       if (declared === undefined) continue;
       const left: string[] = [];
       const params: Param[] = [];
@@ -76,7 +85,7 @@ export function packageTypes(root: string, bindings: readonly Binding[]): Packag
       const tail = (i: number): boolean => declared.slice(i).every((p) => p.optional || p.rest);
       for (const [i, p] of declared.entries()) {
         const name = known?.[i]?.name ?? p.name;
-        const own = { ...(known?.[i] ?? { name, type: "unknown", optional: p.optional, rest: p.rest, properties: [] }) };
+        const own = { ...(known?.[i] ?? { name, type: "unknown", optional: p.optional, rest: p.rest, properties: [] }), ...(p.mixed ? { type: "any" } : {}) };
         const form = formOf(p, name, (what) => left.push(what));
         if (form === null) {
           if (!tail(i)) throw Error(`${b.api} takes ${name}, which JSON has no form for`);

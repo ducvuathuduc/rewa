@@ -13,6 +13,7 @@
 // Language-neutral by rule (Requirement 2.2): nothing here names a language.
 
 import { type Canonical, bool, canonicalEquals, datetime, float, int, parseFloatText, str } from "./canonical.js";
+import { allowed } from "./patterns.js";
 import type { CanonicalType } from "./types.js";
 
 /** Requirement 7.2: integers. */
@@ -149,7 +150,8 @@ export function edgeValues(type: CanonicalType): Canonical[] {
     return out;
   }
   if (type.t === "bool") return (type.values ?? []).map((v) => bool(v === "true"));
-  if ("values" in type && type.values !== undefined) return type.values.map((v): Canonical => ({ t: type.t, v }) as Canonical);
+  const values = allowed(type);
+  if (values !== undefined) return values.map((v): Canonical => ({ t: type.t, v }) as Canonical);
   const edges = [...(EDGE_SET[type.t] ?? [])];
   if (type.t === "int" && type.range !== undefined) {
     const { min, max } = type.range;

@@ -36,6 +36,7 @@ export type NumericPolicyView = ParityReport["numericPolicy"];
 /** Requirement 8.6: the policy as one line, for the report and the Audit_Log. */
 export function numericPolicyText(p: NumericPolicyView): string {
   if (p.kind === "exact") return "exact";
+  if (p.kind === "digits") return `${p.tolerance ?? "?"} significant digits; reason: ${p.reason ?? ""}`;
   return `${p.kind} float tolerance ${p.tolerance ?? "?"}; reason: ${p.reason ?? ""}`;
 }
 
@@ -48,6 +49,7 @@ export interface ReportInput {
   numericPolicy: NumericPolicyView;
   seed: number;
   fuzz?: FuzzSummary;
+  oneAnswer?: true;
   /** "" when no Trace_File was written. */
   traceDigest: string;
   /** Entries of the final Trace_File (after any shrunk Case was appended); none when no Trace_File. */
@@ -113,6 +115,7 @@ export function buildParityReport(input: ReportInput): ParityReport {
     numericPolicyText: numericPolicyText(input.numericPolicy),
     seed: input.seed,
     ...(input.fuzz === undefined ? {} : { fuzz: { ...input.fuzz } }),
+    ...(input.oneAnswer === undefined ? {} : { oneAnswer: input.oneAnswer }),
     traceDigest: input.traceDigest,
     skippedRealInputs: input.skippedRealInputs,
     duplicateRealInputs: input.duplicateRealInputs,

@@ -97,7 +97,7 @@ export function bodyOf(code: string, symbol: string): string | undefined {
   const name = symbol.replace(/[^\w]/g, "\\$&");
   const lines = code.split(/\r?\n/);
   // `return parse(x)` has the look of a typed definition, `double parse(x)`.
-  const defines = new RegExp(`(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
+  const defines = new RegExp(`(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:\\([^)]*\\)\\s*)?(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
   const deep = (l: string): number => l.length - l.trimStart().length;
   const bodies = lines.flatMap((line, at) => {
     if (!defines.test(line)) return [];
@@ -106,6 +106,35 @@ export function bodyOf(code: string, symbol: string): string | undefined {
   });
   return bodies.length === 0 ? undefined : bodies.join("\n");
 }
+
+/** What stands before the text of a pattern in the languages REWA reads. */
+const PATTERN_CALL = /(?:\bre\.\w+|\bPattern\.\w+|\bRegex(?:Builder)?(?:::new)?|\bRegExp|\bregexp\.\w+|\bRegex\.\w+|\bpreg_\w+|\.(?:matches|replaceAll|replaceFirst|split|match|matchAll|IsMatch|Match|Matches))\s*(?:<[\w<>, ]*>)?\(\s*$/;
+const PATTERN_LITERAL = /(?<=(?:^|[=(,:[!&|?{;~]|\b(?:return|when|if|unless|and|or|not|in))\s*)(?:\/(?![*/\s])((?:[^/\\\n[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+)\/[a-z]*|%r\{([^}\n]+)\})/gm;
+
+/** The regular expressions of a program, without what surrounds them. */
+export function patternLiterals(text: string): string[] {
+  const out = new Set<string>();
+  for (let i = 0; i < text.length; ) {
+    const s = skipComment(text, i) > i ? undefined : readString(text, i);
+    if (s === undefined) {
+      i = Math.max(i + 1, skipComment(text, i));
+      continue;
+    }
+    const isPattern = PATTERN_CALL.test(text.slice(Math.max(0, i - 80), i)) || /^\s*\.(?:toRegex|r)\b/.test(text.slice(s.end, s.end + 12));
+    // PHP writes its patterns with a sign on both ends.
+    if (isPattern && !s.open && s.value !== "") out.add(/^([/#~%@!])([\s\S]+)\1[a-zA-Z]*$/.exec(s.value)?.[2] ?? s.value);
+    i = s.end;
+  }
+  for (const m of text.matchAll(PATTERN_LITERAL)) out.add(m[1] ?? m[2]!);
+  return [...out];
+}
+
+/** What a piece of program says: its texts, its numbers and its patterns. */
+export const saidIn = (text: string): { strings: string[]; numbers: string[]; patterns: string[] } => ({
+  strings: [...new Set(stringLiterals(text))].filter((s) => s.length <= 64),
+  numbers: numberLiterals(text),
+  patterns: patternLiterals(text),
+});
 
 export function stringLiterals(text: string): string[] {
   const out: string[] = [];

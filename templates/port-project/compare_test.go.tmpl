@@ -6,7 +6,9 @@ import (
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
+  "errors"
   "fmt"
+  "io"
   "io/fs"
   "math"
   "os"
@@ -21,6 +23,11 @@ import (
 
 var registry = map[string]any{
 __BINDINGS__
+}
+
+// failures are the error variables of the port: which one an error is says what kind it has.
+var failures = map[string]any{
+__ERRORS__
 }
 
 type sample struct {
@@ -65,17 +72,22 @@ func invoke(s sample) (any, error) {
  }
  before:=make([][]byte,len(after))
  for i:=range after{before[i]=written(args[i])}
- values,failed,crash:=protected(fn,args)
+ values,failed,kind,crash:=protected(fn,args)
  if crash!="" {return map[string]any{"panic":crash},nil}
  // An argument the port left alone is still what the caller gave, however the type of the port writes it.
  for i:=range after{
    if before[i]!=nil && bytes.Equal(before[i],written(args[i])) {after[i]=s.Args[i]} else {after[i]=args[i].Interface()}
  }
- if failed!=nil {result["error"]=*failed;return result,nil}
+ if failed!=nil {result["error"]=*failed;result["kind"]=kind;return result,nil}
  n:=len(values)
  if n>0 && t.Out(n-1)==reflect.TypeOf((*error)(nil)).Elem(){
     last:=values[n-1]
-    if !last.IsNil(){result["error"]=last.Interface().(error).Error();return result,nil}
+    if !last.IsNil(){
+     err:=last.Interface().(error)
+     result["error"]=err.Error()
+     result["kind"]=kindOf(err)
+     return result,nil
+    }
     n--
  }
  if n>1{return nil,fmt.Errorf("expected a result and optional error")}
@@ -101,14 +113,50 @@ func canBeNil(t reflect.Type) bool {
 }
 
 // protected turns a panic into a result, so the other calls still run. panic(ErrRange) is how a port throws; an index out of range is a crash.
-func protected(fn reflect.Value, args []reflect.Value) (values []reflect.Value, failed *string, crash string) {
+func protected(fn reflect.Value, args []reflect.Value) (values []reflect.Value, failed *string, kind string, crash string) {
  defer func() {
   r:=recover()
   if r==nil {return}
   text:=fmt.Sprint(r)
-  if _,accident:=r.(runtime.Error); accident {crash=text} else {failed=&text}
+  if _,accident:=r.(runtime.Error); accident {crash=text;return}
+  failed=&text
+  kind="panic"
+  if err,ok:=r.(error); ok {kind=kindOf(err)}
  }()
- return fn.Call(args),nil,""
+ return fn.Call(args),nil,"",""
+}
+
+// kindOf names an error like harness/go/runner does: its variable, what it says of itself, its type, or "error" when it is only a text.
+// An error that wraps another one is of the kind of the first named one inside it.
+func kindOf(err error) string {
+ names:=make([]string,0,len(failures))
+ for name:=range failures {names=append(names,name)}
+ sort.Strings(names)
+ for _,name:=range names {
+  if known,ok:=failures[name].(error); ok && errors.Is(err,known) {return name}
+ }
+ for e:=err; e!=nil; e=errors.Unwrap(e) {
+  if k,ok:=e.(interface{Kind() string}); ok && k.Kind()!="" {return k.Kind()}
+  t:=reflect.TypeOf(e)
+  for t.Kind()==reflect.Pointer {t=t.Elem()}
+  if t.PkgPath()!="errors" && t.PkgPath()!="fmt" && t.Name()!="" {return t.Name()}
+ }
+ return "error"
+}
+
+// printed collects what the port writes to os.Stdout: a file keeps it in order, and nothing has to read along.
+type printed struct {
+ file *os.File
+ from int64
+}
+
+func (p *printed) take() (string, error) {
+ end,err:=p.file.Seek(0,io.SeekEnd)
+ if err!=nil || end==p.from {return "",err}
+ text:=make([]byte,end-p.from)
+ _,err=p.file.ReadAt(text,p.from)
+ p.from=end
+ return string(text),err
 }
 
 func specialNumbers(v any) any {
@@ -205,16 +253,27 @@ func TestGenerated(t *testing.T){
  if err!=nil{t.Fatal(err)}
  defer f.Close()
  enc:=json.NewEncoder(f)
+ out,err:=os.CreateTemp("","rewa-stdout-")
+ if err!=nil{t.Fatal(err)}
+ terminal:=os.Stdout
+ os.Stdout=out
+ defer func(){os.Stdout=terminal;out.Close();os.Remove(out.Name())}()
+ said:=printed{file:out}
  room:=0
  for _,s:=range cases{
   base,err:=os.Getwd()
   if err!=nil{t.Fatal(err)}
   // The row that is missing in observed.jsonl names the call that hangs.
-  hang:=time.AfterFunc(10*time.Second,func(){fmt.Println("a call did not return within 10 seconds");os.Exit(3)})
+  hang:=time.AfterFunc(10*time.Second,func(){fmt.Fprintln(terminal,"a call did not return within 10 seconds");os.Exit(3)})
   got,files,e:=inScratch(filepath.Join(base,"fs-go",fmt.Sprint(room)),func() (any, error) {return invoke(s)})
   hang.Stop()
   if len(files)>0 {room++}
-  if e!=nil {got=map[string]string{"adapterError":e.Error()}} else if m,ok:=got.(map[string]any); ok && len(files)>0 {m["files"]=files}
+  text,err:=said.take()
+  if err!=nil{t.Fatal(err)}
+  if e!=nil {got=map[string]string{"adapterError":e.Error()}} else if m,ok:=got.(map[string]any); ok {
+   if len(files)>0 {m["files"]=files}
+   if text!="" {m["stdout"]=text}
+  }
   b,err:=json.Marshal(got)
   if err!=nil{t.Fatal(err)}
   var normalized any

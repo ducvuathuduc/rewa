@@ -142,6 +142,8 @@ export interface GoFileScan {
   functions: string[];
   /** Top-level variable names, exported or not. */
   vars: string[];
+  /** Top-level constant names. */
+  consts: string[];
 }
 
 /** Reads the package clause, top-level functions and top-level variables of one Go file. */
@@ -151,6 +153,7 @@ export function scanGoFile(src: string): GoFileScan {
   const pkg = /^\s*package\s+([\p{L}_][\p{L}\p{N}_]*)/u.exec(s);
   const functions: string[] = [];
   const vars: string[] = [];
+  const consts: string[] = [];
 
   const skipSpace = (i: number): number => {
     while (i < n && SPACE.test(s[i]!)) i += 1;
@@ -174,7 +177,7 @@ export function scanGoFile(src: string): GoFileScan {
     }
     return [names, i];
   };
-  const readVarBlock = (i: number): void => {
+  const readVarBlock = (i: number, into: string[]): void => {
     // i is just past "(".
     let depth = 0;
     let atStart = true;
@@ -190,7 +193,7 @@ export function scanGoFile(src: string): GoFileScan {
         atStart = true;
       } else if (depth === 0 && atStart && IDENT_START.test(c)) {
         const [names, j] = readIdentList(i);
-        vars.push(...names);
+        into.push(...names);
         atStart = false;
         i = j;
         continue;
@@ -228,13 +231,14 @@ export function scanGoFile(src: string): GoFileScan {
       const [name, k] = readIdent(j);
       j = skipSpace(k);
       if (s[j] === "(" && /^\p{Lu}/u.test(name)) functions.push(name); // "[" means generic: not callable uninstantiated
-    } else if (word === "var") {
+    } else if (word === "var" || word === "const") {
+      const into = word === "var" ? vars : consts;
       const j = skipSpace(i);
-      if (s[j] === "(") readVarBlock(j + 1);
-      else vars.push(...readIdentList(j)[0]);
+      if (s[j] === "(") readVarBlock(j + 1, into);
+      else into.push(...readIdentList(j)[0]);
     }
   }
-  return { packageName: pkg?.[1], functions, vars };
+  return { packageName: pkg?.[1], functions, vars, consts };
 }
 
 interface GoPackage {
@@ -244,6 +248,7 @@ interface GoPackage {
   /** Exported function -> file, relative to the port directory. */
   functions: Map<string, string>;
   vars: Set<string>;
+  consts: Set<string>;
 }
 
 export interface GoPortScan {
@@ -323,7 +328,7 @@ export function scanGoPort(portDir: string): GoPortScan {
   let main = false;
   const visit = (dir: string): void => {
     const entries = readdirSync(join(portDir, dir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
-    const pkg: GoPackage = { dir, name: "", functions: new Map(), vars: new Set() };
+    const pkg: GoPackage = { dir, name: "", functions: new Map(), vars: new Set(), consts: new Set() };
     for (const e of entries) {
       if (!e.isFile() || !e.name.endsWith(".go") || e.name.endsWith("_test.go")) continue;
       const file = posix.join(dir, e.name);
@@ -335,6 +340,7 @@ export function scanGoPort(portDir: string): GoPortScan {
       pkg.name = scan.packageName;
       for (const f of scan.functions) if (!pkg.functions.has(f)) pkg.functions.set(f, file);
       for (const v of scan.vars) pkg.vars.add(v);
+      for (const c of scan.consts) pkg.consts.add(c);
     }
     main ||= pkg.name === "main";
     if (pkg.name !== "" && pkg.name !== "main") packages.push(pkg);
@@ -402,6 +408,17 @@ const goPath = (p: string): string => JSON.stringify(p.replace(/\\/g, "/"));
 // ---------------------------------------------------------------------------
 // Symbol mapping
 
+/** The Go name of a public one: max_users and MAX_USERS are MaxUsers, $t is T. A name that is one word keeps its letters. */
+export function goName(name: string): string {
+  const parts = name.split(/[^a-zA-Z0-9]+/).filter((p) => p !== "");
+  const constant = parts.length > 1 && !/[a-z]/.test(name);
+  return parts.map((p) => p.charAt(0).toUpperCase() + (constant ? p.slice(1).toLowerCase() : p.slice(1))).join("");
+}
+
+/** Whether two spellings are one name for a reader: MAX_USERS, MaxUsers and maxUsers. */
+export const sameName = (a: string, b: string): boolean => plainWord(a) === plainWord(b);
+const plainWord = (s: string): string => s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+
 /** Maps a recorded Unit symbol to a Go function of the port, or undefined. */
 export function resolveGoSymbol(symbol: string, functions: Iterable<string>): string | undefined {
   const names = [...functions];
@@ -410,8 +427,7 @@ export function resolveGoSymbol(symbol: string, functions: Iterable<string>): st
   if (names.includes(base)) return base;
   const upper = base.charAt(0).toUpperCase() + base.slice(1);
   if (names.includes(upper)) return upper;
-  const norm = (s: string): string => s.replace(/[_-]/g, "").toLowerCase();
-  const hits = names.filter((f) => norm(f) === norm(base));
+  const hits = names.filter((f) => sameName(f, base));
   return hits.length === 1 ? hits[0] : undefined;
 }
 

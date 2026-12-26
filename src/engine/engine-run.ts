@@ -48,6 +48,7 @@ import { currentKeyValues } from "../config.js";
 import { type CostEntry, SIE_CAPABILITIES, type SieCapability, formatUsd6, parseUsd6, readCostEntries } from "../cost.js";
 import { renderParityPatchArtifact } from "../patch.js";
 import { type DifferOptions, differOptions, utf8Observation } from "./differ.js";
+import { LAST_DIGITS } from "./numeric-policy.js";
 import { authoredMessages } from "../adapters/authored.js";
 import { fixtureEvidence } from "./fixture-file.js";
 import { type FuzzPlan, planForSource, unrepresentableDivergences } from "./fuzzer.js";
@@ -64,6 +65,7 @@ import { type Toolchain, TRACE_LIMITS, parseTrace } from "./trace-codec.js";
 import type {
   Divergence,
   NondeterminismRecord,
+  Observation,
   ParityReport,
   ReportVerdict,
   ReportedCase,
@@ -293,6 +295,14 @@ export function sourceOutcomes(entries: readonly TraceEntry[]): { returned: numb
   return { returned, threw };
 }
 
+/** Whether many different inputs all gave one answer and changed nothing. */
+function sameEveryTime(entries: readonly TraceEntry[]): boolean {
+  const answers = entries.flatMap((e) => ("obs" in e ? [e.obs] : []));
+  const [first] = answers.map(answerText);
+  return answers.length > 8 && answers.every((o) => o.mutated.length === 0 && answerText(o) === first);
+}
+const answerText = (o: Observation): string => JSON.stringify([o.kind === "return" ? o.value : o.error, o.stdout]);
+
 // ---------------------------------------------------------------------------
 // Engine run
 
@@ -312,7 +322,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   const keyValues = opts.keyValues ?? currentKeyValues();
   const sieConfigured = opts.sieConfigured ?? (process.env.SIE_API_KEY ?? "").trim() !== "";
   const combos = combinations(opts.config.pinned);
-  const policy = numericPolicy(opts.config, id);
+  let policy = numericPolicy(opts.config, id);
   const differ: DifferOptions = differOptions(opts.pair, opts.config, id);
   const portDir = opts.portDir;
   const portAbs = isAbsolute(portDir) ? portDir : resolve(portDir);
@@ -323,6 +333,11 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
 
   const evidence = opts.fixture === undefined ? undefined : fixtureEvidence(opts.fixture.text);
   const signature: UnitSignature = await opts.source.readSignature(opts.repoRoot, opts.unit, evidence);
+
+  if (differ.policy.tolerance === undefined && (await opts.source.harvestDictionary?.(opts.repoRoot, signature))?.near?.approximate === true) {
+    differ.policy = { ...differ.policy, tolerance: LAST_DIGITS };
+    policy = { kind: LAST_DIGITS.kind, tolerance: String(LAST_DIGITS.value), reason: "the original uses powers or functions such as sin, and every language rounds the last digit of those its own way" };
+  }
 
   // State gathered by the stages, for the report.
   let skippedRealInputs = 0;
@@ -362,6 +377,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       numericPolicy: policy,
       seed: opts.config.fuzzSeed,
       ...(facts.plan === undefined ? {} : { fuzz: facts.plan.summary }),
+      ...(signature.params.length > 0 && sameEveryTime(final?.entries ?? []) ? { oneAnswer: true } : {}),
       traceDigest: final?.digest ?? "",
       entries: final?.entries ?? [],
       combos,
@@ -507,7 +523,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
     skippedRealInputs = rec.skippedRealInputs;
     duplicateRealInputs = rec.duplicateRealInputs;
     orderMatters = rec.orderMatters === true;
-    if (rec.unansweredGenerated > 0) notes.push(`${rec.unansweredGenerated} run(s) of generated inputs are left out: the original itself did not answer them in time`);
+    if (rec.unansweredGenerated > 0) notes.push(`${rec.unansweredGenerated} run(s) of generated inputs are left out: the original itself ran out of time or of stack`);
     if (rec.oversizedGenerated > 0) notes.push(`${rec.oversizedGenerated} run(s) of generated inputs are left out: the original's answer is larger than ${TRACE_LIMITS.lineBytes / 2048} KB`);
     switch (rec.status) {
       case "recorded":

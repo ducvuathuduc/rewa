@@ -23,13 +23,14 @@ export type CanonicalType =
   | { t: "int"; range?: { min: string; max: string }; values?: string[] }
   /** `single`: a 32-bit float. */
   | { t: "float"; single?: true; values?: string[] }
-  | { t: "str"; values?: string[] }
+  /** `like`: a regular expression that every value fits, as for the type `${number}px`. */
+  | { t: "str"; values?: string[]; like?: string }
   /** `items`: a tuple with a type per position. */
   | { t: "list"; of: CanonicalType; items?: CanonicalType[] }
   | { t: "set"; of: CanonicalType }
-  /** `object`: a plain object (record, struct) with string keys, not a Map; `fields` are its declared properties, `omits` the optional ones that are never passed because they hold a function or another value without a form. */
-  | { t: "map"; key: CanonicalType; value: CanonicalType; object?: true; fields?: ObjectField[]; omits?: string[] }
-  | { t: "union"; of: CanonicalType[] };
+  /** `object`: a plain object (record, struct) with string keys, not a Map; `fields` are its declared properties, `omits` the optional ones that are never passed because they hold a function or another value without a form; `self`: the declared name of a type that contains itself, such as a tree, here followed a few levels down. */
+  | { t: "map"; key: CanonicalType; value: CanonicalType; object?: true; fields?: ObjectField[]; omits?: string[]; self?: string }
+  | { t: "union"; of: CanonicalType[]; self?: string };
 
 export interface ObjectField {
   name: string;
@@ -226,6 +227,8 @@ export interface FuzzSummary {
   relatedCases?: number;
   /** Random Cases; equals the case budget. */
   randomCases: number;
+  /** Cases made of the texts, limits and patterns of the program itself; absent when there are none. */
+  sourceCases?: number;
   /** Cases not sent because an input is unrepresentable in the target (Requirement 7.8). */
   unrepresentable: number;
 }
@@ -281,12 +284,14 @@ export interface ParityReport {
   replayedByOrigin: { real: number; generated: number };
   /** Recorded and replayed Cases per (zone, locale) combination (Requirement 6.4). */
   byCombo: { zone: string; locale: string; real: number; generated: number; replayed: number }[];
-  numericPolicy: { kind: "exact" | "absolute" | "relative"; tolerance?: string; reason?: string };
+  numericPolicy: { kind: "exact" | "absolute" | "relative" | "digits"; tolerance?: string; reason?: string };
   /** Requirement 8.6: "exact", or the tolerance kind, value and reason, as one line. */
   numericPolicyText: string;
   seed: number;
   /** Fuzzer counts, when the Fuzzer generated Cases for the Unit (Requirement 7.6). */
   fuzz?: FuzzSummary;
+  /** Set when every generated input gave the same answer in the original, which says little about a port. */
+  oneAnswer?: true;
   /** Digest of the final Trace_File; "" when none was written. */
   traceDigest: string;
   /** Non-literal test calls skipped while harvesting Real_Inputs. */

@@ -37,7 +37,7 @@ export const TS_GO_TYPE_MAP: readonly TypeMapRow[] = [
 export const TS_GO_ERROR_MAP: readonly ErrorMapRow[] = [
   { source: "RangeError", target: "panic ErrRange", accepts: ["ErrRange"] },
   { source: "TypeError", target: "panic ErrType", accepts: ["ErrType"] },
-  { source: "Error", target: "error" },
+  { source: "Error", target: "error", accepts: ["*"] },
   { source: "timeout", target: "timeout" },
 ];
 

@@ -108,8 +108,9 @@ export function expectedTargetKind(errorMap: readonly ErrorMapRow[], sourceKind:
 /** What a runner calls a Rust panic. */
 const PANIC_KIND = "panic";
 
-/** An error class by the name its author gave it: InvalidVersionError and InvalidVersionException are one. */
-const authoredName = (kind: string): string => kind.replace(/(?<=.)(?:Error|Exception)$/, "").toLowerCase();
+/** An error by the name its author gave it: InvalidVersionError, InvalidVersionException and Go's ErrInvalidVersion are one. */
+const authoredName = (kind: string): string => kind.replace(/^panic /, "").replace(/^Err(?=\p{Lu})/u, "").replace(/(?<=.)(?:Error|Exception)$/, "").toLowerCase();
+export const sameKind = (a: string, b: string): boolean => authoredName(a) === authoredName(b);
 
 /**
  * Whether a port may answer `target` where the original threw `source`: as
@@ -121,7 +122,7 @@ export function sameError(errorMap: readonly ErrorMapRow[], source: string, targ
   if (row?.target === target || row?.accepts?.includes(target) === true) return true;
   // `*`: any error the port's author named, but not another one the original's language has, and not a crash.
   if (row?.accepts?.includes("*") === true && target !== PANIC_KIND && !errorMap.some((r) => r.source === target)) return true;
-  return source !== TIMEOUT_KIND && (row === undefined || row.accepts !== undefined) && authoredName(source) === authoredName(target);
+  return source !== TIMEOUT_KIND && (row === undefined || row.accepts !== undefined) && sameKind(source, target);
 }
 
 /** Trace_Codec text of a value (Requirement 8.9). */
@@ -171,7 +172,8 @@ function mutationDiffs(c: CaseComparison, source: Observation, target: Observati
 /** Compare one Case. Returns its one Divergence, or undefined when the Observations agree. */
 export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence | undefined {
   const src = opts.utf8Text ? utf8Observation(c.source) : c.source;
-  const tgt = c.target;
+  // An argument the port left alone comes back as it was sent, half a character included.
+  const tgt = opts.utf8Text && c.target.kind !== "missing" ? utf8Observation(c.target) : c.target;
   const fields: string[] = [];
   const detail: DivergenceDetail = {};
   // Checks run in precedence order, so the first kind set is the one reported.

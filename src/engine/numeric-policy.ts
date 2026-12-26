@@ -13,6 +13,12 @@
 //   when |s - t| <= t (absolute) or |s - t| <= t * max(|s|, |t|) (relative),
 //   computed in binary64; -0 = +0 follows. NaN and infinity rules stay, and
 //   integers and decimals stay exact.
+// - With "digits": that many significant digits agree. REWA sets it itself for a
+//   function that uses powers, logarithms or sines: no standard says what the
+//   last digits of those are, and every language rounds them its own way. Two
+//   whole numbers still have to be the same one.
+// - Datetimes by the instant. A zone counts when both sides name one: most
+//   languages have a date type without any.
 // - Different Canonical_Value types at the same position: "type" (Requirement 8.3).
 // - A source integer outside the Type_Map target integer range: "overflow",
 //   unless the target holds exactly the same integer there (Requirement 8.8).
@@ -35,7 +41,7 @@ import { UNSUPPORTED, type TypeMapRow } from "../adapters/types.js";
 import { type Canonical, canonicalEquals, compareCanonical, parseFloatText, sameHoles } from "./canonical.js";
 
 export interface FloatToleranceSpec {
-  kind: "absolute" | "relative";
+  kind: "absolute" | "relative" | "digits";
   /** Finite and > 0 (relative <= 1), validated by the run configuration (Requirement 8.7). */
   value: number;
 }
@@ -96,6 +102,9 @@ export function decimalsEqual(a: string, b: string): boolean {
   return normalizeDecimal(a) === normalizeDecimal(b);
 }
 
+/** What a function with powers, logarithms or sines may differ by: its roundings, never a digit that anyone reads. */
+export const LAST_DIGITS: FloatToleranceSpec = { kind: "digits", value: 11 };
+
 /** Float equality under the policy (Requirements 8.1, 8.4, 8.5). */
 export function floatsEqual(x: number, y: number, tolerance?: FloatToleranceSpec): boolean {
   if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) && Number.isNaN(y);
@@ -103,6 +112,12 @@ export function floatsEqual(x: number, y: number, tolerance?: FloatToleranceSpec
   if (tolerance === undefined) return Object.is(x, y);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return x === y;
   const d = Math.abs(x - y);
+  if (tolerance.kind === "digits") {
+    if (d === 0) return Object.is(x, y);
+    // 2 ** 10 is 1024 in every language: a count that is one off is a mistake.
+    const whole = Number.isInteger(x) && Number.isInteger(y) && Math.min(Math.abs(x), Math.abs(y)) <= Number.MAX_SAFE_INTEGER + 1;
+    return !whole && d <= 10 ** -tolerance.value * Math.max(Math.abs(x), Math.abs(y));
+  }
   return tolerance.kind === "absolute" ? d <= tolerance.value : d <= tolerance.value * Math.max(Math.abs(x), Math.abs(y));
 }
 
@@ -253,8 +268,12 @@ export function diffValues(s: Canonical, t: Canonical, policy: NumericPolicy, pa
       return bagDiff(s, t, s.v, (t as typeof s).v, policy, path);
     case "map":
       return bagDiff(s, t, entryItems(s.v), entryItems((t as typeof s).v), policy, path);
+    case "datetime": {
+      const o = (t as typeof s).v;
+      return leaf(BigInt(s.v.ms) === BigInt(o.ms) && (s.v.zone === undefined || o.zone === undefined || s.v.zone === o.zone));
+    }
     default:
-      // null, undefined, bool, str, bytes, datetime: no numeric rule applies.
+      // null, undefined, bool, str, bytes: no numeric rule applies.
       return leaf(canonicalEquals(s, t));
   }
 }

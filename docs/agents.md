@@ -67,7 +67,7 @@ An approval field inside a tool call has no effect. Only the start option counts
 | `web_check` | Checks a web application in a browser | ✓ |
 | `doctor` | Lists the compilers and runtimes that are ready | |
 
-The list of these five tools costs an agent about {{MCP_LIST_TOKENS}} tokens. It was about 4,535 tokens before. `gate` sends progress while it runs. The agent must read `accepted`: `accepted: true` is the only pass.
+The list of these five tools costs an agent about 1,181 tokens. It was about 4,535 tokens before. `gate` sends progress while it runs. The agent must read `accepted`: `accepted: true` is the only pass.
 
 ## Supported agents
 

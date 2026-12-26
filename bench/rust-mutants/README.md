@@ -6,8 +6,8 @@ Does the gate notice a small change in a real port? This test takes a right Rust
 
 | Measure | Result |
 | --- | ---: |
-| Changed ports | {{MUTANTS_TOTAL}} |
-| Stopped by the gate | {{MUTANTS_CAUGHT}} |
+| Changed ports | 20 |
+| Stopped by the gate | 19 |
 
 The change that passed is on line 50 of the port. It empties the name that the port gives to an error type. Rust has no standard error types, so REWA compares the text of an error and not that name. The [result file](results/2026-12-26.json) lists every change.
 

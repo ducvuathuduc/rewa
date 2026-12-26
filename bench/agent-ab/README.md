@@ -4,7 +4,15 @@ Does a coding agent write better ports with REWA, and what does it cost? The sam
 
 ## Result
 
-{{AB_BLOCK}}
+The same coding agent ported four small npm packages to Go and Rust, 14 times alone and 12 times with REWA.
+
+| | Agent alone | Agent with REWA |
+| --- | --- | --- |
+| Finished ports | 14 | 12 |
+| Ports that match the original on every call REWA tries | 7 | 10 |
+| Ports with a difference that nobody had noticed | 7 | 2 |
+
+The differences were small and real: an empty text where the original throws an error, or half of an emoji written in another way. The hidden checks of the comparison had missed them.
 
 Read the cost next to the score. REWA adds tool calls, and each call makes the agent read its conversation again. When the agent alone already writes a right port, REWA can only add time and tokens.
 

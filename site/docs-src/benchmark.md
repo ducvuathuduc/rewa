@@ -13,15 +13,15 @@ We wrote a sample library of nine functions by hand in each language. A second c
 
 | Measure | Result |
 | --- | ---: |
-| Language pairs | {{MATRIX_PAIRS}} |
-| Right ports that passed | {{MATRIX_RIGHT_PASSED}} of {{MATRIX_PAIRS}} |
-| Functions that matched in the right ports | {{MATRIX_MATCH}} of {{MATRIX_FUNCTIONS}} |
-| Wrong ports that passed | {{MATRIX_WRONG_PASSED}} |
-| Planted mistakes that were named | {{MATRIX_CAUGHT}} of {{MATRIX_PLANTED}} |
-| Compared calls | {{MATRIX_CASES}} |
-| Median time for nine functions | {{MATRIX_MEDIAN_S}} s |
+| Language pairs | 110 |
+| Right ports that passed | 110 of 110 |
+| Functions that matched in the right ports | 990 of 990 |
+| Wrong ports that passed | 0 |
+| Planted mistakes that were named | 972 of 981 |
+| Compared calls | 583,679 |
+| Median time for nine functions | 29.3 s |
 
-The runs used {{MATRIX_PARALLEL}} checks at a time on a 20-core Windows laptop.
+The runs used five checks at a time on a 20-core Windows laptop.
 
 Limits: the functions are small, the authors of the tool wrote them, and all runs were on Windows.
 
@@ -29,15 +29,15 @@ Folder: `bench/language-matrix`.
 
 ## Gate accuracy
 
-These {{GATE_ITEMS}} real items were collected while the tool was built. They include every wrong port that once passed.
+These 85 real items were collected while the tool was built. They include every wrong port that once passed.
 
 | Measure | Result |
 | --- | ---: |
-| Wrong ports that were stopped | {{GATE_WRONG_CAUGHT}} of {{GATE_WRONG}} |
-| Wrong ports that passed | {{GATE_WRONG_PASSED}} |
-| Right ports that passed | {{GATE_RIGHT_PASSED}} of {{GATE_RIGHT}} |
-| Right ports that were rejected | {{GATE_RIGHT_FAILED}} |
-| Items without a decision | {{GATE_UNDECIDED}} |
+| Wrong ports that were stopped | 51 of 53 |
+| Wrong ports that passed | 0 |
+| Right ports that passed | 29 of 29 |
+| Right ports that were rejected | 0 |
+| Items without a decision | 2 |
 
 Limits: we improved the tool on these items. They do not show how it does on ports it has never seen.
 
@@ -45,7 +45,7 @@ Folder: `bench/gate-accuracy`.
 
 ## Small changes to a real port
 
-We made {{MUTANTS_TOTAL}} small changes, one at a time, to a Rust port of the npm package `compare-versions`. The check stopped {{MUTANTS_CAUGHT}} of them.
+We made 20 small changes, one at a time, to a Rust port of the npm package `compare-versions`. The check stopped 19 of them.
 
 Limits: this is one package and one language pair.
 
@@ -53,7 +53,15 @@ Folder: `bench/rust-mutants`.
 
 ## An agent alone and an agent with REWA
 
-{{AB_BLOCK}}
+The same coding agent ported four small npm packages to Go and Rust, 14 times alone and 12 times with REWA.
+
+| | Agent alone | Agent with REWA |
+| --- | --- | --- |
+| Finished ports | 14 | 12 |
+| Ports that match the original on every call REWA tries | 7 | 10 |
+| Ports with a difference that nobody had noticed | 7 | 2 |
+
+The differences were small and real: an empty text where the original throws an error, or half of an emoji written in another way. The hidden checks of the comparison had missed them.
 
 Folder: `bench/agent-ab`.
 

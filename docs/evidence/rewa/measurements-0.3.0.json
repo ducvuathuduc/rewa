@@ -1,0 +1,28 @@
+{
+  "languageMatrix": {
+    "from": "bench/language-matrix/results/2026-12-27.json",
+    "pairs": 110,
+    "right": {
+      "passed": 110
+    },
+    "wrong": {
+      "caught": 972,
+      "functions": 981
+    }
+  },
+  "gateAccuracy": {
+    "from": "bench/gate-accuracy/results/2026-12-27.json",
+    "items": 85,
+    "expectedFail": 53,
+    "wrongStopped": 51,
+    "expectedPass": 29,
+    "rightPassed": 29
+  },
+  "rustMutants": {
+    "from": "bench/rust-mutants/results/2026-12-26.json",
+    "summary": {
+      "mutants": 20,
+      "stopped": 19
+    }
+  }
+}

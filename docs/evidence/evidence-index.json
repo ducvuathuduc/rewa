@@ -3370,6 +3370,90 @@
       "llmLabel": "live LLM",
       "file": "bench/table-numbers.json",
       "field": "numbers.benchmark_toolkit_total_wall-seconds.value"
+    },
+    {
+      "id": "rewa.matrix.cases",
+      "number": "583679",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "languageMatrix.cases"
+    },
+    {
+      "id": "rewa.matrix.pairs",
+      "number": "110",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "languageMatrix.pairs"
+    },
+    {
+      "id": "rewa.matrix.right-passed",
+      "number": "110",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "languageMatrix.right.passed"
+    },
+    {
+      "id": "rewa.matrix.caught",
+      "number": "972",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "languageMatrix.wrong.caught"
+    },
+    {
+      "id": "rewa.matrix.planted",
+      "number": "981",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "languageMatrix.wrong.functions"
+    },
+    {
+      "id": "rewa.gate.items",
+      "number": "85",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "gateAccuracy.items"
+    },
+    {
+      "id": "rewa.gate.wrong",
+      "number": "53",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "gateAccuracy.expectedFail"
+    },
+    {
+      "id": "rewa.gate.wrong-stopped",
+      "number": "51",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "gateAccuracy.wrongStopped"
+    },
+    {
+      "id": "rewa.gate.right",
+      "number": "29",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "gateAccuracy.expectedPass"
+    },
+    {
+      "id": "rewa.gate.right-passed",
+      "number": "29",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "gateAccuracy.rightPassed"
+    },
+    {
+      "id": "rewa.mutants.total",
+      "number": "20",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rustMutants.summary.mutants"
+    },
+    {
+      "id": "rewa.mutants.stopped",
+      "number": "19",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rustMutants.summary.stopped"
     }
   ]
 }

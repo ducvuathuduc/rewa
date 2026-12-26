@@ -9,7 +9,7 @@
 
 import { spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { release, tmpdir } from "node:os";
+import { homedir, release, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WRONG } from "./mistakes.mjs";
@@ -33,6 +33,10 @@ export function plant(language, to) {
   }
 }
 
+/** Results are public: no folder or account name of the computer that ran them. */
+const PRIVATE = [[ROOT, "<rewa>"], [tmpdir(), "<temp>"], [homedir(), "<home>"]].flatMap(([dir, name]) => [dir.replaceAll("\\", "\\\\"), dir, dir.replaceAll("\\", "/")].map((form) => [form, name]));
+const tidy = (text) => PRIVATE.reduce((t, [dir, name]) => t.replaceAll(dir, name), text);
+
 /** Gates one port; `want` tells what each function should get. */
 export function gate(pair, repo, port) {
   return new Promise((done) => {
@@ -46,6 +50,8 @@ export function gate(pair, repo, port) {
     child.on("close", (exit) => {
       rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       let r;
+      out = tidy(out);
+      err = tidy(err);
       try {
         r = JSON.parse(out);
       } catch {

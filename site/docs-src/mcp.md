@@ -17,7 +17,7 @@ summary: Five tools for a coding agent, how to allow them to run code, and how t
 | `web_check` | A web application compared with its rewrite in Chromium |
 | `doctor` | The compilers on this computer and how to fix a missing one |
 
-The list of these five tools costs an agent about {{MCP_LIST_TOKENS}} tokens.
+The list of these five tools costs an agent about 1,181 tokens.
 
 `accepted: true` is the only pass. An agent must report every name listed as not checked.
 

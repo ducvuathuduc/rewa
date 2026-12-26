@@ -122,28 +122,28 @@ Một thư viện chín hàm, viết tay bằng từng ngôn ngữ. Mỗi cặp 
 
 | Chỉ số | Kết quả |
 | --- | ---: |
-| Số cặp ngôn ngữ | {{MATRIX_PAIRS}} |
-| Bản port đúng được cho qua | {{MATRIX_RIGHT_PASSED}} trên {{MATRIX_PAIRS}} |
-| Bản port sai lọt qua | {{MATRIX_WRONG_PASSED}} |
-| Lỗi cài sẵn được REWA nêu tên | {{MATRIX_CAUGHT}} trên {{MATRIX_PLANTED}} |
-| Số lời gọi đã so | {{MATRIX_CASES}} |
-| Thời gian trung vị cho chín hàm | {{MATRIX_MEDIAN_S}} giây |
+| Số cặp ngôn ngữ | 110 |
+| Bản port đúng được cho qua | 110 trên 110 |
+| Bản port sai lọt qua | 0 |
+| Lỗi cài sẵn được REWA nêu tên | 972 trên 981 |
+| Số lời gọi đã so | 583,679 |
+| Thời gian trung vị cho chín hàm | 29.3 giây |
 
 Giới hạn: chỉ chín hàm nhỏ, do chính tác giả REWA viết, và chỉ đo trên Windows. [Cách đo và kết quả](bench/language-matrix/README.md)
 
 ### Độ chính xác của lệnh gate
 
-{{GATE_ITEMS}} trường hợp thật thu thập trong lúc xây dựng REWA, gồm cả những bản port sai từng lọt qua.
+85 trường hợp thật thu thập trong lúc xây dựng REWA, gồm cả những bản port sai từng lọt qua.
 
 | Chỉ số | Kết quả |
 | --- | ---: |
-| Bản port sai bị chặn | {{GATE_WRONG_CAUGHT}} trên {{GATE_WRONG}} |
-| Bản port sai lọt qua | {{GATE_WRONG_PASSED}} |
-| Bản port đúng được cho qua | {{GATE_RIGHT_PASSED}} trên {{GATE_RIGHT}} |
-| Bản port đúng bị đánh trượt | {{GATE_RIGHT_FAILED}} |
-| Không kết luận được | {{GATE_UNDECIDED}} |
+| Bản port sai bị chặn | 51 trên 53 |
+| Bản port sai lọt qua | 0 |
+| Bản port đúng được cho qua | 29 trên 29 |
+| Bản port đúng bị đánh trượt | 0 |
+| Không kết luận được | 2 |
 
-REWA cũng chặn {{MUTANTS_CAUGHT}} trên {{MUTANTS_TOTAL}} thay đổi nhỏ cài vào bản Rust của gói npm `compare-versions`.
+REWA cũng chặn 19 trên 20 thay đổi nhỏ cài vào bản Rust của gói npm `compare-versions`.
 
 Giới hạn: REWA đã được sửa dựa trên chính các trường hợp này, nên chúng nói rất ít về mã mà REWA chưa từng gặp. [Độ chính xác](bench/gate-accuracy/README.md) · [Thay đổi nhỏ trong Rust](bench/rust-mutants/README.md)
 
@@ -151,7 +151,15 @@ Giới hạn: REWA đã được sửa dựa trên chính các trường hợp n
 
 Cùng một agent, một mô hình, một đề bài: một lần làm một mình, một lần có cài REWA. Cả hai bản port được chấm bằng bộ kiểm tra ẩn.
 
-{{AB_BLOCK}}
+Cùng một coding agent chuyển bốn gói npm nhỏ sang Go và Rust, 14 lần tự làm và 12 lần có REWA.
+
+| | Agent tự làm | Agent có REWA |
+| --- | --- | --- |
+| Bản port hoàn thành | 14 | 12 |
+| Bản port khớp bản gốc trên mọi lời gọi REWA thử | 7 | 10 |
+| Bản port còn điểm khác mà không ai nhận ra | 7 | 2 |
+
+Các điểm khác tuy nhỏ nhưng có thật: trả về chuỗi rỗng ở chỗ bản gốc báo lỗi, hoặc ghi nửa ký tự emoji theo cách khác. Bộ kiểm tra ẩn của phép so sánh đã bỏ sót chúng.
 
 Giới hạn: vài đề bài và vài lượt chạy mỗi bên chỉ cho biết chuyện đã xảy ra ở đây. Kết quả của bạn có thể khác. Khi agent tự viết đúng ngay từ đầu, REWA chỉ làm tốn thêm thời gian và token. [Cách đo và mọi lượt chạy](bench/agent-ab/README.md)
 

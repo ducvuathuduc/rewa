@@ -26,7 +26,7 @@
 ### Changed
 
 - **Exit codes.** 0 passed, 1 the port differs or does not build, 2 wrong command line, 3 incomplete, 4 invalid receipt. Before, 2 meant several things.
-- **MCP tools.** The server offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. `--tools all` adds the older ones. `plan` and `gate` do their work in one call and send progress. The list of tools costs an agent about {{MCP_LIST_TOKENS}} tokens. It was about 4,535.
+- **MCP tools.** The server offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. `--tools all` adds the older ones. `plan` and `gate` do their work in one call and send progress. The list of tools costs an agent about 1,181 tokens. It was about 4,535.
 - **Skills.** Two skills remain: `rewa-port` writes a port and `rewa-gate` checks one. There is one reference file per target language. `rewa-review`, `rewa-go` and the other old skills are gone, and `rewa setup` replaces them.
 - **Error texts.** REWA compares the text of an error that the original wrote itself. It does not compare a text that comes from the runtime, such as "Cannot read properties of undefined".
 - **Errors in a Go port.** A `panic` with an error or a text counts as a throw, as a returned `error` does. A crash, such as an index out of range, still fails.

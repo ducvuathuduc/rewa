@@ -6,12 +6,12 @@ Does REWA stop wrong ports, pass right ones and refuse what it cannot decide? Ea
 
 | Measure | Result |
 | --- | ---: |
-| Items | {{GATE_ITEMS}} |
-| Wrong ports stopped | {{GATE_WRONG_CAUGHT}} of {{GATE_WRONG}} |
-| Wrong ports that passed | {{GATE_WRONG_PASSED}} |
-| Right ports that passed | {{GATE_RIGHT_PASSED}} of {{GATE_RIGHT}} |
-| Right ports rejected | {{GATE_RIGHT_FAILED}} |
-| Could not be decided | {{GATE_UNDECIDED}} |
+| Items | 85 |
+| Wrong ports stopped | 51 of 53 |
+| Wrong ports that passed | 0 |
+| Right ports that passed | 29 of 29 |
+| Right ports rejected | 0 |
+| Could not be decided | 2 |
 
 An item that REWA cannot decide counts as neither stopped nor passed. The result files are in `results/`.
 

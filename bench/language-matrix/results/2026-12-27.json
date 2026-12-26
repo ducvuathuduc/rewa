@@ -4248,7 +4248,7 @@
    "match": [],
    "differ": [],
    "notChecked": [],
-   "stopped": "rewa gate: error: EBUSY: resource busy or locked, unlink 'C:\\Users\\dieut\\AppData\\Local\\Temp\\twinport-go-PaopLh\\runner.exe'\n",
+   "stopped": "rewa gate: error: EBUSY: resource busy or locked, unlink '<temp>\\twinport-go-PaopLh\\runner.exe'\n",
    "why": []
   },
   {

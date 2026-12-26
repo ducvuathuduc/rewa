@@ -127,28 +127,28 @@ A library of nine functions, written by hand in each language. Each pair gets a 
 
 | Measure | Result |
 | --- | ---: |
-| Language pairs | {{MATRIX_PAIRS}} |
-| Right ports that passed | {{MATRIX_RIGHT_PASSED}} of {{MATRIX_PAIRS}} |
-| Wrong ports that passed | {{MATRIX_WRONG_PASSED}} |
-| Planted mistakes that REWA named | {{MATRIX_CAUGHT}} of {{MATRIX_PLANTED}} |
-| Compared calls | {{MATRIX_CASES}} |
-| Median time for nine functions | {{MATRIX_MEDIAN_S}} s |
+| Language pairs | 110 |
+| Right ports that passed | 110 of 110 |
+| Wrong ports that passed | 0 |
+| Planted mistakes that REWA named | 972 of 981 |
+| Compared calls | 583,679 |
+| Median time for nine functions | 29.3 s |
 
 Limits: nine small functions, written by the authors of REWA, on Windows only. [Method and results](bench/language-matrix/README.md)
 
 ### Gate accuracy
 
-{{GATE_ITEMS}} real items collected while REWA was built, including every wrong port that once passed.
+85 real items collected while REWA was built, including every wrong port that once passed.
 
 | Measure | Result |
 | --- | ---: |
-| Wrong ports stopped | {{GATE_WRONG_CAUGHT}} of {{GATE_WRONG}} |
-| Wrong ports that passed | {{GATE_WRONG_PASSED}} |
-| Right ports that passed | {{GATE_RIGHT_PASSED}} of {{GATE_RIGHT}} |
-| Right ports rejected | {{GATE_RIGHT_FAILED}} |
-| Could not be decided | {{GATE_UNDECIDED}} |
+| Wrong ports stopped | 51 of 53 |
+| Wrong ports that passed | 0 |
+| Right ports that passed | 29 of 29 |
+| Right ports rejected | 0 |
+| Could not be decided | 2 |
 
-REWA also stopped {{MUTANTS_CAUGHT}} of {{MUTANTS_TOTAL}} small changes to a Rust port of the npm package `compare-versions`.
+REWA also stopped 19 of 20 small changes to a Rust port of the npm package `compare-versions`.
 
 Limits: REWA was repaired with these items, so they say little about code it has never seen. [Gate accuracy](bench/gate-accuracy/README.md) · [Rust mutants](bench/rust-mutants/README.md)
 
@@ -156,7 +156,15 @@ Limits: REWA was repaired with these items, so they say little about code it has
 
 The same agent, model and task, once alone and once with REWA installed. Hidden checks score both ports.
 
-{{AB_BLOCK}}
+The same coding agent ported four small npm packages to Go and Rust, 14 times alone and 12 times with REWA.
+
+| | Agent alone | Agent with REWA |
+| --- | --- | --- |
+| Finished ports | 14 | 12 |
+| Ports that match the original on every call REWA tries | 7 | 10 |
+| Ports with a difference that nobody had noticed | 7 | 2 |
+
+The differences were small and real: an empty text where the original throws an error, or half of an emoji written in another way. The hidden checks of the comparison had missed them.
 
 Limits: a few tasks and a few runs per side show what happened here, not what you will get. When an agent alone already writes a right port, REWA only adds time and tokens. [Method and all runs](bench/agent-ab/README.md)
 

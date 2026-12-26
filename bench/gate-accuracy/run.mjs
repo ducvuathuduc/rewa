@@ -192,6 +192,8 @@ export function summarize(results, meta) {
     expectedPass: right.length,
     expectedIncomplete: results.length - wrong.length - right.length,
     matched: results.filter((r) => r.observed === r.expected).length,
+    wrongStopped: wrong.filter((r) => r.observed === "fail").length,
+    rightPassed: right.filter((r) => r.observed === "pass").length,
     falsePass: falsePass.length,
     falseFail: falseFail.length,
     incompleteWhenDecidable: undecided.length,

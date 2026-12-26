@@ -61,41 +61,52 @@
 <table>
 <thead><tr><th scope="col">Measure</th><th scope="col" class="num">Result</th></tr></thead>
 <tbody>
-<tr><td>Language pairs</td><td class="num">{{MATRIX_PAIRS}}</td></tr>
-<tr><td>Right ports that passed</td><td class="num">{{MATRIX_RIGHT_PASSED}} of {{MATRIX_PAIRS}}</td></tr>
-<tr><td>Functions that matched in the right ports</td><td class="num">{{MATRIX_MATCH}} of {{MATRIX_FUNCTIONS}}</td></tr>
-<tr><td>Wrong ports that passed</td><td class="num">{{MATRIX_WRONG_PASSED}}</td></tr>
-<tr><td>Planted mistakes that were named</td><td class="num">{{MATRIX_CAUGHT}} of {{MATRIX_PLANTED}}</td></tr>
-<tr><td>Compared calls</td><td class="num">{{MATRIX_CASES}}</td></tr>
-<tr><td>Median time for nine functions</td><td class="num">{{MATRIX_MEDIAN_S}} s</td></tr>
+<tr><td>Language pairs</td><td class="num">110</td></tr>
+<tr><td>Right ports that passed</td><td class="num">110 of 110</td></tr>
+<tr><td>Functions that matched in the right ports</td><td class="num">990 of 990</td></tr>
+<tr><td>Wrong ports that passed</td><td class="num">0</td></tr>
+<tr><td>Planted mistakes that were named</td><td class="num">972 of 981</td></tr>
+<tr><td>Compared calls</td><td class="num">583,679</td></tr>
+<tr><td>Median time for nine functions</td><td class="num">29.3 s</td></tr>
 </tbody>
 </table>
 </div>
-<p>The runs used {{MATRIX_PARALLEL}} checks at a time on a 20-core Windows laptop.</p>
+<p>The runs used five checks at a time on a 20-core Windows laptop.</p>
 <p>Limits: the functions are small, the authors of the tool wrote them, and all runs were on Windows.</p>
 <p>Folder: <code>bench/language-matrix</code>.</p>
 <h2 id="gate-accuracy">Gate accuracy</h2>
-<p>These {{GATE_ITEMS}} real items were collected while the tool was built. They include every wrong port that once passed.</p>
+<p>These 85 real items were collected while the tool was built. They include every wrong port that once passed.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Measure</th><th scope="col" class="num">Result</th></tr></thead>
 <tbody>
-<tr><td>Wrong ports that were stopped</td><td class="num">{{GATE_WRONG_CAUGHT}} of {{GATE_WRONG}}</td></tr>
-<tr><td>Wrong ports that passed</td><td class="num">{{GATE_WRONG_PASSED}}</td></tr>
-<tr><td>Right ports that passed</td><td class="num">{{GATE_RIGHT_PASSED}} of {{GATE_RIGHT}}</td></tr>
-<tr><td>Right ports that were rejected</td><td class="num">{{GATE_RIGHT_FAILED}}</td></tr>
-<tr><td>Items without a decision</td><td class="num">{{GATE_UNDECIDED}}</td></tr>
+<tr><td>Wrong ports that were stopped</td><td class="num">51 of 53</td></tr>
+<tr><td>Wrong ports that passed</td><td class="num">0</td></tr>
+<tr><td>Right ports that passed</td><td class="num">29 of 29</td></tr>
+<tr><td>Right ports that were rejected</td><td class="num">0</td></tr>
+<tr><td>Items without a decision</td><td class="num">2</td></tr>
 </tbody>
 </table>
 </div>
 <p>Limits: we improved the tool on these items. They do not show how it does on ports it has never seen.</p>
 <p>Folder: <code>bench/gate-accuracy</code>.</p>
 <h2 id="small-changes-to-a-real-port">Small changes to a real port</h2>
-<p>We made {{MUTANTS_TOTAL}} small changes, one at a time, to a Rust port of the npm package <code>compare-versions</code>. The check stopped {{MUTANTS_CAUGHT}} of them.</p>
+<p>We made 20 small changes, one at a time, to a Rust port of the npm package <code>compare-versions</code>. The check stopped 19 of them.</p>
 <p>Limits: this is one package and one language pair.</p>
 <p>Folder: <code>bench/rust-mutants</code>.</p>
 <h2 id="an-agent-alone-and-an-agent-with-rewa">An agent alone and an agent with REWA</h2>
-<p>{{AB_BLOCK}}</p>
+<p>The same coding agent ported four small npm packages to Go and Rust, 14 times alone and 12 times with REWA.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col"></th><th scope="col">Agent alone</th><th scope="col">Agent with REWA</th></tr></thead>
+<tbody>
+<tr><td>Finished ports</td><td>14</td><td>12</td></tr>
+<tr><td>Ports that match the original on every call REWA tries</td><td>7</td><td>10</td></tr>
+<tr><td>Ports with a difference that nobody had noticed</td><td>7</td><td>2</td></tr>
+</tbody>
+</table>
+</div>
+<p>The differences were small and real: an empty text where the original throws an error, or half of an emoji written in another way. The hidden checks of the comparison had missed them.</p>
 <p>Folder: <code>bench/agent-ab</code>.</p>
 <h2 id="speed">Speed</h2>
 <ul>

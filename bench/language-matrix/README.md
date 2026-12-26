@@ -6,15 +6,15 @@ Does `rewa gate` work for every pair of languages? Each pair gets a right port, 
 
 | Measure | Result |
 | --- | ---: |
-| Language pairs | {{MATRIX_PAIRS}} |
-| Right ports that passed | {{MATRIX_RIGHT_PASSED}} of {{MATRIX_PAIRS}} |
-| Functions that matched in the right ports | {{MATRIX_MATCH}} of {{MATRIX_FUNCTIONS}} |
-| Wrong ports that passed | {{MATRIX_WRONG_PASSED}} |
-| Planted mistakes that REWA named | {{MATRIX_CAUGHT}} of {{MATRIX_PLANTED}} |
-| Compared calls | {{MATRIX_CASES}} |
-| Median time for one gate of nine functions | {{MATRIX_MEDIAN_S}} s |
+| Language pairs | 110 |
+| Right ports that passed | 110 of 110 |
+| Functions that matched in the right ports | 990 of 990 |
+| Wrong ports that passed | 0 |
+| Planted mistakes that REWA named | 972 of 981 |
+| Compared calls | 583,679 |
+| Median time for one gate of nine functions | 29.3 s |
 
-The times come from a 20-core Windows laptop with {{MATRIX_PARALLEL}} gates at a time. The result files are in `results/`.
+The times come from a 20-core Windows laptop with five gates at a time. The result files are in `results/`.
 
 ## The sample library
 

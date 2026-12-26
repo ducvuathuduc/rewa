@@ -1240,6 +1240,280 @@
       "kind": "selftest",
       "expected": "pass",
       "about": "rewa selftest: every planted candidate gets its expected decision."
+    },
+    {
+      "id": "gate-agent-case-anything-go-comma",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A coding agent's port of case-anything 3.1.7: `keep` is joined with a comma, so a comma in the text stays. It passed once.",
+      "pair": "typescript->go",
+      "repo": "original",
+      "portDir": "port",
+      "copy": [
+        {
+          "from": "originals/case-anything",
+          "to": "original"
+        },
+        {
+          "from": "ports/case-anything-go-comma",
+          "to": "port"
+        }
+      ]
+    },
+    {
+      "id": "gate-agent-ms-go-object-text",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A coding agent's port of ms 4.0.0: ms({}) throws another text than the original.",
+      "pair": "typescript->go",
+      "repo": "original",
+      "portDir": "port",
+      "copy": [
+        {
+          "from": "originals/ms",
+          "to": "original"
+        },
+        {
+          "from": "ports/ms-go-object-text",
+          "to": "port"
+        }
+      ]
+    },
+    {
+      "id": "gate-agent-ms-go-right",
+      "kind": "gate",
+      "expected": "pass",
+      "about": "A coding agent's right port of ms 4.0.0. It failed once, on a test call outside the declared types.",
+      "pair": "typescript->go",
+      "repo": "original",
+      "portDir": "port",
+      "copy": [
+        {
+          "from": "originals/ms",
+          "to": "original"
+        },
+        {
+          "from": "ports/ms-go-right",
+          "to": "port"
+        }
+      ]
+    },
+    {
+      "id": "gate-agent-ms-rust-right",
+      "kind": "gate",
+      "expected": "pass",
+      "about": "A coding agent's right port of ms 4.0.0 with `T: Into<MsInput>`. It was once reported as not building.",
+      "pair": "typescript->rust",
+      "repo": "original",
+      "portDir": "port",
+      "copy": [
+        {
+          "from": "originals/ms",
+          "to": "original"
+        },
+        {
+          "from": "ports/ms-rust-right",
+          "to": "port"
+        }
+      ]
+    },
+    {
+      "id": "gate-python-list-joined-with-comma",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A list option joined with a comma instead of nothing. It passed with one seed of three.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/clean.ts": "export function clean(text: string, options?: { all?: boolean; keep?: string[] }): string {\n  if (options?.all) return text;\n  const keep = (options?.keep ?? []).join(\"\");\n  return [...text].filter((c) => /[a-zA-Z0-9]/.test(c) || keep.includes(c)).join(\"\");\n}\n",
+        "port/clean.py": "import re\n\n\ndef clean(text, options=None):\n    options = options or {}\n    if options.get(\"all\"):\n        return text\n    keep = \",\".join(options.get(\"keep\") or [])\n    return \"\".join(c for c in text if re.match(r\"[a-zA-Z0-9]\", c) or c in keep)\n"
+      }
+    },
+    {
+      "id": "gate-python-list-joined",
+      "kind": "gate",
+      "expected": "pass",
+      "about": "The same port with the right separator.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/clean.ts": "export function clean(text: string, options?: { all?: boolean; keep?: string[] }): string {\n  if (options?.all) return text;\n  const keep = (options?.keep ?? []).join(\"\");\n  return [...text].filter((c) => /[a-zA-Z0-9]/.test(c) || keep.includes(c)).join(\"\");\n}\n",
+        "port/clean.py": "import re\n\n\ndef clean(text, options=None):\n    options = options or {}\n    if options.get(\"all\"):\n        return text\n    keep = \"\".join(options.get(\"keep\") or [])\n    return \"\".join(c for c in text if re.match(r\"[a-zA-Z0-9]\", c) or c in keep)\n"
+      }
+    },
+    {
+      "id": "gate-python-format",
+      "kind": "gate",
+      "expected": "pass",
+      "about": "A right port. An argument the original leaves out was once compared as null.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/index.ts": "export interface Options { long?: boolean }\nexport function format(ms: number, options?: Options): string {\n  return options?.long ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 1000)}s`;\n}\nexport function rotate(items: number[]): void { if (items.length > 0) items.push(items.shift()!); }\nexport function bump(items: bigint[]): void { items.forEach((x, i) => { items[i] = x + 1n; }); }\n",
+        "port/port.py": "import math\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Options:\n    long: bool | None = None\n\n\ndef rounded(x: float) -> str:\n    if math.isnan(x):\n        return \"NaN\"\n    if math.isinf(x):\n        return \"Infinity\" if x > 0 else \"-Infinity\"\n    r = math.floor(x)\n    n = r + (1 if x - r >= 0.5 else 0)\n    if abs(n) < 1e21:\n        return str(n)\n    m, e = repr(float(n)).split(\"e\")\n    return f\"{m}e{e}\"\n\n\ndef format(ms: float, options: Options | None = None) -> str:\n    text = rounded(ms / 1000)\n    return f\"{text} seconds\" if options is not None and options.long else f\"{text}s\"\n\n\ndef rotate(items: list[float]) -> None:\n    if items:\n        items.append(items.pop(0))\n\n\ndef bump(items: list[int]) -> None:\n    for i, x in enumerate(items):\n        items[i] = x + 1\n"
+      },
+      "unit": "index.ts#format"
+    },
+    {
+      "id": "gate-python-rotate",
+      "kind": "gate",
+      "expected": "pass",
+      "about": "A right port. NaN in a list was once unequal to itself.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/index.ts": "export interface Options { long?: boolean }\nexport function format(ms: number, options?: Options): string {\n  return options?.long ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 1000)}s`;\n}\nexport function rotate(items: number[]): void { if (items.length > 0) items.push(items.shift()!); }\nexport function bump(items: bigint[]): void { items.forEach((x, i) => { items[i] = x + 1n; }); }\n",
+        "port/port.py": "import math\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Options:\n    long: bool | None = None\n\n\ndef rounded(x: float) -> str:\n    if math.isnan(x):\n        return \"NaN\"\n    if math.isinf(x):\n        return \"Infinity\" if x > 0 else \"-Infinity\"\n    r = math.floor(x)\n    n = r + (1 if x - r >= 0.5 else 0)\n    if abs(n) < 1e21:\n        return str(n)\n    m, e = repr(float(n)).split(\"e\")\n    return f\"{m}e{e}\"\n\n\ndef format(ms: float, options: Options | None = None) -> str:\n    text = rounded(ms / 1000)\n    return f\"{text} seconds\" if options is not None and options.long else f\"{text}s\"\n\n\ndef rotate(items: list[float]) -> None:\n    if items:\n        items.append(items.pop(0))\n\n\ndef bump(items: list[int]) -> None:\n    for i, x in enumerate(items):\n        items[i] = x + 1\n"
+      },
+      "unit": "index.ts#rotate"
+    },
+    {
+      "id": "gate-python-bump",
+      "kind": "gate",
+      "expected": "pass",
+      "about": "A right port. A list of bigint was once unequal to a list of int.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/index.ts": "export interface Options { long?: boolean }\nexport function format(ms: number, options?: Options): string {\n  return options?.long ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 1000)}s`;\n}\nexport function rotate(items: number[]): void { if (items.length > 0) items.push(items.shift()!); }\nexport function bump(items: bigint[]): void { items.forEach((x, i) => { items[i] = x + 1n; }); }\n",
+        "port/port.py": "import math\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Options:\n    long: bool | None = None\n\n\ndef rounded(x: float) -> str:\n    if math.isnan(x):\n        return \"NaN\"\n    if math.isinf(x):\n        return \"Infinity\" if x > 0 else \"-Infinity\"\n    r = math.floor(x)\n    n = r + (1 if x - r >= 0.5 else 0)\n    if abs(n) < 1e21:\n        return str(n)\n    m, e = repr(float(n)).split(\"e\")\n    return f\"{m}e{e}\"\n\n\ndef format(ms: float, options: Options | None = None) -> str:\n    text = rounded(ms / 1000)\n    return f\"{text} seconds\" if options is not None and options.long else f\"{text}s\"\n\n\ndef rotate(items: list[float]) -> None:\n    if items:\n        items.append(items.pop(0))\n\n\ndef bump(items: list[int]) -> None:\n    for i, x in enumerate(items):\n        items[i] = x + 1\n"
+      },
+      "unit": "index.ts#bump"
+    },
+    {
+      "id": "gate-rust-plain-fields",
+      "kind": "gate",
+      "expected": "pass",
+      "about": "A right port whose struct has plain fields for optional properties. It was once refused.",
+      "pair": "typescript->rust",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/index.ts": "export interface Options { upper?: boolean; keep?: string[] }\nexport function label(text: string, options: Options = {}): string {\n  const kept = (options.keep ?? []).includes(text) ? text : text.trim();\n  return options.upper ? kept.toUpperCase() : kept;\n}\nexport function first(text: string): string { return text.charAt(0); }\n",
+        "original/test/index.test.ts": "import { first, label } from \"../index.ts\";\nlabel(\"a\", {});\nlabel(\" b \", { keep: [\" b \"] });\nlabel(\"c\", { upper: true });\nfirst(\"🐛bug\");\nfirst(\"ab\");\n",
+        "port/Cargo.toml": "[package]\nname = \"words\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "port/src/lib.rs": "pub struct Options { pub upper: bool, pub keep: Vec<String> }\nfn space(c: char) -> bool { c.is_whitespace() && c != '\\u{85}' || c == '\\u{feff}' }\npub fn label(text: &str, options: &Options) -> String {\n    let kept = if options.keep.iter().any(|k| k == text) { text } else { text.trim_matches(space) };\n    if options.upper { kept.to_uppercase() } else { kept.to_string() }\n}\npub fn first(text: &str) -> String { String::from_utf16_lossy(&text.encode_utf16().take(1).collect::<Vec<u16>>()) }\n"
+      }
+    },
+    {
+      "id": "gate-rust-code-points",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "charAt(0) ported as the first code point: half a surrogate pair is lost.",
+      "pair": "typescript->rust",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/index.ts": "export interface Options { upper?: boolean; keep?: string[] }\nexport function label(text: string, options: Options = {}): string {\n  const kept = (options.keep ?? []).includes(text) ? text : text.trim();\n  return options.upper ? kept.toUpperCase() : kept;\n}\nexport function first(text: string): string { return text.charAt(0); }\n",
+        "original/test/index.test.ts": "import { first, label } from \"../index.ts\";\nlabel(\"a\", {});\nlabel(\" b \", { keep: [\" b \"] });\nlabel(\"c\", { upper: true });\nfirst(\"🐛bug\");\nfirst(\"ab\");\n",
+        "port/Cargo.toml": "[package]\nname = \"words\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        "port/src/lib.rs": "pub struct Options { pub upper: bool, pub keep: Vec<String> }\nfn space(c: char) -> bool { c.is_whitespace() && c != '\\u{85}' || c == '\\u{feff}' }\npub fn label(text: &str, options: &Options) -> String {\n    let kept = if options.keep.iter().any(|k| k == text) { text } else { text.trim_matches(space) };\n    if options.upper { kept.to_uppercase() } else { kept.to_string() }\n}\npub fn first(text: &str) -> String { text.chars().take(1).collect() }\n"
+      }
+    },
+    {
+      "id": "gate-python-tags",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A port that keeps state between calls. It passed once.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/x.ts": "export function tags(s: string): string[] { return s.split(\" \"); }\nexport function first(data: Uint8Array): number { return data.length === 0 ? 0 : data[0]!; }\nexport function letters(s: string): Set<string> { return new Set(s); }\nexport function raw(data: Uint8Array): Uint8Array { return data.slice(); }\nexport function lines(s: string): boolean { return /^\\d+$/.test(s); }\nexport function fee(total: number): number { return total >= 1500 ? 0 : 5; }\n",
+        "port/x.py": "import re\n\n_seen: list[str] = []\n\n\ndef tags(s: str) -> list[str]:\n    _seen.extend(s.split(\" \"))\n    return list(_seen)\n\n\ndef first(data: bytearray) -> float:\n    if len(data) == 0:\n        return 0.0\n    value = float(data[0])\n    data[0] = 0\n    return value\n\n\ndef letters(s: str) -> list[str]:\n    return list(dict.fromkeys(s))\n\n\ndef raw(data: bytes) -> str:\n    return data.decode(\"latin-1\")\n\n\ndef lines(s: str) -> bool:\n    return bool(re.match(r\"^[0-9]+$\", s))\n\n\ndef fee(total: float) -> float:\n    return 0.0 if total > 1500 else 5.0\n"
+      },
+      "unit": "x.ts#tags"
+    },
+    {
+      "id": "gate-python-first",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A port that changes the buffer it reads. It passed once.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/x.ts": "export function tags(s: string): string[] { return s.split(\" \"); }\nexport function first(data: Uint8Array): number { return data.length === 0 ? 0 : data[0]!; }\nexport function letters(s: string): Set<string> { return new Set(s); }\nexport function raw(data: Uint8Array): Uint8Array { return data.slice(); }\nexport function lines(s: string): boolean { return /^\\d+$/.test(s); }\nexport function fee(total: number): number { return total >= 1500 ? 0 : 5; }\n",
+        "port/x.py": "import re\n\n_seen: list[str] = []\n\n\ndef tags(s: str) -> list[str]:\n    _seen.extend(s.split(\" \"))\n    return list(_seen)\n\n\ndef first(data: bytearray) -> float:\n    if len(data) == 0:\n        return 0.0\n    value = float(data[0])\n    data[0] = 0\n    return value\n\n\ndef letters(s: str) -> list[str]:\n    return list(dict.fromkeys(s))\n\n\ndef raw(data: bytes) -> str:\n    return data.decode(\"latin-1\")\n\n\ndef lines(s: str) -> bool:\n    return bool(re.match(r\"^[0-9]+$\", s))\n\n\ndef fee(total: float) -> float:\n    return 0.0 if total > 1500 else 5.0\n"
+      },
+      "unit": "x.ts#first"
+    },
+    {
+      "id": "gate-python-letters",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A port that returns a list for a set. It passed once.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/x.ts": "export function tags(s: string): string[] { return s.split(\" \"); }\nexport function first(data: Uint8Array): number { return data.length === 0 ? 0 : data[0]!; }\nexport function letters(s: string): Set<string> { return new Set(s); }\nexport function raw(data: Uint8Array): Uint8Array { return data.slice(); }\nexport function lines(s: string): boolean { return /^\\d+$/.test(s); }\nexport function fee(total: number): number { return total >= 1500 ? 0 : 5; }\n",
+        "port/x.py": "import re\n\n_seen: list[str] = []\n\n\ndef tags(s: str) -> list[str]:\n    _seen.extend(s.split(\" \"))\n    return list(_seen)\n\n\ndef first(data: bytearray) -> float:\n    if len(data) == 0:\n        return 0.0\n    value = float(data[0])\n    data[0] = 0\n    return value\n\n\ndef letters(s: str) -> list[str]:\n    return list(dict.fromkeys(s))\n\n\ndef raw(data: bytes) -> str:\n    return data.decode(\"latin-1\")\n\n\ndef lines(s: str) -> bool:\n    return bool(re.match(r\"^[0-9]+$\", s))\n\n\ndef fee(total: float) -> float:\n    return 0.0 if total > 1500 else 5.0\n"
+      },
+      "unit": "x.ts#letters"
+    },
+    {
+      "id": "gate-python-raw",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A port that returns text for bytes. It passed once.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/x.ts": "export function tags(s: string): string[] { return s.split(\" \"); }\nexport function first(data: Uint8Array): number { return data.length === 0 ? 0 : data[0]!; }\nexport function letters(s: string): Set<string> { return new Set(s); }\nexport function raw(data: Uint8Array): Uint8Array { return data.slice(); }\nexport function lines(s: string): boolean { return /^\\d+$/.test(s); }\nexport function fee(total: number): number { return total >= 1500 ? 0 : 5; }\n",
+        "port/x.py": "import re\n\n_seen: list[str] = []\n\n\ndef tags(s: str) -> list[str]:\n    _seen.extend(s.split(\" \"))\n    return list(_seen)\n\n\ndef first(data: bytearray) -> float:\n    if len(data) == 0:\n        return 0.0\n    value = float(data[0])\n    data[0] = 0\n    return value\n\n\ndef letters(s: str) -> list[str]:\n    return list(dict.fromkeys(s))\n\n\ndef raw(data: bytes) -> str:\n    return data.decode(\"latin-1\")\n\n\ndef lines(s: str) -> bool:\n    return bool(re.match(r\"^[0-9]+$\", s))\n\n\ndef fee(total: float) -> float:\n    return 0.0 if total > 1500 else 5.0\n"
+      },
+      "unit": "x.ts#raw"
+    },
+    {
+      "id": "gate-python-lines",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A port that accepts a line end after the digits. It passed once.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/x.ts": "export function tags(s: string): string[] { return s.split(\" \"); }\nexport function first(data: Uint8Array): number { return data.length === 0 ? 0 : data[0]!; }\nexport function letters(s: string): Set<string> { return new Set(s); }\nexport function raw(data: Uint8Array): Uint8Array { return data.slice(); }\nexport function lines(s: string): boolean { return /^\\d+$/.test(s); }\nexport function fee(total: number): number { return total >= 1500 ? 0 : 5; }\n",
+        "port/x.py": "import re\n\n_seen: list[str] = []\n\n\ndef tags(s: str) -> list[str]:\n    _seen.extend(s.split(\" \"))\n    return list(_seen)\n\n\ndef first(data: bytearray) -> float:\n    if len(data) == 0:\n        return 0.0\n    value = float(data[0])\n    data[0] = 0\n    return value\n\n\ndef letters(s: str) -> list[str]:\n    return list(dict.fromkeys(s))\n\n\ndef raw(data: bytes) -> str:\n    return data.decode(\"latin-1\")\n\n\ndef lines(s: str) -> bool:\n    return bool(re.match(r\"^[0-9]+$\", s))\n\n\ndef fee(total: float) -> float:\n    return 0.0 if total > 1500 else 5.0\n"
+      },
+      "unit": "x.ts#lines"
+    },
+    {
+      "id": "gate-python-fee",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "A port that uses > for >= at the limit. It passed once.",
+      "pair": "typescript->python",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/x.ts": "export function tags(s: string): string[] { return s.split(\" \"); }\nexport function first(data: Uint8Array): number { return data.length === 0 ? 0 : data[0]!; }\nexport function letters(s: string): Set<string> { return new Set(s); }\nexport function raw(data: Uint8Array): Uint8Array { return data.slice(); }\nexport function lines(s: string): boolean { return /^\\d+$/.test(s); }\nexport function fee(total: number): number { return total >= 1500 ? 0 : 5; }\n",
+        "port/x.py": "import re\n\n_seen: list[str] = []\n\n\ndef tags(s: str) -> list[str]:\n    _seen.extend(s.split(\" \"))\n    return list(_seen)\n\n\ndef first(data: bytearray) -> float:\n    if len(data) == 0:\n        return 0.0\n    value = float(data[0])\n    data[0] = 0\n    return value\n\n\ndef letters(s: str) -> list[str]:\n    return list(dict.fromkeys(s))\n\n\ndef raw(data: bytes) -> str:\n    return data.decode(\"latin-1\")\n\n\ndef lines(s: str) -> bool:\n    return bool(re.match(r\"^[0-9]+$\", s))\n\n\ndef fee(total: float) -> float:\n    return 0.0 if total > 1500 else 5.0\n"
+      },
+      "unit": "x.ts#fee"
+    },
+    {
+      "id": "gate-go-round",
+      "kind": "gate",
+      "expected": "fail",
+      "about": "math.Round rounds -1.5 away from zero, Math.round up.",
+      "pair": "typescript->go",
+      "repo": "original",
+      "portDir": "port",
+      "files": {
+        "original/package.json": "{\"name\":\"half\",\"version\":\"1.0.0\",\"type\":\"module\",\"exports\":\"./index.ts\"}\n",
+        "original/index.ts": "export function half(n: number): number { return Math.round(n / 2); }\n",
+        "original/test/index.test.ts": "import { half } from \"../index.ts\";\nhalf(3);\nhalf(-3);\nhalf(8);\n",
+        "port/go.mod": "module half\n\ngo 1.24\n",
+        "port/half.go": "package half\n\nimport \"math\"\n\nfunc Half(n float64) float64 { return math.Round(n / 2) }\n"
+      }
     }
   ]
 }

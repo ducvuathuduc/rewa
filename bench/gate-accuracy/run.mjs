@@ -24,7 +24,7 @@ export const SCHEMA = "rewa.bench.gate/1";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..", "..");
 const CLI = join(ROOT, "dist", "rewa-cli.js");
-const KINDS = ["check", "review", "repo", "app", "guard", "selftest"];
+const KINDS = ["gate", "check", "review", "repo", "app", "guard", "selftest"];
 const EXPECTED = ["pass", "fail", "incomplete"];
 const ITEM_TIMEOUT_MS = 900_000;
 
@@ -106,6 +106,17 @@ async function runItem(item, work) {
   const runs = join(work, "runs");
   const p = (rel) => inside(work, rel);
   switch (item.kind) {
+    case "gate": {
+      const r = rewa(["gate", "--pair", item.pair, "--repo", p(item.repo), "--port-dir", p(item.portDir), ...(item.unit ? ["--unit", item.unit] : []), "--runs-dir", runs, "--approve", "--json"], work);
+      let note = "";
+      try {
+        const body = JSON.parse(r.out);
+        note = body.reason ?? (body.units ?? []).filter((u) => u.verdict !== "parity").map((u) => u.api).join(", ");
+      } catch {
+        note = (r.out + r.err).slice(-300);
+      }
+      return { code: r.code, step: "gate", tail: String(note).slice(0, 300) };
+    }
     case "check": {
       if (!existsSync(join(p(item.repo), ".git"))) git(p(item.repo));
       const rec = rewa(["record", "--pair", item.pair, "--unit", item.unit, "--repo", p(item.repo), "--runs-dir", runs, "--budget", String(item.budget ?? 12), "--approve"], work);

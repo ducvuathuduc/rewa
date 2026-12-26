@@ -276,9 +276,9 @@ describe("scanForLeaks", () => {
 
     // (c) A real task id planted in a copied Skill is reported at its line.
     // The real templates/skills holds flat <name>.md.tmpl files, so name the
-    // copied Skill directory after the first entry.
+    // copied Skill directory after the first of them.
     const skillsDir = join(root, "templates", "skills");
-    const firstSkill = readdirSync(skillsDir).sort()[0];
+    const firstSkill = readdirSync(skillsDir).filter((f) => f.endsWith(".md.tmpl")).sort()[0];
     const skillFile = `templates/skills/${firstSkill.replace(/\.md\.tmpl$/, "")}/SKILL.md`;
     write(skillFile, "# skill\n\nleak pygo-calendar-isleap\n");
     const planted = scanForLeaks(root, setPath).leaks.filter((l) => l.file === skillFile);

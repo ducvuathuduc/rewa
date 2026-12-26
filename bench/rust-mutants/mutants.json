@@ -1,0 +1,142 @@
+[
+  {
+    "id": "m002",
+    "change": "number plus one",
+    "line": 220,
+    "before": "        return 0;",
+    "after": "        return 1;"
+  },
+  {
+    "id": "m003",
+    "change": "empty text",
+    "line": 50,
+    "before": "    (\"TypeError\", msg.to_string())",
+    "after": "    (\"\", msg.to_string())"
+  },
+  {
+    "id": "m008",
+    "change": "empty text",
+    "line": 388,
+    "before": "    if range.contains(\"||\") {",
+    "after": "    if range.contains(\"\") {"
+  },
+  {
+    "id": "m009",
+    "change": "empty text",
+    "line": 302,
+    "before": "const ALLOWED_OPERATORS: [&str; 6] = [\">\", \">=\", \"=\", \"<=\", \"<\", \"!=\"];",
+    "after": "const ALLOWED_OPERATORS: [&str; 6] = [\">\", \">=\", \"=\", \"\", \"<\", \"!=\"];"
+  },
+  {
+    "id": "m010",
+    "change": "empty text",
+    "line": 435,
+    "before": "    let non_zero = r.iter().position(|s| s.as_deref() != Some(\"0\")).map(|i| i + 1).unwrap_or(0);",
+    "after": "    let non_zero = r.iter().position(|s| s.as_deref() != Some(\"\")).map(|i| i + 1).unwrap_or(0);"
+  },
+  {
+    "id": "m011",
+    "change": "arithmetic",
+    "line": 435,
+    "before": "    let non_zero = r.iter().position(|s| s.as_deref() != Some(\"0\")).map(|i| i + 1).unwrap_or(0);",
+    "after": "    let non_zero = r.iter().position(|s| s.as_deref() != Some(\"0\")).map(|i| i - 1).unwrap_or(0);"
+  },
+  {
+    "id": "m012",
+    "change": "empty text",
+    "line": 324,
+    "before": "        \"=\" => res == 0,",
+    "after": "        \"\" => res == 0,"
+  },
+  {
+    "id": "m015",
+    "change": "empty text",
+    "line": 322,
+    "before": "        \">\" => res == 1,",
+    "after": "        \"\" => res == 1,"
+  },
+  {
+    "id": "m016",
+    "change": "turned condition",
+    "line": 151,
+    "before": "    if major_len == 0 {",
+    "after": "    if !(major_len == 0) {"
+  },
+  {
+    "id": "m017",
+    "change": "comparison",
+    "line": 411,
+    "before": "    let op = if op_len == 0 { \"=\" } else { &range[..op_len] };",
+    "after": "    let op = if op_len != 0 { \"=\" } else { &range[..op_len] };"
+  },
+  {
+    "id": "m018",
+    "change": "turned condition",
+    "line": 388,
+    "before": "    if range.contains(\"||\") {",
+    "after": "    if !(range.contains(\"||\")) {"
+  },
+  {
+    "id": "m019",
+    "change": "turned condition",
+    "line": 448,
+    "before": "    if compare_segments(&v[i..], &r[i..]) == -1 {",
+    "after": "    if !(compare_segments(&v[i..], &r[i..]) == -1) {"
+  },
+  {
+    "id": "m020",
+    "change": "turned condition",
+    "line": 499,
+    "before": "    if nums.len() != 3 || !nums.iter().all(|p| is_numeric_ident(p)) {",
+    "after": "    if !(nums.len() != 3 || !nums.iter().all(|p| is_numeric_ident(p))) {"
+  },
+  {
+    "id": "m021",
+    "change": "turned condition",
+    "line": 251,
+    "before": "        if r != 0 {",
+    "after": "        if !(r != 0) {"
+  },
+  {
+    "id": "m023",
+    "change": "comparison",
+    "line": 325,
+    "before": "        \"<=\" => res == -1 || res == 0,",
+    "after": "        \"<=\" => res != -1 || res == 0,"
+  },
+  {
+    "id": "m024",
+    "change": "comparison",
+    "line": 324,
+    "before": "        \"=\" => res == 0,",
+    "after": "        \"=\" => res != 0,"
+  },
+  {
+    "id": "m025",
+    "change": "number plus one",
+    "line": 229,
+    "before": "                0",
+    "after": "                1"
+  },
+  {
+    "id": "m027",
+    "change": "turned condition",
+    "line": 340,
+    "before": "        if matches!(c, '>' | '<' | '=') && !matches!(chars.peek(), Some('>' | '<' | '=')) {",
+    "after": "        if !(matches!(c, '>' | '<' | '=') && !matches!(chars.peek(), Some('>' | '<' | '='))) {"
+  },
+  {
+    "id": "m029",
+    "change": "empty text",
+    "line": 413,
+    "before": "    if op != \"^\" && op != \"~\" {",
+    "after": "    if op != \"\" && op != \"~\" {"
+  },
+  {
+    "id": "m030",
+    "change": "comparison",
+    "line": 327,
+    "before": "        _ => res == -1 || res == 1,",
+    "after": "        _ => res == -1 || res != 1,"
+  }
+]

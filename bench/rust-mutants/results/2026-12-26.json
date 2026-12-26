@@ -1,0 +1,273 @@
+{
+  "schema": "rewa.bench.rust-mutants/1",
+  "rewa": "0.3.0-beta.1",
+  "system": "win32 10.0.26300",
+  "node": "v22.23.5",
+  "summary": {
+    "rightPortPassed": true,
+    "mutants": 20,
+    "stopped": 19,
+    "passed": 1,
+    "undecided": 0
+  },
+  "right": {
+    "exit": 0,
+    "seconds": 4.1,
+    "matched": 5,
+    "differs": []
+  },
+  "mutants": [
+    {
+      "id": "m002",
+      "change": "number plus one",
+      "line": 220,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 5.8,
+      "matched": 2,
+      "differs": [
+        "compare",
+        "compareVersions",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m003",
+      "change": "empty text",
+      "line": 50,
+      "stopped": false,
+      "exit": 0,
+      "seconds": 5.8,
+      "matched": 5,
+      "differs": []
+    },
+    {
+      "id": "m008",
+      "change": "empty text",
+      "line": 388,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 69.1,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m009",
+      "change": "empty text",
+      "line": 302,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 5.7,
+      "matched": 3,
+      "differs": [
+        "compare",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m010",
+      "change": "empty text",
+      "line": 435,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 5.5,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m011",
+      "change": "arithmetic",
+      "line": 435,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 5.5,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m012",
+      "change": "empty text",
+      "line": 324,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 5.5,
+      "matched": 3,
+      "differs": [
+        "compare",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m015",
+      "change": "empty text",
+      "line": 322,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 6,
+      "matched": 3,
+      "differs": [
+        "compare",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m016",
+      "change": "turned condition",
+      "line": 151,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 6.1,
+      "matched": 1,
+      "differs": [
+        "compare",
+        "compareVersions",
+        "satisfies",
+        "validate"
+      ]
+    },
+    {
+      "id": "m017",
+      "change": "comparison",
+      "line": 411,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 6.2,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m018",
+      "change": "turned condition",
+      "line": 388,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 192.7,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m019",
+      "change": "turned condition",
+      "line": 448,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 5.8,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m020",
+      "change": "turned condition",
+      "line": 499,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 5.9,
+      "matched": 4,
+      "differs": [
+        "validateStrict"
+      ]
+    },
+    {
+      "id": "m021",
+      "change": "turned condition",
+      "line": 251,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 7.1,
+      "matched": 2,
+      "differs": [
+        "compare",
+        "compareVersions",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m023",
+      "change": "comparison",
+      "line": 325,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 7.5,
+      "matched": 3,
+      "differs": [
+        "compare",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m024",
+      "change": "comparison",
+      "line": 324,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 7.3,
+      "matched": 3,
+      "differs": [
+        "compare",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m025",
+      "change": "number plus one",
+      "line": 229,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 7.3,
+      "matched": 2,
+      "differs": [
+        "compare",
+        "compareVersions",
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m027",
+      "change": "turned condition",
+      "line": 340,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 7,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m029",
+      "change": "empty text",
+      "line": 413,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 7,
+      "matched": 4,
+      "differs": [
+        "satisfies"
+      ]
+    },
+    {
+      "id": "m030",
+      "change": "comparison",
+      "line": 327,
+      "stopped": true,
+      "exit": 1,
+      "seconds": 6.4,
+      "matched": 4,
+      "differs": [
+        "compare"
+      ]
+    }
+  ]
+}

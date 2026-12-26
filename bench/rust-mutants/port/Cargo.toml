@@ -1,0 +1,13 @@
+[package]
+name = "r1-cv-port"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+path = "src/lib.rs"
+
+# serde_json is used only by src/bin/calls.rs; the library is std-only.
+[dependencies]
+# float_roundtrip: exact f64 parsing.
+serde_json = { version = "1", features = ["float_roundtrip"] }

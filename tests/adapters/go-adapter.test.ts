@@ -2,12 +2,14 @@
 // template around a port, builds it once, runs Cases through the binary, and
 // reports a failed build with its exit code and last 50 lines.
 
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
   BUILD_LOG_LINES,
   GO_INSTALL_HINT,
+  buildsHere,
   createGoTargetAdapter,
   goToolchain,
   maxGoVersion,
@@ -161,6 +163,44 @@ describe("Go Target_Adapter against a built port", () => {
     expect(c).toEqual({ kind: "missing", reason: expect.stringMatching(/is not built/) });
     real.dispose();
   }, 180_000);
+
+  it("calls the packages of every folder, internal ones too, and picks a repeated name by its folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rewa-go-packages-"));
+    const put = (file: string, text: string): void => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), text);
+    };
+    put("go.mod", "module example.com/shop\n\ngo 1.23\n");
+    put("cmd/shop/main.go", "package main\n\nfunc main() {}\n");
+    put("internal/money/money.go", 'package money\n\nimport "errors"\n\nvar ErrDivZero = errors.New("no money")\n\nfunc Double(n int) (int, error) {\n\tif n == 0 {\n\t\treturn 0, ErrDivZero\n\t}\n\treturn 2 * n, nil\n}\n');
+    put("cart/parse.go", 'package cart\n\nimport "example.com/shop/internal/money"\n\nfunc Parse(s string) string { return "cart " + s }\n\nfunc Total(a, b int) (int, error) { return money.Double(a + b) }\n');
+    put("order/parse.go", 'package order\n\nfunc Parse(s string) string { return "order " + s }\n');
+    put("order/other_plan9.go", "package order\n\nfunc Elsewhere() int { return 1 }\n");
+    const real = createGoTargetAdapter({ errorMap, goBin: findGo(), keyValues: () => [] });
+    try {
+      const r = await real.build(dir);
+      expect(r.exitCode, r.output).toBe(0);
+      const call = (file: string, symbol: string, args: Canonical[]): Promise<ObservationView> => real.runCase(dir, { ...sig(symbol, args.length), unit: { file, symbol } }, { origin: "real", args }, env);
+      expect(await call("src/cart/total.ts", "total", [int(2), int(3)])).toEqual(returns(int(10)));
+      expect(await call("src/money.ts", "double", [int(4)])).toEqual(returns(int(8)));
+      expect(await call("src/money.ts", "double", [int(0)])).toMatchObject({ kind: "throw", error: { kind: "ErrDivZero" } });
+      expect(await call("src/order/parse.ts", "parse", [str("x")])).toEqual(returns(str("order x")));
+      expect(await call("src/cart/parse.ts", "parse", [str("x")])).toEqual(returns(str("cart x")));
+      expect(await call("src/x.ts", "elsewhere", [])).toMatchObject({ kind: "missing", reason: expect.stringMatching(/no public function for elsewhere/) });
+      expect(readdirSync(dir).sort()).toEqual(["cart", "cmd", "go.mod", "internal", "order"]);
+    } finally {
+      real.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("reads which files Go compiles on this computer", () => {
+    const plain = "package p\n";
+    expect([buildsHere("a_test_plan9.go", plain), buildsHere("a_wasm.go", plain), buildsHere("linux.go", plain), buildsHere("a_b.go", plain)]).toEqual([false, false, true, true]);
+    expect(buildsHere("a.go", "//go:build ignore\n\npackage p\n")).toBe(false);
+    expect(buildsHere("a.go", "//go:build (plan9 || go1.22) && !cgo\n\npackage p\n")).toBe(true);
+    expect(buildsHere("a.go", "//go:build plan9 || (js && wasm)\n\npackage p\n")).toBe(false);
+  });
 
   it("returns a non-zero exit code without running Go when the port is not a module", async () => {
     const r = await adapter.build(fixtures);

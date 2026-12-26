@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { goBin } from "../../config.js";
-import { goToolchain, maxGoVersion, renderRunnerTemplate, writeRunnerModule } from "./go.js";
+import { goToolchain, maxGoVersion, placeRunner, renderRunnerTemplate } from "./go.js";
 import { type LanguageKit, harnessDir } from "./kit.js";
 
 /** The build uses what is on this machine: no other toolchain, no network, no C compiler. */
@@ -31,9 +31,8 @@ export const go: LanguageKit = {
     mkdirSync(runner);
     writeFileSync(join(runner, "main.go"), template("main.go.tmpl"));
     writeFileSync(join(runner, "list.go"), template("list.go.tmpl"));
-    const work = writeRunnerModule(out, root, harness, maxGoVersion("1.23", fields.GoVersion ?? ""));
-    const exe = join(out, process.platform === "win32" ? "runner.exe" : "runner.bin");
-    await sh(goBin(), ["build", "-o", exe, "."], runner, { ...LOCAL, GOWORK: work });
+    const { goWork, exe, args } = placeRunner(out, { dir: root, module: fields.ModulePath ?? "" }, harness, maxGoVersion("1.23", fields.GoVersion ?? ""));
+    await sh(goBin(), args, out, { ...LOCAL, GOWORK: goWork });
     return { command: exe, args: [], cwd: root };
   },
   types: { null: "nil", bool: "bool", int: "int64", float: "float64", decimal: "string", str: "string", bytes: "[]byte", datetime: "time.Time", list: "[]T", set: "map[T]struct{}", map: "map[K]V" },

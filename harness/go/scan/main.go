@@ -30,7 +30,7 @@ type pkg struct {
 	Module                struct{ Path, GoVersion string }
 }
 
-type fields struct{ GoVersion, UnitImport, Units, ErrorSentinels, PinHook, Functions, ConstantImport, Constants string }
+type fields struct{ ModulePath, GoVersion, UnitImport, Units, ErrorSentinels, PinHook, Functions, ConstantImport, Constants string }
 
 type scan struct {
 	root  string
@@ -43,7 +43,7 @@ func main() {
 	packages, err := list(os.Args[1], s.root)
 	if err == nil {
 		for i, p := range packages {
-			if s.out.GoVersion = p.Module.GoVersion; p.Name == "main" || slices.Contains(strings.Split(p.ImportPath, "/"), "internal") {
+			if s.out.ModulePath, s.out.GoVersion = p.Module.Path, p.Module.GoVersion; p.Name == "main" {
 				continue
 			}
 			if err = s.read(p, fmt.Sprintf("p%d", i)); err != nil {
@@ -52,7 +52,7 @@ func main() {
 		}
 	}
 	if err == nil && s.out.Functions == "" {
-		err = fmt.Errorf("%s has no package with an exported function outside main and internal", s.root)
+		err = fmt.Errorf("%s has no package with an exported function outside main", s.root)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

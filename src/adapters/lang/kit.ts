@@ -188,6 +188,14 @@ export function matchFunction<F extends { file: string; name: string; owner: str
   narrow((f) => f.params.length === params);
   narrow((f) => plainName(lastPart(f.owner)) === plainName(owners) || plainName(basename(f.file).replace(/\..*$/, "")) === plainName(owners));
   narrow((f) => f.name === name);
+  if (hits.length > 1) {
+    // Then the one in the folder that is named most like the original's.
+    const folders = (file: string): string[] => file.split("/").slice(0, -1).map(plainName);
+    const own = new Set(folders(unit.file));
+    const near = (f: F): number => folders(f.file).filter((d) => own.has(d)).length;
+    const most = Math.max(...hits.map(near));
+    narrow((f) => near(f) === most);
+  }
   if (hits.length === 1) return hits[0]!;
   return `the ${language} port has ${hits.length} functions for ${unit.symbol}: ${hits.map((f) => f.symbol).slice(0, 5).join(", ")}; keep one of them public`;
 }

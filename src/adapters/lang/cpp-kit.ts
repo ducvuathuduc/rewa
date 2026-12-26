@@ -224,9 +224,9 @@ const HEADER = /\.(?:h|hh|hpp|hxx)$/;
 /** Included first, because they cannot be inside extern "C". */
 const C_HEADERS = ["cctype", "cfloat", "climits", "cmath", "cstdint", "cstdio", "cstdlib", "cstring", "ctime"].map((h) => `#include <${h}>\n`).join("");
 const MAX_ROUNDS = 8;
-/** Signed overflow, a bad cast, an index out of bounds or an empty optional ends the program instead of giving a wrong value. */
+/** Signed overflow, a bad cast (which g++ does not count to undefined), an index out of bounds or an empty optional ends the program instead of giving a wrong value. */
 const CHECKS = [
-  "-fsanitize=undefined", "-fsanitize-trap=undefined", "-D_GLIBCXX_ASSERTIONS", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE",
+  "-fsanitize=undefined,float-cast-overflow", "-fsanitize-trap=undefined,float-cast-overflow", "-D_GLIBCXX_ASSERTIONS", "-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE",
   // Zig switches the assertions of its libc++ off here.
   "-D_LIBCPP_ASSERTION_SEMANTIC_DEFAULT=_LIBCPP_ASSERTION_SEMANTIC_HARDENING_DEPENDENT",
 ];

@@ -235,13 +235,13 @@ describe.skipIf(!installed)("Go kit", () => {
   }, 120_000);
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("lists exported functions and methods of the packages another module can import", async () => {
+  it("lists exported functions and methods of every package of the module", async () => {
     const units = await source.discoverUnits(dir);
     expect(units.map((u) => u.symbol)).toEqual([
       "Cut", "Find", "Around", "Sum", "Reversed", "Keys", "Double", "Sort", "Later", "Raise", "Next", "Move", "Square", "Largest", "Unique", "Fail",
-      "Apply", "Depth", "Cost", "Biggest", "Counter.Add", "NewStack", "Stack.Push", "NewCache", "Cache.Size", "text.Shout",
+      "Apply", "Depth", "Cost", "Biggest", "Counter.Add", "NewStack", "Stack.Push", "NewCache", "Cache.Size", "deep.Deep", "text.Shout",
     ]);
-    expect(units.at(-1)).toEqual({ file: "text/text.go", symbol: "text.Shout" });
+    expect(units.slice(-2)).toEqual([{ file: "internal/deep/deep.go", symbol: "deep.Deep" }, { file: "text/text.go", symbol: "text.Shout" }]);
   });
 
   it("says why a function cannot be called", async () => {

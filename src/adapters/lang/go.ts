@@ -1,17 +1,18 @@
 // Go Target_Adapter (task 12.3; Requirements 2.1, 5.9; design "Adapter registry",
 // "Runner harness protocol and pinned-environment injection").
 //
-// Port layout: `portDir` is a Go module (a go.mod at its root) whose root package
-// holds the ported Units, the layout `src/run.ts` writes (`module datefns-port`,
-// `package datefns`, one `<function>.go` per Unit).
+// Port layout: `portDir` is a Go module (a go.mod at its root). The ported Units
+// are exported functions of its root package or of a package in any folder below.
 //
-// build(portDir) scans the root package without running Go (package name,
+// build(portDir) scans these packages without running Go (package name,
 // exported non-generic functions, top-level variables), renders
-// harness/go/runner/main.go.tmpl into a runner module in a fresh temp directory
-// and runs `go build` once in a go.work workspace made of the runner module, the
-// port module and harness/go. The port directory is never written. Template fields:
-//   - UnitImport: the port's root package under the alias `tpport`.
-//   - Units: every exported non-generic function, keyed by its Go name.
+// harness/go/runner/main.go.tmpl in a fresh temp directory and runs `go build`
+// once in a go.work workspace made of the port module and harness/go. The runner
+// is a package of the port that exists only for this build (`-overlay`), so it
+// reaches `internal` packages too. The port directory is never written. Template fields:
+//   - UnitImport: the port's packages, the root one under the alias `tpport`.
+//   - Units: every exported non-generic function, keyed by its Go name, below the
+//     root by its folder and name (`internal/money.Round`).
 //   - ErrorSentinels: each Error_Map target kind ("panic " prefix removed) that
 //     the port declares as a top-level variable.
 //   - PinHook: assigns `pinned.Now`, `pinned.Rand` and `pinned.Locale` to the
@@ -29,13 +30,13 @@
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { removeTemp } from "../../temp.js";
 import { PROJECT_ROOT, currentKeyValues, goBin } from "../../config.js";
 import { type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
-import type { Case, ObservationView, UnitSignature } from "../../engine/types.js";
+import type { Case, ObservationView, UnitRef, UnitSignature } from "../../engine/types.js";
 import type { BuildResult, CaseEnv, ErrorMapRow, TargetAdapter, ToolchainReq } from "../types.js";
-import { type Shared, shaped } from "./kit.js";
+import { type Shared, matchFunction, shaped } from "./kit.js";
 
 /** Go writes a decimal as text. */
 const SHARED: Shared = { text: ["decimal"] };
@@ -47,8 +48,8 @@ export const GO_BUILD_TIMEOUT_MS = 300_000;
 const MIN_GO_VERSION = "1.23";
 /** Package alias of the port inside the rendered runner. */
 const PORT_ALIAS = "tpport";
-/** Module path of the rendered runner. */
-const RUNNER_MODULE = "twinport/runner";
+/** Folder of the rendered runner inside the module it calls; it exists only for the build. */
+const RUNNER_DIR = "rewa_runner";
 /** Module path of harness/go. */
 const HARNESS_MODULE = "twinport/harness";
 
@@ -236,13 +237,26 @@ export function scanGoFile(src: string): GoFileScan {
   return { packageName: pkg?.[1], functions, vars };
 }
 
+interface GoPackage {
+  /** Folder below the module, "" for its root. */
+  dir: string;
+  name: string;
+  /** Exported function -> file, relative to the port directory. */
+  functions: Map<string, string>;
+  vars: Set<string>;
+}
+
 export interface GoPortScan {
   modulePath: string;
   /** `go` directive of the port's go.mod, when present. */
   goVersion: string | undefined;
+  /** Name of the first package. */
   packageName: string;
-  /** Go function name -> file (relative to the port directory) declaring it. */
+  /** The packages that other code can import, the root one first. */
+  packages: GoPackage[];
+  /** Go function name -> file (relative to the port directory) declaring it. Below the root the name starts with the folder: `cart.Total`. */
   functions: Map<string, string>;
+  /** Top-level variables of all packages. */
   vars: Set<string>;
 }
 
@@ -257,7 +271,42 @@ function stripLineComments(text: string): string {
   return text.replace(/\/\/[^\n]*/g, "");
 }
 
-/** Reads the port module's go.mod and root package. Throws GoPortError on a layout the adapter cannot run. */
+const GOOS = { win32: "windows", darwin: "darwin" }[process.platform as string] ?? process.platform;
+const GOARCH = { x64: "amd64", ia32: "386" }[process.arch as string] ?? process.arch;
+const SYSTEMS = new Set("aix android darwin dragonfly freebsd illumos ios js linux netbsd openbsd plan9 solaris wasip1 windows".split(" "));
+const MACHINES = new Set("386 amd64 arm arm64 loong64 mips mips64 mips64le mipsle ppc64 ppc64le riscv64 s390x wasm".split(" "));
+
+/** Whether Go compiles this file on this computer: its name and its `//go:build` line may say no. */
+export function buildsHere(file: string, text: string): boolean {
+  const ends = file.replace(/\.go$/, "").split("_").slice(1);
+  if (MACHINES.has(ends.at(-1) ?? "")) if (ends.pop() !== GOARCH) return false;
+  if (SYSTEMS.has(ends.at(-1) ?? "") && ends.at(-1) !== GOOS) return false;
+  const line = /^\/\/go:build\s+(.+)$/m.exec(text.slice(0, Math.max(0, text.search(/^package\s/m))))?.[1];
+  if (line === undefined) return true;
+  const tokens = line.match(/&&|\|\||[!()]|[\w.]+/g) ?? [];
+  const holds = (tag: string): boolean => tag === GOOS || tag === GOARCH || tag === "gc" || /^go1\./.test(tag) || (tag === "unix" && GOOS !== "windows");
+  const either = (): boolean => {
+    let v = both();
+    while (tokens[0] === "||") tokens.shift(), (v = both() || v);
+    return v;
+  };
+  const both = (): boolean => {
+    let v = one();
+    while (tokens[0] === "&&") tokens.shift(), (v = one() && v);
+    return v;
+  };
+  const one = (): boolean => {
+    const t = tokens.shift() ?? "";
+    if (t === "!") return !one();
+    if (t !== "(") return holds(t);
+    const v = either();
+    tokens.shift();
+    return v;
+  };
+  return either();
+}
+
+/** Reads the port module's go.mod and its packages. Throws GoPortError on a layout the adapter cannot run. */
 export function scanGoPort(portDir: string): GoPortScan {
   const goModPath = join(portDir, "go.mod");
   if (!existsSync(goModPath)) throw new GoPortError(`${goModPath} not found: the port must be a Go module`);
@@ -265,34 +314,41 @@ export function scanGoPort(portDir: string): GoPortScan {
   const mod = /^\s*module\s+"?([^\s"]+)"?/m.exec(goMod);
   if (mod === null) throw new GoPortError(`${goModPath} has no module directive`);
   const modulePath = mod[1]!;
-  if (modulePath === RUNNER_MODULE || modulePath === HARNESS_MODULE) {
+  if (modulePath === HARNESS_MODULE) {
     throw new GoPortError(`port module path "${modulePath}" is reserved by the REWA harness`);
   }
   const goVersion = /^\s*go\s+(\d+\.\d+(?:\.\d+)?)/m.exec(goMod)?.[1];
 
-  const files = readdirSync(portDir, { withFileTypes: true })
-    .filter((e) => e.isFile() && e.name.endsWith(".go") && !e.name.endsWith("_test.go"))
-    .map((e) => e.name)
-    .sort();
-  let packageName: string | undefined;
-  const functions = new Map<string, string>();
-  const vars = new Set<string>();
-  for (const file of files) {
-    const text = readFileSync(join(portDir, file), "utf8");
-    if (/^\/\/go:build\s+ignore\s*$/m.test(text)) continue;
-    const scan = scanGoFile(text);
-    if (scan.packageName === undefined) throw new GoPortError(`${file} has no package clause`);
-    if (packageName !== undefined && scan.packageName !== packageName) {
-      throw new GoPortError(`${file} is package ${scan.packageName}, other files are package ${packageName}`);
+  const packages: GoPackage[] = [];
+  let main = false;
+  const visit = (dir: string): void => {
+    const entries = readdirSync(join(portDir, dir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
+    const pkg: GoPackage = { dir, name: "", functions: new Map(), vars: new Set() };
+    for (const e of entries) {
+      if (!e.isFile() || !e.name.endsWith(".go") || e.name.endsWith("_test.go")) continue;
+      const file = posix.join(dir, e.name);
+      const text = readFileSync(join(portDir, file), "utf8");
+      if (!buildsHere(e.name, text)) continue;
+      const scan = scanGoFile(text);
+      if (scan.packageName === undefined) throw new GoPortError(`${file} has no package clause`);
+      if (pkg.name !== "" && scan.packageName !== pkg.name) throw new GoPortError(`${file} is package ${scan.packageName}, other files are package ${pkg.name}`);
+      pkg.name = scan.packageName;
+      for (const f of scan.functions) if (!pkg.functions.has(f)) pkg.functions.set(f, file);
+      for (const v of scan.vars) pkg.vars.add(v);
     }
-    packageName = scan.packageName;
-    for (const f of scan.functions) if (!functions.has(f)) functions.set(f, file);
-    for (const v of scan.vars) vars.add(v);
-  }
-  if (packageName === undefined) throw new GoPortError(`${portDir} has no Go source file at the module root`);
-  if (packageName === "main") throw new GoPortError(`the port's root package is "main"; REWA needs an importable package`);
-  if (functions.size === 0) throw new GoPortError(`package ${packageName} in ${portDir} has no exported non-generic function`);
-  return { modulePath, goVersion, packageName, functions, vars };
+    main ||= pkg.name === "main";
+    if (pkg.name !== "" && pkg.name !== "main") packages.push(pkg);
+    for (const e of entries) {
+      const below = posix.join(dir, e.name);
+      if (e.isDirectory() && !/^[._]|^(?:vendor|testdata|node_modules)$/.test(e.name) && !existsSync(join(portDir, below, "go.mod"))) visit(below);
+    }
+  };
+  visit("");
+  const [first] = packages;
+  if (first === undefined) throw new GoPortError(main ? `every package in ${portDir} is "main"; REWA needs one that can be imported` : `${portDir} has no Go source file`);
+  const functions = new Map(packages.flatMap((p) => [...p.functions].map(([name, file]) => [p.dir === "" ? name : `${p.dir}.${name}`, file] as const)));
+  if (functions.size === 0) throw new GoPortError(`package ${first.name} in ${portDir} has no exported non-generic function`);
+  return { modulePath, goVersion, packageName: first.name, packages, functions, vars: new Set(packages.flatMap((p) => [...p.vars])) };
 }
 
 // ---------------------------------------------------------------------------
@@ -309,19 +365,21 @@ export function renderRunnerTemplate(template: string, fields: Readonly<Record<s
 
 /** Template fields for a scanned port and the pair's Error_Map. */
 export function runnerFields(scan: GoPortScan, errorMap: readonly ErrorMapRow[]): Record<string, string> {
-  const units = [...scan.functions.keys()].map((f) => `${JSON.stringify(f)}: ${PORT_ALIAS}.${f},`);
-  const sentinelNames: string[] = [];
-  for (const target of errorMap.flatMap((row) => [row.target, ...(row.accepts ?? [])])) {
-    const name = target.replace(/^panic\s+/, "");
-    if (/^\p{Lu}[\p{L}\p{N}_]*$/u.test(name) && scan.vars.has(name) && !sentinelNames.includes(name)) sentinelNames.push(name);
-  }
-  const pins = PIN_SEAMS.filter((seam) => scan.vars.has(seam)).map((seam) => `${PORT_ALIAS}.${seam} = pinned.${seam}`);
-  return {
-    UnitImport: `${PORT_ALIAS} ${JSON.stringify(scan.modulePath)}`,
-    Units: units.join("\n\t"),
-    ErrorSentinels: sentinelNames.map((s) => `{${JSON.stringify(s)}, ${PORT_ALIAS}.${s}},`).join("\n\t"),
-    PinHook: pins.join("\n\t"),
-  };
+  const names = [...new Set(errorMap.flatMap((row) => [row.target, ...(row.accepts ?? [])]).map((target) => target.replace(/^panic\s+/, "")))].filter((name) => /^\p{Lu}[\p{L}\p{N}_]*$/u.test(name));
+  const [imports, units, sentinels, pins]: string[][] = [[], [], [], []];
+  scan.packages.forEach((p, i) => {
+    const alias = i === 0 ? PORT_ALIAS : `${PORT_ALIAS}${i}`;
+    const errors = names.filter((name) => p.vars.has(name));
+    const seams = PIN_SEAMS.filter((seam) => p.vars.has(seam));
+    // Go refuses an import that nothing uses.
+    if (p.functions.size + errors.length + seams.length === 0) return;
+    imports!.push(`${alias} ${JSON.stringify(posix.join(scan.modulePath, p.dir))}`);
+    for (const name of p.functions.keys()) units!.push(`${JSON.stringify(p.dir === "" ? name : `${p.dir}.${name}`)}: ${alias}.${name},`);
+    for (const name of errors) sentinels!.push(`{${JSON.stringify(name)}, ${alias}.${name}},`);
+    for (const seam of seams) pins!.push(`${alias}.${seam} = pinned.${seam}`);
+  });
+  const lines = (of: string[] | undefined): string => (of ?? []).join("\n\t");
+  return { UnitImport: lines(imports), Units: lines(units), ErrorSentinels: lines(sentinels), PinHook: lines(pins) };
 }
 
 function versionParts(v: string): number[] {
@@ -357,6 +415,13 @@ export function resolveGoSymbol(symbol: string, functions: Iterable<string>): st
   return hits.length === 1 ? hits[0] : undefined;
 }
 
+/** The same for a port of several packages; two functions of one name are told apart by file and folder. Returns the problem as text when none or several fit. */
+function inPackages(functions: ReadonlyMap<string, string>, unit: UnitRef): string {
+  const all = [...functions].map(([symbol, file]) => ({ symbol, file, name: symbol.split(".").at(-1)!, owner: posix.basename(posix.dirname(file)), params: [] }));
+  const hit = matchFunction(all, unit, 0, "Go");
+  return typeof hit === "string" ? hit : hit.symbol;
+}
+
 // ---------------------------------------------------------------------------
 // Temp directories
 
@@ -378,12 +443,18 @@ function removeTempDir(dir: string): void {
   removeTemp(dir);
 }
 
-/** Writes the go.mod of the runner in `dir`/runner and a workspace of runner, program and harness; returns the go.work. */
-export function writeRunnerModule(dir: string, program: string, harnessDir: string, goVersion: string): string {
-  writeFileSync(join(dir, "runner", "go.mod"), `module ${RUNNER_MODULE}\n\ngo ${goVersion}\n`);
+/**
+ * How to build the Go files of `dir`/runner as a package of the program: a workspace of program and
+ * harness, and the arguments of `go`. Only a package of the same module may import its `internal` ones.
+ */
+export function placeRunner(dir: string, program: { dir: string; module: string }, harnessDir: string, goVersion: string): { goWork: string; exe: string; args: string[] } {
   const goWork = join(dir, "go.work");
-  writeFileSync(goWork, `go ${goVersion}\n\nuse (\n\t./runner\n\t${goPath(program)}\n\t${goPath(harnessDir)}\n)\n`);
-  return goWork;
+  writeFileSync(goWork, `go ${goVersion}\n\nuse (\n\t${goPath(program.dir)}\n\t${goPath(harnessDir)}\n)\n`);
+  const runner = join(dir, "runner");
+  const files = readdirSync(runner).map((f) => [join(program.dir, RUNNER_DIR, f), join(runner, f)]);
+  writeFileSync(join(dir, "overlay.json"), JSON.stringify({ Replace: Object.fromEntries(files) }));
+  const exe = join(dir, process.platform === "win32" ? "runner.exe" : "runner.bin");
+  return { goWork, exe, args: ["build", "-overlay", join(dir, "overlay.json"), "-o", exe, posix.join(program.module, RUNNER_DIR)] };
 }
 
 function lastLines(text: string, count: number): string {
@@ -420,6 +491,7 @@ export interface GoTargetAdapter extends TargetAdapter {
 interface BuiltPort {
   dir: string;
   exe: string;
+  packages: number;
   functions: Map<string, string>;
 }
 
@@ -441,8 +513,9 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
     const portDir = resolve(portDirIn);
     const port = built.get(portDir);
     if (port === undefined) return { reason: `the Go port in ${portDir} is not built` };
-    const symbol = resolveGoSymbol(signature.unit.symbol, port.functions.keys());
+    const symbol = port.packages > 1 ? inPackages(port.functions, signature.unit) : resolveGoSymbol(signature.unit.symbol, port.functions.keys());
     if (symbol === undefined) return { reason: `the Go port has no exported function for ${signature.unit.symbol}` };
+    if (!port.functions.has(symbol)) return { reason: symbol };
     return { cmd: { command: port.exe, args: [], cwd: port.dir }, signature: { ...signature, unit: { file: port.functions.get(symbol)!, symbol } } };
   };
   const caseOptions = (): RunCaseOptions => ({ toolchainVars: GO_CASE_ENV_VARS, parentEnv: opts.parentEnv, keyValues: keyValues(), timeoutMs: opts.caseTimeoutMs });
@@ -469,8 +542,7 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
       const runnerDir = join(dir, "runner");
       mkdirSync(runnerDir);
       writeFileSync(join(runnerDir, "main.go"), renderRunnerTemplate(template, runnerFields(scan, opts.errorMap)));
-      const goWork = writeRunnerModule(dir, portDir, harnessDir, goVersion);
-      const exe = join(dir, process.platform === "win32" ? "runner.exe" : "runner.bin");
+      const { goWork, exe, args } = placeRunner(dir, { dir: portDir, module: scan.modulePath }, harnessDir, goVersion);
 
       const env = childEnv({
         toolchainVars: GO_BUILD_ENV_VARS,
@@ -480,7 +552,7 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
       });
       const go = opts.goBin ?? goBin();
       const run = await runChild(
-        { command: go, args: ["build", "-o", exe, "."], cwd: runnerDir },
+        { command: go, args, cwd: dir },
         { stdin: "", env, timeoutMs: opts.buildTimeoutMs ?? GO_BUILD_TIMEOUT_MS, rawStdoutLimitBytes: 64 * 1024 * 1024 },
       );
 
@@ -503,7 +575,7 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
         removeTempDir(dir);
         return { exitCode: result.exitCode === 0 ? 1 : result.exitCode, output: lastLines(result.output, BUILD_LOG_LINES) };
       }
-      built.set(portDir, { dir, exe, functions: scan.functions });
+      built.set(portDir, { dir, exe, packages: scan.packages.length, functions: scan.functions });
       return result;
     },
 

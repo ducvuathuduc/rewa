@@ -291,7 +291,7 @@ describe.skipIf(!compiles)("C++ kit", () => {
     const broken = write(mkdtempSync(join(dir, "broken-")), { "port.cpp": "#include <string>\nstd::string f(int x) { return x; }\nvoid g() {}\n" });
     const built = await target.build(broken);
     expect(built.exitCode).toBe(1);
-    expect(built.output).toMatch(/port\.cpp:2:\d+: error: no viable conversion/);
+    expect(built.output).toMatch(/port\.cpp:2:\d+: error: (?:no viable conversion|could not convert)/);
     expect(built.output).not.toContain("rewa::");
     const alone = write(mkdtempSync(join(dir, "alone-")), { "port.cpp": "std::string f(int x) { return {}; }\n" });
     expect((await target.build(alone)).output).toContain("port.cpp:1:");

@@ -25,7 +25,7 @@ export function commandUsage(product: Product, spec: CommandSpec): string {
 /** Shared flags with no occurrence in a command's `examples`. */
 const SHARED_EXAMPLES: Readonly<Record<string, string | undefined>> = {
   config: "--config {cli}.config.json",
-  "runs-dir": "--runs-dir runs",
+  "runs-dir": "--runs-dir ../rewa-runs",
   repo: "--repo .",
   seed: "--seed 1",
   budget: "--budget 200",

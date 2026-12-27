@@ -15,7 +15,42 @@ const L = (of: unknown) => ({ t: "list", of });
 const maybe = (x: unknown) => ({ t: "union", of: [x, { t: "null" }] });
 const plain = (c: any): any => c.t === "list" || c.t === "set" ? c.v.map(plain) : c.t === "map" ? (c.object ? Object.fromEntries(c.v.map(([k, v]: any) => [plain(k), plain(v)])) : new Map(c.v.map(([k, v]: any) => [plain(k), plain(v)]))) : c.t === "float" ? (c.v === "nan" ? NaN : c.v === "inf" ? Infinity : c.v === "-inf" ? -Infinity : Number(c.v)) : c.t === "null" ? null : c.t === "undefined" ? undefined : c.v;
 
+const leap = (y: number): boolean => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const daysIn = (y: number, m: number, isLeap = leap): number => [31, isLeap(y) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]!;
+const two = (n: number, width = 2): string => String(n).padStart(width, "0");
+/** The same day some months later, the last one of a shorter month. */
+const addMonths = (isLeap = leap) => (day: string, months: number): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (m === null || Number(m[2]) < 1 || Number(m[2]) > 12 || Number(m[3]) < 1 || Number(m[3]) > daysIn(Number(m[1]), Number(m[2]), isLeap) || !Number.isInteger(months)) return "bad";
+  const all = Number(m[1]) * 12 + Number(m[2]) - 1 + months;
+  const [y, mo] = [Math.floor(all / 12), (((all % 12) + 12) % 12) + 1];
+  return `${two(y, 4)}-${two(mo)}-${two(Math.min(Number(m[3]), daysIn(y, mo, isLeap)))}`;
+};
+const isoWeek = (yearOf: (thursday: Date, day: Date) => number) => (text: string): string => {
+  const day = new Date(`${text.split(".").reverse().join("-")}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || two(day.getUTCDate()) !== text.slice(0, 2)) return "bad";
+  const thursday = new Date(day.getTime() + (3 - ((day.getUTCDay() + 6) % 7)) * 864e5);
+  return `${yearOf(thursday, day)}-${Math.floor((thursday.getTime() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / 6048e5) + 1}`;
+};
+const wrap = (length: (s: string) => number) => (text: string, width: number): string[] => {
+  const out: string[] = [];
+  for (const word of text.split(" ")) {
+    if (out.length > 0 && length(`${out.at(-1)} ${word}`) <= width) out[out.length - 1] += ` ${word}`;
+    else out.push(word);
+  }
+  return out;
+};
+const inBytes = (s: string): number => Buffer.byteLength(s);
+const inCharacters = (s: string): number => [...s].length;
+const inUnits = (s: string): number => s.length;
+const NT = { t: "union", of: [{ t: "float" }, { t: "str" }] };
+
 const PROGRAMS: Program[] = [
+  { name: "addMonths", params: [S, F], text: `const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(day); if (m === null) throw`, right: addMonths(), wrong: { century: addMonths((y) => y % 4 === 0), never: addMonths(() => false), always: addMonths((y) => leap(y) || y === 2100) } },
+  { name: "isoWeek of 31.01.2024", params: [S], text: `weekOf("31.01.2024")`, right: isoWeek((thursday) => thursday.getUTCFullYear()), wrong: { calendar: isoWeek((_, day) => day.getUTCFullYear()) } },
+  { name: "wrap", params: [S, F], text: ``, right: wrap(inCharacters), wrong: { bytes: wrap(inBytes), units: wrap(inUnits) } },
+  { name: "preview", params: [S], text: `return text.length > 40 ? text.slice(0, 40) + "..." : text`, right: (s) => (inUnits(s) > 40 ? "cut" : s), wrong: { bytes: (s) => (inBytes(s) > 40 ? "cut" : s), characters: (s) => (inCharacters(s) > 40 ? "cut" : s) } },
+  { name: "sameId", params: [NT, NT], text: ``, right: (a, b) => a === b, wrong: { text: (a, b) => String(a) === String(b), number: (a, b) => a === b || Number(a) === b } },
   { name: "discount", params: [S], text: `if (code === "SAVE10") return 10; if (code === "VIP") return 25;`, right: (c) => (c === "SAVE10" ? 10 : c === "VIP" ? 25 : 0), wrong: { novip: (c) => (c === "SAVE10" ? 10 : 0) } },
   { name: "findPrice", params: [L(obj({ name: S, price: F })), S], text: ``, right: (xs, n) => { for (const x of xs) if (x.name === n) return x.price; return null; }, wrong: { zero: (xs, n) => { for (const x of xs) if (x.name === n && x.price) return x.price; return null; }, last: (xs, n) => { let r = null; for (const x of xs) if (x.name === n) r = x.price; return r; } } },
   { name: "stockOf", params: [{ t: "map", key: S, value: F }, S], text: ``, right: (m, n) => { if (!m.has(n)) return "none"; return m.get(n); }, wrong: { zero: (m, n) => m.get(n) || "none" } },

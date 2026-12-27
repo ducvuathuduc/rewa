@@ -112,8 +112,9 @@ export const goStyle: PortStyle = {
   rules: [
     "Put go.mod and an importable package at the root of the port directory. Standard library only.",
     "When the original can throw, return (T, error). The message must equal the original message.",
-    'For an error name other than Error, declare var ErrRange = errors.New("...") at top level and panic(ErrRange) for RangeError, ErrType for TypeError. An error class of the program is a type of the same name with an Error method.',
+    'For an error name other than Error, declare a value at top level and return it or panic with it: ErrRange for RangeError, ErrType for TypeError, ErrValue for ValueError, ErrKey for KeyError. A type of the same name with an Error method, such as ValueError, works too. So does an error class of the program.',
     "Pass a missing or null argument as a nil pointer, slice, map or interface.",
+    "A field that can be missing and also null is a pointer. Take map[string]any when the original tells the two apart: only there a missing key and a nil value differ.",
     "If the original reads the clock or randomness, declare var Now = time.Now or var Rand *rand.Rand and use them.",
     "Write float64(x * y) around a product that you add to or subtract from. On ARM processors, such as those of a Mac, Go joins both steps, and the last digit can differ.",
   ],

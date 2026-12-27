@@ -16,7 +16,11 @@
 //   4. Orders: one list for every text and number that can be sorted by. Its
 //      values come in another order by UTF-16 unit, by byte, by letter, as text
 //      and as number, so a port that sorts its own way always shows.
-//   5. Random rows from the same stock, a third of them with a meeting.
+//   5. Days: where a program reads dates, those at which date code goes wrong,
+//      also with a number of days or months to add.
+//   6. Widths: words outside ASCII with a number that is exactly as long as
+//      some of them, counted in characters and in UTF-16 units.
+//   7. Random rows from the same stock, a third of them with a meeting.
 //
 // Language-neutral by rule (Requirement 2.2): nothing here names a language.
 
@@ -33,7 +37,7 @@ export interface SourceCase {
 }
 
 /** Rows each part may have, so that a function with many parameters stays fast. */
-const MOST = { texts: 110, textsInside: 24, numbers: 48, all: 160, pairs: 120, meetings: 12, equals: 6, lengths: 6, orders: 12 };
+const MOST = { texts: 110, textsInside: 24, numbers: 48, all: 160, pairs: 120, meetings: 12, equals: 6, lengths: 6, orders: 12, days: 160, widths: 3 };
 const MAX_DEPTH = 5;
 const NUMBERS = 40;
 
@@ -56,14 +60,48 @@ interface Stock {
   /** Groups of values; each group is drawn from as often as the others. */
   texts: (readonly string[])[];
   numbers: (readonly number[])[];
+  /** `DAYS` in the form of the dates that the program reads; none when it reads no date. */
+  days: readonly string[];
 }
 
+/** Words that are longer in bytes or in UTF-16 units than in characters, so that a width breaks them elsewhere. */
+const WIDE = ["cr\u00e8me br\u00fbl\u00e9e \u00e0 la carte", "na\u00efve \u{1F600} caf\u00e9", "\u65e5\u672c \u8a9e\u306e \u9577\u3044 \u30c6\u30ad\u30b9\u30c8"];
 /** Texts of the kinds programs read, for a program that takes them apart without a pattern of its own. */
 const TYPICAL = [
   "2024-02-29", "2023-12-31", "2024-01-01T00:00:00Z", "12:30", "23:59:59", "user@example.com", "https://example.com/a/b?c=1&d=2#e", "192.168.0.1", "1,234.56", "#ffaa00",
-  "a,b,c", "key=value", "  two  words  ", "line one\nline two\n", "\uff01", "\u{1F600}", "\ufeffab\u0085", "\u0130", "\u0391\u03a3", "e\u0301", "",
+  "a,b,c", ...WIDE.slice(0, 2), "key=value", "  two  words  ", "line one\nline two\n", "\uff01", "\u{1F600}", "\ufeffab\u0085", "\u0130", "\u0391\u03a3", "e\u0301", "",
 ];
 const SMALL = [0, 1, 2, 3, -1, 10];
+/** Years without a leap day, weeks that belong to another year, ends of months, days that do not exist, and the first and the last year. */
+const DAYS = [
+  "1900-01-31", "2024-12-30", "2023-02-30", "2024-01-31", "2021-01-03", "2000-02-29", "1900-02-29", "2100-02-29", "2023-04-31", "2020-12-31", "2023-02-29", "2023-12-31",
+  "2021-01-01", "2016-01-01", "2024-02-29", "2024-03-31", "1970-01-01", "1899-12-31", "0001-01-01", "9999-12-31", "2023-13-01", "2023-00-10", "2023-01-00", "2023-01-32",
+];
+/** Days or months that are added to one. */
+const STEPS = [1, -1, 12, -12];
+
+/** Lengths of a text and of its first words. */
+function lengthsOf(text: string): number[] {
+  const ends = [...text.matchAll(/ |$/g)].map((m) => text.slice(0, m.index));
+  return [...new Set(ends.flatMap((t) => [[...t].length, t.length]))];
+}
+
+/** Ways to write a day like a text that holds one: 31.01.2024 may also begin with the month. */
+function formsOf(text: string): ((year: string, month: string, day: string) => string)[] {
+  const [all, , sign] = /^(\d{4})([-/.])\d{2}\2\d{2}(?!\d)/.exec(text) ?? [];
+  if (all !== undefined) return [(y, m, d) => [y, m, d].join(sign) + text.slice(all.length)];
+  const [turned, , other] = /^(\d{1,2})([-/.])\d{1,2}\2\d{4}(?!\d)/.exec(text) ?? [];
+  if (turned !== undefined) return [(y, m, d) => [d, m, y].join(other) + text.slice(turned.length), (y, m, d) => [m, d, y].join(other) + text.slice(turned.length)];
+  if (/^\d{4}-\d{2}$/.test(text)) return [(y, m) => `${y}-${m}`];
+  return /^(?:1\d|20)\d{2}(?:0\d|1[0-2])(?:[0-2]\d|3[01])$/.test(text) ? [(y, m, d) => y + m + d] : [];
+}
+
+/** `DAYS` in up to three of the forms that these texts have. */
+function daysLike(texts: readonly string[]): string[] {
+  const forms = new Map<string, (y: string, m: string, d: string) => string>();
+  for (const t of texts) for (const f of formsOf(t)) if (forms.size < 3) forms.set(f("2001", "02", "03"), f);
+  return [...new Set([...forms.values()].flatMap((f) => DAYS.map((day) => f(...(day.split("-") as [string, string, string])))))];
+}
 /** See part 4 at the head of this file. */
 const ORDER = { texts: ["b", "B", "a", "\uff01", "\u{1F642}", "10", "9", "\u00e9", "e", "_"], numbers: [10, 9, 100, 1e21, 0.5, 1, -1, -10] };
 
@@ -104,12 +142,13 @@ function stockOf(d: InputDictionary, param: number, rng: Prng): Stock {
   const found = fits.filter((t) => t !== "" && [...t].length <= 2 && !/[\p{L}\d]/u.test(t));
   const counts = near.numbers.slice(0, 8).flatMap((n) => (n.includes(".") ? [n] : [String(Number(n) - 1), n, String(Number(n) + 1)]));
   const far = [...new Set([...(d.params[param] ?? []), ...d.strings])].filter((s) => !own.includes(s)).slice(0, 60);
-  const texts = [own, fits, madeOf([...own, ...found], rng), counts, far, TYPICAL].map((g) => [...new Set(g)]).filter((g) => g.length > 0);
+  const days = daysLike([...own, ...far, ...fits]);
+  const texts = [own, fits, days, madeOf([...own, ...found], rng), counts, far, TYPICAL].map((g) => [...new Set(g)]).filter((g) => g.length > 0);
   const scales = [1, 10, 100, ...[...near.numbers, ...(d.numbers ?? [])].map(Number).filter((n) => /^10+$/.test(String(n)) && n > 100 && n <= 1e9)];
   const others = (d.numbers ?? []).filter((n) => !near.numbers.includes(n));
   const limits = around(near.numbers);
   const numbers = [limits, halves(scales), SMALL, around(others, 20)].filter((g) => g.length > 0);
-  return { own, limits, texts, numbers };
+  return { own, limits, texts, numbers, days };
 }
 
 /** One of every group in turn, so that a limit leaves none of them out. */
@@ -348,6 +387,10 @@ class Rows {
     }
   }
 
+  days(param: number): readonly string[] {
+    return this.stocks[param]!.days;
+  }
+
   /** The known values of a place, each worth a row of its own. */
   known(type: CanonicalType, param: number, max: { texts: number; numbers: number }): Canonical[] {
     if (valuesOf(type) !== undefined) return [];
@@ -549,6 +592,28 @@ export function sourceInputs(
         const count = numberAs(n.type, (s.type.t === "str" ? text.length : items.length) + more);
         return rows.row(rng, new Map([[s.path, s.type.t === "str" ? str(text) : list(items)], ...(count === undefined ? [] : [[n.path, count] as const])]));
       });
+    }
+  }
+
+  const free = places.filter((p) => p.type.t === "str" && valuesOf(p.type) === undefined);
+  const dated = free.flatMap((p) => rows.days(p.param).map((day) => [p, day] as const));
+  const added = numbers.slice(0, 2).flatMap((n) => STEPS.map((step) => [n, numberAs(n.type, step)] as const));
+  for (const [i, [p, day]] of dated.slice(0, MOST.days).entries()) {
+    // The days of a second date come in another order, so that both ends of a time span meet.
+    const second = free.find((o) => o !== p && !o.within && rows.days(o.param).length > 0);
+    const beside = second === undefined ? [] : [[second.path, str(rows.days(second.param)[(i * 7 + 3) % rows.days(second.param).length]!)] as const];
+    for (const [n, step] of added.length === 0 ? [[undefined, undefined] as const] : added) {
+      if (n !== undefined && step === undefined) continue;
+      add(p.param, (rng) => rows.row(rng, new Map([[p.path, str(day)], ...beside, ...(n === undefined ? [] : [[n.path, step!] as const])])));
+    }
+  }
+  const wide = sized.filter((s) => s.type.t === "str").flatMap((s) => numbers.map((n) => [s, n] as const)).slice(0, MOST.widths);
+  for (const [s, n] of wide) {
+    for (const text of WIDE) {
+      for (const length of lengthsOf(text)) {
+        const width = numberAs(n.type, length);
+        if (width !== undefined) add(n.param, (rng) => rows.row(rng, new Map([[s.path, str(text)], [n.path, width]])));
+      }
     }
   }
 

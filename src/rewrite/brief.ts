@@ -7,6 +7,7 @@ import { join, posix } from "node:path";
 import type { DefaultRegistry } from "../adapters/index.js";
 import { KitBuildError } from "../adapters/lang/kit.js";
 import { PythonToolError } from "../adapters/lang/python.js";
+import { adviceFor, librariesFor } from "../catalog/advice.js";
 import { trapsFor } from "../catalog/traps.js";
 import type { CommandContext } from "../toolkit-cli/command.js";
 import { languageName } from "../toolkit-cli/languages.js";
@@ -105,6 +106,8 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
     "Write only the files above. When you need another file, begin its name with the name of one of yours. Leave the files of others and the original as they are.",
   ];
   const traps = trapsFor(p.language, plan.to, code);
+  const advice = adviceFor(p.language, plan.to, code);
+  const libraries = librariesFor(p.language, plan.to, p.packages);
   const notes = readNotes(r);
   const long = p.part === "code" && p.files.some((x) => x.lines > LONG_FILE);
 
@@ -126,10 +129,11 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
   ];
   const below = [
     unread(ctx, r, p, f, call.length),
-    p.packages.length === 0 ? [] : [`Outside libraries of the original: ${few(p.packages, 20)}. When you choose one for ${to}, tell the others: ${command(ctx, r.root, 'note "<what for what>"')}`],
+    p.packages.length === 0 ? [] : [`Outside libraries of the original: ${few(p.packages, 20)}. When you choose one for ${to}, tell the others: ${command(ctx, r.root, 'note "<what for what>"')}`, ...libraries.map((l) => `  - ${l}`)],
     notes.length === 0 ? [] : ["Decisions that hold for every package:", ...notes.slice(-40).map((n) => `  - ${n}`), ...(notes.length > 40 ? [`  and ${count(notes.length - 40, "older one")} in ${HOME}/notes.md`] : [])],
     ["Rules:", ...rules.map((x) => `  - ${x}`)],
     traps.length === 0 ? [] : [`Calls in this code that behave differently in ${to}:`, ...traps.slice(0, 15).map((t) => `  - ${t}`)],
+    advice.length === 0 ? [] : [`What this code needs in ${to} to be exact and fast:`, ...advice.map((t) => `  - ${t}`)],
     p.tests.length === 0 ? [] : [`Tests of the original that show how it is used: ${few(p.tests, 5)}`],
     [
       "When the files are written:",
@@ -149,7 +153,7 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
       schema: "rewa.rewrite-brief/1", package: p.id, order: p.order, total: plan.packages.length, wave: p.wave, part: p.part, from: p.language, to: plan.to, status: s.status, files: p.files,
       uses: p.uses.map((u) => ({ package: u, status: state[u]!.status, files: byId.get(u)!.files.map((x) => x.to), ...(state[u]!.told === undefined ? {} : { told: state[u]!.told }) })), usedBy: p.usedBy,
       functions: call.map(({ unit, name, port, never, found }) => ({ ...unit, name, port, never, found })), notCalled: [...(p.uncalled ?? []), ...f.declared.filter((d) => d.error !== undefined).map((d) => ({ name: d.name, reason: d.error }))], ...(f.problem === undefined ? {} : { problem: f.problem }),
-      libraries: p.packages, notes, rules, traps, tests: p.tests, check,
+      libraries: p.packages, replacements: libraries, notes, rules, traps, advice, tests: p.tests, check,
     },
   };
 }

@@ -146,7 +146,7 @@ export class Sandbox {
     const dir = join(runDir, "output");
     const source = resolve(opts.sourceDir);
     if (overlaps(source, dir) || overlaps(dir, source)) {
-      throw new Error(`sandbox ${dir} overlaps the source checkout ${source}`);
+      throw new Error(`the folder for the runs, ${dir}, overlaps the source checkout ${source}. Choose one outside of it with --runs-dir`);
     }
     mkdirSync(dir, { recursive: true });
     const audit = opts.audit ?? new AuditLog(join(runDir, "audit.jsonl"), opts.runId);

@@ -2,7 +2,7 @@
 // The full Differ example suite is task 8.2 (tests/engine/differ.test.ts).
 
 import { describe, expect, it } from "vitest";
-import { decimal, float, int, list, map, set, str, type Canonical } from "../../src/engine/canonical.js";
+import { decimal, float, int, list, map, nul, object, set, str, type Canonical } from "../../src/engine/canonical.js";
 import { type NumericPolicy, diffValues, intBoundsFromTypeMap, normalizeDecimal } from "../../src/engine/numeric-policy.js";
 
 const exact: NumericPolicy = {};
@@ -48,6 +48,23 @@ describe("exact mode", () => {
     expect(kind(set([int(1), decimal("2.50")]), set([decimal("2.5"), int(1)]))).toBeUndefined();
     expect(kind(map([[str("a"), float(-0)]]), map([[str("a"), float(0)]]))).toBe("value");
     expect(kind(set([int(1)]), set([int(1), int(2)]))).toBe("value");
+  });
+});
+
+describe("a port whose objects have a place for every property", () => {
+  const item = (...fields: [string, Canonical][]): Canonical => object(fields);
+  const places: NumericPolicy = { nullIsMissing: true };
+
+  it("may show null for one that the original does not have, at any depth", () => {
+    expect(kind(item(["id", str("a")]), item(["id", str("a")], ["note", nul]), places)).toBeUndefined();
+    expect(kind(list([item(["of", item()])]), list([item(["of", item(["note", nul])])]), places)).toBeUndefined();
+    expect(kind(item(["id", str("a")]), item(["id", str("a")], ["note", nul]))).toBe("value");
+  });
+
+  it("still differs in every other way", () => {
+    expect(kind(item(["note", nul]), item(), places)).toBe("value");
+    expect(kind(item(["id", str("a")]), item(["id", str("a")], ["note", str("")]), places)).toBe("value");
+    expect(kind(map([[str("a"), str("x")]]), map([[str("a"), str("x")], [str("b"), nul]]), places)).toBe("value");
   });
 });
 

@@ -274,6 +274,7 @@ function pairOf(source: Source, target: Target): AdapterPair {
     ...(target.utf8Text === undefined ? {} : { utf8Text: target.utf8Text }),
     ...(target.sortedTables === undefined ? {} : { sortedTables: target.sortedTables }),
     ...(source.scanner === undefined ? {} : { scanner: source.scanner }),
+    ...(target.undefined ? {} : { nullIsMissing: true }),
     ...(source.endlessInts === undefined || target.int === "unbounded" ? {} : { endlessInts: source.endlessInts }),
   };
 }

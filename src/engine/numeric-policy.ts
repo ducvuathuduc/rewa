@@ -58,6 +58,8 @@ export interface NumericPolicy {
   tolerance?: FloatToleranceSpec;
   /** Target integer range; absent when the target integer is unbounded or the pair declares none. */
   intBounds?: IntBounds;
+  /** `AdapterPair.nullIsMissing`. */
+  nullIsMissing?: true;
 }
 
 export type ValueDiffKind = "overflow" | "type" | "value";
@@ -266,8 +268,12 @@ export function diffValues(s: Canonical, t: Canonical, policy: NumericPolicy, pa
     }
     case "set":
       return bagDiff(s, t, s.v, (t as typeof s).v, policy, path);
-    case "map":
-      return bagDiff(s, t, entryItems(s.v), entryItems((t as typeof s).v), policy, path);
+    case "map": {
+      const given = (t as typeof s).v;
+      const has = (k: Canonical): boolean => s.v.some(([own]) => canonicalEquals(own, k));
+      const known = policy.nullIsMissing && s.object && (t as typeof s).object ? given.filter(([k, v]) => v.t !== "null" || has(k)) : given;
+      return bagDiff(s, t, entryItems(s.v), entryItems(known), policy, path);
+    }
     case "datetime": {
       const o = (t as typeof s).v;
       return leaf(BigInt(s.v.ms) === BigInt(o.ms) && (s.v.zone === undefined || o.zone === undefined || s.v.zone === o.zone));

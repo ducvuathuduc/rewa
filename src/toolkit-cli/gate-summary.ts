@@ -141,6 +141,8 @@ function nextStep(r: PackageGateResult, f: GateFacts): string | undefined {
   }
   const threw = r.notChecked.filter((n) => n.allFailed);
   if (threw.length > 0) return `add one test to the original that calls ${cut(names(threw), 300)} with a valid value written as a literal, then ${f.again}.`;
+  const same = r.notChecked.filter((n) => n.oneAnswer);
+  if (same.length > 0) return `add one test to the original that calls ${cut(names(same), 300)} with a value that gives another answer, then ${f.again}.`;
   if (r.notChecked.length === 0) return `make the original run here, then ${f.again}.`;
   return "nothing to fix from this result. Report the names above as unchecked, or cover them with tests in the port.";
 }

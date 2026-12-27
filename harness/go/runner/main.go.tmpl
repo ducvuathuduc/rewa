@@ -35,6 +35,8 @@
 // map[any]any, set -> map[any]struct{}). Encoding: a nil slice or map is an empty
 // list, map or set; a time.Time carries its zone name unless it is UTC; *big.Int
 // is an int; a struct is an object with the names encoding/json gives its fields.
+// A type of the port that reads or writes JSON itself does so here too, and a
+// pointer to a pointer tells null from a field that is missing.
 //
 // With list.go.tmpl next to it the binary runs an original written in Go; see `original`.
 package main
@@ -341,6 +343,94 @@ func decodeAny(w wire, depth int) (any, error) {
 	return nil, cannot("unknown Canonical tag %q", w.T)
 }
 
+var (
+	readerType = reflect.TypeFor[json.Unmarshaler]()
+	writerType = reflect.TypeFor[json.Marshaler]()
+)
+
+// reads: a type of the port, or of a library it uses, with its own UnmarshalJSON.
+func reads(t reflect.Type) bool {
+	return t.Kind() != reflect.Interface && t.Kind() != reflect.Pointer && t != timeType && t != bigIntType && reflect.PointerTo(t).Implements(readerType)
+}
+
+// jsonText is a value as JSON; not ok when JSON has no text for it.
+func jsonText(w wire) (string, bool) {
+	switch w.T {
+	case "null", "undefined":
+		return "null", true
+	case "bool":
+		return string(w.V), true
+	case "int", "float", "str", "decimal", "bytes":
+		s, err := payloadString(w)
+		if err != nil || (w.T == "float" && (s == "nan" || s == "inf" || s == "-inf")) {
+			return "", false
+		}
+		if w.T == "int" || w.T == "float" {
+			return s, true
+		}
+		text, err := json.Marshal(s)
+		return string(text), err == nil
+	case "datetime":
+		tm, err := decodeTime(w)
+		if err != nil {
+			return "", false
+		}
+		text, err := json.Marshal(tm)
+		return string(text), err == nil
+	case "list", "set":
+		ms, err := members(w)
+		out := make([]string, len(ms))
+		for i, m := range ms {
+			text, ok := jsonText(m)
+			if !ok {
+				return "", false
+			}
+			out[i] = text
+		}
+		return "[" + strings.Join(out, ",") + "]", err == nil
+	case "map":
+		ps, err := pairs(w)
+		out := make([]string, len(ps))
+		for i, p := range ps {
+			key, ok := jsonText(p[0])
+			value, also := jsonText(p[1])
+			if !ok || !also || p[0].T != "str" {
+				return "", false
+			}
+			out[i] = key + ":" + value
+		}
+		return "{" + strings.Join(out, ",") + "}", err == nil
+	}
+	return "", false
+}
+
+// asWritten is what a type with its own MarshalJSON writes.
+func asWritten(v any) any {
+	switch x := v.(type) {
+	case nil:
+		return tagOnly{"null"}
+	case bool:
+		return tagged{"bool", x}
+	case float64:
+		return tagged{"float", floatText(x)}
+	case string:
+		return tagged{"str", x}
+	case []any:
+		out := make([]any, len(x))
+		for i, m := range x {
+			out[i] = asWritten(m)
+		}
+		return tagged{"list", out}
+	case map[string]any:
+		out := make([]any, 0, len(x))
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			out = append(out, []any{tagged{"str", k}, asWritten(x[k])})
+		}
+		return object{"map", out, true}
+	}
+	return tagOnly{"null"}
+}
+
 func decode(w wire, t reflect.Type, depth int) (reflect.Value, error) {
 	if depth > maxValueDepth+1 {
 		return reflect.Value{}, cannot("value nests deeper than %d levels", maxValueDepth)
@@ -359,9 +449,25 @@ func decode(w wire, t reflect.Type, depth int) (reflect.Value, error) {
 		}
 		return out, nil
 	}
+	if reads(t) {
+		text, ok := jsonText(w)
+		if !ok {
+			return reflect.Value{}, cannot("%s reads JSON, which has no text for this %s", t, w.T)
+		}
+		out := reflect.New(t)
+		if err := out.Interface().(json.Unmarshaler).UnmarshalJSON([]byte(text)); err != nil {
+			return reflect.Value{}, cannot("%s cannot be built as %s: %v", w.T, t, err)
+		}
+		return out.Elem(), nil
+	}
 	if w.T == "null" || w.T == "undefined" {
 		switch t.Kind() {
-		case reflect.Pointer, reflect.Slice, reflect.Map:
+		case reflect.Pointer:
+			if w.T == "null" && t.Elem().Kind() == reflect.Pointer {
+				return reflect.New(t.Elem()), nil
+			}
+			return reflect.Zero(t), nil
+		case reflect.Slice, reflect.Map:
 			return reflect.Zero(t), nil
 		}
 		return reflect.Value{}, cannot("%s cannot be built as %s", w.T, t)
@@ -574,6 +680,13 @@ func encode(v reflect.Value, depth int) (any, error) {
 	if t == bigIntType {
 		n := v.Interface().(big.Int)
 		return tagged{"int", n.String()}, nil
+	}
+	if !original && t.PkgPath() != "" && t.Implements(writerType) {
+		var x any
+		text, err := v.Interface().(json.Marshaler).MarshalJSON()
+		if err == nil && json.Unmarshal(text, &x) == nil {
+			return asWritten(x), nil
+		}
 	}
 	switch v.Kind() {
 	case reflect.Bool:

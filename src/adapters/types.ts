@@ -202,6 +202,8 @@ export interface AdapterPair {
   sortedTables?: true;
   /** The target keeps text as UTF-8, which has no place for half of a surrogate pair: U+FFFD there equals it. */
   utf8Text?: true;
+  /** An object of the port has a place for each of its properties: null there stands for one that the object of the original does not have. */
+  nullIsMissing?: true;
   /** Whole numbers of the original grow without end, whatever they count, and those of the port may not (`pastTheEnd`). */
   endlessInts?: true;
   toolchains: ToolchainReq[];

@@ -52,6 +52,7 @@ import { type DifferOptions, compareCase, differOptions, utf8Observation } from 
 import { LAST_DIGITS } from "./numeric-policy.js";
 import { authoredMessages } from "../adapters/authored.js";
 import { cannotHold } from "../adapters/limits.js";
+import { canonicalEquals } from "./canonical.js";
 import { fixtureEvidence } from "./fixture-file.js";
 import { type FuzzPlan, planForSource, unrepresentableDivergences } from "./fuzzer.js";
 import { GATE_ENGINE, type GateDecision, type GateInput, decideVerdict, stubCheck } from "./parity-gate.js";
@@ -92,7 +93,7 @@ export interface EngineRunOptions {
   /** Directory of the ported Unit; passed to the Target_Adapter and read for the Stub_Gate and the patch. */
   portDir: string;
   /** The Adapter_Pair's name and tables. */
-  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text" | "sortedTables" | "endlessInts">;
+  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text" | "sortedTables" | "endlessInts" | "nullIsMissing">;
   /** Validated run configuration (`loadRunConfig`). */
   config: RunConfig;
   sandbox: Sandbox;
@@ -305,9 +306,10 @@ export function sourceOutcomes(entries: readonly TraceEntry[]): { returned: numb
 
 /** Whether many different inputs all gave one answer and changed nothing. */
 function sameEveryTime(entries: readonly TraceEntry[]): boolean {
-  const answers = entries.flatMap((e) => ("obs" in e ? [e.obs] : []));
-  const [first] = answers.map(answerText);
-  return answers.length > 8 && answers.every((o) => o.mutated.length === 0 && answerText(o) === first);
+  const seen = entries.flatMap((e) => ("obs" in e ? [e] : []));
+  const [first] = seen.map((e) => answerText(e.obs));
+  const changed = ({ obs, args }: (typeof seen)[number]): boolean => obs.mutated.some((m) => args[m.position] === undefined || !canonicalEquals(m.value, args[m.position]!));
+  return seen.length > 8 && seen.every((e) => !changed(e) && answerText(e.obs) === first);
 }
 const answerText = (o: Observation): string => JSON.stringify([o.kind === "return" ? o.value : o.error, o.stdout]);
 
@@ -388,6 +390,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       ...(signature.params.length > 0 && sameEveryTime(final?.entries ?? []) ? { oneAnswer: true } : {}),
       ...(signature.calls === undefined ? {} : { calls: signature.calls }),
       ...((untried) => (untried.length === 0 ? {} : { untried }))(untriedForms(signature.params.map((p) => p.name), final?.entries ?? [])),
+      ...(final === undefined ? {} : { outcomes: sourceOutcomes(final.entries) }),
       ...(rr?.status !== "replayed" || rr.pastTheEnd === undefined ? {} : { pastTheEnd: endOf(rr.pastTheEnd) }),
       traceDigest: final?.digest ?? "",
       entries: final?.entries ?? [],
@@ -625,6 +628,8 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
     const gate = decideVerdict({ ...gateBase, buildExitCode: replayRes.buildExitCode, replayed: 0, divergences: 0, nondeterminism: 0 });
     return finish(gate.verdict, gate, { plan, replayRes, stubHits: hits, buildExitCode: replayRes.buildExitCode, buildTail: replayRes.buildTail });
   }
+
+  if (replayRes.noTextFor !== undefined) notes.push(`${replayRes.noTextFor} input(s) made by REWA are left out: a type of the port reads JSON, which has no text for NaN or an infinity`);
 
   // ---- 4b. the same calls in one process, when an answer depends on earlier calls
   let inOrder: Divergence[] = [];

@@ -792,10 +792,16 @@ class Added {
     const plain = units.length === variants.length;
     const named1 = plain ? units : units.filter((v) => !NULLS.test(v.name));
     const byName = named1.length === 0 ? nothing : `let labels = [${named1.map((v) => `(${text(v.label)}, ${shown ? `::std::string::ToString::to_string(&${d.name}::${v.name})` : `::std::string::String::from(${text(v.label)})`}, ${plain && variants.some((x) => x.number) ? `${d.name}::${v.name} as i64` : "::std::i64::MIN"})`).join(", ")}]; ${RESULT}::Ok(match ${W}::variant(v, ${text(d.name)}, &labels)? { ${named1.map((v, i) => `${i === named1.length - 1 ? "_" : i} => ${d.name}::${v.name}`).join(", ")} })`;
+    const single = variants.filter((v) => v.tuple?.length === 1);
+    const take = (v: Variant): string => `if let ${RESULT}::Ok(x) = ${W}::inner(v, ${text(v.label)}) { return ${RESULT}::Ok(${d.name}::${v.name}(x)); }`;
+    // 2.0 is a `Number(f64)` and 2 an `Int(i64)`, in whatever order the two stand: each type also reads the other kind of number.
+    const holding = (names: RegExp): string => single.filter((v) => v.tuple![0]!.k === "path" && names.test((v.tuple![0] as { name: string }).name)).map(take).join(" ");
+    const exact = [["Float", holding(/^f(?:32|64)$/)], ["Int", holding(/^[iu](?:8|16|32|64|128|size)$/)]];
     return fn([
       ...units.filter((v) => !plain && NULLS.test(v.name)).slice(0, 1).map((v) => `if ${W}::is_null(v) { return ${RESULT}::Ok(${d.name}::${v.name}); }`),
       ...variants.filter((v) => v.fields !== undefined).map((v) => `if let ${RESULT}::Ok(x) = (|| { ${named(`variant(v, ${text(d.name)}, ${text(v.label)})`, `${d.name}::${v.name}`, v.fields!)} })() { return ${RESULT}::Ok(x); }`),
-      ...variants.filter((v) => v.tuple?.length === 1).map((v) => `if let ${RESULT}::Ok(x) = ${W}::inner(v, ${text(v.label)}) { return ${RESULT}::Ok(${d.name}::${v.name}(x)); }`),
+      ...(exact.every(([, code]) => code !== "") ? exact.map(([kind, code]) => `if let ${W}::J::${kind}(_) = *v { ${code} }`) : []),
+      ...single.map(take),
       ...variants.filter((v) => (v.tuple?.length ?? 0) > 1).map((v) => tuple(`${d.name}::${v.name}`, v.tuple!.length)),
       byName,
     ].join(" "));
@@ -1057,6 +1063,7 @@ export const rust: LanguageKit = {
     "When the original can throw, return Result<T, (&'static str, String)> with the error name and the exact message. An error enum of your own works too, when its variants carry those names. A panic fails the check.",
     "Borrowed parameters (&str, &[T], Option<&T>), narrower integers and impl AsRef<str> are accepted. An argument the original changes in place is &mut.",
     "Objects are structs with the original names in snake_case, and Option for what may be missing. A value of several types is an enum with one variant per type.",
+    "A field that can be missing and also null is an Option. Take Option<Option<T>> when the original tells the two apart: None is missing, Some(None) is null.",
     "A class is a struct with private fields and `pub fn new`. Each getter and each public field of the original is a method with `&self`. A `new` that can fail returns a Result.",
   ],
 };

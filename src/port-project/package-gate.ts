@@ -102,6 +102,8 @@ export interface NotChecked {
   cases?: number;
   /** Every recorded call fails in the original, so only its error path was seen. */
   allFailed?: true;
+  /** Every recorded call gives the same answer in the original. */
+  oneAnswer?: true;
   report?: string;
 }
 
@@ -133,10 +135,16 @@ const enumNote = (names: readonly string[]): string[] =>
   names.length === 0 ? [] : [`${names.join(", ")}: an enum is compared through the functions that take or return it, not by its own names`];
 const errorNote = (names: readonly string[]): string[] =>
   names.length === 0 ? [] : [`${names.join(", ")}: an error class is compared through the calls that throw it`];
-const oneAnswerNote = (names: readonly string[]): string[] =>
-  names.length === 0 ? [] : [`${names.join(", ")}: every input gave the same answer in the original, so this says little about the port. Add a test there with the values it looks for`];
+/** Not a match: a port of such a function that ignores its input would give the same answers. */
+const oneAnswer = (api: string, cases: number): NotChecked =>
+  ({ api, cases, oneAnswer: true, reason: `all ${cases} inputs gave the same answer in the original, so a port that ignores its input would match too` });
 const lastDigitsNote = (names: readonly string[]): string[] =>
   names.length === 0 ? [] : [`${names.join(", ")}: numbers are compared to ${LAST_DIGITS.value} significant digits, because every language rounds powers and functions such as sin its own way`];
+/** A function behind a strict check: most made-up calls end at its first lines, and a mistake further down may not show. */
+const fewAnswersNote = (found: readonly { name: string; report: ParityReport }[]): string[] => found.flatMap(({ name, report: { outcomes } }) => {
+  const all = (outcomes?.returned ?? 0) + (outcomes?.threw ?? 0);
+  return outcomes === undefined || outcomes.returned === 0 || outcomes.returned * 4 >= all ? [] : [`${name}: only ${outcomes.returned} of ${all} calls gave an answer, the others threw an error. Add calls with more values it accepts to the tests of the original`];
+});
 /** One sentence for all functions, with one call as the example. */
 const pastTheEndNote = (pair: AdapterPair, found: readonly { name: string; report: ParityReport }[]): string[] => {
   if (found.length === 0) return [];
@@ -237,7 +245,9 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
   if (r.step !== undefined) return { ...stopped(r.step, r.reason ?? "not accepted"), evidence: r.evidence };
   const apis = Object.entries(r.apis ?? { [`cli:${r.bin}`]: { cases: r.replayed ?? 0, differences: r.differences ?? 0 } });
   const calls = r.differences === 0 ? new Map<string, GateExample[]>() : recordedDifferences(r.evidence, `cli:${r.bin}`);
-  const units = apis.map(([api, n]): GateRow => ({
+  const same = new Set(r.oneAnswer ?? []);
+  const dull = apis.filter(([api, n]) => n.differences === 0 && same.has(api)).map(([api, n]) => oneAnswer(api, n.cases));
+  const units = apis.filter(([api, n]) => n.differences > 0 || !same.has(api)).map(([api, n]): GateRow => ({
     api,
     verdict: n.differences === 0 ? "parity" : "failed",
     cases: n.cases,
@@ -246,7 +256,6 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
   const notes = [
     ...(r.neverRan === undefined ? [] : [`no case ran ${r.neverRan.join(", ")} of the port`]),
     ...Object.entries(r.notCompared ?? {}).map(([api, n]) => `${n === 1 ? "1 test call" : `${n} test calls`} of ${api} not compared: a value outside its declared types`),
-    ...oneAnswerNote(r.oneAnswer ?? []),
     ...lastDigitsNote(r.approximate ?? []),
     ...Object.entries(r.endless ?? {}).map(([api, n]) => `${api} did not return within a second in the original for ${n === 1 ? "1 generated input" : `${n} generated inputs`}; ${n === 1 ? "it was" : "these were"} left out`),
     ...Object.entries(r.leftOut ?? {}).map(([api, names]) => neverGiven(api, names)),
@@ -255,7 +264,7 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
     ...((r.nativeSkipped ?? 0) > 0 ? [`${r.nativeSkipped} of the port's own Go tests are skipped`] : []),
   ];
   return {
-    ...finished(units, [], r.accepted ? "passed" : "failed"),
+    ...finished(units, dull, !r.accepted ? "failed" : dull.length > 0 ? "incomplete" : "passed"),
     ...(r.accepted || (r.differences ?? 0) > 0 ? {} : { reason: r.reason ?? "not accepted" }),
     evidence: r.evidence,
     ...(notes.length === 0 ? {} : { notes }),
@@ -403,7 +412,7 @@ function simplestFirst(calls: readonly (GateExample & { real?: boolean })[]): Ga
 
 const signOnly = (c: GateExample): boolean => c.original !== c.port && c.original.replace(/-0(?![\d.])/g, "0") === c.port.replace(/-0(?![\d.])/g, "0");
 
-/** A recorded value as code. `js` marks what only JavaScript tells apart: a bigint from a number, a Map from an object. */
+/** A recorded value as code. `js` marks what only JavaScript tells apart: a bigint from a number, a Map from an object. It has one kind of number, where the others tell 2 from 2.0. */
 function valueText(c: Canonical, js: boolean): string {
   const each = (v: readonly Canonical[]): string => v.map((x) => valueText(x, js)).join(", ");
   switch (c.t) {
@@ -413,7 +422,7 @@ function valueText(c: Canonical, js: boolean): string {
     case "int":
       return js ? `${c.v}n` : c.v;
     case "float":
-      return { nan: "NaN", inf: "Infinity", "-inf": "-Infinity" }[c.v] ?? c.v;
+      return { nan: "NaN", inf: "Infinity", "-inf": "-Infinity" }[c.v] ?? (js || !/^-?\d+$/.test(c.v) ? c.v : `${c.v}.0`);
     case "str":
       return JSON.stringify(c.v);
     case "bytes":
@@ -481,6 +490,9 @@ export function example(name: string, d: Divergence, js: boolean, combos: number
     original += ` (${kinds ? v.sourceType : v.sourceText})`;
     port += ` (${kinds ? v.targetType : v.targetText})`;
   }
+  // The same text on both sides hides what differs: the name under which a port gives its error.
+  const e = d.detail?.error;
+  if (original === port && e !== undefined && d.target.kind === "throw") port += `, as ${e.targetKind} and not as ${e.expectedTargetKind}`;
   [original, port] = nearDifference(original, port, TEXT_MAX);
   const call = callText(name, d.case, js, at);
   if (at !== undefined) return { call, original, port, real: d.shrunkFrom !== undefined || d.origin === "real" };
@@ -503,6 +515,7 @@ function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): Ga
   const name = unit.symbol === "default" ? api : unit.symbol;
   const cases = rep.counts.replayed + rep.divergences.filter((d) => d.kind === "unrepresentable").length;
   const files = { report, ...(run.tracePath === undefined ? {} : { trace: run.tracePath }) };
+  if (run.verdict === "parity" && rep.oneAnswer === true) return { ...oneAnswer(api, cases), report };
   if (run.verdict === "parity") return { api, verdict: "parity", cases, ...files, ...(run.files.patch === undefined ? {} : { patch: run.files.patch.patchPath }) };
   if (run.verdict !== "failed" || run.failingCheck === "no cases") {
     const threw = rep.reason.startsWith("every recorded Case threw");
@@ -591,23 +604,20 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, units.length) }, worker));
-  const named = (which: (report: ParityReport) => boolean): string[] => units.flatMap(({ api }) => {
-    const run = runs.get(api)?.run;
-    return run?.status === "verdict" && which(run.report) ? [api] : [];
-  });
   // A form of input that never ran is a gap like a function that never ran.
   for (const { api } of units) {
     const run = runs.get(api)?.run;
     if (run?.status !== "verdict" || (run.verdict !== "parity" && run.report.divergenceCount === 0)) continue;
     for (const u of run.report.untried ?? []) notChecked.push({ api: `${api} with ${u.place} as ${u.form}`, reason: `none of the ${u.inputs} inputs of this form could be used: ${u.reason}` });
   }
+  const reports = units.flatMap(({ api }) => {
+    const run = runs.get(api)?.run;
+    return run?.status === "verdict" ? [{ name: api, report: run.report }] : [];
+  });
   notes.push(
-    ...oneAnswerNote(named((r) => r.oneAnswer === true)),
-    ...lastDigitsNote(named((r) => r.numericPolicy.kind === "digits")),
-    ...pastTheEndNote(o.pair, units.flatMap(({ api }) => {
-      const run = runs.get(api)?.run;
-      return run?.status === "verdict" && run.report.pastTheEnd !== undefined ? [{ name: api, report: run.report }] : [];
-    })),
+    ...fewAnswersNote(reports),
+    ...lastDigitsNote(reports.filter((r) => r.report.numericPolicy.kind === "digits").map((r) => r.name)),
+    ...pastTheEndNote(o.pair, reports.filter((r) => r.report.pastTheEnd !== undefined)),
   );
   return { ...gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked), ...(notes.length === 0 ? {} : { notes }) };
 }

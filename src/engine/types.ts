@@ -306,6 +306,8 @@ export interface ParityReport {
   calls?: number;
   /** Forms of input that were made and that the original could not take, so a port that is wrong for one of them is not noticed. */
   untried?: Untried[];
+  /** How many recorded calls gave an answer and how many an error. */
+  outcomes?: { returned: number; threw: number };
   /** Calls left out because the port's whole numbers end before the original's: how many, and one of them. */
   pastTheEnd?: { stops: number; goesOn: number; args: Canonical[] };
   /** Digest of the final Trace_File; "" when none was written. */

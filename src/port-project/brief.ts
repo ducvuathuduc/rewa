@@ -146,7 +146,7 @@ function traps(pair: AdapterPair, code: string): string[] {
   const list = (head: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`${head}:\n${lines.map((line) => `  - ${line}`).join("\n")}`]);
   return [
     ...list(`Calls in this source that behave differently in ${title}`, trapsFor(pair.sourceLang, pair.targetLang, code)),
-    ...list(`What this code needs in ${title} to be exact and fast`, adviceFor(pair.targetLang, code)),
+    ...list(`What this code needs in ${title} to be exact and fast`, adviceFor(pair.sourceLang, pair.targetLang, code)),
   ];
 }
 

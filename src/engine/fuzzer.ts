@@ -252,7 +252,12 @@ function limits(type: CanonicalType, numbers: readonly string[], max?: number): 
   if (allowed(type) !== undefined) return [];
   if (type.t === "float") return around(numbers, max).map((n) => float(type.single ? Math.fround(n) : n));
   if (type.t === "int") return around(numbers.filter((s) => !s.includes(".")), max).filter((n) => Number.isSafeInteger(n) && (type.range === undefined || BigInt(n) >= BigInt(type.range.min) && BigInt(n) <= BigInt(type.range.max))).map((n) => int(BigInt(n)));
-  if (type.t === "str") return around(numbers.filter((s) => !s.includes(".") && Number(s) > 2 && Number(s) < LONGEST.str), max).map((n) => str("a".repeat(n)));
+  if (type.t === "str") {
+    const lengths = numbers.filter((s) => !s.includes(".") && Number(s) > 2 && Number(s) < LONGEST.str);
+    // As long in characters, and longer in bytes or in UTF-16 units.
+    const wide = lengths.slice(0, 8).flatMap((s) => ["\u00e9", "\u{1F600}"].map((c) => c.repeat(Number(s))));
+    return [...around(lengths, max).map((n) => "a".repeat(n)), ...wide].map((s) => str(s));
+  }
   return [];
 }
 
@@ -515,6 +520,10 @@ function alike(types: readonly CanonicalType[]): [number, number][] {
   return texts.flatMap((a, i) => texts.flatMap((b, j): [number, number][] => (j > i && a !== undefined && a === b ? [[i, j]] : []))).slice(0, EQUAL_PAIRS);
 }
 
+/** Some languages call a number and its own text equal, and others put one before the other. */
+const isNumberOrText = (t: CanonicalType): boolean => t.t === "union" && t.of.some((m) => m.t === "str" && allowed(m) === undefined) && t.of.some((m) => m.t === "float" || m.t === "int");
+const numberIn = (t: CanonicalType, n: string): Canonical | undefined => (t.t === "union" && t.of.some((m) => m.t === "float") ? float(Number(n)) : /^-?\d+$/.test(n) ? int(n) : undefined);
+
 /** Known texts, one per shape, with two neighbouring parts of one kind made equal or swapped, and with a leading zero. Every text gets its turn. */
 function partEdits(words: readonly string[]): string[] {
   const shapes = new Map(words.map((w) => [w.replace(/\d+/g, "0").replace(/\p{L}+/gu, "a"), w]));
@@ -657,6 +666,13 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
     add("related", args, param);
   };
   for (const [i, j] of alike(params.map((p) => p.type))) related(j, (args) => (args[j] = args[i]));
+  const loose = params.flatMap((p, i) => (isNumberOrText(p.type) ? [i] : [])).slice(0, 3);
+  for (const a of loose) {
+    for (const b of loose) {
+      if (a === b) continue;
+      for (const n of ["-1", "10", "1.5"]) related(b, (args) => { args[a] = str(n); args[b] = numberIn(params[b]!.type, n) ?? args[a]!; });
+    }
+  }
   /** Values with two equal parts, for every two parts of one type: of an object, of a tuple, and of either inside a list. */
   const twins = (type: CanonicalType, known: readonly string[] | undefined): ((rng: Prng) => Canonical)[] => {
     if (type.t !== "map" && type.t !== "list") return [];

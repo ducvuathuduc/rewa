@@ -34,10 +34,10 @@ export const PY_GO_TYPE_MAP: readonly TypeMapRow[] = [
 ];
 
 export const PY_GO_ERROR_MAP: readonly ErrorMapRow[] = [
-  { source: "ValueError", target: "ErrValue" },
-  { source: "TypeError", target: "ErrType" },
-  { source: "KeyError", target: "ErrKey" },
-  { source: "ZeroDivisionError", target: "panic ErrDivByZero" },
+  { source: "ValueError", target: "ErrValue", accepts: ["panic ErrValue", "error"] },
+  { source: "TypeError", target: "ErrType", accepts: ["panic ErrType"] },
+  { source: "KeyError", target: "ErrKey", accepts: ["panic ErrKey"] },
+  { source: "ZeroDivisionError", target: "panic ErrDivByZero", accepts: ["ErrDivByZero"] },
   { source: "timeout", target: "timeout" },
 ];
 
@@ -52,6 +52,7 @@ export function pyGoPair(): AdapterPair {
     target: () => createGoTargetAdapter({ errorMap }),
     typeMap: PY_GO_TYPE_MAP.map((r) => ({ ...r })),
     utf8Text: true,
+    nullIsMissing: true,
     endlessInts: true,
     sortedTables: true,
     errorMap,

@@ -48,7 +48,7 @@ export interface DifferOptions {
 }
 
 /** Differ options for one Unit from its Adapter_Pair and the run configuration. */
-export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "utf8Text" | "endlessInts">, config: RunConfig, unit: string): DifferOptions {
+export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "utf8Text" | "endlessInts" | "nullIsMissing">, config: RunConfig, unit: string): DifferOptions {
   const t = config.floatTolerance[unit];
   const intBounds = intBoundsFromTypeMap(pair.typeMap);
   return {
@@ -56,6 +56,7 @@ export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "
     policy: {
       ...(t === undefined ? {} : { tolerance: { kind: t.kind, value: t.value } }),
       ...(intBounds === undefined ? {} : { intBounds }),
+      ...(pair.nullIsMissing === undefined ? {} : { nullIsMissing: pair.nullIsMissing }),
     },
     messageMatching: matchesMessages(config, unit),
     ...(pair.utf8Text === undefined ? {} : { utf8Text: pair.utf8Text }),
@@ -202,9 +203,12 @@ export function pastTheEnd(c: CaseComparison, opts: DifferOptions): "stops" | "g
   return difference(c, opts) === undefined ? undefined : stops ? "stops" : "goes on";
 }
 
+/** A type of the port that reads its values as JSON never meets NaN or an infinity. */
+export const noTextFor = (c: CaseComparison): boolean => c.origin === "generated" && c.target.kind === "missing" && / reads JSON, which has no text for this /.test(c.target.reason);
+
 /** Compare one Case. Returns its one Divergence, or undefined when the Observations agree. */
 export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence | undefined {
-  return pastTheEnd(c, opts) === undefined ? difference(c, opts) : undefined;
+  return pastTheEnd(c, opts) === undefined && !noTextFor(c) ? difference(c, opts) : undefined;
 }
 
 function difference(c: CaseComparison, opts: DifferOptions): Divergence | undefined {

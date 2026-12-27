@@ -1,4 +1,5 @@
 import { parser } from "@lezer/rust";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,8 +22,38 @@ export function rustToolchain(): ToolchainReq {
     adapter: "target", name: "rustc", versionQuery: { command: "rustc", args: ["--version"] },
     installHint: "Put a local Rust toolchain with rustc and a working native linker on PATH.",
     envVars: [...buildVars, "RUSTUP_AUTO_INSTALL"],
-    probe: rustLinkProbe,
+    probe: linksHere,
   };
+}
+
+/**
+ * Why rustc cannot link here, after a look at the other installed toolchains:
+ * the default one of Windows needs a linker from Microsoft, and the GNU one
+ * brings its own. One that links is used from then on.
+ */
+async function linksHere(): Promise<string | undefined> {
+  const problem = await rustLinkProbe();
+  const other = problem === undefined ? undefined : linkingToolchain(process.env);
+  if (other === undefined) return problem;
+  process.env.RUSTUP_TOOLCHAIN = other;
+  linkProbe = Promise.resolve(undefined);
+  return undefined;
+}
+
+/** The first other toolchain of `rustup toolchain list` that compiles and links a program. */
+export function linkingToolchain(env: NodeJS.ProcessEnv): string | undefined {
+  const quiet = { ...env, RUSTUP_AUTO_INSTALL: "0" };
+  const list = spawnSync("rustup", ["toolchain", "list"], { env: quiet, encoding: "utf8", timeout: 10000, windowsHide: true });
+  if (list.status !== 0) return undefined;
+  const others = list.stdout.split(/\r?\n/).filter((l) => l.trim() !== "" && !/\((?:.*\b)?active\b/.test(l)).map((l) => l.trim().split(/\s/)[0]!);
+  const dir = mkdtempSync(join(tmpdir(), "rewa-rust-probe-"));
+  try {
+    writeFileSync(join(dir, "probe.rs"), "fn main() {}\n");
+    return others.slice(0, 4).find((name) =>
+      spawnSync("rustc", ["--edition=2021", "probe.rs", "-o", `probe-${others.indexOf(name)}.exe`], { cwd: dir, env: { ...quiet, RUSTUP_TOOLCHAIN: name }, timeout: 60000, windowsHide: true }).status === 0);
+  } finally {
+    removeTemp(dir);
+  }
 }
 
 let linkProbe: Promise<string | undefined> | undefined;

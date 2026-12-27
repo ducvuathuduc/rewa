@@ -76,7 +76,7 @@ describe.runIf(rustLinks())("a class of a Python original in Rust", () => {
   it("fails for a mistake that shows only after some calls, and for another default", () => {
     const [status, verdicts, r] = shop(["let e = self.items.remove(self.at(key)?);\n        let value = e.1;\n        self.items.push(e);\n        Some(value)", "Some(self.items[self.at(key)?].1)"]);
     expect([status, verdicts["LruCache.put"], verdicts["LruCache.keys"]]).toEqual([1, "parity", "failed"]);
-    expect(first(r, "LruCache.keys")).toEqual({ call: 'new LruCache().put("", 0).put("a", 1).get("").keys()', original: 'returns ["a", ""]', port: 'returns ["", "a"]' });
+    expect(first(r, "LruCache.keys")).toEqual({ call: 'new LruCache().put("", 0.0).put("a", 1.0).get("").keys()', original: 'returns ["a", ""]', port: 'returns ["", "a"]' });
     const [, , other] = shop(["most.unwrap_or(2)", "most.unwrap_or(3)"]);
     expect(first(other, "LruCache.get")).toMatchObject({ call: 'new LruCache().get("")', original: 'leaves the object with {"most": 2, "size": 0}', port: 'leaves the object with {"most": 3, "size": 0}' });
   }, 240_000);

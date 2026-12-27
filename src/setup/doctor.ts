@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { removeTemp } from "../temp.js";
 import { createDefaultRegistry } from "../adapters/index.js";
-import { rustLinkProbe } from "../adapters/lang/rust.js";
+import { linkingToolchain, rustLinkProbe } from "../adapters/lang/rust.js";
 import { languageName } from "../toolkit-cli/languages.js";
 import type { Style } from "../ui.js";
 import { withLocalPaths } from "./launch.js";
@@ -101,22 +101,6 @@ function locate(command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platfo
   const path = Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? "";
   const files = platform === "win32" ? [`${command}.exe`, `${command}.cmd`, `${command}.bat`] : [command];
   return path.split(platform === "win32" ? ";" : ":").flatMap((dir) => files.map((f) => join(dir, f))).find((f) => existsSync(f));
-}
-
-/** The first other toolchain of `rustup toolchain list` that compiles and links a program. */
-export function linkingToolchain(env: NodeJS.ProcessEnv): string | undefined {
-  const quiet = { ...env, RUSTUP_AUTO_INSTALL: "0" };
-  const list = spawnSync("rustup", ["toolchain", "list"], { env: quiet, encoding: "utf8", timeout: 10000, windowsHide: true });
-  if (list.status !== 0) return undefined;
-  const others = list.stdout.split(/\r?\n/).filter((l) => l.trim() !== "" && !/\((?:.*\b)?active\b/.test(l)).map((l) => l.trim().split(/\s/)[0]!);
-  const dir = mkdtempSync(join(tmpdir(), "rewa-doctor-"));
-  try {
-    writeFileSync(join(dir, "probe.rs"), "fn main() {}\n");
-    return others.slice(0, 4).find((name) =>
-      spawnSync("rustc", ["--edition=2021", "probe.rs", "-o", `probe-${others.indexOf(name)}.exe`], { cwd: dir, env: { ...quiet, RUSTUP_TOOLCHAIN: name }, timeout: 60000, windowsHide: true }).status === 0);
-  } finally {
-    removeTemp(dir);
-  }
 }
 
 /** How to set a variable in the shell that most likely reads this. */

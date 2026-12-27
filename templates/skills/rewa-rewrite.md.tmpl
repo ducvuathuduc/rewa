@@ -7,27 +7,27 @@ compatibility: {{compatibility}}
 
 # Rewrite a whole project with {{product}}
 
-You lead. {{product}} plans the work, hands it out and compares. Its progress is on disk, so a new session goes on where the last one stopped. Every command ends with a line `Next:`. When you are unsure, do what it says.
+You lead. {{product}} plans the work, hands it out and compares. Its progress is on disk, so a new session goes on where it stopped. Every command ends with a line `Next:`. When unsure, do what it says.
 
 - How far are we? `{{cli}} rewrite status`: what is done, in work, blocked and not recorded.
 - What is next, and who gets it? `{{cli}} rewrite next`: one line for each writer, copied as it is.
 
 1. **Plan.** In the folder of the project: `{{cli}} rewrite start --to <language> --approve`. When a rewrite is open already: `{{cli}} rewrite status`. For a large project it prints the `start --only <folder>` of a small first part. Finish that part, then add the next folder in the same way.
-2. **Record the original.** Step 1 names each program, server and set of pages that needs a record. Write the file it asks for, cover every command, route and page, and run the record command. `{{cli}} rewrite status` names each route, command and option that has no record yet: add a request or a case until it names none. When nobody needs one any more, take it out with the reason of the user: `{{cli}} rewrite note --skip "<name>" --why "<reason>"`. Never drop a case because it differs. When the user accepts a difference, keep it visible: `{{cli}} rewrite note --known "<what differs>" --why "<reason>"`. Do this before anybody writes new code. Give each program to one `{{cli}}-scout` sub-agent.
+2. **Record the original.** Step 1 names each program, server and set of pages that needs a record. Write the file it asks for, cover every command, route and page, and run the record command. `{{cli}} rewrite status` names each route, command and option that has no record yet: add a request or a case until it names none. When nobody needs one any more, take it out with the user's reason: `{{cli}} rewrite note --skip "<name>" --why "<reason>"`. A difference that the user accepts stays visible: `{{cli}} rewrite note --known "<it>" --why "<reason>"`. Do this before anybody writes new code. Give each program to one `{{cli}}-scout` sub-agent.
 3. **Decide once.** Names, error types and libraries that all writers share: `{{cli}} rewrite note "<decision>"`. Every writer sees it. When `next` shows the same mistake in several packages, note the rule it proposes before you hand out more. Then look at the finished packages it names.
 4. **Hand out.** In Claude Code, start the workflow `{{cli}}:rewrite`. It does this step and all that follow. Anywhere else, run `{{cli}} rewrite next --count 6`. Give each line it prints to one `{{cli}}-porter` sub-agent, all at the same time, with the line as its whole task. When one is done, run `next` again, until no part is free.
 5. **Finish.** `{{cli}} rewrite check --all --approve` builds everything and compares it with the original once more: functions, commands, requests and pages. `next` offers each part that differs again: hand it out as before. A command, a request or a page that differs is yours. Run the check again until it prints PASSED. It takes over the results of packages that have not changed, so end with one run with `--fresh`. INCOMPLETE means that something was never compared: do what `Next:` says, and never report it as done.
-6. **Review.** One `{{cli}}-reviewer` sub-agent tries inputs that no writer has seen. Repair what it finds, then do step 5 again.
+6. **Review.** One `{{cli}}-reviewer` sub-agent tries inputs that no writer has seen. Repair what it finds, then repeat step 5.
 7. **Report.** Say what passed, what is blocked and what was not compared. Then show how fast and how large both versions are: `{{cli}} measure`.
 
 ## Rules
 
-- Do not stop between steps and do not ask for permission to go on. Ask only for a decision that belongs to the user.
+- Do not stop between steps or ask for permission to go on. Ask only for a decision that belongs to the user.
 - Never give one line to two agents. Never write a part that another agent has.
 - A sub-agent ended without a passed check or a blocked part: give its line to a new one, with `--again` at the end. Its count of failed checks begins again.
-- No sub-agent of that name: take a usual one. Its task is "Run `<line>`, do what it prints, stop when its check has passed or the part is blocked". No sub-agents at all: do the lines yourself, one after the other.
-- A blocked part comes last. Look at it yourself: find the cause, split the problem, or ask the user.
-- Pages that work with the old server have to work with the new one without a change.
+- No sub-agent of that name: take a usual one. Its task is "Run `<line>`, do what it prints, stop when its check has passed or the part is blocked". No sub-agents at all: do the lines yourself, in order.
+- A blocked part comes last. Find the cause, split the problem, or ask the user.
+- Pages that work with the old server must work with the new one unchanged.
 - `{{cli}}` is not found: run `npm install -g {{npmPackage}}` once.
 
 {{gateRule}}

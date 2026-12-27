@@ -130,6 +130,8 @@ export interface HttpRequest {
   method: string;
   path: string;
   headers: Record<string, string>;
+  /** Headers that go out a second time with this value. Only REWA makes such requests. */
+  twice?: Record<string, string>;
   body?: RequestBody;
   /** Name -> where the answer holds the value: `/id`, `header:location`, `cookie:sid`, or `match:value="(.*?)"` for the first group in a text. */
   save: Record<string, string>;

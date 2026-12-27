@@ -1,0 +1,5 @@
+{"name":"all","path":"/notes"}
+{"name":"by title","path":"/notes?sort=title"}
+{"name":"one","path":"/notes/2"}
+{"name":"create","method":"POST","path":"/notes","json":{"title":"plum","stars":5}}
+{"name":"last","path":"/notes/4"}

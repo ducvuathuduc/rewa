@@ -10,7 +10,7 @@
 
 import { Prng } from "../../engine/prng.js";
 import { ExactNumber } from "../exact-json.js";
-import type { Answer } from "./client.js";
+import { type Answer, isGood } from "./client.js";
 import { header, readBody } from "./compare.js";
 import { type HttpRequest, HttpUsageError, PLACEHOLDER, isSafe, routeOf } from "./config.js";
 import { type Json, JsonNumber, JsonObject } from "./json.js";
@@ -28,6 +28,10 @@ export const EXTRA_KINDS = [
   "a text of spaces",
   "a negative number",
   "a huge number",
+  "a number out of range",
+  "half of an emoji",
+  "200 nested lists",
+  "a field with a special name",
   "a missing query parameter",
   "an empty query value",
   "a query value of another type",
@@ -61,6 +65,14 @@ export const EXTRA_KINDS = [
   "a part of the body",
   "JSON sent as text",
   "a slash at the end",
+  "a header outside ASCII",
+  "a broken content type",
+  "the same header twice",
+  "a standard header with an edge value",
+  "a long list of mixed values",
+  "an error many times",
+  "several requests at once",
+  "a raw request",
 ] as const;
 export type ExtraKind = (typeof EXTRA_KINDS)[number];
 /** So many of the kinds get two requests before the others get one more. */
@@ -125,6 +137,7 @@ function unknownId(id: string): string | undefined {
 }
 
 const NUMBER = (token: string): ExactNumber => new ExactNumber(token);
+const NESTED: unknown = Array.from({ length: 200 }).reduce((inner) => [inner], []);
 
 function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
   const send = (kind: ExtraKind, words: string, json: unknown): void => add(kind, words, { ...r, body: { json } });
@@ -139,6 +152,8 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
       if (v !== "") set("an empty text", "empty", "");
       set("a text of spaces", "of spaces", "   ");
       set("special letters", "in special letters", "é😀 \"<b>&'\\ \t");
+      set("half of an emoji", "as half of an emoji", "a\ud83d");
+      set("200 nested lists", "as 200 nested lists", NESTED);
       set("a long text", "of 1001 letters", "a".repeat(1_001));
       // A length in bytes, in UTF-16 units or in letters: three languages, three answers.
       // Each length finds the wrong way for limits from there to twice as much.
@@ -150,6 +165,7 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
       set("a field of another type", "as a text of digits", String(v instanceof ExactNumber || v instanceof JsonNumber ? v.token : v));
       set("a negative number", "negative", NUMBER("-1"));
       set("a huge number", "huge", NUMBER("123456789012345678901234567890"));
+      set("a number out of range", "as 1e999", NUMBER("1e999"));
       set("a number with a fraction", "with a fraction", NUMBER("1.5"));
     } else if (typeof v === "boolean") set("a field of another type", "as a text", "yes");
     else if (Array.isArray(v)) set("a field of another type", "as a text", "abc");
@@ -158,6 +174,8 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
   const text = JSON.stringify(body);
   if (isObject(body)) {
     send("an unknown field", "with an unknown field", { ...body, unexpected: true });
+    // Names that every object of some languages has already. A computed name makes a field of its own even for __proto__.
+    for (const [name, v] of [["length", 4], ["constructor", "a"], ["__proto__", { a: 1 }], ["toString", "a"]] as const) send("a field with a special name", `with a field ${name}`, { ...body, [name]: v });
     send("an empty object", "with {}", {});
     send("a body that is no object", "with a list as body", []);
     send("a body that is no object", "with null as body", null);
@@ -167,6 +185,7 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
   add("broken JSON", "with broken JSON", { ...r, headers: { ...r.headers, ...type }, body: { text: text.length > 2 ? text.slice(0, -1) : "{" } });
   add("no body", "without a body", { ...r, headers: { ...r.headers, ...type }, body: { text: "" } });
   add("JSON sent as text", "with the type text/plain", { ...r, headers: { ...r.headers, "content-type": "text/plain" } });
+  for (const broken of ["application/json;", "application/json; foo"]) add("a broken content type", `with the type ${broken}`, { ...r, headers: { ...r.headers, "content-type": broken } });
 }
 
 /** Things that an answer holds: itself, or the items of its list. */
@@ -210,6 +229,7 @@ function pairExtras(text: string, add: (kind: ExtraKind, words: string, text: st
       add("a query value of another type", `with ${name}=abc`, only([`${name}=abc`]));
       add("a negative number", `with ${name}=-1`, only([`${name}=-1`]));
       add("a huge number", `with a huge ${name}`, only([`${name}=99999999999999999999`]));
+      add("a number out of range", `with ${name}=1e999`, only([`${name}=1e999`]));
     } else add("special letters", `with special letters in ${name}`, only([`${name}=%C3%A9%F0%9F%98%80%20%22%3Cb%3E%26%27`]));
   }
 }
@@ -266,6 +286,9 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     if (a?.status === 200 && isFile(path, a)) for (const up of ["/..", "/rewa/..", "/%2e%2e", "/rewa/..%2f"]) add("a parent folder in the path", `with ${up}`, at(`${up}${up.endsWith("f") ? path.slice(1) : path}`));
     add("an unknown query parameter", "with an unknown query parameter", at(path, query ? `${query}&unexpected=1` : "unexpected=1"));
     if (query === undefined) add("a repeated query parameter", "with an unknown query parameter twice", at(path, "unexpected=1&unexpected=2"));
+    for (const name of ["length", "constructor", "__proto__", "toString"]) add("a field with a special name", `with a query parameter ${name}`, at(path, query ? `${query}&${name}=1` : `${name}=1`));
+    for (const name of ["x-note", "user-agent"]) add("a header outside ASCII", `with ${name}: café`, { ...r, headers: { ...r.headers, [name]: "café" } });
+    for (const [name, value] of a === undefined ? [] : edgeHeaders(a)) add("a standard header with an edge value", `with ${name}: ${value}`, { ...r, headers: { ...r.headers, [name]: value } });
     add("HEAD", "as HEAD", { ...r, method: "HEAD" });
     add("a request from another site", "from another site", { ...r, headers: { ...r.headers, origin: r.headers.origin ?? "https://example.com" } });
     if (a !== undefined && a.status === 200 && header(a, "etag") !== undefined) {
@@ -274,6 +297,7 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     }
     if (a !== undefined && a.status === 200 && header(a, "accept-ranges") === "bytes" && a.body.length > 10) add("a part of the body", "with a Range", { ...r, headers: { ...r.headers, range: "bytes=2-6" } });
   }
+  for (const [name, value] of Object.entries(r.headers)) if (!isLogin(name) && !ONCE.test(name) && !value.includes("{{")) add("the same header twice", `with ${name} twice`, { ...r, twice: { [name]: secondValue(value) } });
   add("an unknown path", "with /unknown at the end", { ...bare, path: `${path.replace(/\/$/, "")}/unknown` });
   if (path !== "/" && !path.endsWith("/")) add("a slash at the end", "with a slash at the end", at(`${path}/`));
   const used = new Set(requests.filter((x) => x.path.split("?")[0] === path).map((x) => x.method));
@@ -287,6 +311,24 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     // The readable part of a token stays, and only its signature says that it was changed.
     add("a changed login", "with a changed end of the login", other((secret) => `${secret}0000`));
   }
+}
+
+/** Headers of which HTTP allows one line only, and those that REWA sets itself. */
+const ONCE = /^(?:host|content-.*|transfer-encoding|connection|upgrade|expect|sec-.*)$/;
+
+/** Another value of the same form for a header that stands there twice. */
+const secondValue = (value: string): string => (/^(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/i.test(value) ? (/^PUT$/i.test(value) ? "PATCH" : "PUT") : /^\d+$/.test(value) ? "1" : /^https?:/.test(value) ? "https://example.org" : "b");
+
+/** Values at the edge of the standard, for the headers that the answer of the original shows to be in use. */
+function edgeHeaders(a: Answer): [string, string][] {
+  const packs = header(a, "content-encoding") !== undefined || /accept-encoding/i.test(header(a, "vary") ?? "");
+  const cuts = header(a, "accept-ranges") === "bytes" || header(a, "content-range") !== undefined;
+  return [
+    ...(packs ? [["accept-encoding", "*;q=0"], ["accept-encoding", "gzip;q=0, br;q=0, identity"]] as const : []),
+    ...(cuts ? [["range", "bytes=-99999999"], ["range", "bytes=99999999-"], ["range", "bytes=6-2"], ["range", "bytes=abc"]] as const : []),
+    ...(header(a, "last-modified") === undefined ? [] : [["if-modified-since", "yesterday"]] as const),
+    ...(header(a, "etag") === undefined ? [] : [["if-none-match", "*"], ["if-none-match", "\""]] as const),
+  ].map(([n, v]) => [n, v]);
 }
 
 /** An answer that comes from a file, as a server for static files gives it. */
@@ -359,6 +401,61 @@ function repeats(requests: readonly HttpRequest[], worked: (i: number) => boolea
   });
 }
 
+const LONG_LIST = "a long list of mixed values";
+/** More items than any sort takes in its simple way for short lists. */
+const LONG = 80;
+/** Longest time of one write for which so many of them are sent. */
+const LONG_MS = 40;
+/** Values that no order fits next to texts and numbers. */
+const MIXED = ["N/A", null, NUMBER("2.5"), "10", true, "", NUMBER("-1"), "é", MISSING_FIELD] as const;
+const MOST_READS = 8;
+
+/** Item `i` of a long list: most values are of the usual type, and some are not. */
+function mixedItem(body: Record<string, unknown>, i: number): object {
+  const usual = (v: unknown): unknown => (isNumber(v) ? NUMBER(String((i * 37) % LONG)) : typeof v === "string" && !/\{\{|@|\d{4}-\d\d/.test(v) ? `${v.slice(0, 20)} ${(i * 37) % LONG}` : v);
+  return Object.fromEntries(Object.entries(body).filter(([k]) => !/^_?id$/i.test(k)).flatMap(([k, v], n): [string, unknown][] => {
+    const to = i % 10 < 7 || REFERENCE.test(k) ? usual(v) : MIXED[(i + n) % MIXED.length];
+    return to === MISSING_FIELD ? [] : [[k, to]];
+  }));
+}
+
+/**
+ * A recorded request that adds to a list, sent again and again with values of
+ * several types, and then the recorded ones that read this list. A sort that
+ * works for five clean rows may fail on such a list, and take the server with
+ * it.
+ */
+export function longList(requests: readonly HttpRequest[], run: SideRun, ignore: readonly string[] = []): Extra[] {
+  if (ignore.includes(LONG_LIST)) return [];
+  for (const [i, r] of requests.entries()) {
+    const a = run.answers[i];
+    const body = r.body !== undefined && "json" in r.body ? r.body.json : undefined;
+    if (r.method !== "POST" || !isObject(body) || a === undefined || !isGood(a.status) || a.ms > LONG_MS || thingsIn(a).length !== 1) continue;
+    const pathOf = (q: HttpRequest): string => q.path.split("?")[0]!;
+    const isList = (q: HttpRequest, k: number): boolean => {
+      const read = run.answers[k] === undefined ? {} : readBody(run.answers[k]);
+      return q.method === "GET" && q.session === r.session && pathOf(q) === pathOf(r) && "json" in read && Array.isArray(read.json);
+    };
+    const reads = requests.filter(isList);
+    if (reads.length === 0) continue;
+    const from = requests.map((q) => q.session === r.session).lastIndexOf(true);
+    const extra = (request: HttpRequest, words: string, more: { sorted?: true } = {}): Extra => ({ request: { ...request, save: {}, restart: false }, extra: words, kind: LONG_LIST, from, route: routeOf(request), rank: 1, ...more });
+    /** `_sort=views` with each other field in its place. */
+    const orders = (q: HttpRequest): HttpRequest[] => {
+      const [path, query = ""] = q.path.split(/\?(.*)/s) as [string, string?];
+      const by = query.split("&").map((p) => p.split(/=(.*)/s) as [string, string?]).find(([, v = ""]) => v.split(",").some((f) => Object.hasOwn(body, f)));
+      return by === undefined ? [] : [q, ...Object.keys(body).filter((f) => f !== by[1]).slice(0, 2).map((f) => ({ ...q, path: `${path}?${query.replace(`${by[0]}=${by[1]}`, `${by[0]}=${f}`)}` }))];
+    };
+    const sorted = reads.flatMap(orders);
+    return [
+      ...Array.from({ length: LONG }, (_, n) => extra({ ...r, body: { json: mixedItem(body, n) } }, `as item ${n + 1} of a long list`)),
+      ...sorted.slice(0, MOST_READS).map((q) => extra(q, `with ${LONG} more items${reads.includes(q) ? "" : ` as ${q.path.split("?")[1]}`}`, { sorted: true })),
+      ...reads.filter((q) => !sorted.includes(q)).slice(0, MOST_READS / 2).map((q) => extra(q, `with ${LONG} more items`)),
+    ];
+  }
+  return [];
+}
+
 /** Up to `n` extra requests, chosen evenly over their kinds. */
 export function makeExtras(requests: readonly HttpRequest[], run: SideRun, n: number, seed: number, ignore: readonly string[] = []): Extra[] {
   const wrong = ignore.find((k) => !(EXTRA_KINDS as readonly string[]).includes(k));
@@ -384,13 +481,13 @@ export function makeExtras(requests: readonly HttpRequest[], run: SideRun, n: nu
   return out;
 }
 
-const key = (r: HttpRequest): string => JSON.stringify([r.session, r.method, r.path, r.headers, r.body]);
+const key = (r: HttpRequest): string => JSON.stringify([r.session, r.method, r.path, r.headers, r.body, r.twice]);
 
 /** The recorded requests with each extra behind the request it comes from: the ones that only read first, then the plainest. */
 export function withExtras(requests: readonly HttpRequest[], extras: readonly Extra[]): Step[] {
   return requests.flatMap((r, i) => {
-    const own = extras.filter((e) => e.from === i).sort((a, b) => Number(isSafe(b.request.method)) - Number(isSafe(a.request.method)) || EXTRA_KINDS.indexOf(a.kind) - EXTRA_KINDS.indexOf(b.kind));
+    const own = extras.filter((e) => e.from === i && e.kind !== LONG_LIST).sort((a, b) => Number(isSafe(b.request.method)) - Number(isSafe(a.request.method)) || EXTRA_KINDS.indexOf(a.kind) - EXTRA_KINDS.indexOf(b.kind));
     const save = Object.assign({}, r.save, ...own.map((e) => e.save ?? {})) as Record<string, string>;
-    return [{ request: { ...r, save } }, ...own];
+    return [{ request: { ...r, save } }, ...own, ...extras.filter((e) => e.from === i && e.kind === LONG_LIST)];
   });
 }

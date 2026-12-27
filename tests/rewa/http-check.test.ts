@@ -35,12 +35,13 @@ describe("a right port", () => {
   it("passes with the recorded and with the extra requests", () => {
     expect(r.differences).toEqual([]);
     expect(r).toMatchObject({ decision: "passed", exitCode: 0, notCompared: [], counts: { requests: 13, compared: 13, differing: 0, differingFiles: 0, differingExtra: 0 } });
-    expect(r.counts.extra + r.counts.leftOut).toBe(60);
+    // The requests that read a long list come on top.
+    expect(r.counts.extra + r.counts.leftOut).toBeGreaterThanOrEqual(60);
     expect(r.counts.extra).toBeGreaterThan(50);
   });
 
   it("lists every place where only the kind was compared", () => {
-    const kinds = Object.fromEntries(r.changing.map((c) => [`${c.part} ${c.place}`.trimEnd(), c.kind.replace(/such as .*/, "")]));
+    const kinds = Object.fromEntries(r.changing.filter((c) => c.seen === undefined).map((c) => [`${c.part} ${c.place}`.trimEnd(), c.kind.replace(/such as .*/, "")]));
     expect(kinds).toEqual({
       "body /key": "a UUID",
       "body /createdAt": "a date ",

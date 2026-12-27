@@ -24,7 +24,7 @@ afterAll(() => removeTemp(work));
 
 describe("a wrong port is found", () => {
   /** The mistake, and the first difference it has to show. */
-  const WRONG: [bug: string, first: { request?: string; part: string; place?: string; original?: string; port?: string; why?: string | RegExp }, options?: HttpCheckOptions][] = [
+  const WRONG: [bug: string, first: { request?: string | RegExp; part: string; place?: string; original?: string; port?: string; why?: string | RegExp }, options?: HttpCheckOptions][] = [
     ["title", { request: "list", part: "body", place: "/0/title", original: '"First post"', port: '"FIRST POST"' }],
     ["status", { request: "unknown", part: "status", original: '404 {"error":"not found"}', port: "200" }],
     ["number", { request: "list", part: "body", place: "/0/id", original: "1", port: '"1"', why: "the port sends a text, the original a number" }],
@@ -37,7 +37,8 @@ describe("a wrong port is found", () => {
     // Two reads in the same millisecond look right, so the request that shows it varies.
     ["now", { part: "body", place: "/createdAt", why: /the original sends the value of \/createdAt of create again, the port sends another one/ }],
     ["crash", { request: "me", part: "answer", original: '200 {"name":"ada"}', port: "no answer: it ended with exit code 3" }],
-    ["error", { request: "create with broken JSON", part: "body", place: "/error", original: '"error"', port: '"message"' }, { extra: 60 }],
+    // The seed picks which of the requests with a body goes out as broken JSON.
+    ["error", { request: /^(?:create|change|login) with broken JSON$/, part: "body", place: "/error", original: '"error"', port: '"message"' }, { extra: 60 }],
     ["accepts", { request: "create without title", part: "status" }, { extra: 60 }],
   ];
 
@@ -45,7 +46,7 @@ describe("a wrong port is found", () => {
     const r = await checkHttp(postsProject(join(work, "posts"), python, bug), { extra: 0, ...options });
     expect(r).toMatchObject({ decision: "failed", exitCode: 1 });
     const [first] = r.differences;
-    expect({ request: request === undefined ? undefined : first!.requests[0], part: first!.part, place: first!.place }).toEqual({ request, part, place });
+    expect({ request: request === undefined ? undefined : first!.requests[0], part: first!.part, place: first!.place }).toEqual({ request: request instanceof RegExp ? expect.stringMatching(request) : request, part, place });
     if (original !== undefined) expect(first!.original).toBe(original);
     if (port !== undefined) expect(first!.port).toBe(port);
     if (why !== undefined) expect(first!.why).toMatch(why);

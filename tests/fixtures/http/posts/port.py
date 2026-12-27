@@ -54,7 +54,12 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self):
-        size = int(self.headers.get("Content-Length") or 0)
+        # http.server does not look at this: a body without one clear length may hide another request.
+        lengths = self.headers.get_all("Content-Length") or []
+        if (lengths and "Transfer-Encoding" in self.headers) or len(set(lengths)) > 1 or not all(n.isdigit() for n in lengths):
+            self.close_connection = True
+            return self.send(400, {"error": "bad request"})
+        size = int(lengths[0]) if lengths else 0
         raw = self.rfile.read(size)
         url = urlsplit(self.path)
         method = "GET" if self.command == "HEAD" else self.command

@@ -56,6 +56,19 @@ describe("the text", () => {
     expect(shown).not.toContain("compared by kind");
   });
 
+  it("shows both values of what was seen and not compared, one line for each kind", () => {
+    const shown = text(groups("a", "b"), {
+      changing: [
+        { part: "header etag", place: "", kind: "a version mark", seen: { original: 'W/"588-74"', port: 'W/"588-73"' }, requests: ["style", "script"] },
+        { part: "status", place: "", kind: "any refusal will do", seen: { original: "500 Error: Insert failed, duplicate id, and more words of the original than one line has room for", port: "500 Error: Insert failed, duplicate id" }, requests: ["create"] },
+        { part: "body", place: "/id", kind: "a UUID", requests: ["create"] },
+      ],
+    });
+    expect(shown).toContain('Seen and not compared, because a library or the language decides it:\n    style and 1 more: header etag   original W/"588-74", port W/"588-73"   (a version mark)\n');
+    expect(shown).toContain("    create: status   original 500 Error: Insert failed, duplicate id, and more words of th..., port 500 Error: Insert failed, duplicate id   (any refusal will do)\n");
+    expect(shown).toContain("1 place was compared by kind and not by value, because the original changes it too.");
+  });
+
   it("lets no control sign of a server through", () => {
     const shown = text(groups("a\u001b[2Jb\u0007", "a\u001b]0;title\u0007c"));
     expect(shown).toContain("original a\\u001b[2Jb\\u0007, port a\\u001b]0;title\\u0007c");

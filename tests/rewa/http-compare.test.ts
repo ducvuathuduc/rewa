@@ -135,7 +135,7 @@ describe("values that never change", () => {
 
   it("does not compare the length that HEAD tells when the page has another one now and then", () => {
     const steps = [{ request: request({ name: "report" }) }, { request: request({ name: "report", method: "HEAD" }), extra: "as HEAD" }];
-    const run = (n: number, page: string, length: string): SideRun => ({ side: "source", answers: [answer({ text: page }, moment(n)), answer({ headers: { "content-type": "text/plain", "content-length": length } }, moment(n))], moments: [moment(n), moment(n)], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 });
+    const run = (n: number, page: string, length: string): SideRun => ({ side: "source", answers: [answer({ text: page }, moment(n)), answer({ headers: { "content-type": "text/plain", "content-length": length } }, moment(n))], moments: [moment(n), moment(n)], skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0 });
     const parts = (originals: SideRun[]) => compareRuns({ steps, ignore: NOTHING, originals, port: run(2, `at ${iso(2)}`, "23") }).flatMap((r) => r.differences.map((d) => d.part));
     expect(parts([run(0, `at ${iso(0)}`, "27"), run(1, `at ${iso(1)}`, "27")])).toEqual([]);
     expect(parts([run(0, `at ${iso(2)}`, "27"), run(1, `at ${iso(2)}`, "27")])).toEqual(["header content-length"]);
@@ -186,7 +186,7 @@ describe("values that never change", () => {
 });
 
 describe("whole runs", () => {
-  const run = (...texts: (string | undefined)[]): SideRun => ({ side: "source", answers: texts.map((t, i) => (t === undefined ? undefined : answer({ text: t }, moment(i)))), moments: texts.map((_, i) => moment(i)), skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 });
+  const run = (...texts: (string | undefined)[]): SideRun => ({ side: "source", answers: texts.map((t, i) => (t === undefined ? undefined : answer({ text: t }, moment(i)))), moments: texts.map((_, i) => moment(i)), skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0 });
 
   it("compare a request that a later run of the original did not answer with the runs that did", () => {
     const steps = [{ request: request({ name: "a" }) }, { request: request({ name: "b" }) }];
@@ -214,7 +214,7 @@ describe("times that the original sends once more", () => {
     const time = (ms: number): string => new Date(start + ms).toISOString();
     const things = [{ created: time(created), changed: time(created) }, { created: time(created), changed: time(changed) }, { created: time(created), changed: time(changed) }];
     const moments = things.map((_, i) => ({ start, at: start + i * gap }));
-    return { side: "source", answers: things.map((t, i) => answer({ json: t }, moments[i]!)), moments, skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
+    return { side: "source", answers: things.map((t, i) => answer({ json: t }, moments[i]!)), moments, skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0 };
   };
   const whys = (originals: SideRun[], port: SideRun): (string | undefined)[] => compareRuns({ steps, ignore: NOTHING, originals, port }).flatMap((r) => r.differences.map((d) => `${steps[r.step]!.request.name} ${d.place}: ${d.why}`));
 
@@ -242,7 +242,7 @@ describe("times in answers that take seconds", () => {
   const run = (n: number, ms: number, read: number, more = 0): SideRun => {
     const m = moment(n * 10);
     const at = m.at + read + more;
-    return { side: "source", answers: [{ ...answer({ json: { at: new Date(at).toISOString(), unix: Math.floor(at / 1000) }, headers: { "x-ratelimit-reset": String(60 - Math.floor(read / 1000)) } }, m), ms }], moments: [m], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
+    return { side: "source", answers: [{ ...answer({ json: { at: new Date(at).toISOString(), unix: Math.floor(at / 1000) }, headers: { "x-ratelimit-reset": String(60 - Math.floor(read / 1000)) } }, m), ms }], moments: [m], skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0 };
   };
   const found = (originals: SideRun[], port: SideRun): string[] => compareRuns({ steps: [{ request: request() }], ignore: NOTHING, originals, port }).flatMap((r) => r.differences.map((d) => `${d.part} ${d.place} ${d.why ?? ""}`.trim()));
 
@@ -267,7 +267,7 @@ describe("things with ids that change", () => {
     const steps = Array.from({ length: make(["a", "b", "c"], 0).length }, (_, i) => ({ request: request({ name: `r${i}`, method: i < 3 ? "POST" : "GET" }) }));
     const run = (n: number): SideRun => {
       const answers = make([1, 2, 3].map(() => randomBytes(8).toString("hex")), n);
-      return { side: "source", answers: answers.map((json, i) => answer({ json }, moment(n, i))), moments: answers.map((_, i) => moment(n, i)), skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
+      return { side: "source", answers: answers.map((json, i) => answer({ json }, moment(n, i))), moments: answers.map((_, i) => moment(n, i)), skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0 };
     };
     const results = compareRuns({ steps, ignore: NOTHING, originals: [run(0), run(1)], port: run(2) });
     return { found: results.flatMap((r) => r.differences.map((d) => ({ at: `r${r.step} ${d.place}`, original: d.original, port: d.port, why: d.why }))), changing: results.flatMap((r) => r.changing.map((c) => `r${r.step} ${c.place}: ${c.kind}`)) };
@@ -320,7 +320,7 @@ describe("lines that come in another order", () => {
   });
 
   /** One run in which the lines came in this order. */
-  const run = (n: number, order: string): SideRun => ({ side: "source", answers: [answer({ text: lines(order, n) }, moment(n))], moments: [moment(n)], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 });
+  const run = (n: number, order: string): SideRun => ({ side: "source", answers: [answer({ text: lines(order, n) }, moment(n))], moments: [moment(n)], skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0 });
   const found = async (port: string, orderOf: (n: number) => string): Promise<[differences: number, runs: number]> => {
     const originals = [run(0, orderOf(0)), run(1, orderOf(1))];
     const compare = () => compareRuns({ steps: [{ request: request() }], ignore: NOTHING, originals, port: run(50, port) });
@@ -468,7 +468,7 @@ describe("values that change between two runs of the original", () => {
   it("does not hold the port to the original's own error texts, and lists them", () => {
     const r = compare(json({ error: "Unexpected token '}', \"{\"a\":}\" is not valid JSON" }), { json: { error: "invalid JSON" } });
     expect(r.differences).toEqual([]);
-    expect(r.changing).toEqual([{ part: "body", place: "/error", kind: "a message of the original's own language" }]);
+    expect(r.changing).toEqual([{ part: "body", place: "/error", kind: "a message of the original's own language", seen: { original: "Unexpected token '}', \"{\"a\":}\" is not valid JSON", port: "invalid JSON" } }]);
     expect(places(compare(json({ error: "Page index out of range" }), { json: { error: "no such page" } }))).toEqual(["body /error"]);
   });
 
@@ -478,10 +478,19 @@ describe("values that change between two runs of the original", () => {
     for (const said of ["Bad Request", "Cannot GET /none", "SyntaxError: Unexpected token"]) {
       const r = compare(page(said), { status: 400, headers: { vary: "Origin", allow: "GET" }, json: { error: "bad request" } });
       expect(r.differences).toEqual([]);
-      expect(r.changing).toEqual([{ part: "body", place: "", kind: "an error page that the original's framework writes" }]);
+      expect(r.changing).toEqual([{ part: "body", place: "", kind: "an error page that the original's framework writes", seen: { original: said, port: '{"error":"bad request"}' } }]);
     }
     expect(places(compare(page("Bad Request"), { status: 400 }))).toEqual(["header vary"]);
     expect(places(compare(page("Bad Request"), { status: 422, headers: { vary: "Origin" } }))).toEqual(["status"]);
+  });
+
+  it("shows both values that stay the same and do not count, and no value that changes by itself", () => {
+    const tag = (etag: string): Given => ({ headers: { etag } });
+    expect(compare(() => tag('W/"588-74"'), tag('W/"588-73"'))).toMatchObject({ differences: [], changing: [{ part: "header etag", kind: "a version mark", seen: { original: 'W/"588-74"', port: 'W/"588-73"' } }] });
+    expect(compare((n) => tag(`W/"${n}"`), tag('W/"9"')).changing).toEqual([{ part: "header etag", place: "", kind: "a version mark" }]);
+    expect(compare(() => tag('W/"1"'), tag('W/"1"')).changing).toEqual([]);
+    const cookie = (v: string): Given => ({ headers: { "set-cookie": `sid=${v}; HttpOnly` } });
+    expect(compare(() => cookie("a1"), cookie("b2")).changing).toMatchObject([{ part: "cookie sid", seen: { original: "a1", port: "b2" } }]);
   });
 
   it("names a body that never ends as not compared", () => {

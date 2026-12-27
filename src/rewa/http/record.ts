@@ -40,6 +40,7 @@ interface StoredRun {
   sent: number[];
   answers: (StoredAnswer | null)[];
   ended?: Record<string, Crash>;
+  broken?: Record<string, Crash>;
   /** What the original asked of other services, with their answers. */
   calls?: StoredCall[];
   files: Record<string, Record<string, { sha256: string; size: number; stored?: true }>>;
@@ -177,6 +178,7 @@ function storeRuns(dir: string, runs: readonly SideRun[], fresh: Record<string, 
     answers: r.answers.map((a) => (a === undefined ? null : answer(a))),
     ...(r.calls === undefined ? {} : { calls: r.calls.map(({ answer: a, ...c }) => ({ ...c, body: body(c.body), ...(a === undefined ? {} : { answer: answer(a) }) })) }),
     ...(r.ended.size === 0 ? {} : { ended: Object.fromEntries(r.ended) }),
+    ...(r.broken.size === 0 ? {} : { broken: Object.fromEntries(r.broken) }),
     files: Object.fromEntries([...r.files].map(([session, tree]) => [session, Object.fromEntries([...tree].map(([p, s]) => {
       const stored = s.bytes !== undefined && fresh[p] !== s.sha256;
       if (stored) put(s.sha256, s.bytes!);
@@ -212,6 +214,7 @@ function loadRuns(dir: string, config: HttpConfig, runs: readonly StoredRun[]): 
     skipped: new Map(),
     crashes: [],
     ended: new Map(Object.entries(r.ended ?? {})),
+    broken: new Map(Object.entries(r.broken ?? {})),
     files: new Map(Object.entries(r.files).map(([session, files]) => [session, new Map(Object.entries(files).map(([p, s]): [string, FileState] => {
       const bytes = s.stored ? blob(s.sha256) : fromProject(p, s.sha256);
       return [p, { sha256: s.sha256, size: s.size, ...(bytes === undefined ? {} : { bytes }) }];

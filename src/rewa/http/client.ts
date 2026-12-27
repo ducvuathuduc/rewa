@@ -4,6 +4,7 @@
 
 import { Agent, type ClientRequest, type IncomingMessage, type OutgoingHttpHeaders, request as httpRequest } from "node:http";
 import { Agent as SecureAgent, request as httpsRequest } from "node:https";
+import type { Socket } from "node:net";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 
@@ -46,6 +47,8 @@ export interface Outgoing {
   method: string;
   path: string;
   headers: Record<string, string>;
+  /** Headers that go out a second time with this value. */
+  twice?: Record<string, string>;
   body?: Buffer;
 }
 
@@ -55,6 +58,8 @@ export interface SendOptions {
   timeoutMs: number;
   bodyBytes: number;
   agent?: Agent;
+  /** An open connection to use in place of a new one. */
+  socket?: Socket;
   /** Over TLS; a server on this computer may have a home-made certificate. */
   secure?: boolean;
   local?: boolean;
@@ -126,9 +131,10 @@ export function send(r: Outgoing, o: SendOptions): Promise<Answer> {
       o.timeoutMs,
     );
     const headers: OutgoingHttpHeaders = { host: `localhost:${o.port}`, accept: "*/*", ...r.headers };
+    for (const [name, second] of Object.entries(r.twice ?? {})) headers[name] = [String(headers[name]), second];
     if (r.body !== undefined && headers["content-length"] === undefined && headers["transfer-encoding"] === undefined) headers["content-length"] = r.body.length;
     try {
-      req = (o.secure ? httpsRequest : httpRequest)({ host: o.host, port: o.port, method: r.method, path: r.path, headers, agent: o.agent ?? false, maxHeaderSize: 262_144, ...(o.secure && o.local ? { rejectUnauthorized: false } : {}) });
+      req = (o.secure ? httpsRequest : httpRequest)({ host: o.host, port: o.port, method: r.method, path: r.path, headers, ...(o.socket === undefined ? { agent: o.agent ?? false } : { createConnection: () => o.socket! }), maxHeaderSize: 262_144, ...(o.secure && o.local ? { rejectUnauthorized: false } : {}) });
     } catch (e) {
       finish({ kind: "invalid", text: `the request cannot be sent: ${(e as Error).message}` });
       return;
@@ -200,8 +206,14 @@ export class Connection {
   }
 }
 
-/** Whether anything answers there: any status counts. */
-export async function asks(host: string, port: number, path: string, timeoutMs: number): Promise<boolean> {
-  const a = await send({ method: "GET", path, headers: {} }, { host, port, timeoutMs, bodyBytes: 1 });
-  return a.status !== 0;
+/** The status that a server answers there; 0 without an answer. */
+export async function statusAt(host: string, port: number, path: string, timeoutMs: number): Promise<number> {
+  return (await send({ method: "GET", path, headers: {} }, { host, port, timeoutMs, bodyBytes: 1 })).status;
 }
+
+/** Whether anything answers there: any status counts. */
+export const asks = async (...at: Parameters<typeof statusAt>): Promise<boolean> => (await statusAt(...at)) !== 0;
+
+/** Neither an answer nor an error that the program chose: the server itself failed. */
+export const isFailure = (status: number): boolean => status === 0 || status >= 500;
+export const isGood = (status: number): boolean => status > 0 && status < 400;

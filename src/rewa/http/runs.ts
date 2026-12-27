@@ -2,13 +2,17 @@
 // files. Values that appear again later in a run (an id, a stored date) are
 // followed through all answers and files of that run.
 
+import { isUtf8 } from "node:buffer";
+import { withoutTraces } from "../app/traces.js";
 import { Links, type Moment, type Timeline, endOf, maskText } from "./changing.js";
 import type { Answer } from "./client.js";
-import { type Changing, type Difference, type Result, answerText, compareAnswer } from "./compare.js";
+import { type Changing, type Difference, type Result, answerText, compareAnswer, readBody } from "./compare.js";
 import { type HttpIgnore, type HttpRequest, isSafe } from "./config.js";
 import type { ExtraKind } from "./extra.js";
 import { compareFiles } from "./files.js";
+import { sameJson } from "./json.js";
 import { type Call, callsBody, groupSizes } from "./outgoing.js";
+import { ownDetail, ownWay } from "./own-way.js";
 import type { SideRun, Step } from "./run.js";
 
 /** What one request or the files of one session showed. */
@@ -19,6 +23,8 @@ export interface StepResult extends Result {
   skipped?: string;
   /** Last lines of the port when it went away here. */
   log?: string[];
+  /** The two sides hold other data behind this request, and both may be right. */
+  apart?: true;
 }
 
 export interface RunsInput {
@@ -34,6 +40,8 @@ export interface RunsInput {
   files?: boolean;
 }
 
+export const GOES_ON = "the server goes on after it";
+
 /** When a request left and when its answer was there. */
 const momentOf = (r: SideRun, step: number): Moment => ({ ...r.moments[step]!, end: r.moments[step]!.at + (r.answers[step]?.ms ?? 0) });
 
@@ -48,6 +56,16 @@ const timeline = (steps: readonly Step[], originals: readonly SideRun[], port: S
   runs: new Map([...originals, port].map((r) => [r.moments[0]?.start ?? 0, r.moments.map((m, i) => ({ at: m.at, end: m.at + (r.answers[i]?.ms ?? 0) }))])),
   writes: steps.flatMap((s, i) => (!isSafe(s.request.method) && originals.some((r) => (r.answers[i]?.status ?? 500) < 400) ? [i] : [])),
 });
+
+/** Another answer of the port that does not count: named with both, unless the original itself varies. */
+function seenAnswer(samples: readonly Answer[], own: Answer, kind: string): Changing[] {
+  // Each language writes its own trace, so the message in front of it is what counts.
+  const text = (a: Answer): string => answerText(isUtf8(a.body) ? { ...a, body: Buffer.from(withoutTraces(a.body.toString("utf8"))) } : a);
+  const [original, port] = [text(samples[0]!), text(own)];
+  const [a, b] = [readBody(samples[0]!), readBody(own)];
+  if (original === port || (samples[0]!.status === own.status && "json" in a && "json" in b && sameJson(a.json, b.json))) return [];
+  return [{ part: "status", place: "", kind, ...(samples.every((s) => text(s) === original) ? { seen: { original, port } } : {}) }];
+}
 
 /** Whether HEAD tells a length that stays: that of a page with a time in it is another one now and then. */
 function keepsLength({ request }: Step, steps: readonly Step[], runs: readonly SideRun[]): boolean {
@@ -90,8 +108,11 @@ export function compareRuns(o: RunsInput): StepResult[] {
   const add = (r: StepResult): void => {
     if (r.differences.length + r.changing.length + r.notCompared.length > 0 || r.skipped !== undefined) out.push(r);
   };
+  /** Position of the last request of the file: the extra ones behind it were made from it. */
+  let plain = 0;
   for (const [i, step] of steps.entries()) {
     const { request, extra } = step;
+    if (extra === undefined) plain = i;
     links.step = i;
     const asked = originals.filter((r) => r.answers[i] !== undefined);
     if (asked.length < 2 || (o.counts !== undefined && !o.counts(i))) continue;
@@ -104,11 +125,11 @@ export function compareRuns(o: RunsInput): StepResult[] {
     // The original broke down on a request that nobody recorded, or on the data that one left behind: refusing it is enough.
     const broke = (o.mayRefuse?.(i) ?? extra !== undefined) && samples.every((s) => failed(s.status));
     if (broke && own.status >= 400) {
-      add({ step: i, differences: [], changing: [{ part: "status", place: "", kind: `the original fails with ${samples[0]!.status}${extra === undefined ? " after the extra requests" : ""}, so any refusal will do` }], notCompared: [] });
+      add({ step: i, differences: [], changing: seenAnswer(samples, own, `the original fails with ${samples[0]!.status}${extra === undefined ? " after the extra requests" : ""}, so any refusal will do`), notCompared: [] });
       continue;
     }
     if (REFUSED_EARLY.has(step.kind) && own.status >= 300 && samples.every((s) => s.status >= 400)) {
-      if (samples.some((s) => s.status !== own.status)) add({ step: i, differences: [], changing: [{ part: "status", place: "", kind: "neither side takes it, each library in its own way" }], notCompared: [] });
+      if (samples.some((s) => s.status !== own.status)) add({ step: i, differences: [], changing: seenAnswer(samples, own, "neither side takes it, each library in its own way"), notCompared: [] });
       continue;
     }
     const r = compareAnswer({ request, name: stepName(step), samples, moments: asked.map((x) => momentOf(x, i)), port: own, portMoment: momentOf(port, i), links, ignore, ...(request.method === "HEAD" ? { length: keepsLength(step, steps, asked) } : {}) });
@@ -117,13 +138,17 @@ export function compareRuns(o: RunsInput): StepResult[] {
     if (crash !== undefined && !r.differences.some((d) => d.part !== "answer"))
       // "connection refused" is only the client's view of it.
       r.differences = [{ part: "answer", place: "", original: answerText(samples[0]!), port: `no answer: ${crash.how}`, cause: "crash" }];
-    add({ step: i, differences: r.differences, changing: r.changing, notCompared: r.notCompared, ...(crash === undefined ? {} : { log: crash.log }) });
+    const apart = crash === undefined && leaveOwnWays(r, { step, samples, own, plain: asked.flatMap((x) => x.answers[plain] ?? []) }) && !isSafe(request.method);
+    add({ step: i, differences: r.differences, changing: r.changing, notCompared: r.notCompared, ...(crash === undefined ? {} : { log: crash.log }), ...(apart ? { apart } : {}) });
     // Another status has other calls behind it. A call that nobody recorded has no answer, so the extra requests say nothing about them.
     if (port.calls !== undefined && !withExtras && !r.differences.some((d) => d.part === "status" || d.part === "answer")) add({ step: i, ...compareCalls(i, step, asked, port, links, ignore) });
   }
   // A mistake in the background ends a server after an answer that was right.
   for (const [session, { step, how, log }] of port.ended)
-    if (!originals.some((r) => r.ended.has(session))) add({ step, differences: [{ part: "answer", place: "", original: "the server goes on after it", port: `${how} after it`, cause: "ended" }], changing: [], notCompared: [], log });
+    if (!originals.some((r) => r.ended.has(session))) add({ step, differences: [{ part: "answer", place: "", original: GOES_ON, port: `${how} after it`, cause: "ended" }], changing: [], notCompared: [], log });
+  // Every later answer is wrong because of this one request, so it comes first.
+  for (const [session, { step, how, log }] of port.broken)
+    if (!originals.some((r) => r.broken.has(session))) out.unshift({ step, differences: [{ part: "answer", place: "", original: GOES_ON, port: how, cause: "broken" }], changing: [], notCompared: [], log });
   if (o.files === false) return out;
   links.step = steps.length;
   const end = (r: SideRun): Moment => ({ start: r.moments[0]?.start ?? 0, at: r.moments.length === 0 ? 0 : endOf(momentOf(r, r.moments.length - 1)) });
@@ -135,6 +160,18 @@ export function compareRuns(o: RunsInput): StepResult[] {
     add({ step: steps.length, differences: r.differences, changing: r.changing, notCompared: r.notCompared });
   }
   return out;
+}
+
+/** Moves the differences that a library or the standard explains to what was seen and not compared. True when there was one. */
+function leaveOwnWays(r: Result, { step, samples, own, plain }: { step: Step; samples: readonly Answer[]; own: Answer; plain: readonly Answer[] }): boolean {
+  if (r.differences.length === 0 || step.kind === undefined) return false;
+  const moment = (a: Answer): Moment => ({ start: a.at, at: a.at });
+  const asOne = (): boolean => plain.length > 0 && samples.every((s) => compareAnswer({ request: step.request, samples: plain, moments: plain.map(moment), port: s, portMoment: moment(s), links: new Links(), ignore: { headers: [], json: [], files: [], bodies: [], extra: [] } }).differences.length === 0);
+  const all = ownWay({ step, original: samples[0]!, port: own, ...(plain[0] === undefined ? {} : { plain: plain[0] }), ...(step.request.twice === undefined ? {} : { takesOne: asOne() }) });
+  const told = r.differences.map((d) => [d, all ?? ownDetail(step, d)] as const);
+  r.differences = told.flatMap(([d, why]) => (why === undefined ? [d] : []));
+  for (const [d, why] of told) if (why !== undefined) r.changing.push({ part: d.part, place: d.place, kind: why, seen: { original: d.original, port: d.port } });
+  return told.some(([, why]) => why !== undefined);
 }
 
 /** Enough for an order next to a difference that is sure: the port is wrong in any case, and nobody should wait for the rest. */
@@ -206,12 +243,12 @@ export interface ChangingGroup extends Changing {
 /** The places whose value is not compared, each once, with the requests that have it. */
 export function groupChanging(results: readonly StepResult[], steps: readonly Step[], into: readonly ChangingGroup[] = []): ChangingGroup[] {
   // A sample value in the words differs from run to run.
-  const keyOf = (part: string, place: string, kind: string): string => `${part} ${place} ${kind.replace(/such as .*/, "")}`;
-  const groups = new Map(into.map((g) => [keyOf(g.part, g.place, g.kind), g]));
+  const keyOf = ({ part, kind, seen }: Changing, place: string): string => `${seen === undefined ? "" : "seen "}${part} ${place} ${kind.replace(/such as .*/, "")}`;
+  const groups = new Map(into.map((g) => [keyOf(g, g.place), g]));
   for (const r of results) {
     for (const c of r.changing) {
       const place = c.place.replace(/\/\d+(?=\/|$)/g, "/*");
-      const key = keyOf(c.part, place, c.kind);
+      const key = keyOf(c, place);
       const known = groups.get(key);
       const name = stepName(steps[r.step]);
       if (known === undefined) groups.set(key, { ...c, place, requests: [name] });

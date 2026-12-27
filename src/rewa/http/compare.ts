@@ -33,6 +33,8 @@ export interface Changing {
   part: string;
   place: string;
   kind: string;
+  /** Both values, when the original sent the same one in every run: REWA saw another one of the port and does not count it. */
+  seen?: { original: string; port: string };
 }
 
 export interface Result {
@@ -57,7 +59,7 @@ export function nearTexts(a: string, b: string, max: number): [string, string] {
   if (a.length <= max && b.length <= max) return [a, b];
   let same = 0;
   while (same < a.length && same < b.length && a[same] === b[same]) same++;
-  const from = same < max - 40 ? 0 : same - 40;
+  const from = same < max - 40 ? 0 : Math.max(0, same - 40);
   // Half of a surrogate pair at an edge would print as a broken sign.
   const part = (s: string): string => s.slice(from, from + max).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, "");
   return [a, b].map((s) => `${from === 0 ? "" : "..."}${part(s)}${s.length > from + max ? "..." : ""}`) as [string, string];
@@ -103,6 +105,15 @@ export class Comparison implements Result {
 
   changes(place: string, kind: string): void {
     this.changing.push({ part: this.part, place, kind });
+  }
+
+  /** A value of the port that is another one and does not count. `steady`: the original sent the same one each time, so both are shown. */
+  sees(place: string, kind: string, steady: boolean, original: string, port: string): void {
+    if (!steady) this.changes(place, kind);
+    else if (original !== port) {
+      const [theirs, ours] = nearTexts(original, port, SHOWN);
+      this.changing.push({ part: this.part, place, kind, seen: { original: theirs, port: ours } });
+    }
   }
 
   /** What values that come back are held to. */
@@ -162,6 +173,9 @@ const FRAMEWORK_PAGE = new RegExp(
     "^(?:[45]\\d\\d page not found|[45]\\d\\d (?:Not Found|Method Not Allowed|Bad Request|Internal Server Error)|Not Found|Method Not Allowed|Bad Request|Internal Server Error)\\s*$", // Go, Koa, Hono and others
   ].join("|"),
 );
+
+/** What an error page says, without its title, its tags and the trace behind the first line. */
+const pageText = (a: Answer): string => seen(oneSpelling((bodyText(a) ?? "").replace(/<head>.*?<\/head>|<title>.*?<\/title>/gs, " ").split(/<br>|\n\s+at /)[0]!).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
 
 /** An answer that sends the client on, with no text or with the few words that every framework writes in its own way. */
 function isRedirect(a: Answer): boolean {
@@ -232,7 +246,7 @@ function jsonString(samples: readonly Sample[], port: string, path: string, c: C
   }
   const own = STACK.test(first) || withoutTraces(first) !== first ? TRACE : ENGINE.test(first) ? LANGUAGE : undefined;
   if (own !== undefined && port !== "") {
-    c.changes(path, own);
+    c.sees(path, own, own === LANGUAGE && texts.every((t) => t === first), first, port);
     return;
   }
   const r = compareText({ samples: texts, moments: samples.map((s) => s.m), port, portMoment: c.o.portMoment, links: c.links, place, naming });
@@ -612,7 +626,7 @@ function compareHeader(name: string, values: readonly string[], moments: readonl
   if (theirs.every((v) => v === mine)) return;
   if (name === "etag") {
     // The value names a version of the body in the way of one server.
-    c.changes("", "a version mark");
+    c.sees("", "a version mark", values.every((v) => v === values[0]), values[0]!, own);
     const weak = (v: string): boolean => /^w\//i.test(v);
     if (theirs.every((v) => weak(v) === weak(theirs[0]!)) && weak(mine) !== weak(theirs[0]!)) c.differ("", values[0]!, own, { why: weak(mine) ? "the port marks it as weak (W/)" : "the original marks it as weak (W/)", cause: "weak" });
     return;
@@ -696,7 +710,7 @@ function compareCookies(samples: readonly Answer[], moments: readonly Moment[], 
     if ((a !== undefined && a <= 0 && b !== undefined && b <= 0) || (first.value === own.value && theirs.every((t) => t.value === first.value))) continue;
     if ((first.value === "") !== (own.value === "")) c.differ("", seen(first.value), seen(own.value));
     // No page can read an HttpOnly cookie; only its own server does.
-    else if (first.marks.has("httponly")) c.changes("", "a value that only the server reads");
+    else if (first.marks.has("httponly")) c.sees("", "a value that only the server reads", theirs.every((t) => t.value === first.value), first.value, own.value);
     else {
       const r = compareText({ samples: theirs.map((t) => t.value), moments: moments.filter((_, i) => maps[i]!.has(name)), port: own.value, portMoment: c.o.portMoment, links: c.o.links, place: `the cookie ${name} of ${c.o.name}` });
       for (const k of r.changing) c.changes("", k);
@@ -774,7 +788,8 @@ export function compareAnswer(i: AnswerInput): Result {
     compareHeaders(samples, moments, port, c, { page: true, length });
     compareCookies(samples, moments, port, c);
     c.part = "body";
-    c.changes("", "an error page that the original's framework writes");
+    const pages = samples.map(pageText);
+    c.sees("", "an error page that the original's framework writes", pages.every((p) => p === pages[0]), pages[0]!, pageText(port));
     return c;
   }
   const own = samples[0]!.statusText;
@@ -789,7 +804,7 @@ export function compareAnswer(i: AnswerInput): Result {
   if (i.ignore.bodies.includes(i.request.name)) return c;
   if (moved) {
     c.part = "body";
-    if (bodyText(samples[0]!) !== bodyText(port)) c.changes("", "the text of a redirect, which the framework writes");
+    c.sees("", "the text of a redirect, which the framework writes", samples.every((s) => s.body.equals(samples[0]!.body)), seen(bodyText(samples[0]!)!), seen(bodyText(port)!));
     return c;
   }
   if (samples.some((s) => s.events)) c.notCompared.push("the body: server-sent events do not end");

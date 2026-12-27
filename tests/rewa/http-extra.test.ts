@@ -16,7 +16,7 @@ import { removeTemp } from "../../src/temp.js";
 const request = (r: object): HttpRequest => parseRequest(JSON.stringify(r), "line");
 /** A run in which every request got the status given for it, 200 if none is. */
 const ran = (statuses: readonly number[]): SideRun => ({
-  side: "source", moments: [], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0,
+  side: "source", moments: [], skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0,
   answers: statuses.map((status): Answer => ({ status, statusText: "", headers: [["content-type", "application/json"]], body: Buffer.from('{"id":7}'), at: 0, ms: 1 })),
 });
 const make = (requests: readonly HttpRequest[], n: number, { seed = 1, statuses = requests.map(() => 200), ignore = [] as string[] } = {}): Extra[] => makeExtras(requests, ran(statuses), n, seed, ignore);
@@ -59,6 +59,35 @@ describe("the choice", () => {
   it("replaces a day by one that does not exist", () => {
     const [e] = make(requests, 1_000, { statuses }).filter((x) => x.kind === "a date that does not exist");
     expect((e!.request.body as { json: typeof fields }).json).toMatchObject({ title: "a", due: "2026-02-30" });
+  });
+});
+
+describe("data and headers that break programs", () => {
+  const extras = (r: object, headers: [string, string][] = []): Extra[] => {
+    const run = ran([200]);
+    run.answers[0]!.headers.push(...headers);
+    return makeExtras([request(r)], run, 1_000, 1);
+  };
+  const of = (kind: string, list: readonly Extra[]): Extra[] => list.filter((e) => e.kind === kind);
+
+  it("are tried in every field of a body", () => {
+    const list = extras({ method: "POST", path: "/posts", json: { title: "a", stars: 1 } });
+    const bodies = (kind: string): string[] => of(kind, list).map((e) => JSON.stringify((e.request.body as { json: unknown }).json)).sort();
+    expect(bodies("a number out of range")).toEqual(['{"title":"a","stars":1e999}']);
+    expect(bodies("half of an emoji")).toEqual(['{"title":"a\\ud83d","stars":1}']);
+    expect(bodies("200 nested lists")[0]).toHaveLength(200 * 2 + 2 + '{"title":,"stars":1}'.length);
+    expect(bodies("a field with a special name")).toEqual(['{"title":"a","stars":1,"__proto__":{"a":1}}', '{"title":"a","stars":1,"constructor":"a"}', '{"title":"a","stars":1,"length":4}', '{"title":"a","stars":1,"toString":"a"}']);
+  });
+
+  it("are standard headers only where the answer shows that the server uses them", () => {
+    const names = (headers: [string, string][]): string[] => [...new Set(of("a standard header with an edge value", extras({ path: "/a.css" }, headers)).flatMap((e) => Object.keys(e.request.headers)))].sort();
+    expect(names([])).toEqual([]);
+    expect(names([["accept-ranges", "bytes"], ["etag", '"1"'], ["last-modified", "x"], ["vary", "Accept-Encoding"]])).toEqual(["accept-encoding", "if-modified-since", "if-none-match", "range"]);
+  });
+
+  it("are the own headers of a request twice, but no login", () => {
+    const list = extras({ method: "POST", path: "/posts/1", json: {}, headers: { "x-http-method-override": "PATCH", authorization: "Bearer x", "x-api-key": "k" } });
+    expect(of("the same header twice", list).map((e) => e.request.twice)).toEqual([{ "x-http-method-override": "PUT" }]);
   });
 });
 
@@ -181,7 +210,7 @@ describe("forms that few people send", () => {
     mkdirSync(join(work, "data"));
     put("data/page.html", "<p>page</p>");
     put("server.mjs", SERVER);
-    put("requests.jsonl", ['{"name":"list","path":"/items?title_like=ap"}', '{"name":"create","method":"POST","path":"/items","json":{"title":"apple"}}', '{"name":"read","path":"/items/1"}', '{"name":"page","path":"/page.html"}', '{"name":"delete","method":"DELETE","path":"/owners/7"}', '{"name":"all","path":"/items"}'].join("\n"));
+    put("requests.jsonl", ['{"name":"list","path":"/items?title_like=ap"}', '{"name":"create","method":"POST","path":"/items","json":{"title":"apple"}}', '{"name":"read","path":"/items/1"}', '{"name":"page","path":"/page.html"}', '{"name":"delete","method":"DELETE","path":"/owners/7"}', '{"name":"all","path":"/items"}', '{"name":"in English","path":"/items/2","headers":{"x-lang":"en"}}'].join("\n"));
   });
   afterAll(() => removeTemp(work));
 
@@ -236,6 +265,8 @@ createServer((req, res) => {
       said = [500, { error: "internal error" }];
     }
     const [status, body, headers = {}] = said;
+    if (bug("ascii") && Object.values(req.headers).some((v) => /[^\\x20-\\x7e]/.test(v))) return req.socket.destroy();
+    if (req.headers["x-lang"] !== undefined) headers["content-language"] = bug("last") ? req.headers["x-lang"].split(", ").at(-1) : req.headers["x-lang"].split(", ")[0];
     res.writeHead(status, { "content-type": typeof body === "string" ? "text/html" : "application/json", ...headers }).end(typeof body === "string" ? body : JSON.stringify(body));
   });
 }).listen(process.env.PORT, "127.0.0.1");
@@ -249,7 +280,7 @@ createServer((req, res) => {
   it("leave a right port right", async () => {
     const r = await check("");
     expect(r.differences).toEqual([]);
-    expect(r).toMatchObject({ decision: "passed", counts: { requests: 6, leftOut: 0 } });
+    expect(r).toMatchObject({ decision: "passed", counts: { requests: 7, leftOut: 0 } });
   });
 
   it("are refused by each library in its own way", async () => {
@@ -268,6 +299,8 @@ createServer((req, res) => {
     ["location", /^create with the id a bé\/c$/, /^\/items\/a%20b%C3%A9%2Fc$/, /^\/items\/a\+bé\/c$/],
     ["parent", /^page with \//, /^(?:200|403) /, /^(?:200|403) /],
     ["null", /^delete$/, /^500 /, /^200 /],
+    ["ascii", / with (?:x-note|user-agent): café$/, /^200 /, /^the connection ended without an answer/],
+    ["last", /^in English with x-lang twice$/, /^en$/, /^b$/],
   ])("find the port that is wrong with %s", async (bug, request, original, port) => {
     const r = await check(bug);
     expect(r.decision).toBe("failed");

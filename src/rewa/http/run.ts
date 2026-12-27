@@ -11,7 +11,7 @@ import { ExactNumber } from "../exact-json.js";
 import { pathForms } from "../app/normalize.js";
 import { type Sandbox, type Tree, walkTree } from "../app/snapshot.js";
 import { type Moment, clockStep } from "./changing.js";
-import { type Answer, Connection, type Outgoing, asks } from "./client.js";
+import { type Answer, Connection, type Outgoing, isFailure, isGood, send, statusAt } from "./client.js";
 import { header, readBody } from "./compare.js";
 import { type HttpConfig, type HttpRequest, PLACEHOLDER, type SideName, escapeText, isSafe, placeholders, routeOf } from "./config.js";
 import { type Json, JsonNumber, atPath, jsonText } from "./json.js";
@@ -25,6 +25,8 @@ export interface Step {
   extra?: string;
   /** Kind of the change: "a missing field". */
   kind?: string;
+  /** The request asks for an order by a field whose values are of several types. */
+  sorted?: true;
 }
 
 /** The server went away or stopped answering during a request. */
@@ -44,6 +46,8 @@ export interface SideRun {
   crashes: Crash[];
   /** Sessions whose server ended by itself after its last answer. */
   ended: Map<string, Crash>;
+  /** Sessions whose server has answered nothing but errors since one of the requests, although it answered the same ones before. */
+  broken: Map<string, Crash>;
   /** What each session left in its folder. */
   files: Map<string, Tree>;
   /** What the server asked of other services, when the configuration names some. */
@@ -61,7 +65,7 @@ export interface RunOptions {
   /** Longest wait for one answer once the side has let the whole limit pass: one long pause is a busy computer, a second one is not. */
   timeoutMs?: (step: number) => number;
   /** Called after the last request of a session, while its server still runs; `sent` holds the requests as they went out. */
-  beforeEnd?: (session: string, server: HttpServer, sent: ReadonlyMap<number, Outgoing>) => Promise<void>;
+  beforeEnd?: (session: string, server: HttpServer, sent: ReadonlyMap<number, Outgoing>, answers: readonly (Answer | undefined)[]) => Promise<void>;
   /** Looks longer for a server that ends by itself after its last answer. A port is always looked at longer. */
   untilLate?: true;
   /** The calls of an earlier run: other services are not asked again, and their stored answers come back. */
@@ -70,6 +74,11 @@ export interface RunOptions {
 
 /** A server that has gone away this often is not started again. */
 const MOST_CRASHES = 3;
+
+/** Reading requests that are sent again behind the last one, to see whether they still work. */
+const MOST_PROBES = 5;
+/** Longest wait for a server that may be gone. */
+const PROBE_MS = 3_000;
 
 /** A job in the background may fail a moment after an answer that was right, and take the server with it. */
 const LATE_END_MS = 500;
@@ -134,9 +143,13 @@ interface Session {
   server: HttpServer;
   line: Connection;
   variant?: string;
+  /** What the server answered first, on the path that REWA waits for. */
+  firstStatus: number;
   /** A launcher that ended leaves the server to another process. */
   launched: boolean;
 }
+
+const GONE = "it does not answer any more";
 
 /** A saved value as text, for a path, a header or the middle of a text. */
 const asText = (v: Json): string => (typeof v === "string" ? v : jsonText(v, false));
@@ -170,10 +183,11 @@ export function outgoing(r: HttpRequest, saved: ReadonlyMap<string, Json>): Outg
     path = (to.startsWith("/") ? to : `/${to}`) + fillText(r.path.slice(link[0].length), saved, escapeText);
   }
   const headers = Object.fromEntries(Object.entries(r.headers).map(([k, v]) => [k, fillText(v, saved)]));
-  if (r.body === undefined) return { method: r.method, path, headers };
+  const twice = r.twice === undefined ? {} : { twice: r.twice };
+  if (r.body === undefined) return { method: r.method, path, headers, ...twice };
   const [body, type] =
     "json" in r.body ? [Buffer.from(fillJson(r.body.json, saved)), "application/json"] : "text" in r.body ? [Buffer.from(fillText(r.body.text, saved, isForm(headers) ? escapeText : undefined)), "text/plain; charset=utf-8"] : [Buffer.from(r.body.base64, "base64"), "application/octet-stream"];
-  return { method: r.method, path, headers: { "content-type": type, ...headers }, body };
+  return { method: r.method, path, headers: { "content-type": type, ...headers }, ...twice, body };
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">" };
@@ -225,7 +239,7 @@ export async function runSide(o: RunOptions): Promise<SideRun> {
 
 async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
   const { config, side, steps } = o;
-  const run: SideRun = { side, answers: steps.map(() => undefined), moments: [], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
+  const run: SideRun = { side, answers: steps.map(() => undefined), moments: [], skipped: new Map(), crashes: [], ended: new Map(), broken: new Map(), files: new Map(), startMs: 0 };
   const sessions = new Map<string, Session>();
   const saved = new Map<string, Json>();
   const sent = new Map<number, Outgoing>();
@@ -239,10 +253,12 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
 
   const up = async (box: Sandbox, variant?: string, port?: number): Promise<Session> => {
     const as = variant === undefined ? {} : { variant };
-    const server = await startServer({ config, side, box, ask: asks, ...as, ...(port === undefined ? {} : { port }) });
+    let firstStatus = 0;
+    const ask = async (...at: Parameters<typeof statusAt>): Promise<boolean> => (firstStatus = await statusAt(...at)) !== 0;
+    const server = await startServer({ config, side, box, ask, ...as, ...(port === undefined ? {} : { port }) });
     run.startMs ||= server.startMs;
     const line = new Connection({ host: server.host, port: server.port, timeoutMs: config.limits.timeoutMs, bodyBytes: config.limits.bodyBytes });
-    return { box, server, line, ...as, launched: server.ended() !== undefined };
+    return { box, server, line, ...as, firstStatus, launched: server.ended() !== undefined };
   };
   const again = async (name: string, s: Session): Promise<Session> => {
     s.line.close();
@@ -259,6 +275,10 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
       if ((side === "candidate" || o.untilLate) && !s.launched) while (s.server.ended() === undefined && Date.now() < answeredAt + LATE_END_MS) await sleep(20);
       const how = s.launched || run.crashes.length >= MOST_CRASHES ? undefined : s.server.ended();
       if (how !== undefined) run.ended.set(name, { step, how: `it ended with ${how}`, log: s.server.tail() });
+      else if (run.crashes.length < MOST_CRASHES) {
+        const broken = await brokenSince(name, s);
+        if (broken !== undefined) run.broken.set(name, broken);
+      }
       await s.server.stop();
       // Python keeps its compiled modules next to the program: no data, and no other language has them.
       run.files.set(name, new Map([...walkTree(s.box.cwd, config.limits.fileBytes)].filter(([path]) => !/(?:^|\/)__pycache__\//.test(path))));
@@ -266,11 +286,41 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
       s.box.dispose();
     }
   };
-  /** Whether the server still works after a request that got no answer. */
-  const works = async (s: Session): Promise<boolean> => {
+  /** What is wrong with the server after a request that got no answer; undefined when it still works. */
+  const wrongWith = async (s: Session): Promise<string | undefined> => {
     await sleep(50);
-    if (!s.launched && s.server.ended() !== undefined) return false;
-    return (await answers(s.server.host, s.server.port)) && (await asks(s.server.host, s.server.port, config[side].ready.replaceAll("{port}", String(s.server.port)), 3_000));
+    const ended = s.launched ? undefined : s.server.ended();
+    if (ended !== undefined) return `it ended with ${ended}`;
+    const { host, port } = s.server;
+    const status = (await answers(host, port)) ? await statusAt(host, port, config[side].ready.replaceAll("{port}", String(port)), PROBE_MS) : 0;
+    if (status === 0) return GONE;
+    return isFailure(status) && !isFailure(s.firstStatus) ? `it answers ${status} from then on` : undefined;
+  };
+  /**
+   * Looks for the request after which a server only fails: a lock that an
+   * error left closed, or no thread left. Requests that worked go out once
+   * more; when they fail now, the first failure behind their last good answer
+   * did it.
+   */
+  const brokenSince = async (name: string, s: Session): Promise<Crash | undefined> => {
+    const own = steps.flatMap((x, i) => (x.request.session === name && run.answers[i] !== undefined ? [i] : []));
+    const crash = (at: number, how: string): Crash => ({ step: at, how, log: s.server.tail() });
+    if (!own.some((i) => isFailure(run.answers[i]!.status))) {
+      const how = await wrongWith(s);
+      return how === undefined ? undefined : crash(own.at(-1)!, how);
+    }
+    const worked = own.filter((i) => steps[i]!.request.method === "GET" && isGood(run.answers[i]!.status)).reverse();
+    const probes = worked.filter((i, n) => worked.findIndex((k) => sent.get(k)!.path === sent.get(i)!.path) === n).slice(0, MOST_PROBES);
+    let how: string | undefined;
+    let good = -1;
+    for (const i of probes) {
+      const { status } = await send(sent.get(i)!, { host: s.server.host, port: s.server.port, timeoutMs: PROBE_MS, bodyBytes: 1 });
+      if (!isFailure(status)) continue;
+      good = Math.max(good, i);
+      how ??= status === 0 ? GONE : `it answers ${status} from then on`;
+      if (status === 0) break;
+    }
+    return how === undefined ? undefined : crash(own.find((i) => i > good && isFailure(run.answers[i]!.status)) ?? own.at(-1)!, how);
   };
 
   let step = 0;
@@ -319,16 +369,18 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
           const names = ([[box.cwd, "[CWD]"], [box.root, "[SANDBOX]"], [config.dir, "[PROJECT]"]] as const).flatMap(([p, name]) => (p.length < 6 ? [] : pathForms([p]).map((f): [string, string] => [f, name])));
           run.answers[step] = tidy(a, server.port, [...names, ...(services?.names ?? [])]);
           await services?.settled();
-          if (a.failure !== undefined && a.failure.kind !== "large" && a.failure.kind !== "endless" && !(await works(s))) {
-            const ended = s.launched ? undefined : server.ended();
-            run.crashes.push({ step, how: ended === undefined ? "it does not answer any more" : `it ended with ${ended}`, log: server.tail() });
+          const how = a.failure === undefined || a.failure.kind === "large" || a.failure.kind === "endless" ? undefined : await wrongWith(s);
+          if (how !== undefined) {
+            run.crashes.push({ step, how, log: server.tail() });
             if (run.crashes.length < MOST_CRASHES) await again(r.session, s);
           }
         }
       }
       if (last.get(r.session) === step && sessions.has(r.session)) {
         const over = sessions.get(r.session)!;
-        await o.beforeEnd?.(r.session, over.server, sent);
+        // A server that serves one connection after the other is free for the next one now.
+        over.line.close();
+        await o.beforeEnd?.(r.session, over.server, sent, run.answers);
         await end(r.session, over);
       }
     }

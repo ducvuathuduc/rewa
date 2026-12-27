@@ -156,6 +156,15 @@ function places(list: readonly ChangingGroup[], max = PLACES): string[] {
   return [...rows.map(([a, b, c]) => `    ${a.padEnd(width(0))}   ${b.padEnd(width(1))}   ${c}`), ...(list.length > max ? [`    and ${list.length - max} more`] : [])];
 }
 
+/** What differs and does not count, one line for each kind with the first request that shows it. */
+function seenLines(list: readonly ChangingGroup[]): string[] {
+  const lines = list.slice(0, SHOWN).map((c) => {
+    const [original, port] = nearTexts(oneLine(c.seen!.original), oneLine(c.seen!.port), 60);
+    return `    ${c.requests[0]}${c.requests.length === 1 ? "" : ` and ${c.requests.length - 1} more`}: ${placeText(c)}   original ${original}, port ${port}   (${c.kind})`;
+  });
+  return ["Seen and not compared, because a library or the language decides it:", ...lines, ...(list.length > SHOWN ? [`    and ${list.length - SHOWN} more`] : [])];
+}
+
 /** Each way in which the servers were started, with its own result. */
 function variantLines(variants: NonNullable<HttpCheckResult["variants"]>): string[] {
   const width = Math.max(...variants.map((v) => v.name.length));
@@ -177,13 +186,14 @@ function leftOut(r: HttpCheckResult): string[] {
 
 /**
  * How a difference that no client needs is taken out of the comparison. Only
- * for the ones where that is a sound answer: a wrong value has to be repaired.
+ * for the ones where that is a sound answer: a wrong value has to be repaired,
+ * and so has a server that stops or that answers a hidden request.
  */
 function exception(r: HttpCheckResult): string | undefined {
   const spare = [...new Set(r.differences.filter(isSpare).map((d) => d.part))];
   if (spare.length > 0) return `When no client needs the ${andMore(spare)}, a person can leave ${spare.length === 1 ? "it" : "them"} out with "ignore": {"headers": ${JSON.stringify(spare.map((p) => p.replace(/^header /, "")))}} in ${basename(r.config)}.`;
   const kinds = [...new Set(r.differences.map((d) => d.kind))];
-  if (kinds.length > 3 || !kinds.every((k) => k !== undefined)) return undefined;
+  if (kinds.length > 3 || !kinds.every((k) => k !== undefined) || r.differences.some((d) => d.cause === "broken" || d.cause === "raw")) return undefined;
   return `Only requests that REWA made up differ. When no client sends such ones, a person can leave them out with "ignore": {"extra": ${JSON.stringify(kinds)}} in ${basename(r.config)}.`;
 }
 
@@ -222,7 +232,9 @@ export function checkText(r: HttpCheckResult, f: ReportFacts): string {
   if (r.decision === "passed") notes.push(...r.hints.map((h) => `! ${h}`));
   if (notes.length > 0) out.push("", ...notes.map((n) => n.replace(/^!/, paint("warn", "!"))));
 
-  const changing = r.changing.filter((c) => !isTrace(c));
+  const seen = r.changing.filter((c) => c.seen !== undefined);
+  if (seen.length > 0) out.push("", ...seenLines(seen));
+  const changing = r.changing.filter((c) => !isTrace(c) && c.seen === undefined);
   if (changing.length > 0 && r.decision === "passed") out.push("", "Compared by kind and not by value, because the original changes them too:", ...places(changing));
   else if (changing.length > 0 && r.differences.length > 0) out.push("", `${plural(changing.length, "place")} ${changing.length === 1 ? "was" : "were"} compared by kind and not by value, because the original changes ${changing.length === 1 ? "it" : "them"} too.`);
   if (r.decision === "passed") out.push("", `${r.counts.extra === 0 ? "The requests of the file only" : "These requests only"}: this is strong evidence, not a proof.`);

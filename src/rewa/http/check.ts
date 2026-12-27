@@ -14,9 +14,11 @@ import { borrowedFrame } from "../app/traces.js";
 import { jsonType } from "./json.js";
 import { readBody } from "./compare.js";
 import { type HttpConfig, type HttpIgnore, type HttpRequest, HttpUsageError, isSafe, loadHttpConfig, loadRequests, unknownBodies } from "./config.js";
-import { type Extra, makeExtras, withExtras } from "./extra.js";
+import { type Extra, longList, makeExtras, withExtras } from "./extra.js";
+import { lastRound, questionsFor } from "./last-round.js";
 import { writeHttpReceipt } from "./receipt.js";
 import { type Expected, type Problem, StaleRecord, defaultHttpRecordDir, downProblem, expectedRuns, keepOut, lastLines, plural, provesNothing, recordHints } from "./record.js";
+import { isFailure } from "./client.js";
 import { type RunOptions, type SideRun, type Step, runSide } from "./run.js";
 import { type ChangingGroup, FILES, type Group, type StepResult, byWeight, compareRuns, confirmed, groupChanging, groupDifferences, stepName } from "./runs.js";
 import { commandText, exitWords, keepPrograms, runSideBuild } from "./servers.js";
@@ -272,10 +274,11 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
       // A verification names the number of the check that it repeats.
       const chosen = o.extra === undefined || extra === usualExtra(theirs) ? affordable(made, theirs) : made;
       tooSlow = made.length - chosen.length;
-      const r = await checkExtras({ config, tape, requests, recorded: theirs, extras: chosen, run, found, log });
+      const r = await checkExtras({ config, tape, requests, recorded: theirs, extras: [...chosen, ...longList(requests, theirs, config.ignore.extra)], run, found, log });
       extras = r.compared;
       leftOut = r.leftOut;
       unfinished = r.problem;
+      if (unfinished === undefined) await checkLast({ config, tape, requests, recorded: theirs, found, log, failed: r.failed ?? [] });
     } else if (!results.some(differs)) {
       // A list in the order of a hash map looks right once.
       const second = await run(steps, originals);
@@ -346,6 +349,16 @@ async function originalWithExtras(o: ExtrasInput, extras: readonly Extra[]): Pro
   }
 }
 
+/** Asks both sides what no single request shows. */
+async function checkLast(o: Pick<ExtrasInput, "config" | "tape" | "requests" | "recorded" | "found" | "log"> & { failed: readonly Step[] }): Promise<void> {
+  const { config, tape, requests, found, log } = o;
+  const questions = questionsFor(requests, o.recorded.answers, o.failed, config.ignore.extra);
+  if (questions.length === 0) return;
+  log("Asking both servers many things at once ...");
+  const { steps, results } = await lastRound({ config, tape, requests, questions });
+  found.add(results, steps);
+}
+
 /** The answers without those of some steps: a request that changed nothing can be taken out afterwards. */
 function without(r: SideRun, drop: ReadonlySet<number>): SideRun {
   const keep = <T>(list: readonly T[]): T[] => list.filter((_, i) => !drop.has(i));
@@ -355,9 +368,10 @@ function without(r: SideRun, drop: ReadonlySet<number>): SideRun {
 /**
  * Sends the extra requests to both sides. One that only one side accepts
  * leaves the two with other data, and later answers differ because of that. So
- * it is reported, taken out, and the rest is looked at again.
+ * it is reported, taken out, and the rest is looked at again. `failed`: the
+ * requests on which both sides break down.
  */
-async function checkExtras(o: ExtrasInput): Promise<{ compared: number; leftOut: number; problem?: Problem }> {
+async function checkExtras(o: ExtrasInput): Promise<{ compared: number; leftOut: number; problem?: Problem; failed?: Step[] }> {
   const { config, tape, requests, run, found, log } = o;
   if (o.extras.length === 0) return { compared: 0, leftOut: 0 };
   log(`Asking the original ${plural(o.extras.length, "extra request")} ...`);
@@ -374,8 +388,10 @@ async function checkExtras(o: ExtrasInput): Promise<{ compared: number; leftOut:
   const all = withExtras(requests, extras);
   // What a recorded request shows by itself was compared before. When it breaks down only now, the data of an extra request did it.
   const breaksAlone = new Set(requests.filter((_, i) => (o.recorded.answers[i]?.status ?? 0) >= 500).map((r) => r.name));
-  const compared = all.filter((s, i) => s.extra !== undefined && steady(i, runs)).length;
-  const leftOut = o.extras.length - compared;
+  // The items of a long list are there for the requests that read it.
+  const counts = (s: Step): boolean => s.extra !== undefined && !(s.kind === "a long list of mixed values" && !isSafe(s.request.method));
+  const compared = all.filter((s, i) => counts(s) && steady(i, runs)).length;
+  const leftOut = o.extras.filter(counts).length - compared;
 
   for (let round = 1; ; round++) {
     const steps = withExtras(requests, extras);
@@ -389,19 +405,22 @@ async function checkExtras(o: ExtrasInput): Promise<{ compared: number; leftOut:
     const originals = [...runs];
     const all = await sureResults({ config, tape, steps, originals, port, counts: (i) => steps[i]!.extra === undefined || steady(i, originals), mayRefuse: (i) => steps[i]!.extra !== undefined || !breaksAlone.has(steps[i]!.request.name), log });
     // A write that differs leaves other files: that is no second mistake.
-    const wrote = all.some((r) => differs(r) && steps[r.step]?.extra !== undefined && !isSafe(steps[r.step]!.request.method));
+    const wrote = all.some((r) => (differs(r) || r.apart === true) && steps[r.step]?.extra !== undefined && !isSafe(steps[r.step]!.request.method));
     const results = wrote ? all.filter((r) => r.step < steps.length) : all;
+    // Every answer behind the request that broke the server is wrong because of that one.
+    const broken = results.find((r) => r.differences.some((d) => d.cause === "broken"))?.step;
     const split = results.filter((r) => {
       const s = steps[r.step];
-      return s?.extra !== undefined && (r.log !== undefined || (!isSafe(s.request.method) && r.differences.some((d) => d.part === "status" || d.part === "answer")));
+      return s?.extra !== undefined && r.step <= (broken ?? Infinity) && (r.log !== undefined || (r.apart === true && !differs(r)) || (!isSafe(s.request.method) && r.differences.some((d) => d.part === "status" || d.part === "answer")));
     });
     const after = split[0]?.step ?? Infinity;
     if (split.length === 0 || round === 3 || !results.some((r) => differs(r) && r.step > after && !split.includes(r))) {
       found.add(results, steps);
-      return { compared, leftOut };
+      return { compared, leftOut, failed: steps.filter((_, i) => isFailure(port.answers[i]?.status ?? 200) && !results.some((r) => r.step === i && differs(r))) };
     }
     found.add(results.filter((r) => r.step < after || split.includes(r)), steps);
-    const drop = new Set(split.map((r) => r.step));
+    // Another error of the original would break the port again.
+    const drop = new Set([...split.map((r) => r.step), ...(broken !== undefined ? steps.flatMap((s, i) => (s.extra !== undefined && originals.every((x) => isFailure(x.answers[i]?.status ?? 200)) ? [i] : [])) : [])]);
     extras = extras.filter((e) => ![...drop].some((i) => steps[i] === e));
     const accepted = split.some((r) => originals.some((x) => (x.answers[r.step]?.status ?? 0) < 400));
     if (!accepted) runs = runs.map((r) => without(r, drop));

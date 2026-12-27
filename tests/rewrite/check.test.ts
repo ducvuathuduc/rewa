@@ -26,19 +26,19 @@ async function started(): Promise<Place> {
 const check = (at: Place, id: string): Promise<Answer> => at.rewa("check", { package: id, approve: true });
 
 describe("the output of a compiler", () => {
-  const copy = String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port`;
+  const copy = String.raw`D:\work space\My Projects\shop\.rewa\rewrite\stage\3\port`;
 
   it.each([
-    [String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port\src\a.ts(2,3): error TS1`, "ts/src/a.ts(2,3): error TS1"],
-    [String.raw`at file:///C:/Users/me/My Projects/shop/.rewa/rewrite/stage/3/port/src/a.js:7`, "at ts/src/a.js:7"],
-    [String.raw`\\?\C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port\src\a.rs`, "ts/src/a.rs"],
+    [String.raw`D:\work space\My Projects\shop\.rewa\rewrite\stage\3\port\src\a.ts(2,3): error TS1`, "ts/src/a.ts(2,3): error TS1"],
+    [String.raw`at file:///D:/work space/My Projects/shop/.rewa/rewrite/stage/3/port/src/a.js:7`, "at ts/src/a.js:7"],
+    [String.raw`\\?\D:\work space\My Projects\shop\.rewa\rewrite\stage\3\port\src\a.rs`, "ts/src/a.rs"],
     // From the folder that `go` runs in, and with the short name of a folder.
     [String.raw`..\..\..\me\My Projects\shop\.rewa\rewrite\stage\3\port\ab\ab.go:4:2: package x/a is not in std (C:\go\src\x\a)`, String.raw`ts/ab/ab.go:4:2: package x/a is not in std (C:\go\src\x\a)`],
     [String.raw`..\stage\3\x and .rewa\rewrite\stage\3\port\ab.go:1`, String.raw`..\stage\3\x and ts/ab.go:1`],
-    [String.raw`(C:\Users\ME~1\MYPROJ~1\shop\.rewa\rewrite\stage\3\port\a.cs)`, "(ts/a.cs)"],
-    [String.raw`in C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port.`, "in ts."],
+    [String.raw`(D:\WORKSP~1\MYPROJ~1\shop\.rewa\rewrite\stage\3\port\a.cs)`, "(ts/a.cs)"],
+    [String.raw`in D:\work space\My Projects\shop\.rewa\rewrite\stage\3\port.`, "in ts."],
     // The copy of another check, and a folder that only begins like this one.
-    [String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\33\port\a.ts`, String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\33\port\a.ts`],
+    [String.raw`D:\work space\My Projects\shop\.rewa\rewrite\stage\33\port\a.ts`, String.raw`D:\work space\My Projects\shop\.rewa\rewrite\stage\33\port\a.ts`],
     [String.raw`.rewa\rewrite\stage\3\portable\a.ts`, String.raw`.rewa\rewrite\stage\3\portable\a.ts`],
   ])("names files of the port in %s", (said, plain) => {
     expect(plainPaths(said, copy, "ts")).toBe(plain);

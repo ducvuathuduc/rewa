@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Rewrite a whole project · REWA docs</title>
+<meta name="description" content="Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.">
+<link rel="canonical" href="https://preview.twinport.pages.dev/docs/rewrite/">
+<link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
+<link rel="stylesheet" href="../../styles.css">
+<script src="../../theme.js"></script>
+<script src="../../copy.js" defer></script>
+<script src="../../search.js" defer></script>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../" aria-label="REWA, overview">
+      <img class="brand-logo" src="../../assets/rewa.png" width="36" height="36" alt="">
+      <svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg>
+      <span class="brand-tag">Docs</span>
+    </a>
+    <div class="top-actions">
+      <a class="top-link" href="https://github.com/ducvuathuduc/twinport">GitHub</a>
+      <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#search"></use></svg>
+      </button>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle hidden aria-label="Switch theme">
+        <svg class="icon icon-sun" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#sun"></use></svg>
+        <svg class="icon icon-moon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#moon"></use></svg>
+      </button>
+    </div>
+  </div>
+</header>
+<details class="toc-mobile">
+<summary>On this page</summary>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#what-happens">What happens</a></li>
+<li class="toc-h2"><a href="#start-with-your-agent">Start with your agent</a></li>
+<li class="toc-h2"><a href="#start-by-hand">Start by hand</a></li>
+<li class="toc-h2"><a href="#check-one-part">Check one part</a></li>
+<li class="toc-h2"><a href="#check-the-finished-project">Check the finished project</a></li>
+<li class="toc-h2"><a href="#backend-and-frontend">Backend and frontend</a></li>
+<li class="toc-h2"><a href="#large-projects">Large projects</a></li>
+<li class="toc-h2"><a href="#what-a-pass-means">What a pass means</a></li>
+</ul>
+</details>
+<div class="page">
+  <main id="main" class="main">
+    <h1>Rewrite a whole project</h1>
+    <p class="lede">Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.</p>
+    <div class="prose">
+<p>Tell your coding agent what you want:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1">Use REWA to rewrite this project in Go.</code></pre></div>
+<p>REWA splits the project into parts. Your agent gives each part to a sub-agent. A part is done when it answers like the original.</p>
+<h2 id="what-happens">What happens</h2>
+<ol>
+<li><strong>Plan.</strong> REWA reads the project and puts its packages in order. Each package comes after the ones it uses. It also creates the empty project in the new language.</li>
+<li><strong>Record.</strong> REWA names each program, server and set of pages. What the original does there is recorded before anybody writes new code.</li>
+<li><strong>Write.</strong> One sub-agent writes one part. Its brief holds the files, the declarations and the calls that behave differently in the new language.</li>
+<li><strong>Check.</strong> REWA calls the functions of that part in both versions and shows each call that differs.</li>
+<li><strong>Finish.</strong> REWA compares the whole program with the original and writes a report.</li>
+</ol>
+<p>The original stays as it is. The new version grows in a folder of its own, such as <code>go/</code> or <code>rust/</code>.</p>
+<h2 id="start-with-your-agent">Start with your agent</h2>
+<p><a href="../install/">Setup</a> adds the skill <code>rewa-rewrite</code> to your agent. It starts by itself when you ask for a rewrite.</p>
+<p>In Claude Code with the REWA plugin, one command keeps several writers at work side by side:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2">/rewa:rewrite go</code></pre></div>
+<p><a href="../skills-and-agents/">Skills, agents and hooks</a> shows how to call it in Codex and Cursor.</p>
+<h2 id="start-by-hand">Start by hand</h2>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa rewrite start --to go</code></pre></div>
+<p>This small shop has five packages:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4">shop in Go: 5 packages in 4 waves. The packages of one wave can be written at the same time.
+  TypeScript 6 files, 57 lines
+  REWA found 8 functions and compares each of them with the port.</code></pre></div>
+<p><code>rewa rewrite next</code> prints the parts that can be written now. Each line is the task of one writer.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">0 of 5 packages done. 2 can be written now:
+  rewa rewrite brief round   # 1 file, 8 lines, 2 functions
+  rewa rewrite brief labels  # 1 file, 3 lines, no function to call</code></pre></div>
+<h2 id="check-one-part">Check one part</h2>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa rewrite check round --approve</code></pre></div>
+<p><code>--approve</code> allows REWA to run the code of both versions. This part rounds the wrong way:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7">✗ 2 of 2 functions differ   typescript -&gt; go   956 cases   11.2 s
+
+✗ cents   60 of 326 cases differ
+    cents(2.675)   original returns 2.68, port returns 2.67
+✗ money   90 of 630 cases differ
+    money(-64.4, &quot;&quot;)   original returns &quot;-64.40&quot;, port returns &quot;-64.41&quot;</code></pre></div>
+<p>After the repair:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">✓ round passed: 2 of 2 functions match the original in 954 calls, 10.2 s.</code></pre></div>
+<p>A writer that is stuck names the reason, and the others go on:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9" class="language-bash">rewa rewrite block round --why &quot;needs the exchange rates of the bank&quot;</code></pre></div>
+<h2 id="check-the-finished-project">Check the finished project</h2>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10" class="language-bash">rewa rewrite check --all --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11">✓ PASSED   shop in Go does what the original does in every compared case
+
+5 of 5 packages done, 8 functions compared in 4,560 calls, 18.2 s.
+Only compiled, nothing in them was called: labels, main
+
+The finished program:
+  shop (command): passed</code></pre></div>
+<p>The full report is <code>.rewa/rewrite/report.md</code>. It names what was compared and what was not.</p>
+<h2 id="backend-and-frontend">Backend and frontend</h2>
+<p>You can rewrite the server and keep the pages. Name the folder of the server:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-12" hidden>Copy</button></div><pre><code id="docs-code-12" class="language-bash">rewa rewrite start --to go --only server</code></pre></div>
+<p>Then compare its answers with <a href="../http/"><code>rewa http</code></a>, and open the same pages with <a href="../web/"><code>rewa web</code></a>. The pages must show the same with the new server.</p>
+<h2 id="large-projects">Large projects</h2>
+<ul>
+<li>Begin with one folder: <code>--only packages/core</code>.</li>
+<li>Close the computer when you like. <code>rewa rewrite status</code> shows the progress, and <code>rewa rewrite next</code> goes on.</li>
+<li>A part whose writer is gone is free again after two hours.</li>
+<li><code>rewa rewrite note &quot;&lt;decision&gt;&quot;</code> tells every later writer what you decided.</li>
+</ul>
+<p>Progress is stored in <code>.rewa/rewrite/</code> inside the project.</p>
+<h2 id="what-a-pass-means">What a pass means</h2>
+<p>REWA found no difference in anything it tried. It cannot try everything, so read the list of parts that were only compiled. <a href="../limits/">Limits</a> explains the rest.</p>
+    </div>
+    <nav class="pager" aria-label="Previous and next page">
+<a href="../install/"><span class="pager-label">Previous</span><span class="pager-title">Install</span><span class="pager-desc">One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.</span></a>
+<a class="pager-next" href="../plan/"><span class="pager-label">Next</span><span class="pager-title">Plan a port</span><span class="pager-desc">See what the port must declare and which calls behave differently in the new language, before anyone writes it.</span></a>
+    </nav>
+  </main>
+
+  <aside class="side" aria-label="Site navigation">
+    <nav class="docs-nav" aria-label="Docs pages">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/" aria-current="page">Rewrite a whole project</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#what-happens">What happens</a></li>
+                <li class="toc-h2"><a href="#start-with-your-agent">Start with your agent</a></li>
+                <li class="toc-h2"><a href="#start-by-hand">Start by hand</a></li>
+                <li class="toc-h2"><a href="#check-one-part">Check one part</a></li>
+                <li class="toc-h2"><a href="#check-the-finished-project">Check the finished project</a></li>
+                <li class="toc-h2"><a href="#backend-and-frontend">Backend and frontend</a></li>
+                <li class="toc-h2"><a href="#large-projects">Large projects</a></li>
+                <li class="toc-h2"><a href="#what-a-pass-means">What a pass means</a></li>
+              </ul>
+            </li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </aside>
+</div>
+
+<details class="menu">
+  <summary aria-label="Menu">
+    <svg class="icon icon-menu" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#menu"></use></svg>
+    <svg class="icon icon-close" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#close"></use></svg>
+    <span aria-hidden="true">Menu</span>
+  </summary>
+  <div class="menu-panel">
+    <nav class="menu-nav" aria-label="Docs pages (menu)">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/" aria-current="page">Rewrite a whole project</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#what-happens">What happens</a></li>
+                <li class="toc-h2"><a href="#start-with-your-agent">Start with your agent</a></li>
+                <li class="toc-h2"><a href="#start-by-hand">Start by hand</a></li>
+                <li class="toc-h2"><a href="#check-one-part">Check one part</a></li>
+                <li class="toc-h2"><a href="#check-the-finished-project">Check the finished project</a></li>
+                <li class="toc-h2"><a href="#backend-and-frontend">Backend and frontend</a></li>
+                <li class="toc-h2"><a href="#large-projects">Large projects</a></li>
+                <li class="toc-h2"><a href="#what-a-pass-means">What a pass means</a></li>
+              </ul>
+            </li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </div>
+</details>
+
+<div id="search" class="search" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Find a page">
+    <label for="search-input">Find a page or a section</label>
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false">
+    <ul class="search-results"></ul>
+    <p class="search-empty" hidden>No page or section matches. Try a shorter word.</p>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="../../" aria-label="REWA, overview"><img class="brand-logo" src="../../assets/rewa.png" alt="REWA" width="36" height="36"><svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg></a>
+      <p>Rewrite Anything. Your agent writes the new code, REWA checks that it behaves like the old one.</p>
+    </div>
+    <div class="footer-col">
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="../../docs/getting-started/">Getting started</a></li>
+        <li><a href="../../docs/install/">Install</a></li>
+        <li><a href="../../docs/gate/">Check a port</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="../../docs/language-pairs/">Languages</a></li>
+        <li><a href="../../docs/benchmark/">Benchmarks</a></li>
+        <li><a href="../../docs/limits/">Limits</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Project</h2>
+      <ul>
+        <li><a href="https://github.com/ducvuathuduc/twinport">GitHub</a></li>
+        <li><a href="https://github.com/ducvuathuduc/twinport/blob/HEAD/LICENSE">MIT license</a></li>
+        <li><a href="https://www.npmjs.com/package/rewa-agents">npm</a></li>
+        <li><a href="../../llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="site-footer-bar">
+    <p>Free and open source under the MIT license.</p>
+    <a href="#top">Back to top</a>
+  </div>
+</footer>
+<p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

@@ -55,18 +55,18 @@
 <table>
 <thead><tr><th scope="col">Tool</th><th scope="col">What the agent gets</th></tr></thead>
 <tbody>
+<tr><td><code>rewrite</code></td><td>The rewrite of a whole project, step by step: the plan, the next parts, the brief for one part and its check</td></tr>
 <tr><td><code>plan</code></td><td>Each public function with the declaration the port needs. Call it once, before writing</td></tr>
 <tr><td><code>gate</code></td><td>Every public function of the port, checked in one call. Call it after the whole port is written</td></tr>
-<tr><td><code>app_replay</code></td><td>A command-line program compared with its rewrite</td></tr>
-<tr><td><code>web_check</code></td><td>A web application compared with its rewrite in Chromium</td></tr>
+<tr><td><code>compare</code></td><td>A command-line program, a web server or a web application compared with its rewrite</td></tr>
 <tr><td><code>doctor</code></td><td>The compilers on this computer and how to fix a missing one</td></tr>
 </tbody>
 </table>
 </div>
-<p>The list of these five tools costs an agent about 1,181 tokens.</p>
+<p>The list of these five tools costs an agent about 1,300 tokens.</p>
 <p><code>accepted: true</code> is the only pass. An agent must report every name listed as not checked.</p>
 <h2 id="allow-it-to-run-code">Allow it to run code</h2>
-<p><code>gate</code>, <code>app_replay</code> and <code>web_check</code> run the original and the port on your computer. The server starts without that permission. The three tools then answer <code>approval required</code> and name the terminal command to run instead.</p>
+<p><code>gate</code>, <code>compare</code> and the check of <code>rewrite</code> run the original and the port on your computer. The server starts without that permission. These tools then answer <code>approval required</code> and name the terminal command to run instead.</p>
 <p>To allow them for a project you trust, start the server with <code>--approve</code>. An agent cannot give this approval in a tool call.</p>
 <h2 id="add-the-server-by-hand">Add the server by hand</h2>
 <p>Use this for a client that setup does not know:</p>
@@ -84,8 +84,8 @@
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-bash">rewa mcp --help</code></pre></div>
     </div>
     <nav class="pager" aria-label="Previous and next page">
-<a href="../language-pairs/"><span class="pager-label">Previous</span><span class="pager-title">Languages and pairs</span><span class="pager-desc">Twelve languages to port from, eleven to port to, and what each one needs on your computer.</span></a>
-<a class="pager-next" href="../exit-codes/"><span class="pager-label">Next</span><span class="pager-title">Exit codes and CI</span><span class="pager-desc">What each exit code means and how to stop a build when a port no longer matches the original.</span></a>
+<a href="../skills-and-agents/"><span class="pager-label">Previous</span><span class="pager-title">Skills, agents and hooks</span><span class="pager-desc">What setup adds to your coding agent, how to call each Skill, and how the hooks keep a long rewrite going.</span></a>
+<a class="pager-next" href="../language-pairs/"><span class="pager-label">Next</span><span class="pager-title">Languages and pairs</span><span class="pager-desc">Twelve languages to port from, eleven to port to, and what each one needs on your computer.</span></a>
     </nav>
   </main>
 
@@ -97,18 +97,26 @@
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
-            <li><a href="../apps/">Programs in any language</a></li>
-            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../gate/">Check a port</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
-            <summary>Reference</summary>
+            <summary>Compare</summary>
             <ul class="nav-list">
-            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
             <li><a href="../mcp/" aria-current="page">MCP server</a>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#tools">Tools</a></li>
@@ -117,6 +125,12 @@
                 <li class="toc-h2"><a href="#older-tools">Older tools</a></li>
               </ul>
             </li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>
@@ -146,18 +160,26 @@
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
-            <li><a href="../apps/">Programs in any language</a></li>
-            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../gate/">Check a port</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
-            <summary>Reference</summary>
+            <summary>Compare</summary>
             <ul class="nav-list">
-            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
             <li><a href="../mcp/" aria-current="page">MCP server</a>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#tools">Tools</a></li>
@@ -166,6 +188,12 @@
                 <li class="toc-h2"><a href="#older-tools">Older tools</a></li>
               </ul>
             </li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>

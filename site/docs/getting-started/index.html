@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>Getting started · REWA docs</title>
-<meta name="description" content="Connect your coding agent, ask for a port and read the first answer. Or do the same steps yourself.">
+<meta name="description" content="Connect your coding agent, ask for a rewrite and read the first answer. Or do the same steps yourself.">
 <link rel="canonical" href="https://preview.twinport.pages.dev/docs/getting-started/">
 <link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
 <link rel="stylesheet" href="../../styles.css">
@@ -49,47 +49,51 @@
 <div class="page">
   <main id="main" class="main">
     <h1>Getting started</h1>
-    <p class="lede">Connect your coding agent, ask for a port and read the first answer. Or do the same steps yourself.</p>
+    <p class="lede">Connect your coding agent, ask for a rewrite and read the first answer. Or do the same steps yourself.</p>
     <div class="prose">
 <p>You need <a href="https://nodejs.org/en/download">Node.js</a> 22 or later and the compiler or runtime of both languages.</p>
 <h2 id="with-a-coding-agent">With a coding agent</h2>
 <p>Open a terminal in your project and run the <a href="../install/">setup</a>.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npx -y rewa-agents setup</code></pre></div>
-<p>Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a port in your own words.</p>
+<p>Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a rewrite in your own words.</p>
 <h3 id="prompts">Prompts</h3>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2">Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.</code></pre></div>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3">Check the Rust port in rust-port/ against this package with REWA. Fix every difference it finds. Add one test for each cause.</code></pre></div>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4">Rewrite this command-line program in Python with REWA. Compare exit codes, output and files for every option.</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2">Use REWA to rewrite this project in Rust. Keep every behavior, and tell me what was not compared.</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3">Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4">Check the Rust port in rust-port/ against this package with REWA. Fix every difference it finds. Add one test for each cause.</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">Rewrite this command-line program in Python with REWA. Compare exit codes, output and files for every option.</code></pre></div>
 <p>The agent writes the port. REWA tells it which functions behave differently and shows the exact call.</p>
 <h2 id="by-hand">By hand</h2>
 <p>The examples write <code>rewa</code>. If it is not installed, write <code>npx -y rewa-agents</code> instead.</p>
 <p>See what the port must declare:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">rewa plan --pair &quot;typescript-&gt;rust&quot; --repo .</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa plan --pair &quot;typescript-&gt;rust&quot; --repo .</code></pre></div>
 <p>Write the whole port in its own folder, here <code>rust-port/</code>. Then check every public function:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa gate --repo . --port-dir rust-port --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-bash">rewa gate --repo . --port-dir rust-port --approve</code></pre></div>
 <p>Fix each listed difference and run the check again until it prints <code>PASSED</code>. <a href="../gate/">How to read the answer</a> explains each result.</p>
 <h2 id="see-it-work-first">See it work first</h2>
 <p>The demo needs Go and no project of yours. It checks a port with one planted mistake, then the corrected port.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-bash">npx -y rewa-agents demo</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8" class="language-bash">npx -y rewa-agents demo</code></pre></div>
 <p>The first part prints the call that differs:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">✗ escape(&quot;'&quot;)   original &quot;&amp;#39;&quot;   port &quot;&amp;#x27;&quot;</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9">✗ escape(&quot;'&quot;)   original &quot;&amp;#39;&quot;   port &quot;&amp;#x27;&quot;</code></pre></div>
 <h2 id="when-a-compiler-is-missing">When a compiler is missing</h2>
 <p><code>rewa doctor</code> lists the compilers on this computer, the languages they make ready and how to fix each problem.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9" class="language-bash">rewa doctor</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10" class="language-bash">rewa doctor</code></pre></div>
 <h2 id="choose-the-right-check">Choose the right check</h2>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">You have</th><th scope="col">Use</th></tr></thead>
 <tbody>
+<tr><td>A whole project</td><td><a href="../rewrite/"><code>rewa rewrite</code></a></td></tr>
 <tr><td>Functions or a package in a <a href="../language-pairs/">supported pair</a></td><td><a href="../gate/"><code>rewa gate</code></a></td></tr>
 <tr><td>A whole command-line program, in any language</td><td><a href="../apps/"><code>rewa app</code></a></td></tr>
+<tr><td>A web server, in any language</td><td><a href="../http/"><code>rewa http</code></a></td></tr>
 <tr><td>A web application</td><td><a href="../web/"><code>rewa web</code></a></td></tr>
+<tr><td>A port that passed, and you want numbers</td><td><a href="../measure/"><code>rewa measure</code></a></td></tr>
 </tbody>
 </table>
 </div>
     </div>
     <nav class="pager" aria-label="Previous and next page">
-<a class="pager-next" href="../install/"><span class="pager-label">Next</span><span class="pager-title">Install</span><span class="pager-desc">One command adds the skill, the MCP server and the settings to the coding agents on your computer.</span></a>
+<a class="pager-next" href="../install/"><span class="pager-label">Next</span><span class="pager-title">Install</span><span class="pager-desc">One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.</span></a>
     </nav>
   </main>
 
@@ -110,19 +114,33 @@
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>
@@ -161,19 +179,33 @@
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>

@@ -4,9 +4,9 @@
 
 # REWA: Rewrite Anything
 
-**REWA chạy chương trình gốc và bản viết lại bằng ngôn ngữ khác trên cùng đầu vào, rồi chỉ ra từng lời gọi cho kết quả khác nhau.**
+**Viết lại cả dự án sang ngôn ngữ khác bằng agent của bạn, và thấy từng lời gọi mà bản mới chạy khác bản gốc.**
 
-Agent của bạn viết bản port. REWA nêu tên từng hàm chạy khác bản gốc, kèm đúng lời gọi đó, kết quả của bản gốc và kết quả của bản port.
+REWA chia dự án thành nhiều phần, agent của bạn giao mỗi phần cho một agent phụ. Mỗi phần chạy trên cùng đầu vào với bản gốc. REWA chỉ ra đúng lời gọi bị khác, kết quả của bản gốc và kết quả của bản mới.
 
 <p><a href="README.md">English</a> · Tiếng Việt</p>
 
@@ -68,6 +68,10 @@ npx -y rewa-agents setup
 
 Lệnh này tìm các agent có trên máy, chẳng hạn Claude Code, Codex và Cursor. Nó cho bạn xem những tệp sẽ thay đổi và hỏi lại trước khi ghi. Mở lại agent rồi nhắn:
 
+> Dùng REWA viết lại dự án này bằng Rust.
+
+Với một thư viện hoặc vài hàm, hãy nhắn:
+
 > Dùng REWA chuyển package này sang Go.
 
 Bạn có thể chọn bất kỳ ngôn ngữ nào trong bảng bên dưới. Nếu đã có sẵn bản port, hãy nhắn:
@@ -79,6 +83,29 @@ Muốn xem REWA bắt một lỗi cài sẵn trước đã, hãy chạy bản de
 ```bash
 npx -y rewa-agents demo
 ```
+
+## Viết lại cả dự án
+
+Agent của bạn điều phối công việc. Bạn cũng có thể tự chạy các bước đó:
+
+```bash
+rewa rewrite start --to go
+rewa rewrite next
+```
+
+1. **Lên kế hoạch.** REWA xếp thứ tự các package, để mỗi package đứng sau những package mà nó dùng.
+2. **Giao việc.** `next` in ra mỗi dòng một phần có thể viết ngay. Mỗi agent phụ nhận một dòng.
+3. **Kiểm tra.** Một phần chỉ xong khi các hàm của nó trả lời giống bản gốc.
+4. **Hoàn tất.** REWA so cả chương trình với bản gốc: dòng lệnh, máy chủ và trang web.
+
+```text
+✓ PASSED   shop in Go does what the original does in every compared case
+
+5 of 5 packages done, 8 functions compared in 4,560 calls, 18.2 s.
+Only compiled, nothing in them was called: labels, main
+```
+
+Đây là một dự án mẫu nhỏ có năm package. Trang [Rewrite a whole project](site/docs-src/rewrite.md) giải thích từng bước.
 
 ## REWA làm việc thế nào
 
@@ -107,10 +134,13 @@ npx -y rewa-agents demo
 
 Mỗi ngôn ngữ gốc đi được với mọi ngôn ngữ đích khác nó. `rewa doctor` cho biết máy còn thiếu gì và cách cài.
 
-Hai loại kiểm tra sau không phụ thuộc vào bảng trên:
+Ba loại kiểm tra sau không phụ thuộc vào bảng trên:
 
 - Chương trình dòng lệnh viết bằng hai ngôn ngữ bất kỳ: `rewa app` so tham số, stdin, tệp, mã thoát, stdout và stderr.
 - Ứng dụng web: `rewa web` ghi lại những gì trang web làm trong trình duyệt rồi lặp lại trên bản viết lại.
+- Máy chủ web viết bằng hai ngôn ngữ bất kỳ: `rewa http` so mã trạng thái, header, cookie, chuyển hướng, nội dung và tệp.
+
+Sau đó `rewa measure` so thời gian, bộ nhớ và dung lượng của máy chủ hoặc chương trình đã qua kiểm tra.
 
 ## Kết quả đo
 
@@ -175,9 +205,13 @@ Giới hạn: vài đề bài và vài lượt chạy mỗi bên chỉ cho biế
 
 | Lệnh | Tác dụng |
 | --- | --- |
+| `rewa` | Mở màn hình chính: gõ `/` để chọn lệnh, hoặc viết điều bạn muốn |
+| `rewa rewrite start --to go` | Lên kế hoạch viết lại cả dự án |
 | `rewa plan --pair "typescript->rust"` | In ra những gì bản port cần, trước khi bạn viết |
 | `rewa gate --port-dir <port> --approve` | Kiểm tra mọi hàm công khai của bản port |
 | `rewa app replay --config rewa.app.json` | Kiểm tra một chương trình dòng lệnh |
+| `rewa http check --config rewa.http.json` | So hai máy chủ web |
+| `rewa measure` | So tốc độ, bộ nhớ và dung lượng |
 | `rewa web check --config rewa.web.json` | Kiểm tra một ứng dụng web trong trình duyệt |
 | `rewa pairs` | In bảng ngôn ngữ |
 | `rewa doctor` | Liệt kê trình biên dịch và môi trường chạy đã sẵn sàng |

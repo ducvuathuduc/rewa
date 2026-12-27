@@ -1,3 +1,8 @@
+---
+title: Skills, agents and hooks
+summary: What setup adds to your coding agent, how to call each Skill, and how the hooks keep a long rewrite going.
+---
+
 # Skills, agents and hooks
 
 Catalog: 3 Skills, 3 Subagents

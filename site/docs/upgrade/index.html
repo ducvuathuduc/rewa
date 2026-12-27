@@ -70,8 +70,8 @@
 <p>All codes are on <a href="../exit-codes/">exit codes and CI</a>.</p>
 <h2 id="check-your-agent-settings">Check your agent settings</h2>
 <ul>
-<li>The MCP server now offers five tools: <code>plan</code>, <code>gate</code>, <code>app_replay</code>, <code>web_check</code> and <code>doctor</code>. Add <code>--tools all</code> to get the older ones.</li>
-<li>There are two skills now: <code>rewa-port</code> writes a port and <code>rewa-gate</code> checks one. <code>rewa-review</code>, <code>rewa-go</code> and the other old skills are gone.</li>
+<li>The MCP server now offers five tools: <code>rewrite</code>, <code>plan</code>, <code>gate</code>, <code>compare</code> and <code>doctor</code>. Add <code>--tools all</code> to get the older ones.</li>
+<li>There are three skills now: <code>rewa-rewrite</code> leads the rewrite of a project, <code>rewa-port</code> writes one function or library, and <code>rewa-gate</code> checks a port with receipts. <code>rewa-review</code>, <code>rewa-go</code> and the other old skills are gone.</li>
 <li><code>rewa plan</code> needs <code>--approve</code> for a C#, PHP or Ruby original, because listing the functions runs code.</li>
 </ul>
 <h2 id="a-port-that-passed-may-now-differ">A port that passed may now differ</h2>
@@ -86,12 +86,14 @@
 <ul>
 <li>Java, Kotlin, C#, PHP, Ruby, C++ and Dart, as originals and as ports.</li>
 <li>Go and Rust as originals. Rust and Python as ports of every original.</li>
+<li><code>rewa rewrite</code> for whole projects, <code>rewa http</code> for web servers and <code>rewa measure</code> for speed, memory and size.</li>
 <li><code>rewa plan</code>, <code>rewa web</code> and <code>rewa doctor</code>.</li>
 </ul>
 <p><a href="../language-pairs/">All languages and pairs</a></p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
-<a href="../limits/"><span class="pager-label">Previous</span><span class="pager-title">Limits</span><span class="pager-desc">What a pass means, what is never compared and what to know before you let REWA run code.</span></a>
+<a href="../exit-codes/"><span class="pager-label">Previous</span><span class="pager-title">Exit codes and CI</span><span class="pager-desc">What each exit code means and how to stop a build when a port no longer matches the original.</span></a>
+<a class="pager-next" href="../benchmark/"><span class="pager-label">Next</span><span class="pager-title">Benchmarks</span><span class="pager-desc">How often the check stops a wrong port and accepts a right one, how it was measured and what the numbers do not show.</span></a>
     </nav>
   </main>
 
@@ -103,19 +105,33 @@
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/" aria-current="page">Upgrade</a>
               <ul class="nav-toc">
@@ -153,19 +169,33 @@
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/" aria-current="page">Upgrade</a>
               <ul class="nav-toc">

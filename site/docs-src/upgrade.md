@@ -33,8 +33,8 @@ All codes are on [exit codes and CI](../exit-codes/).
 
 ## Check your agent settings
 
-- The MCP server now offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. Add `--tools all` to get the older ones.
-- There are two skills now: `rewa-port` writes a port and `rewa-gate` checks one. `rewa-review`, `rewa-go` and the other old skills are gone.
+- The MCP server now offers five tools: `rewrite`, `plan`, `gate`, `compare` and `doctor`. Add `--tools all` to get the older ones.
+- There are three skills now: `rewa-rewrite` leads the rewrite of a project, `rewa-port` writes one function or library, and `rewa-gate` checks a port with receipts. `rewa-review`, `rewa-go` and the other old skills are gone.
 - `rewa plan` needs `--approve` for a C#, PHP or Ruby original, because listing the functions runs code.
 
 ## A port that passed may now differ
@@ -51,6 +51,7 @@ Public classes that no call can reach are now named as not checked. The result i
 
 - Java, Kotlin, C#, PHP, Ruby, C++ and Dart, as originals and as ports.
 - Go and Rust as originals. Rust and Python as ports of every original.
+- `rewa rewrite` for whole projects, `rewa http` for web servers and `rewa measure` for speed, memory and size.
 - `rewa plan`, `rewa web` and `rewa doctor`.
 
 [All languages and pairs](../language-pairs/)

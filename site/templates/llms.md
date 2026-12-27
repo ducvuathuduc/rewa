@@ -33,12 +33,14 @@ Never change the original, a recorded case or a report to get a pass. Never add 
 - From: typescript, javascript, python, java, kotlin, csharp, php, ruby, rust, cpp, dart, go.
 - To: typescript, python, java, kotlin, csharp, php, ruby, rust, cpp, dart, go.
 - A compiler is missing: `rewa doctor` names it and the fix.
+- A whole project: `rewa rewrite start --to go`, then do what each command prints.
 - Any other language, or a whole command-line program: `rewa app replay --config rewa.app.json`.
+- A web server: `rewa http check --config rewa.http.json`.
 - A web application: `rewa web check --config rewa.web.json`.
 
 ## MCP
 
-`rewa mcp` offers five tools: `plan`, `gate`, `app_replay`, `web_check`, `doctor`. `gate` needs only `portDir` in most cases. `accepted: true` is the only pass.
+`rewa mcp` offers five tools: `rewrite`, `plan`, `gate`, `compare`, `doctor`. `gate` needs only `portDir` in most cases. `accepted: true` is the only pass.
 
 ## Not compared
 

@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Web servers · REWA docs</title>
+<meta name="description" content="Send the same requests to the original server and to its port. REWA compares status, headers, cookies, redirects, bodies and files.">
+<link rel="canonical" href="https://preview.twinport.pages.dev/docs/http/">
+<link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
+<link rel="stylesheet" href="../../styles.css">
+<script src="../../theme.js"></script>
+<script src="../../copy.js" defer></script>
+<script src="../../search.js" defer></script>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../" aria-label="REWA, overview">
+      <img class="brand-logo" src="../../assets/rewa.png" width="36" height="36" alt="">
+      <svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg>
+      <span class="brand-tag">Docs</span>
+    </a>
+    <div class="top-actions">
+      <a class="top-link" href="https://github.com/ducvuathuduc/twinport">GitHub</a>
+      <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#search"></use></svg>
+      </button>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle hidden aria-label="Switch theme">
+        <svg class="icon icon-sun" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#sun"></use></svg>
+        <svg class="icon icon-moon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#moon"></use></svg>
+      </button>
+    </div>
+  </div>
+</header>
+<details class="toc-mobile">
+<summary>On this page</summary>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#describe-both-servers">Describe both servers</a></li>
+<li class="toc-h2"><a href="#write-the-requests">Write the requests</a></li>
+<li class="toc-h2"><a href="#record-and-check">Record and check</a></li>
+<li class="toc-h2"><a href="#let-rewa-write-the-requests">Let REWA write the requests</a></li>
+<li class="toc-h2"><a href="#leave-parts-out">Leave parts out</a></li>
+<li class="toc-h2"><a href="#more-keys">More keys</a></li>
+<li class="toc-h2"><a href="#commands">Commands</a></li>
+</ul>
+</details>
+<div class="page">
+  <main id="main" class="main">
+    <h1>Web servers</h1>
+    <p class="lede">Send the same requests to the original server and to its port. REWA compares status, headers, cookies, redirects, bodies and files.</p>
+    <div class="prose">
+<p><code>rewa http</code> sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes.</p>
+<h2 id="describe-both-servers">Describe both servers</h2>
+<p>Write <code>rewa.http.json</code> next to both servers. This example has a server in Node.js and its port in Go:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-json">{
+  &quot;schema&quot;: &quot;rewa.http/1&quot;,
+  &quot;source&quot;: {
+    &quot;run&quot;: [&quot;node&quot;, &quot;server.mjs&quot;],
+    &quot;env&quot;: { &quot;PORT&quot;: &quot;{port}&quot; }
+  },
+  &quot;candidate&quot;: {
+    &quot;build&quot;: [&quot;go&quot;, &quot;build&quot;, &quot;-C&quot;, &quot;goport&quot;, &quot;-o&quot;, &quot;server&quot;, &quot;.&quot;],
+    &quot;run&quot;: [&quot;./goport/server&quot;],
+    &quot;env&quot;: { &quot;PORT&quot;: &quot;{port}&quot; }
+  },
+  &quot;fresh&quot;: [&quot;data&quot;],
+  &quot;requests&quot;: &quot;requests.jsonl&quot;
+}</code></pre></div>
+<ul>
+<li><code>source</code> is the original and <code>candidate</code> is the port. Both can have a <code>build</code> command.</li>
+<li><code>{port}</code> is a free port that REWA picks. Write it where the server reads its port, in <code>env</code> or in <code>run</code>.</li>
+<li><code>fresh</code> lists the files and folders with the data. Each run gets a new copy, so your project does not change.</li>
+<li><code>requests</code> names the file with the requests.</li>
+</ul>
+<p>A server starts in a folder that holds only the copies of <code>fresh</code>. List every file that the server reads from its current folder. For <code>python -m uvicorn app.main:app</code>, that includes the folder <code>app</code>.</p>
+<p>When the data is in a database server, add <code>&quot;reset&quot;: [&quot;node&quot;, &quot;reset-data.mjs&quot;]</code>. This command of yours puts the test data back. REWA runs it before each run, with the <code>env</code> of the side that runs next.</p>
+<h2 id="write-the-requests">Write the requests</h2>
+<p>Write one request per line in <code>requests.jsonl</code>:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-json">{&quot;name&quot;:&quot;list&quot;,&quot;path&quot;:&quot;/posts?limit=10&quot;}
+{&quot;name&quot;:&quot;create&quot;,&quot;method&quot;:&quot;POST&quot;,&quot;path&quot;:&quot;/posts&quot;,&quot;json&quot;:{&quot;title&quot;:&quot;Third post&quot;},&quot;save&quot;:{&quot;id&quot;:&quot;/id&quot;}}
+{&quot;name&quot;:&quot;read&quot;,&quot;path&quot;:&quot;/posts/{{id}}&quot;}
+{&quot;name&quot;:&quot;unknown&quot;,&quot;path&quot;:&quot;/posts/99&quot;}
+{&quot;name&quot;:&quot;login&quot;,&quot;method&quot;:&quot;POST&quot;,&quot;path&quot;:&quot;/login&quot;,&quot;json&quot;:{&quot;name&quot;:&quot;ada&quot;},&quot;save&quot;:{&quot;token&quot;:&quot;/token&quot;,&quot;sid&quot;:&quot;cookie:sid&quot;}}
+{&quot;name&quot;:&quot;me&quot;,&quot;path&quot;:&quot;/me&quot;,&quot;headers&quot;:{&quot;authorization&quot;:&quot;Bearer {{token}}&quot;,&quot;cookie&quot;:&quot;sid={{sid}}&quot;}}
+{&quot;name&quot;:&quot;after restart&quot;,&quot;path&quot;:&quot;/posts/{{id}}&quot;,&quot;restart&quot;:true}
+{&quot;name&quot;:&quot;delete&quot;,&quot;method&quot;:&quot;DELETE&quot;,&quot;path&quot;:&quot;/posts/1&quot;}</code></pre></div>
+<ul>
+<li>Only <code>path</code> is required. A body stands in <code>json</code>, <code>text</code> or <code>base64</code>.</li>
+<li><code>save</code> keeps a value of the answer, and <code>{{id}}</code> puts it into a later request.</li>
+<li><code>save</code> reads a JSON path (<code>/id</code>), a header (<code>header:location</code>), a cookie (<code>cookie:sid</code>) or a text (<code>match:value=&quot;(.*?)&quot;</code>).</li>
+<li><code>restart</code> starts the server again on the same data before the request. This finds a port that keeps its data only in memory.</li>
+<li><code>session</code> gives requests with the same name a server and data of their own.</li>
+</ul>
+<h2 id="record-and-check">Record and check</h2>
+<p>Record the original once. Then check the port as often as you need.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa http record
+rewa http check</code></pre></div>
+<p>This port sends <code>null</code> where the original sends an empty list:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4">✗ 4 of 8 requests and 21 of 113 extra requests differ   9.6 s
+
+✗ list   GET /posts?limit=10
+    body /1/tags   original [], port null   (the port sends null, the original a list)
+    the same in create, read, after restart, list without limit, list from another site and 19 more
+
+8 places were compared by kind and not by value, because the original changes them too.
+
+Next: fix this in the port, then run the same command again.
+Everything: .rewa/last/http.json</code></pre></div>
+<p>Repair the port and run the same command again:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">✓ PASSED   8 requests and 113 extra requests match   10.5 s
+
+Compared by kind and not by value, because the original changes them too:
+    body /key                           a UUID                                    create, read, after restart and 15 more
+    body /createdAt                     a date such as 2026-12-27T04:03:25.387Z   create, read, after restart and 15 more
+    cookie sid                          a value that only the server reads        login, login with name of 30 letters é, login with name of 240 letters é and 9 more
+    body /token                         48 hex digits                             login, login with name of 30 letters é, login with name of 240 letters é and 9 more
+    file data/posts.json /*/key         a UUID                                    the files
+    file data/posts.json /*/createdAt   a date such as 2026-12-27T04:03:25.387Z   the files
+
+These requests only: this is strong evidence, not a proof.
+
+Everything: .rewa/last/http.json   Receipt: .rewa/runs/http-20261227-040331-d9c634/receipt.json</code></pre></div>
+<p>REWA sends each request to the original twice. A value that changes between the two runs, such as an id or a date, is compared only by its kind. The result lists these places.</p>
+<p>The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. <code>--extra 1000</code> sets another number, and <code>--extra 0</code> makes none.</p>
+<p>The answer shows up to five differences. Find all of them in <code>.rewa/last/http.json</code>.</p>
+<h2 id="let-rewa-write-the-requests">Let REWA write the requests</h2>
+<p>You do not have to write them by hand:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl
+rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
+<p><code>rewa http capture</code> stands between your app and the original. Use your app or run its tests with <code>http://127.0.0.1:4000</code>, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.</p>
+<p><code>rewa http import</code> writes one valid request for each operation of an OpenAPI or Swagger file.</p>
+<h2 id="leave-parts-out">Leave parts out</h2>
+<p>A person can leave parts out of the comparison. Every result names them.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-json">{
+  &quot;headers&quot;: [&quot;etag&quot;],
+  &quot;json&quot;: [&quot;/took&quot;, &quot;/items/*/score&quot;],
+  &quot;files&quot;: [&quot;data/*.log&quot;],
+  &quot;bodies&quot;: [&quot;news&quot;],
+  &quot;extra&quot;: [&quot;another method&quot;]
+}</code></pre></div>
+<p>Write this object under <code>ignore</code> in <code>rewa.http.json</code>:</p>
+<ul>
+<li><code>headers</code> also takes <code>set-cookie</code> for all cookies and <code>status text</code> for the words behind the status.</li>
+<li>In a <code>json</code> path, <code>*</code> stands for one key or index and <code>**</code> for any number of them.</li>
+<li><code>bodies</code> holds names of requests. REWA still compares their status and headers.</li>
+<li><code>extra</code> holds kinds of extra requests.</li>
+</ul>
+<p>REWA never compares the headers <code>Date</code>, <code>Connection</code>, <code>Transfer-Encoding</code>, <code>Server</code> and <code>X-Powered-By</code>. It compares <code>Content-Length</code> only for <code>HEAD</code>. It names server-sent events and the messages of a WebSocket as not compared.</p>
+<h2 id="more-keys">More keys</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Key</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>passEnv</code></td><td>Names variables of your shell that both servers get. Without it, they get <code>PATH</code> and a few others only.</td></tr>
+<tr><td><code>ready</code></td><td>The path that REWA asks until a server answers. Default: <code>/</code>.</td></tr>
+<tr><td><code>port</code>, for one side</td><td>The port of a server that cannot take another one.</td></tr>
+<tr><td><code>cwd</code>, for one side</td><td>The copied folder in which the server starts.</td></tr>
+<tr><td><code>limits</code></td><td><code>readyTimeoutMs</code>, <code>timeoutMs</code>, <code>bodyBytes</code> and <code>fileBytes</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>On Linux and macOS, both servers run in the time zone UTC. On Windows they use the time zone of the computer, because Go, Rust and .NET read no other one there.</p>
+<h2 id="commands">Commands</h2>
+<p>Each command reads <code>rewa.http.json</code> in the current folder. <code>--config</code> names another file, such as <code>rewa.http.admin.json</code> for a second server. Each file has a record of its own.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><td><code>rewa http record</code></td><td>Sends the requests to the original twice and stores the answers.</td></tr>
+<tr><td><code>rewa http check</code></td><td>Builds the port, sends the same requests and compares. It records the original when no record exists.</td></tr>
+<tr><td><code>rewa http capture</code></td><td>Writes what your app sends to a requests file.</td></tr>
+<tr><td><code>rewa http import --openapi &lt;file&gt;</code></td><td>Writes requests from an OpenAPI or Swagger file.</td></tr>
+<tr><td><code>rewa http verify --receipt &lt;file&gt;</code></td><td>Checks the digests of a receipt and repeats a pass.</td></tr>
+</tbody>
+</table>
+</div>
+    </div>
+    <nav class="pager" aria-label="Previous and next page">
+<a href="../apps/"><span class="pager-label">Previous</span><span class="pager-title">Programs in any language</span><span class="pager-desc">Compare two command-line programs by arguments, input, files, exit code and output. No language support is needed.</span></a>
+<a class="pager-next" href="../web/"><span class="pager-label">Next</span><span class="pager-title">Web applications</span><span class="pager-desc">Repeat the same user flows on the original site and on the rewrite, in a real browser, and compare what the user gets.</span></a>
+    </nav>
+  </main>
+
+  <aside class="side" aria-label="Site navigation">
+    <nav class="docs-nav" aria-label="Docs pages">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/" aria-current="page">Web servers</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#describe-both-servers">Describe both servers</a></li>
+                <li class="toc-h2"><a href="#write-the-requests">Write the requests</a></li>
+                <li class="toc-h2"><a href="#record-and-check">Record and check</a></li>
+                <li class="toc-h2"><a href="#let-rewa-write-the-requests">Let REWA write the requests</a></li>
+                <li class="toc-h2"><a href="#leave-parts-out">Leave parts out</a></li>
+                <li class="toc-h2"><a href="#more-keys">More keys</a></li>
+                <li class="toc-h2"><a href="#commands">Commands</a></li>
+              </ul>
+            </li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </aside>
+</div>
+
+<details class="menu">
+  <summary aria-label="Menu">
+    <svg class="icon icon-menu" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#menu"></use></svg>
+    <svg class="icon icon-close" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#close"></use></svg>
+    <span aria-hidden="true">Menu</span>
+  </summary>
+  <div class="menu-panel">
+    <nav class="menu-nav" aria-label="Docs pages (menu)">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/" aria-current="page">Web servers</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#describe-both-servers">Describe both servers</a></li>
+                <li class="toc-h2"><a href="#write-the-requests">Write the requests</a></li>
+                <li class="toc-h2"><a href="#record-and-check">Record and check</a></li>
+                <li class="toc-h2"><a href="#let-rewa-write-the-requests">Let REWA write the requests</a></li>
+                <li class="toc-h2"><a href="#leave-parts-out">Leave parts out</a></li>
+                <li class="toc-h2"><a href="#more-keys">More keys</a></li>
+                <li class="toc-h2"><a href="#commands">Commands</a></li>
+              </ul>
+            </li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </div>
+</details>
+
+<div id="search" class="search" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Find a page">
+    <label for="search-input">Find a page or a section</label>
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false">
+    <ul class="search-results"></ul>
+    <p class="search-empty" hidden>No page or section matches. Try a shorter word.</p>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="../../" aria-label="REWA, overview"><img class="brand-logo" src="../../assets/rewa.png" alt="REWA" width="36" height="36"><svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg></a>
+      <p>Rewrite Anything. Your agent writes the new code, REWA checks that it behaves like the old one.</p>
+    </div>
+    <div class="footer-col">
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="../../docs/getting-started/">Getting started</a></li>
+        <li><a href="../../docs/install/">Install</a></li>
+        <li><a href="../../docs/gate/">Check a port</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="../../docs/language-pairs/">Languages</a></li>
+        <li><a href="../../docs/benchmark/">Benchmarks</a></li>
+        <li><a href="../../docs/limits/">Limits</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Project</h2>
+      <ul>
+        <li><a href="https://github.com/ducvuathuduc/twinport">GitHub</a></li>
+        <li><a href="https://github.com/ducvuathuduc/twinport/blob/HEAD/LICENSE">MIT license</a></li>
+        <li><a href="https://www.npmjs.com/package/rewa-agents">npm</a></li>
+        <li><a href="../../llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="site-footer-bar">
+    <p>Free and open source under the MIT license.</p>
+    <a href="#top">Back to top</a>
+  </div>
+</footer>
+<p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

@@ -11,19 +11,19 @@ summary: Five tools for a coding agent, how to allow them to run code, and how t
 
 | Tool | What the agent gets |
 | --- | --- |
+| `rewrite` | The rewrite of a whole project, step by step: the plan, the next parts, the brief for one part and its check |
 | `plan` | Each public function with the declaration the port needs. Call it once, before writing |
 | `gate` | Every public function of the port, checked in one call. Call it after the whole port is written |
-| `app_replay` | A command-line program compared with its rewrite |
-| `web_check` | A web application compared with its rewrite in Chromium |
+| `compare` | A command-line program, a web server or a web application compared with its rewrite |
 | `doctor` | The compilers on this computer and how to fix a missing one |
 
-The list of these five tools costs an agent about 1,181 tokens.
+The list of these five tools costs an agent about 1,300 tokens.
 
 `accepted: true` is the only pass. An agent must report every name listed as not checked.
 
 ## Allow it to run code
 
-`gate`, `app_replay` and `web_check` run the original and the port on your computer. The server starts without that permission. The three tools then answer `approval required` and name the terminal command to run instead.
+`gate`, `compare` and the check of `rewrite` run the original and the port on your computer. The server starts without that permission. These tools then answer `approval required` and name the terminal command to run instead.
 
 To allow them for a project you trust, start the server with `--approve`. An agent cannot give this approval in a tool call.
 

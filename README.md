@@ -4,9 +4,9 @@
 
 # REWA: Rewrite Anything
 
-**REWA runs a program and its rewrite in another language on the same inputs and shows every call where they differ.**
+**Rewrite any project in another language with your coding agent, and see every call where the new version differs from the original.**
 
-Your coding agent writes the port. REWA names each function that behaves differently, with the exact call, the original answer and the port answer.
+REWA splits the project, and your agent gives each part to a sub-agent. Each part runs on the same inputs as the original. REWA shows the exact call that differs, the original answer and the port answer.
 
 [![GitHub stars](https://img.shields.io/github/stars/ducvuathuduc/twinport?style=flat-square&logo=github)](https://github.com/ducvuathuduc/twinport)
 [![Node.js runtime](https://img.shields.io/badge/node-22%2B-333333?style=flat-square)](#install)
@@ -73,6 +73,10 @@ npx -y rewa-agents setup
 
 Setup finds the agents on your computer, such as Claude Code, Codex and Cursor. It shows the files it will change and asks before it writes them. Restart the agent, then tell it:
 
+> Use REWA to rewrite this project in Rust.
+
+For one library or a few functions, say:
+
 > Port this package to Go with REWA.
 
 Name any language from the table below. For a port that already exists, say:
@@ -84,6 +88,29 @@ To see REWA catch a planted mistake first, run the demo. It needs Go.
 ```bash
 npx -y rewa-agents demo
 ```
+
+## Rewrite a whole project
+
+Your agent leads the work with one command. You can run the same steps yourself:
+
+```bash
+rewa rewrite start --to go
+rewa rewrite next
+```
+
+1. **Plan.** REWA orders the packages, so that each one comes after the packages it uses.
+2. **Hand out.** `next` prints one line for each part that can be written now. One sub-agent takes one line.
+3. **Check.** A part is done when its functions answer like the original.
+4. **Finish.** REWA compares the whole program with the original: its command line, its server and its pages.
+
+```text
+✓ PASSED   shop in Go does what the original does in every compared case
+
+5 of 5 packages done, 8 functions compared in 4,560 calls, 18.2 s.
+Only compiled, nothing in them was called: labels, main
+```
+
+This is a small sample project with five packages. [Rewrite a whole project](site/docs-src/rewrite.md) explains each step.
 
 ## How REWA works
 
@@ -112,10 +139,13 @@ npx -y rewa-agents demo
 
 Each original works with each port in another language. `rewa doctor` lists what is missing on your computer and how to install it.
 
-Two more checks work without a row in this table:
+Three more checks work without a row in this table:
 
 - Command-line programs in any two languages: `rewa app` compares arguments, stdin, files, exit codes, stdout and stderr.
+- Web servers in any two languages: `rewa http` compares status, headers, cookies, redirects, bodies and files.
 - Web applications: `rewa web` records what a site does in a browser and repeats it against the rewrite.
+
+`rewa measure` then compares the time, memory and size of a server or program that passed its check.
 
 ## Results
 
@@ -180,10 +210,14 @@ Limits: a few tasks and a few runs per side show what happened here, not what yo
 
 | Command | What it does |
 | --- | --- |
+| `rewa` | Opens the home screen: type `/` for a command, or say what you want |
+| `rewa rewrite start --to go` | Plans the rewrite of a whole project |
 | `rewa plan --pair "typescript->rust"` | Prints what the port needs, before you write it |
 | `rewa gate --port-dir <port> --approve` | Checks every public function of the port |
 | `rewa app replay --config rewa.app.json` | Checks a command-line program |
+| `rewa http check --config rewa.http.json` | Compares two web servers |
 | `rewa web check --config rewa.web.json` | Checks a web application in a browser |
+| `rewa measure` | Compares speed, memory and size |
 | `rewa pairs` | Prints the language table |
 | `rewa doctor` | Lists the compilers and runtimes that are ready |
 | `rewa setup` | Connects your coding agent |

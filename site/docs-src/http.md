@@ -1,0 +1,167 @@
+---
+title: Web servers
+summary: Send the same requests to the original server and to its port. REWA compares status, headers, cookies, redirects, bodies and files.
+---
+
+# Web servers
+
+`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes.
+
+## Describe both servers
+
+Write `rewa.http.json` next to both servers. This example has a server in Node.js and its port in Go:
+
+```json
+{
+  "schema": "rewa.http/1",
+  "source": {
+    "run": ["node", "server.mjs"],
+    "env": { "PORT": "{port}" }
+  },
+  "candidate": {
+    "build": ["go", "build", "-C", "goport", "-o", "server", "."],
+    "run": ["./goport/server"],
+    "env": { "PORT": "{port}" }
+  },
+  "fresh": ["data"],
+  "requests": "requests.jsonl"
+}
+```
+
+- `source` is the original and `candidate` is the port. Both can have a `build` command.
+- `{port}` is a free port that REWA picks. Write it where the server reads its port, in `env` or in `run`.
+- `fresh` lists the files and folders with the data. Each run gets a new copy, so your project does not change.
+- `requests` names the file with the requests.
+
+A server starts in a folder that holds only the copies of `fresh`. List every file that the server reads from its current folder. For `python -m uvicorn app.main:app`, that includes the folder `app`.
+
+When the data is in a database server, add `"reset": ["node", "reset-data.mjs"]`. This command of yours puts the test data back. REWA runs it before each run, with the `env` of the side that runs next.
+
+## Write the requests
+
+Write one request per line in `requests.jsonl`:
+
+```json
+{"name":"list","path":"/posts?limit=10"}
+{"name":"create","method":"POST","path":"/posts","json":{"title":"Third post"},"save":{"id":"/id"}}
+{"name":"read","path":"/posts/{{id}}"}
+{"name":"unknown","path":"/posts/99"}
+{"name":"login","method":"POST","path":"/login","json":{"name":"ada"},"save":{"token":"/token","sid":"cookie:sid"}}
+{"name":"me","path":"/me","headers":{"authorization":"Bearer {{token}}","cookie":"sid={{sid}}"}}
+{"name":"after restart","path":"/posts/{{id}}","restart":true}
+{"name":"delete","method":"DELETE","path":"/posts/1"}
+```
+
+- Only `path` is required. A body stands in `json`, `text` or `base64`.
+- `save` keeps a value of the answer, and `{{id}}` puts it into a later request.
+- `save` reads a JSON path (`/id`), a header (`header:location`), a cookie (`cookie:sid`) or a text (`match:value="(.*?)"`).
+- `restart` starts the server again on the same data before the request. This finds a port that keeps its data only in memory.
+- `session` gives requests with the same name a server and data of their own.
+
+## Record and check
+
+Record the original once. Then check the port as often as you need.
+
+```bash
+rewa http record
+rewa http check
+```
+
+This port sends `null` where the original sends an empty list:
+
+```text
+✗ 4 of 8 requests and 21 of 113 extra requests differ   9.6 s
+
+✗ list   GET /posts?limit=10
+    body /1/tags   original [], port null   (the port sends null, the original a list)
+    the same in create, read, after restart, list without limit, list from another site and 19 more
+
+8 places were compared by kind and not by value, because the original changes them too.
+
+Next: fix this in the port, then run the same command again.
+Everything: .rewa/last/http.json
+```
+
+Repair the port and run the same command again:
+
+```text
+✓ PASSED   8 requests and 113 extra requests match   10.5 s
+
+Compared by kind and not by value, because the original changes them too:
+    body /key                           a UUID                                    create, read, after restart and 15 more
+    body /createdAt                     a date such as 2026-12-27T04:03:25.387Z   create, read, after restart and 15 more
+    cookie sid                          a value that only the server reads        login, login with name of 30 letters é, login with name of 240 letters é and 9 more
+    body /token                         48 hex digits                             login, login with name of 30 letters é, login with name of 240 letters é and 9 more
+    file data/posts.json /*/key         a UUID                                    the files
+    file data/posts.json /*/createdAt   a date such as 2026-12-27T04:03:25.387Z   the files
+
+These requests only: this is strong evidence, not a proof.
+
+Everything: .rewa/last/http.json   Receipt: .rewa/runs/http-20261227-040331-d9c634/receipt.json
+```
+
+REWA sends each request to the original twice. A value that changes between the two runs, such as an id or a date, is compared only by its kind. The result lists these places.
+
+The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. `--extra 1000` sets another number, and `--extra 0` makes none.
+
+The answer shows up to five differences. Find all of them in `.rewa/last/http.json`.
+
+## Let REWA write the requests
+
+You do not have to write them by hand:
+
+```bash
+rewa http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl
+rewa http import --openapi openapi.json --out requests.jsonl
+```
+
+`rewa http capture` stands between your app and the original. Use your app or run its tests with `http://127.0.0.1:4000`, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.
+
+`rewa http import` writes one valid request for each operation of an OpenAPI or Swagger file.
+
+## Leave parts out
+
+A person can leave parts out of the comparison. Every result names them.
+
+```json
+{
+  "headers": ["etag"],
+  "json": ["/took", "/items/*/score"],
+  "files": ["data/*.log"],
+  "bodies": ["news"],
+  "extra": ["another method"]
+}
+```
+
+Write this object under `ignore` in `rewa.http.json`:
+
+- `headers` also takes `set-cookie` for all cookies and `status text` for the words behind the status.
+- In a `json` path, `*` stands for one key or index and `**` for any number of them.
+- `bodies` holds names of requests. REWA still compares their status and headers.
+- `extra` holds kinds of extra requests.
+
+REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Server` and `X-Powered-By`. It compares `Content-Length` only for `HEAD`. It names server-sent events and the messages of a WebSocket as not compared.
+
+## More keys
+
+| Key | What it does |
+| --- | --- |
+| `passEnv` | Names variables of your shell that both servers get. Without it, they get `PATH` and a few others only. |
+| `ready` | The path that REWA asks until a server answers. Default: `/`. |
+| `port`, for one side | The port of a server that cannot take another one. |
+| `cwd`, for one side | The copied folder in which the server starts. |
+| `limits` | `readyTimeoutMs`, `timeoutMs`, `bodyBytes` and `fileBytes`. |
+
+On Linux and macOS, both servers run in the time zone UTC. On Windows they use the time zone of the computer, because Go, Rust and .NET read no other one there.
+
+## Commands
+
+Each command reads `rewa.http.json` in the current folder. `--config` names another file, such as `rewa.http.admin.json` for a second server. Each file has a record of its own.
+
+| Command | What it does |
+| --- | --- |
+| `rewa http record` | Sends the requests to the original twice and stores the answers. |
+| `rewa http check` | Builds the port, sends the same requests and compares. It records the original when no record exists. |
+| `rewa http capture` | Writes what your app sends to a requests file. |
+| `rewa http import --openapi <file>` | Writes requests from an OpenAPI or Swagger file. |
+| `rewa http verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |

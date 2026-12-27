@@ -53,6 +53,7 @@ export interface ReadmeStructureOptions {
 export const EXPECTED_H2 = [
   "Example",
   "Install",
+  "Rewrite a whole project",
   `How ${REWA.displayName} works`,
   "Languages",
   "Results",

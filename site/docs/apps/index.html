@@ -51,8 +51,8 @@
     <p class="lede">Compare two command-line programs by arguments, input, files, exit code and output. No language support is needed.</p>
     <div class="prose">
 <p><code>rewa app</code> runs the original program and the rewrite on the same cases and compares what they do from the outside.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">rewa app replay --config rewa.app.json</code></pre></div>
-<p>Use it for a whole command-line program, or for a language that <code>rewa gate</code> does not know.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">rewa app replay</code></pre></div>
+<p>It reads <code>rewa.app.json</code> in the current folder. <code>--config</code> names another file. Use it for a whole command-line program, or for a language that <code>rewa gate</code> does not know.</p>
 <div class="callout callout-warn" role="note">
 <p class="callout-title">Warning</p>
 <p><code>rewa app</code> runs the commands in the configuration as they are written. Use it for programs you trust.</p>
@@ -88,14 +88,15 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
 <p>Exit code <code>0</code> means every case matched. <code>1</code> means a case differs. <code>3</code> means something could not be compared, and the output says why.</p>
 <h2 id="after-the-original-changes">After the original changes</h2>
 <p>Record it again:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa app record --config rewa.app.json</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa app record</code></pre></div>
+<p>When only your cases change, REWA asks the original again by itself.</p>
 <p>REWA runs the original twice for each case. When the two runs give different answers, such as a printed date, the command exits with <code>3</code>. Add a normalizer or remove the changing value.</p>
 <h2 id="what-is-compared">What is compared</h2>
-<p>Exit code, stdout, stderr, and the files the program creates, changes or removes in the <code>fresh</code> folders. Speed is not compared. Files outside those folders are not compared.</p>
+<p>Exit code, stdout, stderr, and the files the program creates, changes or removes in the <code>fresh</code> folders. For speed and memory, use <a href="../measure/"><code>rewa measure</code></a>. Files outside those folders are not compared.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
-<a href="../plan/"><span class="pager-label">Previous</span><span class="pager-title">Plan a port</span><span class="pager-desc">See what the port must declare and which calls behave differently in the new language, before anyone writes it.</span></a>
-<a class="pager-next" href="../web/"><span class="pager-label">Next</span><span class="pager-title">Web applications</span><span class="pager-desc">Repeat the same user flows on the original site and on the rewrite, in a real browser, and compare what the user gets.</span></a>
+<a href="../gate/"><span class="pager-label">Previous</span><span class="pager-title">Check a port</span><span class="pager-desc">Run one command to compare every public function of a port with the original, and learn what each answer means.</span></a>
+<a class="pager-next" href="../http/"><span class="pager-label">Next</span><span class="pager-title">Web servers</span><span class="pager-desc">Send the same requests to the original server and to its port. REWA compares status, headers, cookies, redirects, bodies and files.</span></a>
     </nav>
   </main>
 
@@ -107,10 +108,16 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/" aria-current="page">Programs in any language</a>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#describe-the-two-programs">Describe the two programs</a></li>
@@ -120,14 +127,22 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
                 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
               </ul>
             </li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>
@@ -157,10 +172,16 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
             <li><a href="../install/">Install</a></li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/" aria-current="page">Programs in any language</a>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#describe-the-two-programs">Describe the two programs</a></li>
@@ -170,14 +191,22 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
                 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
               </ul>
             </li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>

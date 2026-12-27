@@ -8,10 +8,10 @@ summary: Compare two command-line programs by arguments, input, files, exit code
 `rewa app` runs the original program and the rewrite on the same cases and compares what they do from the outside.
 
 ```bash
-rewa app replay --config rewa.app.json
+rewa app replay
 ```
 
-Use it for a whole command-line program, or for a language that `rewa gate` does not know.
+It reads `rewa.app.json` in the current folder. `--config` names another file. Use it for a whole command-line program, or for a language that `rewa gate` does not know.
 
 > [!WARNING]
 > `rewa app` runs the commands in the configuration as they are written. Use it for programs you trust.
@@ -70,11 +70,13 @@ Exit code `0` means every case matched. `1` means a case differs. `3` means some
 Record it again:
 
 ```bash
-rewa app record --config rewa.app.json
+rewa app record
 ```
+
+When only your cases change, REWA asks the original again by itself.
 
 REWA runs the original twice for each case. When the two runs give different answers, such as a printed date, the command exits with `3`. Add a normalizer or remove the changing value.
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Speed is not compared. Files outside those folders are not compared.
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. For speed and memory, use [`rewa measure`](../measure/). Files outside those folders are not compared.

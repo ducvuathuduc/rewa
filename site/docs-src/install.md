@@ -1,6 +1,6 @@
 ---
 title: Install
-summary: One command adds the skill, the MCP server and the settings to the coding agents on your computer.
+summary: One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.
 ---
 
 # Install
@@ -60,10 +60,11 @@ Your agent is not in the list? Any client that supports MCP can start [the REWA 
 
 ## What setup adds
 
-- The `rewa-port` skill, for agents that read skills. It tells the agent when to plan, when to check and when to stop.
+- Three [Skills](../skills-and-agents/), for the 24 agents that read them. They tell the agent how to rewrite a project, write a port and check one.
+- Three sub-agents, for Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Grok Build. One records the original, one writes a part, and one reviews the result.
 - The [MCP server](../mcp/) with five tools.
 
-The plugins for Claude Code, Codex and Cursor add a second skill, `rewa-gate`. It keeps receipts and contracts for a port that other people must trust.
+The plugins for Claude Code and Codex also add [hooks](../skills-and-agents/#hooks). They keep a long rewrite going until every part is checked.
 
 ## Install the command
 

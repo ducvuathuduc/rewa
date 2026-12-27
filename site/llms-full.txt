@@ -12,9 +12,13 @@ Open a terminal in your project and run the [setup](https://preview.twinport.pag
 npx -y rewa-agents setup
 ```
 
-Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a port in your own words.
+Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a rewrite in your own words.
 
 ### Prompts
+
+```text
+Use REWA to rewrite this project in Rust. Keep every behavior, and tell me what was not compared.
+```
 
 ```text
 Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.
@@ -74,9 +78,12 @@ rewa doctor
 
 | You have | Use |
 | --- | --- |
+| A whole project | [`rewa rewrite`](https://preview.twinport.pages.dev/docs/rewrite/) |
 | Functions or a package in a [supported pair](https://preview.twinport.pages.dev/docs/language-pairs/) | [`rewa gate`](https://preview.twinport.pages.dev/docs/gate/) |
 | A whole command-line program, in any language | [`rewa app`](https://preview.twinport.pages.dev/docs/apps/) |
+| A web server, in any language | [`rewa http`](https://preview.twinport.pages.dev/docs/http/) |
 | A web application | [`rewa web`](https://preview.twinport.pages.dev/docs/web/) |
+| A port that passed, and you want numbers | [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/) |
 
 ---
 
@@ -139,10 +146,11 @@ Your agent is not in the list? Any client that supports MCP can start [the REWA 
 
 ## What setup adds
 
-- The `rewa-port` skill, for agents that read skills. It tells the agent when to plan, when to check and when to stop.
+- Three [Skills](https://preview.twinport.pages.dev/docs/skills-and-agents/), for the 24 agents that read them. They tell the agent how to rewrite a project, write a port and check one.
+- Three sub-agents, for Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Grok Build. One records the original, one writes a part, and one reviews the result.
 - The [MCP server](https://preview.twinport.pages.dev/docs/mcp/) with five tools.
 
-The plugins for Claude Code, Codex and Cursor add a second skill, `rewa-gate`. It keeps receipts and contracts for a port that other people must trust.
+The plugins for Claude Code and Codex also add [hooks](https://preview.twinport.pages.dev/docs/skills-and-agents/#hooks). They keep a long rewrite going until every part is checked.
 
 ## Install the command
 
@@ -167,6 +175,196 @@ This removes only the files and entries that setup added.
 ```bash
 npx -y rewa-agents setup --uninstall
 ```
+
+---
+
+https://preview.twinport.pages.dev/docs/rewrite/
+
+# Rewrite a whole project
+
+Tell your coding agent what you want:
+
+```text
+Use REWA to rewrite this project in Go.
+```
+
+REWA splits the project into parts. Your agent gives each part to a sub-agent. A part is done when it answers like the original.
+
+## What happens
+
+1. **Plan.** REWA reads the project and puts its packages in order. Each package comes after the ones it uses. It also creates the empty project in the new language.
+2. **Record.** REWA names each program, server and set of pages. What the original does there is recorded before anybody writes new code.
+3. **Write.** One sub-agent writes one part. Its brief holds the files, the declarations and the calls that behave differently in the new language.
+4. **Check.** REWA calls the functions of that part in both versions and shows each call that differs.
+5. **Finish.** REWA compares the whole program with the original and writes a report.
+
+The original stays as it is. The new version grows in a folder of its own, such as `go/` or `rust/`.
+
+## Start with your agent
+
+[Setup](https://preview.twinport.pages.dev/docs/install/) adds the skill `rewa-rewrite` to your agent. It starts by itself when you ask for a rewrite.
+
+In Claude Code with the REWA plugin, one command keeps several writers at work side by side:
+
+```text
+/rewa:rewrite go
+```
+
+[Skills, agents and hooks](https://preview.twinport.pages.dev/docs/skills-and-agents/) shows how to call it in Codex and Cursor.
+
+## Start by hand
+
+```bash
+rewa rewrite start --to go
+```
+
+This small shop has five packages:
+
+```text
+shop in Go: 5 packages in 4 waves. The packages of one wave can be written at the same time.
+  TypeScript 6 files, 57 lines
+  REWA found 8 functions and compares each of them with the port.
+```
+
+`rewa rewrite next` prints the parts that can be written now. Each line is the task of one writer.
+
+```text
+0 of 5 packages done. 2 can be written now:
+  rewa rewrite brief round   # 1 file, 8 lines, 2 functions
+  rewa rewrite brief labels  # 1 file, 3 lines, no function to call
+```
+
+## Check one part
+
+```bash
+rewa rewrite check round --approve
+```
+
+`--approve` allows REWA to run the code of both versions. This part rounds the wrong way:
+
+```text
+✗ 2 of 2 functions differ   typescript -> go   956 cases   11.2 s
+
+✗ cents   60 of 326 cases differ
+    cents(2.675)   original returns 2.68, port returns 2.67
+✗ money   90 of 630 cases differ
+    money(-64.4, "")   original returns "-64.40", port returns "-64.41"
+```
+
+After the repair:
+
+```text
+✓ round passed: 2 of 2 functions match the original in 954 calls, 10.2 s.
+```
+
+A writer that is stuck names the reason, and the others go on:
+
+```bash
+rewa rewrite block round --why "needs the exchange rates of the bank"
+```
+
+## Check the finished project
+
+```bash
+rewa rewrite check --all --approve
+```
+
+```text
+✓ PASSED   shop in Go does what the original does in every compared case
+
+5 of 5 packages done, 8 functions compared in 4,560 calls, 18.2 s.
+Only compiled, nothing in them was called: labels, main
+
+The finished program:
+  shop (command): passed
+```
+
+The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not.
+
+## Backend and frontend
+
+You can rewrite the server and keep the pages. Name the folder of the server:
+
+```bash
+rewa rewrite start --to go --only server
+```
+
+Then compare its answers with [`rewa http`](https://preview.twinport.pages.dev/docs/http/), and open the same pages with [`rewa web`](https://preview.twinport.pages.dev/docs/web/). The pages must show the same with the new server.
+
+## Large projects
+
+- Begin with one folder: `--only packages/core`.
+- Close the computer when you like. `rewa rewrite status` shows the progress, and `rewa rewrite next` goes on.
+- A part whose writer is gone is free again after two hours.
+- `rewa rewrite note "<decision>"` tells every later writer what you decided.
+
+Progress is stored in `.rewa/rewrite/` inside the project.
+
+## What a pass means
+
+REWA found no difference in anything it tried. It cannot try everything, so read the list of parts that were only compiled. [Limits](https://preview.twinport.pages.dev/docs/limits/) explains the rest.
+
+---
+
+https://preview.twinport.pages.dev/docs/plan/
+
+# Plan a port
+
+`rewa plan` lists every public function of the original with the declaration the port needs.
+
+```bash
+rewa plan --pair "typescript->rust" --repo .
+```
+
+Run it once, before you write the port. It writes no files.
+
+## Read the plan
+
+This is real output for a package with two functions. The list of traps is shortened.
+
+```text
+REWA plan  typescript->rust  2 public functions
+
+src/index.ts#cardTitle
+  original  cardTitle(title: string): string
+  port      pub fn card_title(title: &str) -> String
+
+src/index.ts#joinTags
+  original  joinTags(tags: string[]): string
+  port      pub fn join_tags(tags: &[String]) -> String
+
+- Calls in this source that behave differently in Rust:
+  - `"é😀".length` gives 3. In the port, `"é😀".len()` gives 6. Use `s.encode_utf16().count()`.
+```
+
+The plan has three parts:
+
+- **Declarations.** Write the port with these names and types, so that the check can call it.
+- **Conventions.** How to return an error, an optional value or an object in the new language.
+- **Traps in this source.** Calls that give another answer in the new language, with both values and a replacement.
+
+## Code without types
+
+Python, Ruby, PHP and JavaScript often do not say which values a function takes. With `--approve`, REWA calls the original with simple values and keeps the types that work. The plan marks each of them, so that you can correct one.
+
+```bash
+rewa plan --pair "python->go" --repo . --approve
+```
+
+## When it asks for approval
+
+For most originals the plan only reads files. For C#, PHP and Ruby, REWA must load the files to list the functions, and that runs code in them. Allow it with `--approve`.
+
+## Options
+
+| Option | What it does |
+| --- | --- |
+| `--pair` | The two languages, as `rewa pairs` lists them. Required |
+| `--repo` | Folder of the original. Default: the current folder |
+| `--json` | Prints the plan as one JSON document |
+| `--approve` | Lets REWA run the original to list its functions and find missing types |
+
+Next, write the whole port and [check it](https://preview.twinport.pages.dev/docs/gate/).
 
 ---
 
@@ -284,68 +482,6 @@ Run `rewa gate --help` for the full list.
 
 ---
 
-https://preview.twinport.pages.dev/docs/plan/
-
-# Plan a port
-
-`rewa plan` lists every public function of the original with the declaration the port needs.
-
-```bash
-rewa plan --pair "typescript->rust" --repo .
-```
-
-Run it once, before you write the port. It writes no files.
-
-## Read the plan
-
-This is real output for a package with two functions. The list of traps is shortened.
-
-```text
-REWA plan  typescript->rust  2 public functions
-
-src/index.ts#cardTitle
-  original  cardTitle(title: string): string
-  port      pub fn card_title(title: &str) -> String
-
-src/index.ts#joinTags
-  original  joinTags(tags: string[]): string
-  port      pub fn join_tags(tags: &[String]) -> String
-
-- Calls in this source that behave differently in Rust:
-  - `"é😀".length` gives 3. In the port, `"é😀".len()` gives 6. Use `s.encode_utf16().count()`.
-```
-
-The plan has three parts:
-
-- **Declarations.** Write the port with these names and types, so that the check can call it.
-- **Conventions.** How to return an error, an optional value or an object in the new language.
-- **Traps in this source.** Calls that give another answer in the new language, with both values and a replacement.
-
-## Code without types
-
-Python, Ruby, PHP and JavaScript often do not say which values a function takes. With `--approve`, REWA calls the original with simple values and keeps the types that work. The plan marks each of them, so that you can correct one.
-
-```bash
-rewa plan --pair "python->go" --repo . --approve
-```
-
-## When it asks for approval
-
-For most originals the plan only reads files. For C#, PHP and Ruby, REWA must load the files to list the functions, and that runs code in them. Allow it with `--approve`.
-
-## Options
-
-| Option | What it does |
-| --- | --- |
-| `--pair` | The two languages, as `rewa pairs` lists them. Required |
-| `--repo` | Folder of the original. Default: the current folder |
-| `--json` | Prints the plan as one JSON document |
-| `--approve` | Lets REWA run the original to list its functions and find missing types |
-
-Next, write the whole port and [check it](https://preview.twinport.pages.dev/docs/gate/).
-
----
-
 https://preview.twinport.pages.dev/docs/apps/
 
 # Programs in any language
@@ -353,10 +489,10 @@ https://preview.twinport.pages.dev/docs/apps/
 `rewa app` runs the original program and the rewrite on the same cases and compares what they do from the outside.
 
 ```bash
-rewa app replay --config rewa.app.json
+rewa app replay
 ```
 
-Use it for a whole command-line program, or for a language that `rewa gate` does not know.
+It reads `rewa.app.json` in the current folder. `--config` names another file. Use it for a whole command-line program, or for a language that `rewa gate` does not know.
 
 > [!WARNING]
 > `rewa app` runs the commands in the configuration as they are written. Use it for programs you trust.
@@ -415,14 +551,183 @@ Exit code `0` means every case matched. `1` means a case differs. `3` means some
 Record it again:
 
 ```bash
-rewa app record --config rewa.app.json
+rewa app record
 ```
+
+When only your cases change, REWA asks the original again by itself.
 
 REWA runs the original twice for each case. When the two runs give different answers, such as a printed date, the command exits with `3`. Add a normalizer or remove the changing value.
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Speed is not compared. Files outside those folders are not compared.
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. For speed and memory, use [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/). Files outside those folders are not compared.
+
+---
+
+https://preview.twinport.pages.dev/docs/http/
+
+# Web servers
+
+`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes.
+
+## Describe both servers
+
+Write `rewa.http.json` next to both servers. This example has a server in Node.js and its port in Go:
+
+```json
+{
+  "schema": "rewa.http/1",
+  "source": {
+    "run": ["node", "server.mjs"],
+    "env": { "PORT": "{port}" }
+  },
+  "candidate": {
+    "build": ["go", "build", "-C", "goport", "-o", "server", "."],
+    "run": ["./goport/server"],
+    "env": { "PORT": "{port}" }
+  },
+  "fresh": ["data"],
+  "requests": "requests.jsonl"
+}
+```
+
+- `source` is the original and `candidate` is the port. Both can have a `build` command.
+- `{port}` is a free port that REWA picks. Write it where the server reads its port, in `env` or in `run`.
+- `fresh` lists the files and folders with the data. Each run gets a new copy, so your project does not change.
+- `requests` names the file with the requests.
+
+A server starts in a folder that holds only the copies of `fresh`. List every file that the server reads from its current folder. For `python -m uvicorn app.main:app`, that includes the folder `app`.
+
+When the data is in a database server, add `"reset": ["node", "reset-data.mjs"]`. This command of yours puts the test data back. REWA runs it before each run, with the `env` of the side that runs next.
+
+## Write the requests
+
+Write one request per line in `requests.jsonl`:
+
+```json
+{"name":"list","path":"/posts?limit=10"}
+{"name":"create","method":"POST","path":"/posts","json":{"title":"Third post"},"save":{"id":"/id"}}
+{"name":"read","path":"/posts/{{id}}"}
+{"name":"unknown","path":"/posts/99"}
+{"name":"login","method":"POST","path":"/login","json":{"name":"ada"},"save":{"token":"/token","sid":"cookie:sid"}}
+{"name":"me","path":"/me","headers":{"authorization":"Bearer {{token}}","cookie":"sid={{sid}}"}}
+{"name":"after restart","path":"/posts/{{id}}","restart":true}
+{"name":"delete","method":"DELETE","path":"/posts/1"}
+```
+
+- Only `path` is required. A body stands in `json`, `text` or `base64`.
+- `save` keeps a value of the answer, and `{{id}}` puts it into a later request.
+- `save` reads a JSON path (`/id`), a header (`header:location`), a cookie (`cookie:sid`) or a text (`match:value="(.*?)"`).
+- `restart` starts the server again on the same data before the request. This finds a port that keeps its data only in memory.
+- `session` gives requests with the same name a server and data of their own.
+
+## Record and check
+
+Record the original once. Then check the port as often as you need.
+
+```bash
+rewa http record
+rewa http check
+```
+
+This port sends `null` where the original sends an empty list:
+
+```text
+✗ 4 of 8 requests and 21 of 113 extra requests differ   9.6 s
+
+✗ list   GET /posts?limit=10
+    body /1/tags   original [], port null   (the port sends null, the original a list)
+    the same in create, read, after restart, list without limit, list from another site and 19 more
+
+8 places were compared by kind and not by value, because the original changes them too.
+
+Next: fix this in the port, then run the same command again.
+Everything: .rewa/last/http.json
+```
+
+Repair the port and run the same command again:
+
+```text
+✓ PASSED   8 requests and 113 extra requests match   10.5 s
+
+Compared by kind and not by value, because the original changes them too:
+    body /key                           a UUID                                    create, read, after restart and 15 more
+    body /createdAt                     a date such as 2026-12-27T04:03:25.387Z   create, read, after restart and 15 more
+    cookie sid                          a value that only the server reads        login, login with name of 30 letters é, login with name of 240 letters é and 9 more
+    body /token                         48 hex digits                             login, login with name of 30 letters é, login with name of 240 letters é and 9 more
+    file data/posts.json /*/key         a UUID                                    the files
+    file data/posts.json /*/createdAt   a date such as 2026-12-27T04:03:25.387Z   the files
+
+These requests only: this is strong evidence, not a proof.
+
+Everything: .rewa/last/http.json   Receipt: .rewa/runs/http-20261227-040331-d9c634/receipt.json
+```
+
+REWA sends each request to the original twice. A value that changes between the two runs, such as an id or a date, is compared only by its kind. The result lists these places.
+
+The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. `--extra 1000` sets another number, and `--extra 0` makes none.
+
+The answer shows up to five differences. Find all of them in `.rewa/last/http.json`.
+
+## Let REWA write the requests
+
+You do not have to write them by hand:
+
+```bash
+rewa http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl
+rewa http import --openapi openapi.json --out requests.jsonl
+```
+
+`rewa http capture` stands between your app and the original. Use your app or run its tests with `http://127.0.0.1:4000`, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.
+
+`rewa http import` writes one valid request for each operation of an OpenAPI or Swagger file.
+
+## Leave parts out
+
+A person can leave parts out of the comparison. Every result names them.
+
+```json
+{
+  "headers": ["etag"],
+  "json": ["/took", "/items/*/score"],
+  "files": ["data/*.log"],
+  "bodies": ["news"],
+  "extra": ["another method"]
+}
+```
+
+Write this object under `ignore` in `rewa.http.json`:
+
+- `headers` also takes `set-cookie` for all cookies and `status text` for the words behind the status.
+- In a `json` path, `*` stands for one key or index and `**` for any number of them.
+- `bodies` holds names of requests. REWA still compares their status and headers.
+- `extra` holds kinds of extra requests.
+
+REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Server` and `X-Powered-By`. It compares `Content-Length` only for `HEAD`. It names server-sent events and the messages of a WebSocket as not compared.
+
+## More keys
+
+| Key | What it does |
+| --- | --- |
+| `passEnv` | Names variables of your shell that both servers get. Without it, they get `PATH` and a few others only. |
+| `ready` | The path that REWA asks until a server answers. Default: `/`. |
+| `port`, for one side | The port of a server that cannot take another one. |
+| `cwd`, for one side | The copied folder in which the server starts. |
+| `limits` | `readyTimeoutMs`, `timeoutMs`, `bodyBytes` and `fileBytes`. |
+
+On Linux and macOS, both servers run in the time zone UTC. On Windows they use the time zone of the computer, because Go, Rust and .NET read no other one there.
+
+## Commands
+
+Each command reads `rewa.http.json` in the current folder. `--config` names another file, such as `rewa.http.admin.json` for a second server. Each file has a record of its own.
+
+| Command | What it does |
+| --- | --- |
+| `rewa http record` | Sends the requests to the original twice and stores the answers. |
+| `rewa http check` | Builds the port, sends the same requests and compares. It records the original when no record exists. |
+| `rewa http capture` | Writes what your app sends to a requests file. |
+| `rewa http import --openapi <file>` | Writes requests from an OpenAPI or Swagger file. |
+| `rewa http verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |
 
 ---
 
@@ -513,6 +818,162 @@ The command repeats every flow twice on the original. When the two runs differ, 
 
 ---
 
+https://preview.twinport.pages.dev/docs/measure/
+
+# Speed, memory and size
+`rewa measure` shows what a port saves. It works with `rewa.http.json` and `rewa.app.json`.
+
+```bash
+rewa measure --config rewa.http.json
+```
+
+## Measure a server
+
+It checks the port first and refuses one that does not pass. Then it runs both servers in turn, ten times each:
+
+```text
+✓ Measured: 2.1x more requests per second, starts 3.9x faster, 2.6x less memory, 8.5x smaller to ship   67 s
+
+                               original                port
+  Time, 8 requests in order    12.8 ms (12.3-13.5)     5.04 ms (4.79-5.17)      2.5x faster
+  Start to first answer        125 ms (120-127)        32.0 ms (30.1-36.6)      3.9x faster
+  Peak memory                  76.4 MB (75.6-76.8)     29.9 MB (29.7-30.5)      2.6x less
+  Size to ship                 87.1 MB                 10.3 MB                  8.5x smaller
+  Requests/s, 1 connection     8,380 (7,850-10,000)    12,400 (10,900-14,700)   1.5x more
+    half within (p50)          100 µs (97.0-113)       71.4 µs (68.6-74.6)      1.4x faster
+    99 of 100 within (p99)     357 µs (327-379)        242 µs (202-303)         1.5x faster
+  Requests/s, 32 connections   11,600 (9,420-13,400)   24,400 (20,800-33,500)   2.1x more
+    half within (p50)          2.34 ms (1.79-3.36)     732 µs (663-834)         3.2x faster
+    99 of 100 within (p99)     8.53 ms (5.22-16.1)     23.1 ms (2.56-30.0)      no clear difference
+
+10 runs of each side in turn. In brackets: their spread, without the lowest and the highest. A
+difference is named only when the two spreads do not touch.
+Original: Node.js 22.23.5. Port: Go 1.27.5.
+Computer: 12th Gen Intel(R) Core(TM) i7-12700H, 20 threads, 16 GB memory, Windows 11 Home Single
+Language x64. Other programs used 9 % of the processors.
+To ship. Original: its own files 5.18 kB, Node.js 87.1 MB. Port: the program 10.3 MB.
+
+For a pull request: .rewa/last/measure.md   Everything: .rewa/last/measure.json
+```
+
+- Each number is the median of the runs. The brackets hold their spread.
+- REWA names a difference only when the two spreads do not touch.
+- "At least" and "not clear" stand where the server can do more than the load client asked for.
+- "Size to ship" counts the program, its packages and its runtime.
+
+## Get clear numbers
+
+`--runs 20` makes smaller differences clear. Ten runs of a server take about one minute.
+
+Close other programs first. When they use more than half of the processors, REWA waits up to one minute. If they do not stop, it compares memory and size only.
+
+For `rewa.app.json`, the table shows the time of all cases, the start time, memory and size.
+
+## Share the result
+
+REWA writes the table for a pull request to `.rewa/last/measure.md`. All numbers are in `.rewa/last/measure.json`.
+
+---
+
+https://preview.twinport.pages.dev/docs/skills-and-agents/
+
+# Skills, agents and hooks
+
+Catalog: 3 Skills, 3 Subagents
+
+Your coding agent learns REWA from these files. `rewa setup` installs the Skills and the Subagents, and the plugin for Claude Code or Codex adds the hooks.
+
+## Skills
+
+A Skill starts by itself when your request matches it. You can also call it by name.
+
+| Name | What it is for | Claude Code | Codex | Cursor |
+| --- | --- | --- | --- | --- |
+| `rewa-rewrite` | Rewrite, port, convert or migrate a whole project to another programming language, such as Rust, Go, TypeScript, Java or C#. Plans the work, gives each part to an agent of its own and compares everything with the original. That covers functions, the finished program, its server and its pages. Use when the user says "use REWA to rewrite this project in Rust", or wants an app, service, library, command-line tool or codebase converted. For one function or one file, use the rewa-port Skill. | `/rewa:rewa-rewrite` | `$rewa-rewrite` | `/rewa-rewrite` |
+| `rewa-port` | Port, convert, migrate, rewrite or translate code to another programming language, move a web app to another framework or upgrade a runtime. Checks that the new code behaves like the original. Covers a function, a file, a library and any finished port. Use when the user asks for any of these, before you write the port, and when the user asks whether a port is correct. For a whole project, use the rewa-rewrite Skill. | `/rewa:rewa-port` | `$rewa-port` | `/rewa-port` |
+| `rewa-gate` | Keep evidence for a port that other people must trust. Covers contracts, receipts that another person can replay, project manifests, the bundled review suites (date, escape, integer, float) and the Repair Guard. Use when the user asks for a receipt, a contract, a port review before merge, or repairs that must not break a passing case. To write or check a port, use the rewa-port Skill. | `/rewa:rewa-gate` | `$rewa-gate` | `/rewa-gate` |
+
+## Subagents
+
+Each one has a single job and a fresh context, so a large project never has to fit into one conversation.
+
+| Name | What it does |
+| --- | --- |
+| `rewa-porter` | Writes one part of a larger rewrite and checks it against the original until it matches. Use one for each line that `rewa rewrite next` prints, with that line as its whole task. |
+| `rewa-scout` | Records what a program does before it is rewritten, so that the new version can be compared with it. Covers command-line programs, HTTP servers and web pages. Use one for each program that `rewa rewrite start` names. |
+| `rewa-reviewer` | Independent review of a finished rewrite or port with REWA. Checks it on inputs that its writers have not seen, and reads the code for stubs, hidden errors and answers written for single inputs. Use after everything passed and before the new version replaces the old one. |
+
+`rewa setup` installs them for Claude Code, Codex, Cursor, Gemini CLI, Grok Build and OpenCode.
+
+## The workflow for Claude Code
+
+`/rewa:rewrite rust` rewrites the project of the current folder in Rust. It plans the parts, records the original, keeps six writers at work, compares the finished program and asks a reviewer.
+
+## Hooks
+
+The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project.
+
+| Hook | What it does |
+| --- | --- |
+| Session start | Tells a new or shortened session how far the rewrite is and how to go on. |
+| Subagent stop | Sends a writer back once more when its part is neither checked nor blocked. |
+| Stop | Keeps the leading agent at work while it can hand out parts and the last round brought progress. |
+
+---
+
+https://preview.twinport.pages.dev/docs/mcp/
+
+# MCP server
+
+`rewa mcp` gives your agent the same checks as the command line. [Setup](https://preview.twinport.pages.dev/docs/install/) adds it for you.
+
+## Tools
+
+| Tool | What the agent gets |
+| --- | --- |
+| `rewrite` | The rewrite of a whole project, step by step: the plan, the next parts, the brief for one part and its check |
+| `plan` | Each public function with the declaration the port needs. Call it once, before writing |
+| `gate` | Every public function of the port, checked in one call. Call it after the whole port is written |
+| `compare` | A command-line program, a web server or a web application compared with its rewrite |
+| `doctor` | The compilers on this computer and how to fix a missing one |
+
+The list of these five tools costs an agent about 1,300 tokens.
+
+`accepted: true` is the only pass. An agent must report every name listed as not checked.
+
+## Allow it to run code
+
+`gate`, `compare` and the check of `rewrite` run the original and the port on your computer. The server starts without that permission. These tools then answer `approval required` and name the terminal command to run instead.
+
+To allow them for a project you trust, start the server with `--approve`. An agent cannot give this approval in a tool call.
+
+## Add the server by hand
+
+Use this for a client that setup does not know:
+
+```json
+{
+  "mcpServers": {
+    "rewa": {
+      "command": "npx",
+      "args": ["-y", "rewa-agents", "mcp"]
+    }
+  }
+}
+```
+
+Add `"--approve"` at the end of `args` to allow the checks that run code.
+
+## Older tools
+
+Version 0.2 offered one tool for each step, such as `record` and `verify`. Start the server with `--tools all` to get them back.
+
+```bash
+rewa mcp --help
+```
+
+---
+
 https://preview.twinport.pages.dev/docs/language-pairs/
 
 # Languages and pairs
@@ -578,59 +1039,6 @@ Compare the two programs from the outside with [`rewa app`](https://preview.twin
 
 ---
 
-https://preview.twinport.pages.dev/docs/mcp/
-
-# MCP server
-
-`rewa mcp` gives your agent the same checks as the command line. [Setup](https://preview.twinport.pages.dev/docs/install/) adds it for you.
-
-## Tools
-
-| Tool | What the agent gets |
-| --- | --- |
-| `plan` | Each public function with the declaration the port needs. Call it once, before writing |
-| `gate` | Every public function of the port, checked in one call. Call it after the whole port is written |
-| `app_replay` | A command-line program compared with its rewrite |
-| `web_check` | A web application compared with its rewrite in Chromium |
-| `doctor` | The compilers on this computer and how to fix a missing one |
-
-The list of these five tools costs an agent about 1,181 tokens.
-
-`accepted: true` is the only pass. An agent must report every name listed as not checked.
-
-## Allow it to run code
-
-`gate`, `app_replay` and `web_check` run the original and the port on your computer. The server starts without that permission. The three tools then answer `approval required` and name the terminal command to run instead.
-
-To allow them for a project you trust, start the server with `--approve`. An agent cannot give this approval in a tool call.
-
-## Add the server by hand
-
-Use this for a client that setup does not know:
-
-```json
-{
-  "mcpServers": {
-    "rewa": {
-      "command": "npx",
-      "args": ["-y", "rewa-agents", "mcp"]
-    }
-  }
-}
-```
-
-Add `"--approve"` at the end of `args` to allow the checks that run code.
-
-## Older tools
-
-Version 0.2 offered one tool for each step, such as `record` and `verify`. Start the server with `--tools all` to get them back.
-
-```bash
-rewa mcp --help
-```
-
----
-
 https://preview.twinport.pages.dev/docs/exit-codes/
 
 # Exit codes and CI
@@ -690,6 +1098,63 @@ rewa gate --repo . --port-dir go-port --approve --json
 ```
 
 `rewa app replay` can also write a report file with `--junit` or `--sarif`.
+
+---
+
+https://preview.twinport.pages.dev/docs/upgrade/
+
+# Upgrade
+
+This page is for people who used version 0.2.
+
+## Update
+
+Run setup again. It replaces the old skills and the server entry.
+
+```bash
+npx -y rewa-agents setup
+```
+
+Restart your agent. If you installed the command, update it too:
+
+```bash
+npm install --global rewa-agents@latest
+```
+
+## Check your scripts
+
+| Before | Now |
+| --- | --- |
+| Exit code `2` had several meanings | `2` means only a wrong command line. An incomplete check is `3` |
+| One check for each function | `rewa gate` checks the whole package. Remove the loop, or keep `--unit` for one function |
+| The full result on the screen | A short summary on the screen, and every differing call in `.rewa/last/report.md` |
+
+All codes are on [exit codes and CI](https://preview.twinport.pages.dev/docs/exit-codes/).
+
+## Check your agent settings
+
+- The MCP server now offers five tools: `rewrite`, `plan`, `gate`, `compare` and `doctor`. Add `--tools all` to get the older ones.
+- There are three skills now: `rewa-rewrite` leads the rewrite of a project, `rewa-port` writes one function or library, and `rewa-gate` checks a port with receipts. `rewa-review`, `rewa-go` and the other old skills are gone.
+- `rewa plan` needs `--approve` for a C#, PHP or Ruby original, because listing the functions runs code.
+
+## A port that passed may now differ
+
+The check compares more than before, so it can find a difference that was always there:
+
+- The text of an error that the original wrote itself.
+- Values around the numbers in the source, equal values and swapped parts of known texts.
+- Answers that depend on earlier calls.
+
+Public classes that no call can reach are now named as not checked. The result is then incomplete instead of passed.
+
+## New
+
+- Java, Kotlin, C#, PHP, Ruby, C++ and Dart, as originals and as ports.
+- Go and Rust as originals. Rust and Python as ports of every original.
+- `rewa rewrite` for whole projects, `rewa http` for web servers and `rewa measure` for speed, memory and size.
+- `rewa plan`, `rewa web` and `rewa doctor`.
+
+[All languages and pairs](https://preview.twinport.pages.dev/docs/language-pairs/)
 
 ---
 
@@ -816,59 +1281,3 @@ The checks run the original and the port on your computer with your rights. REWA
 ## Tested on
 
 The published measurements ran on Windows only. See [benchmarks](https://preview.twinport.pages.dev/docs/benchmark/) for the details.
-
----
-
-https://preview.twinport.pages.dev/docs/upgrade/
-
-# Upgrade
-
-This page is for people who used version 0.2.
-
-## Update
-
-Run setup again. It replaces the old skills and the server entry.
-
-```bash
-npx -y rewa-agents setup
-```
-
-Restart your agent. If you installed the command, update it too:
-
-```bash
-npm install --global rewa-agents@latest
-```
-
-## Check your scripts
-
-| Before | Now |
-| --- | --- |
-| Exit code `2` had several meanings | `2` means only a wrong command line. An incomplete check is `3` |
-| One check for each function | `rewa gate` checks the whole package. Remove the loop, or keep `--unit` for one function |
-| The full result on the screen | A short summary on the screen, and every differing call in `.rewa/last/report.md` |
-
-All codes are on [exit codes and CI](https://preview.twinport.pages.dev/docs/exit-codes/).
-
-## Check your agent settings
-
-- The MCP server now offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. Add `--tools all` to get the older ones.
-- There are two skills now: `rewa-port` writes a port and `rewa-gate` checks one. `rewa-review`, `rewa-go` and the other old skills are gone.
-- `rewa plan` needs `--approve` for a C#, PHP or Ruby original, because listing the functions runs code.
-
-## A port that passed may now differ
-
-The check compares more than before, so it can find a difference that was always there:
-
-- The text of an error that the original wrote itself.
-- Values around the numbers in the source, equal values and swapped parts of known texts.
-- Answers that depend on earlier calls.
-
-Public classes that no call can reach are now named as not checked. The result is then incomplete instead of passed.
-
-## New
-
-- Java, Kotlin, C#, PHP, Ruby, C++ and Dart, as originals and as ports.
-- Go and Rust as originals. Rust and Python as ports of every original.
-- `rewa plan`, `rewa web` and `rewa doctor`.
-
-[All languages and pairs](https://preview.twinport.pages.dev/docs/language-pairs/)

@@ -18,9 +18,10 @@ npx -y rewa-agents setup --agent claude-code --dry-run
 
 ## 2. Remove the old skills
 
-The skills `rewa-review`, `rewa-go` and the other old ones are gone. Two skills remain:
+The skills `rewa-review`, `rewa-go` and the other old ones are gone. There are three skills now:
 
-- `rewa-port` writes a port and checks it. It has one reference file for each target language.
+- `rewa-rewrite` leads the rewrite of a whole project. It gives each part to an agent of its own.
+- `rewa-port` writes a port of one function or library and checks it. It has one reference file for each target language.
 - `rewa-gate` checks a port when an owner asks for contracts and receipts.
 
 `rewa setup` replaces the skills that it installed. Delete copies that you added by hand. When your own instructions name an old skill, write `rewa-port`.
@@ -63,7 +64,7 @@ Add `.rewa/` to `.gitignore` when you do not want these files in your repository
 
 ## 6. Change your MCP configuration
 
-The server now offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. When your instructions call another tool, choose one of these:
+The server now offers five tools: `rewrite`, `plan`, `gate`, `compare` and `doctor`. When your instructions call another tool, choose one of these:
 
 - Use `gate` in place of `record`, `replay`, `fuzz` and `check`. One call checks the whole package.
 - Start the server with `--tools all` to get the older tools back.

@@ -1,6 +1,6 @@
 ---
 title: Getting started
-summary: Connect your coding agent, ask for a port and read the first answer. Or do the same steps yourself.
+summary: Connect your coding agent, ask for a rewrite and read the first answer. Or do the same steps yourself.
 ---
 
 # Getting started
@@ -15,9 +15,13 @@ Open a terminal in your project and run the [setup](../install/).
 npx -y rewa-agents setup
 ```
 
-Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a port in your own words.
+Choose your agent, read the list of changes and confirm. Restart the agent, then ask for a rewrite in your own words.
 
 ### Prompts
+
+```text
+Use REWA to rewrite this project in Rust. Keep every behavior, and tell me what was not compared.
+```
 
 ```text
 Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.
@@ -77,6 +81,9 @@ rewa doctor
 
 | You have | Use |
 | --- | --- |
+| A whole project | [`rewa rewrite`](../rewrite/) |
 | Functions or a package in a [supported pair](../language-pairs/) | [`rewa gate`](../gate/) |
 | A whole command-line program, in any language | [`rewa app`](../apps/) |
+| A web server, in any language | [`rewa http`](../http/) |
 | A web application | [`rewa web`](../web/) |
+| A port that passed, and you want numbers | [`rewa measure`](../measure/) |

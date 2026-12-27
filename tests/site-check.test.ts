@@ -18,6 +18,9 @@ import {
 } from "../scripts/site-check.js";
 import { DEFAULT_BASE_URL, DOC_PAGES } from "../scripts/site-build.js";
 
+/** First line of the body of a docs page: the list of all pages stands above it, one on each line. */
+const BODY = DOC_PAGES.length + 12;
+
 const CSS = `/* Tokens
    Contrast ratios (text on background), WCAG 2.2 formula
    Dark, body text needs 7:1                 Light, body text needs 4.5:1
@@ -143,7 +146,7 @@ describe("site check on a clean site", () => {
     // main runs the real claim check, which is absent in the fixture, so it must fail with that line only.
     expect(main(["--root", root], (s) => out.push(s), () => undefined)).toBe(1);
     expect(out[0]).toBe("dist-scripts/scripts/claim-check.js:1: claim-check: claim check not available (build it with npm run build:scripts)");
-    expect(out.at(-1)).toMatch(/^site check: 13 page\(s\) scanned, 1 failure\(s\) \(claim-check 1\)\.$/);
+    expect(out.at(-1)).toBe(`site check: ${DOC_PAGES.length + 1} page(s) scanned, 1 failure(s) (claim-check 1).`);
   });
 });
 
@@ -159,7 +162,7 @@ describe("links, images and anchors", () => {
     expect(rules(fs).sort()).toEqual(["anchor", "image-src", "link"]);
     for (const f of fs) {
       expect(f.file).toBe("site/docs/install/index.html");
-      expect(f.line).toBe(24);
+      expect(f.line).toBe(BODY);
     }
     expect(fs.find((f) => f.rule === "anchor")!.message).toContain('"gone"');
   });
@@ -183,8 +186,8 @@ describe("alt text and h1", () => {
     );
     const fs = check(root);
     expect(fs.map((f) => [f.rule, f.line])).toEqual([
-      ["alt", 24],
-      ["alt", 25],
+      ["alt", BODY],
+      ["alt", BODY + 1],
     ]);
   });
 
@@ -194,7 +197,7 @@ describe("alt text and h1", () => {
     put(root, "site/docs/limits/index.html", docPage("limits", "<h1>Again</h1>"));
     const fs = check(root).filter((f) => f.rule === "h1");
     expect(fs.map((f) => [f.file, f.line])).toEqual([
-      ["site/docs/limits/index.html", 24],
+      ["site/docs/limits/index.html", BODY],
       ["site/docs/plan/index.html", 1],
     ]);
   });
@@ -258,7 +261,7 @@ describe("shown commands", () => {
     const root = fixture();
     put(root, "site/docs/install/index.html", docPage("install", '<pre><code class="language-bash">twinport mcp</code></pre>'));
     const fs = check(root);
-    expect(fs.map((f) => [f.rule, f.file, f.line])).toEqual([["command", "site/docs/install/index.html", 24]]);
+    expect(fs.map((f) => [f.rule, f.file, f.line])).toEqual([["command", "site/docs/install/index.html", BODY]]);
     put(root, "site/docs/install/index.html", docPage("install", '<pre><code class="language-bash">twinport mcp</code></pre>\n<p>Label: not run.</p>'));
     expect(check(root)).toEqual([]);
   });
@@ -286,7 +289,7 @@ describe("docs pages and llms.txt", () => {
     expect(msgs).toContain("site/docs/limits/index.html:1: docs page is missing from the build output (run npm run site-build)");
     expect(msgs.some((m) => m.startsWith("site/docs/extra/index.html:1: not one of the docs pages"))).toBe(true);
     expect(msgs).toContain(`site/llms.txt:1: omits the install page (${DEFAULT_BASE_URL}/docs/install/)`);
-    expect(msgs.some((m) => /site\/llms\.txt:16: lists getting-started again \(first at line 5\)/.test(m))).toBe(true);
+    expect(msgs.some((m) => m.includes(`site/llms.txt:${DOC_PAGES.length + 4}: lists getting-started again (first at line 5)`))).toBe(true);
     expect(msgs.some((m) => m.includes("limits/index.html does not exist"))).toBe(true);
     expect(msgs.some((m) => m.includes("/docs/nope/, which is not one of the docs pages"))).toBe(true);
   });
@@ -321,7 +324,7 @@ describe("prose sentence length", () => {
       docPage("gate", `<table><tr><td>${long}</td></tr></table>\n<h3 id="x">${long}</h3>\n<pre><code>${long}</code></pre>\n<ul>\n<li>Short one. ${long}.</li>\n</ul>`),
     );
     const fs = check(root);
-    expect(fs.map((f) => [f.rule, f.line])).toEqual([["sentence-length", 28]]);
+    expect(fs.map((f) => [f.rule, f.line])).toEqual([["sentence-length", BODY + 4]]);
     expect(fs[0]!.message).toMatch(/^sentence has 26 words; the Style_Guide maximum is 25: "w0 w1/);
   });
 });

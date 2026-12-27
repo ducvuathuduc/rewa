@@ -49,7 +49,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { abCaption, parseAbTable } from "../src/ab.js";
-import { buildCatalogTree, DOCS_PAGE } from "../src/catalog/build.js";
+import { buildCatalogTree } from "../src/catalog/build.js";
 import { CATALOG_PAIRS } from "../src/catalog/task-kinds.js";
 import { escHtml, type Heading, parseFrontMatter, renderMarkdown } from "./lib/markdown.js";
 import { type EvidenceEntry, extractAnchors, numbersEqual } from "./lib/numbers.js";
@@ -265,16 +265,20 @@ export interface DocPage {
 export const DOC_PAGES: readonly DocPage[] = [
   { slug: "getting-started", nav: "Getting started" },
   { slug: "install", nav: "Install" },
-  { slug: "gate", nav: "Check a port" },
+  { slug: "rewrite", nav: "Rewrite a whole project" },
   { slug: "plan", nav: "Plan a port" },
+  { slug: "gate", nav: "Check a port" },
   { slug: "apps", nav: "Programs in any language" },
+  { slug: "http", nav: "Web servers" },
   { slug: "web", nav: "Web applications" },
-  { slug: "language-pairs", nav: "Languages and pairs" },
+  { slug: "measure", nav: "Speed, memory and size" },
+  { slug: "skills-and-agents", nav: "Skills, agents and hooks" },
   { slug: "mcp", nav: "MCP server" },
+  { slug: "language-pairs", nav: "Languages and pairs" },
   { slug: "exit-codes", nav: "Exit codes and CI" },
+  { slug: "upgrade", nav: "Upgrade" },
   { slug: "benchmark", nav: "Benchmarks" },
   { slug: "limits", nav: "Limits" },
-  { slug: "upgrade", nav: "Upgrade" },
 ];
 
 export const DEFAULT_BASE_URL = "https://preview.twinport.pages.dev";
@@ -338,8 +342,10 @@ export function pageUrl(baseUrl: string, slug: string): string {
  */
 export const NAV_GROUPS: ReadonlyArray<{ label: string | null; slugs: readonly string[] }> = [
   { label: null, slugs: ["getting-started", "install"] },
-  { label: "Checks", slugs: ["gate", "plan", "apps", "web"] },
-  { label: "Reference", slugs: ["language-pairs", "mcp", "exit-codes", "upgrade"] },
+  { label: "Rewrite", slugs: ["rewrite", "plan", "gate"] },
+  { label: "Compare", slugs: ["apps", "http", "web", "measure"] },
+  { label: "Your agent", slugs: ["skills-and-agents", "mcp"] },
+  { label: "Reference", slugs: ["language-pairs", "exit-codes", "upgrade"] },
   { label: "Results", slugs: ["benchmark", "limits"] },
 ];
 
@@ -563,8 +569,6 @@ function parseArgs(argv: string[]): Args {
 function readDocSources(dir: string): DocSource[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith(".md"))
-    // The generated plugin inventory is checked by catalog-check and is not a page of the site.
-    .filter((d) => d.name !== DOCS_PAGE.split("/").at(-1))
     .map((d) => d.name)
     .sort()
     .map((name) => {

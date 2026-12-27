@@ -33,14 +33,15 @@ Uninstall removes only the entries that setup recorded. It leaves an entry that 
 ## What setup installs
 
 - An MCP server entry named `rewa` in the settings of the agent. It names the exact version of REWA that you installed.
-- The `rewa-port` skill for Claude Code, Codex CLI, Gemini CLI, Kiro and OpenCode. It tells the agent when to plan, when to check and what to report.
+- Three skills, for the 24 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, `rewa-port` writes one function or library, and `rewa-gate` keeps receipts for a port that other people must trust.
+- Three sub-agents, for Claude Code, Codex CLI, Cursor, Gemini CLI, OpenCode and Grok Build. `rewa-scout` records the original, `rewa-porter` writes one part, and `rewa-reviewer` checks the result.
 - For Aider, the same instructions in `AGENTS.md`. Start it with `aider --read AGENTS.md`.
 
 A project entry can hold paths of your computer. Look at it before you commit it.
 
 ## Let the MCP server run code
 
-The server starts without permission to run code. `plan` and `doctor` answer right away. `gate`, `app_replay` and `web_check` answer with the command for your terminal, where your agent asks you for permission.
+The server starts without permission to run code. `plan` and `doctor` answer right away. `rewrite` answers right away for every step except the check. `gate`, `compare` and that check answer with the command for your terminal, where your agent asks you for permission.
 
 To let the agent run these checks through the server, add `"--approve"` to `args` in the `rewa` entry. For Claude Code that is `~/.claude.json`. Do this only when you trust the code of every project that you open with this agent.
 
@@ -61,13 +62,13 @@ An approval field inside a tool call has no effect. Only the start option counts
 
 | Tool | What it does | Needs `--approve` |
 | --- | --- | :---: |
-| `plan` | Prints what the port needs, before the agent writes it | |
+| `rewrite` | Leads the rewrite of a whole project: plan it, hand out its parts, check each part and the finished program | for a check |
+| `plan` | Prints what the port of a function or library needs, before the agent writes it | |
 | `gate` | Checks every public function of the port | ✓ |
-| `app_replay` | Checks a command-line program | ✓ |
-| `web_check` | Checks a web application in a browser | ✓ |
+| `compare` | Compares a command-line program, a web server or a web application with its port | ✓ |
 | `doctor` | Lists the compilers and runtimes that are ready | |
 
-The list of these five tools costs an agent about 1,181 tokens. It was about 4,535 tokens before. `gate` sends progress while it runs. The agent must read `accepted`: `accepted: true` is the only pass.
+The list of these five tools costs an agent about 1,300 tokens. It was about 4,535 tokens before. `gate` sends progress while it runs. The agent must read `accepted`: `accepted: true` is the only pass.
 
 ## Supported agents
 

@@ -107,6 +107,11 @@ function renderDocsPage(catalog: Catalog, product: Product): string {
   const name = product.displayName;
   const cell = (text: string): string => text.replace(/\|/g, "\\|").replace(/ Viết lại .*| Chuyển code .*/, "");
   const lines: string[] = [
+    "---",
+    "title: Skills, agents and hooks",
+    "summary: What setup adds to your coding agent, how to call each Skill, and how the hooks keep a long rewrite going.",
+    "---",
+    "",
     "# Skills, agents and hooks",
     "",
     countsLine(catalog),

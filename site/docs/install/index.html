@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>Install · REWA docs</title>
-<meta name="description" content="One command adds the skill, the MCP server and the settings to the coding agents on your computer.">
+<meta name="description" content="One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.">
 <link rel="canonical" href="https://preview.twinport.pages.dev/docs/install/">
 <link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
 <link rel="stylesheet" href="../../styles.css">
@@ -48,7 +48,7 @@
 <div class="page">
   <main id="main" class="main">
     <h1>Install</h1>
-    <p class="lede">One command adds the skill, the MCP server and the settings to the coding agents on your computer.</p>
+    <p class="lede">One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.</p>
     <div class="prose">
 <p>You need <a href="https://nodejs.org/en/download">Node.js</a> 22<!--@rewa-npm-node--> or later. Open a terminal in your project and run:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npx -y rewa-agents setup</code></pre></div>
@@ -95,10 +95,11 @@
 <p>Your agent is not in the list? Any client that supports MCP can start <a href="../mcp/">the REWA server</a>. Any agent with a terminal can run <code>rewa gate</code>.</p>
 <h2 id="what-setup-adds">What setup adds</h2>
 <ul>
-<li>The <code>rewa-port</code> skill, for agents that read skills. It tells the agent when to plan, when to check and when to stop.</li>
+<li>Three <a href="../skills-and-agents/">Skills</a>, for the 24 agents that read them. They tell the agent how to rewrite a project, write a port and check one.</li>
+<li>Three sub-agents, for Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Grok Build. One records the original, one writes a part, and one reviews the result.</li>
 <li>The <a href="../mcp/">MCP server</a> with five tools.</li>
 </ul>
-<p>The plugins for Claude Code, Codex and Cursor add a second skill, <code>rewa-gate</code>. It keeps receipts and contracts for a port that other people must trust.</p>
+<p>The plugins for Claude Code and Codex also add <a href="../skills-and-agents/#hooks">hooks</a>. They keep a long rewrite going until every part is checked.</p>
 <h2 id="install-the-command">Install the command</h2>
 <p>To type <code>rewa</code> instead of <code>npx -y rewa-agents</code>:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">npm install --global rewa-agents</code></pre></div>
@@ -110,8 +111,8 @@
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">npx -y rewa-agents setup --uninstall</code></pre></div>
     </div>
     <nav class="pager" aria-label="Previous and next page">
-<a href="../getting-started/"><span class="pager-label">Previous</span><span class="pager-title">Getting started</span><span class="pager-desc">Connect your coding agent, ask for a port and read the first answer. Or do the same steps yourself.</span></a>
-<a class="pager-next" href="../gate/"><span class="pager-label">Next</span><span class="pager-title">Check a port</span><span class="pager-desc">Run one command to compare every public function of a port with the original, and learn what each answer means.</span></a>
+<a href="../getting-started/"><span class="pager-label">Previous</span><span class="pager-title">Getting started</span><span class="pager-desc">Connect your coding agent, ask for a rewrite and read the first answer. Or do the same steps yourself.</span></a>
+<a class="pager-next" href="../rewrite/"><span class="pager-label">Next</span><span class="pager-title">Rewrite a whole project</span><span class="pager-desc">Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.</span></a>
     </nav>
   </main>
 
@@ -131,19 +132,33 @@
             </li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>
@@ -181,19 +196,33 @@
             </li>
           </ul>
           <details class="nav-group" open>
-            <summary>Checks</summary>
+            <summary>Rewrite</summary>
             <ul class="nav-list">
-            <li><a href="../gate/">Check a port</a></li>
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
             <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
             <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
             <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
             </ul>
           </details>
           <details class="nav-group" open>
             <summary>Reference</summary>
             <ul class="nav-list">
             <li><a href="../language-pairs/">Languages and pairs</a></li>
-            <li><a href="../mcp/">MCP server</a></li>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/">Upgrade</a></li>
             </ul>

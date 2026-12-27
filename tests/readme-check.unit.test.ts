@@ -6,7 +6,7 @@ import { htmlVisibleText, runReadmeCheck } from "../scripts/readme-check.js";
 
 const shield = (path: string, alt: string, link: string): string => `[![${alt}](https://img.shields.io/${path}${path.includes("?") ? "&" : "?"}style=flat-square)](${link})`;
 const H2 = [
-  "Example", "Install", "How REWA works", "Languages", "Results", "Commands", "What REWA does not check", "Documentation", "License",
+  "Example", "Install", "Rewrite a whole project", "How REWA works", "Languages", "Results", "Commands", "What REWA does not check", "Documentation", "License",
 ];
 
 /** A README that passes every structure, style and offline link rule (same shape as readme-structure tests). */

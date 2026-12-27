@@ -5,12 +5,13 @@
 import { isUtf8 } from "node:buffer";
 import { withoutTraces } from "../app/traces.js";
 import { Links, type Moment, type Timeline, endOf, maskText } from "./changing.js";
-import type { Answer } from "./client.js";
-import { type Changing, type Difference, type Result, answerText, compareAnswer, readBody } from "./compare.js";
+import { type Answer, isGood } from "./client.js";
+import { type Changing, type Difference, type Result, answerText, compareAnswer, isLibraryError, readBody } from "./compare.js";
 import { type HttpIgnore, type HttpRequest, isSafe } from "./config.js";
 import type { ExtraKind } from "./extra.js";
 import { compareFiles } from "./files.js";
 import { sameJson } from "./json.js";
+import { OUTSIDE } from "./odd-paths.js";
 import { type Call, callsBody, groupSizes } from "./outgoing.js";
 import { ownDetail, ownWay } from "./own-way.js";
 import type { SideRun, Step } from "./run.js";
@@ -49,7 +50,9 @@ const momentOf = (r: SideRun, step: number): Moment => ({ ...r.moments[step]!, e
 const failed = (status: number): boolean => status >= 500;
 
 /** Forms of a path that many servers refuse, or send on to a clean one, before the program sees the request. Each library has a status of its own for that. */
-const REFUSED_EARLY: ReadonlySet<string | undefined> = new Set<ExtraKind>(["a broken percent sign", "a doubled slash", "a parent folder in the path"]);
+const REFUSED_EARLY: ReadonlySet<string | undefined> = new Set<ExtraKind>(["a broken percent sign", "a doubled slash", "a parent folder in the path", OUTSIDE, "a name that no file can have", "a stream of a file"]);
+/** Of these, the ones that a program looks for on the disk: when it fails there with words of its own, that is its mistake. */
+const LOOKED_FOR: ReadonlySet<string | undefined> = new Set<ExtraKind>([OUTSIDE, "a name that no file can have", "a stream of a file"]);
 
 /** When each request was answered, and which ones may have written something: a stored time comes from one of them. */
 const timeline = (steps: readonly Step[], originals: readonly SideRun[], port: SideRun): Timeline => ({
@@ -128,12 +131,15 @@ export function compareRuns(o: RunsInput): StepResult[] {
       add({ step: i, differences: [], changing: seenAnswer(samples, own, `the original fails with ${samples[0]!.status}${extra === undefined ? " after the extra requests" : ""}, so any refusal will do`), notCompared: [] });
       continue;
     }
-    if (REFUSED_EARLY.has(step.kind) && own.status >= 300 && samples.every((s) => s.status >= 400)) {
+    const breaks = LOOKED_FOR.has(step.kind) && failed(own.status) && !isLibraryError(own);
+    if (REFUSED_EARLY.has(step.kind) && own.status >= 300 && !breaks && samples.every((s) => s.status >= 400)) {
       if (samples.some((s) => s.status !== own.status)) add({ step: i, differences: [], changing: seenAnswer(samples, own, "neither side takes it, each library in its own way"), notCompared: [] });
       continue;
     }
     const r = compareAnswer({ request, name: stepName(step), samples, moments: asked.map((x) => momentOf(x, i)), port: own, portMoment: momentOf(port, i), links, ignore, ...(request.method === "HEAD" ? { length: keepsLength(step, steps, asked) } : {}) });
     if (broke) for (const d of r.differences) if (d.part === "status") d.why = "the original itself fails here, so any status of 400 or above will do, but the port takes the request";
+    // A page that the original sends for every path is no file.
+    if (step.kind === OUTSIDE && isGood(own.status) && own.status < 300) for (const d of r.differences) if (d.part === "status" || d.part === "body") Object.assign(d, { why: "the port gives away a file outside of the folder that it serves", cause: OUTSIDE });
     const crash = port.crashes.find((c) => c.step === i);
     if (crash !== undefined && !r.differences.some((d) => d.part !== "answer"))
       // "connection refused" is only the client's view of it.
@@ -166,8 +172,9 @@ export function compareRuns(o: RunsInput): StepResult[] {
 function leaveOwnWays(r: Result, { step, samples, own, plain }: { step: Step; samples: readonly Answer[]; own: Answer; plain: readonly Answer[] }): boolean {
   if (r.differences.length === 0 || step.kind === undefined) return false;
   const moment = (a: Answer): Moment => ({ start: a.at, at: a.at });
-  const asOne = (): boolean => plain.length > 0 && samples.every((s) => compareAnswer({ request: step.request, samples: plain, moments: plain.map(moment), port: s, portMoment: moment(s), links: new Links(), ignore: { headers: [], json: [], files: [], bodies: [], extra: [] } }).differences.length === 0);
-  const all = ownWay({ step, original: samples[0]!, port: own, ...(plain[0] === undefined ? {} : { plain: plain[0] }), ...(step.request.twice === undefined ? {} : { takesOne: asOne() }) });
+  /** Whether an answer is the one to the recorded request. */
+  const asPlain = (s: Answer): boolean => plain.length > 0 && compareAnswer({ request: step.request, samples: plain, moments: plain.map(moment), port: s, portMoment: moment(s), links: new Links(), ignore: { headers: [], json: [], files: [], bodies: [], extra: [] } }).differences.length === 0;
+  const all = ownWay({ step, original: samples[0]!, port: own, asPlain: asPlain(own), ...(plain[0] === undefined ? {} : { plain: plain[0] }), ...(step.request.twice === undefined ? {} : { takesOne: samples.every(asPlain) }) });
   const told = r.differences.map((d) => [d, all ?? ownDetail(step, d)] as const);
   r.differences = told.flatMap(([d, why]) => (why === undefined ? [d] : []));
   for (const [d, why] of told) if (why !== undefined) r.changing.push({ part: d.part, place: d.place, kind: why, seen: { original: d.original, port: d.port } });
@@ -215,8 +222,11 @@ export interface Group extends Difference {
 const SPARE = /^status text$|^header (?:etag|last-modified|accept-ranges|cache-control|age|expires|via|x-(?!frame-options|content-type-options|csrf|xsrf|total|page|next|link).*|request-id|server-timing|content-language|status)$/;
 export const isSpare = (d: Difference): boolean => SPARE.test(d.part);
 
-/** Spare headers last: nothing else goes wrong because of them. */
-export const byWeight = (groups: readonly Group[]): Group[] => [...groups.filter((g) => !isSpare(g)), ...groups.filter(isSpare)];
+/** A port that gives files away comes first. Spare headers come last: nothing else goes wrong because of them. */
+export function byWeight(groups: readonly Group[]): Group[] {
+  const place = (g: Group): number => (g.cause === OUTSIDE ? 0 : isSpare(g) ? 2 : 1);
+  return [...groups].sort((a, b) => place(a) - place(b));
+}
 
 /** What a result is called that belongs to no request. */
 export const FILES = "the files";

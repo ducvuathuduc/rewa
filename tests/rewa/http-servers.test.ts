@@ -194,7 +194,7 @@ describe("servers of every kind", () => {
     const env = { PORT: "{port}", KEY: "k1" };
     const refused = await checkHttp(project("refused", [{ path: "/text" }, { path: "/links" }], { source: { env }, candidate: { env } }), { extra: 5 });
     expect(refused).toMatchObject({ decision: "incomplete", exitCode: 3, reason: "Every request ended with an error (401), so no right answer of the original was compared." });
-    expect(refused.next).toMatch(/^For a key, add "headers": \{"x-api-key": "<test key>"\} to the configuration: every request gets it\./);
+    expect(refused.next).toMatch(/^For a key, add "headers": \{"<name of its header>": "<test key>"\} to the configuration: every request gets it\./);
     const lost = await checkHttp(project("lost", [{ path: "/api/text" }]), { extra: 0 });
     expect(lost).toMatchObject({ decision: "incomplete", reason: "Every request ended with an error (404), so no right answer of the original was compared." });
     expect(lost.next).toMatch(/^Check the paths in requests\.jsonl/);

@@ -108,13 +108,13 @@ const MOST_READS = 8;
 /** All questions for these requests. `answers`: what the original said to each one when it was recorded. */
 export function questionsFor(requests: readonly HttpRequest[], answers: readonly (Answer | undefined)[], failed: readonly Step[], ignore: readonly string[] = []): Question[] {
   // The session with the most reading requests has the server that most clients use.
-  const reads = requests.filter((r, i) => r.method === "GET" && isGood(answers[i]?.status ?? 0) && !answers[i]!.events && !hasPlaceholder(r));
+  const reads = requests.filter((r, i) => r.raw === undefined && r.method === "GET" && isGood(answers[i]?.status ?? 0) && !answers[i]!.events && !hasPlaceholder(r));
   const count = (session: string): number => reads.filter((r) => r.session === session).length;
   const main = [...new Set(reads.map((r) => r.session))].sort((a, b) => count(b) - count(a))[0];
   const own = reads.filter((r) => r.session === main);
   const quick = own.filter((r) => !isWaiting(answers[requests.indexOf(r)])).slice(0, MOST_READS);
   const slow = own.find((r) => isWaiting(answers[requests.indexOf(r)]));
-  const write = requests.find((r, i) => r.session === main && r.method === "POST" && r.body !== undefined && isGood(answers[i]?.status ?? 0) && !hasPlaceholder(r));
+  const write = requests.find((r, i) => r.raw === undefined && r.session === main && r.method === "POST" && r.body !== undefined && isGood(answers[i]?.status ?? 0) && !hasPlaceholder(r));
   const all = [
     ...(quick[0] === undefined ? [] : [mixedCrowd(quick), slowClients(quick[0]), ...rawQuestions(quick[0], write)]),
     ...(slow === undefined ? [] : [waitingCrowd(slow)]),

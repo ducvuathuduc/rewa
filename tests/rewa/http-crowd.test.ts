@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type HttpCheckOptions, type HttpCheckResult, checkHttp } from "../../src/rewa/http/check.js";
+import { parseRequest } from "../../src/rewa/http/config.js";
+import { questionsFor } from "../../src/rewa/http/last-round.js";
 import { checkText } from "../../src/rewa/http/report.js";
 import { removeTemp } from "../../src/temp.js";
 import { findGo, findPython, requireToolchain } from "../helpers/toolchains.js";
@@ -36,27 +38,43 @@ const text = (r: HttpCheckResult): string => checkText(r, { cwd: work, paint: (_
 const told = (r: HttpCheckResult): string[] => r.differences.map((d) => `${d.requests[0]}: ${d.part} ${d.place} ${d.original} | ${d.port}`);
 
 describe("a right port", () => {
-  it.each([["Python", () => inPython()], ["Go", () => inGo()]])("in %s passes", async (_, side) => {
+  it.each([["Python", () => inPython()], ["Go", () => inGo()]])("in %s passes", async (name, side) => {
     const r = await check(side(), {}, { extra: 300 });
     expect(told(r)).toEqual([]);
     expect(r).toMatchObject({ decision: "passed", counts: { requests: 5, differing: 0, differingExtra: 0 } });
+    // What each library answers in its own way is named, and refuses no port.
+    if (name === "Go") expect(r.changing.filter((c) => c.seen !== undefined).flatMap((c) => c.requests)).toContain("all with a header of 20,000 letters");
   });
 });
 
-describe("a port that data breaks", () => {
-  const first = async (bug: string): Promise<string[]> => told(await check(inPython(bug), {}, { extra: 150 }));
+describe("a port that serves on and is wrong", () => {
+  /** Mistakes that do not hide one another go into one port, because each check starts ten servers. */
+  let r: HttpCheckResult;
+  beforeAll(async () => {
+    r = await check(inPython("types infinite length mixed"), {}, { extra: 150 });
+  }, 60_000);
 
-  it("is found when a sort fails on values of several types in a long list", async () => {
-    expect(await first("types")).toContainEqual(expect.stringMatching(/^by title with 80 more items as sort=stars: status {2}200 \[.* \| 500 /));
+  it("is found when a sort fails on values of several types in a long list", () => {
+    expect(told(r)).toContainEqual(expect.stringMatching(/^by title with 80 more items as sort=stars: status {2}200 \[.* \| 500 /));
   });
 
-  it("is found when it sends a number that JSON does not have", async () => {
-    expect(await first("infinite")).toContainEqual(expect.stringMatching(/^create with stars as 1e999: body {2}\{.*"stars":null.* \| \{.*"stars": Infinity/));
+  it("is found when it sends a number that JSON does not have", () => {
+    expect(told(r)).toContainEqual(expect.stringMatching(/^create with stars as 1e999: body {2}\{.*"stars":null.* \| \{.*"stars": Infinity/));
+  });
+
+  it("is found when it answers a request inside the body of another one", () => {
+    const d = r.differences.find((x) => x.requests[0] === "create with Content-Length and chunks, and another request inside");
+    expect(d).toMatchObject({ part: "answer", original: "400", port: expect.stringMatching(/^\d+ and 200/), why: "the port answers a request that hides in the body of another one" });
+  });
+
+  it("is found when it mixes up the answers to several requests at once", () => {
+    expect(r.counts.differing).toBe(0);
+    expect(r.differences.filter((d) => d.cause.startsWith("crowd "))[0]).toMatchObject({ requests: ["all among 40 requests at once"], why: "the port answers it right when it comes alone" });
   });
 });
 
 describe("a port in a crowd", () => {
-  /** Few extra requests, because the slow one takes half a second each time. */
+  /** Few extra requests, because the slow one waits each time. */
   const crowd = async (side: object): Promise<HttpCheckResult> => {
     const dir = join(work, "crowd");
     if (!existsSync(dir)) cpSync(join(__dirname, "../fixtures/http/crowd"), dir, { recursive: true });
@@ -76,26 +94,6 @@ describe("a port in a crowd", () => {
     // Half a request from each of twelve clients takes all eight threads. The port serves again afterwards, so this is only named.
     expect(r.changing).toContainEqual(expect.objectContaining({ kind: "slow clients hold up all others", requests: ["all while 12 clients have sent half a request"] }));
   });
-
-  it("is found when it mixes up the answers", async () => {
-    const r = await crowd(inPython("mixed"));
-    expect(r.counts.differing).toBe(0);
-    expect(r.differences[0]).toMatchObject({ requests: ["all among 40 requests at once"], why: "the port answers it right when it comes alone" });
-  });
-});
-
-describe("a raw request", () => {
-  it("finds the port that answers a request inside the body of another one", async () => {
-    const r = await check(inPython("length"), {}, { extra: 1 });
-    expect(told(r)).toEqual([expect.stringMatching(/^create with Content-Length and chunks, and another request inside: answer {2}400 \| \d+ and 200/)]);
-    expect(r.differences[0]!.why).toBe("the port answers a request that hides in the body of another one");
-  });
-
-  it("names what each library answers in its own way, and refuses no port for it", async () => {
-    const r = await check(inGo(), {}, { extra: 1 });
-    expect(r.decision).toBe("passed");
-    expect(r.changing.filter((c) => c.seen !== undefined).map((c) => c.requests).flat()).toContain("all with a header of 20,000 letters");
-  });
 });
 
 describe("a port that stops to serve", () => {
@@ -111,6 +109,9 @@ describe("a port that stops to serve", () => {
     expect(text(r)).toContain("last lines of the port:");
     // Nobody should be told to leave such a mistake out, and equal errors are nothing to look at.
     expect(text(r)).not.toMatch(/a person can leave|internal error/);
-    expect((await check(inPython("pool"), { ignore: { extra: ["an error many times"] } })).decision).toBe("passed");
+    // Only the many errors show it: without this kind nothing else asks for them.
+    const failed = [{ request: parseRequest('{"path":"/notes?sort=none"}', "line") }];
+    const kinds = (ignore: string[]): string[] => questionsFor([], [], failed, ignore).map((q) => q.step.kind);
+    expect([kinds([]), kinds(["an error many times"])]).toEqual([["an error many times"], []]);
   });
 });

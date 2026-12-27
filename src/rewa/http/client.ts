@@ -7,6 +7,7 @@ import { Agent as SecureAgent, request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
+import { sendBytes } from "./bytes.js";
 
 /** Why there is no complete answer. */
 export type FailureKind =
@@ -38,6 +39,8 @@ export interface Answer {
   /** Server-sent events never end: REWA reads the head and closes. */
   events?: true;
   failure?: Failure;
+  /** Whether the server closed the connection behind the answer; known for a request that went out as bytes. */
+  closed?: boolean;
   /** When the request left, epoch milliseconds, and how long the answer took. */
   at: number;
   ms: number;
@@ -47,9 +50,11 @@ export interface Outgoing {
   method: string;
   path: string;
   headers: Record<string, string>;
-  /** Headers that go out a second time with this value. */
-  twice?: Record<string, string>;
+  /** Headers that go out once more with each of these values. */
+  twice?: Record<string, string | string[]>;
   body?: Buffer;
+  /** The whole request as its bytes: they go out in place of all others. */
+  raw?: Buffer;
 }
 
 export interface SendOptions {
@@ -98,8 +103,18 @@ const pairs = (raw: readonly string[], prefix = ""): [string, string][] => {
 
 const reason = (e: NodeJS.ErrnoException): string => (e.code === undefined ? e.message : e.message.includes(e.code) ? e.message : `${e.code}: ${e.message}`);
 
+/** The answer without the content encoding of its body. */
+function unpacked(answer: Answer, o: Pick<SendOptions, "bodyBytes">): Promise<Answer> {
+  const encoding = answer.headers.filter(([n]) => n === "content-encoding").map(([, v]) => v).join(",");
+  return decodeBody(answer.body, encoding, o.bodyBytes).then(
+    (body) => ({ ...answer, body }),
+    (e: Error & { code?: string }): Answer => ({ ...answer, failure: e.code === "ERR_BUFFER_TOO_LARGE" ? { kind: "large", text: `the body is larger than ${o.bodyBytes} bytes` } : { kind: "invalid", text: `the body is not ${encoding}: ${e.message}` } }),
+  );
+}
+
 /** Sends one request. Never throws: what went wrong is in `failure`. */
 export function send(r: Outgoing, o: SendOptions): Promise<Answer> {
+  if (r.raw !== undefined) return sendBytes(r.raw, r.method === "HEAD", o).then((a) => (a.failure === undefined ? unpacked(a, o) : a));
   const at = Date.now();
   const began = performance.now();
   return new Promise((resolve) => {
@@ -119,19 +134,14 @@ export function send(r: Outgoing, o: SendOptions): Promise<Answer> {
         resolve(failure === undefined ? answer : { ...answer, failure });
         return;
       }
-      const encoding = headers.filter(([n]) => n === "content-encoding").map(([, v]) => v).join(",");
-      decodeBody(answer.body, encoding, o.bodyBytes).then(
-        (body) => resolve({ ...answer, body }),
-        (e: Error & { code?: string }) =>
-          resolve({ ...answer, failure: e.code === "ERR_BUFFER_TOO_LARGE" ? { kind: "large", text: `the body is larger than ${o.bodyBytes} bytes` } : { kind: "invalid", text: `the body is not ${encoding}: ${e.message}` } }),
-      );
+      resolve(unpacked(answer, o));
     };
     const timer = setTimeout(
       () => finish(res === undefined ? { kind: "timeout", text: `no answer within ${o.timeoutMs} ms` } : { kind: "endless", text: `the answer did not end within ${o.timeoutMs} ms, after ${size} bytes` }),
       o.timeoutMs,
     );
     const headers: OutgoingHttpHeaders = { host: `localhost:${o.port}`, accept: "*/*", ...r.headers };
-    for (const [name, second] of Object.entries(r.twice ?? {})) headers[name] = [String(headers[name]), second];
+    for (const [name, second] of Object.entries(r.twice ?? {})) headers[name] = [headers[name] ?? [], second].flat().map(String);
     if (r.body !== undefined && headers["content-length"] === undefined && headers["transfer-encoding"] === undefined) headers["content-length"] = r.body.length;
     try {
       req = (o.secure ? httpsRequest : httpRequest)({ host: o.host, port: o.port, method: r.method, path: r.path, headers, ...(o.socket === undefined ? { agent: o.agent ?? false } : { createConnection: () => o.socket! }), maxHeaderSize: 262_144, ...(o.secure && o.local ? { rejectUnauthorized: false } : {}) });

@@ -33,7 +33,7 @@
       "items": { "$ref": "#/$defs/variant" },
       "description": "Other ways to start both servers, such as {\"name\": \"read-only\", \"args\": [\"--read-only\"]}. Each one gets its requests with fresh data, and the result names it."
     },
-    "requests": { "type": "string", "minLength": 1, "description": "JSONL file: one request object per line, such as {\"name\", \"method\", \"path\", \"headers\", \"json\" | \"text\" | \"base64\", \"save\", \"restart\", \"session\"}. Only path is required." },
+    "requests": { "type": "string", "minLength": 1, "description": "JSONL file: one request object per line, such as {\"name\", \"method\", \"path\", \"headers\", \"json\" | \"text\" | \"base64\", \"save\", \"restart\", \"session\"}. Only path is required. A header can be a list of values and is then sent once for each. {\"raw\": \"GET /a HTTP/1.0\\r\\n\\r\\n\"} sends exactly these bytes and stands in place of method, path, headers and body." },
     "ignore": {
       "type": "object",
       "additionalProperties": false,

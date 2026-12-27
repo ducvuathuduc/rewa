@@ -14,6 +14,7 @@ import { type Answer, isGood } from "./client.js";
 import { header, readBody } from "./compare.js";
 import { type HttpRequest, HttpUsageError, PLACEHOLDER, isSafe, routeOf } from "./config.js";
 import { type Json, JsonNumber, JsonObject } from "./json.js";
+import { oddFilePaths } from "./odd-paths.js";
 import { type SideRun, type Step, pick } from "./run.js";
 
 /** Kinds in the order of their weight. The first ones try every field and value; each server checks those with code of its own. */
@@ -35,6 +36,7 @@ export const EXTRA_KINDS = [
   "a missing query parameter",
   "an empty query value",
   "a query value of another type",
+  "a file outside of the folder",
   "broken JSON",
   "without the login",
   "a wrong login",
@@ -50,6 +52,10 @@ export const EXTRA_KINDS = [
   "special letters in the path",
   "a doubled slash",
   "a parent folder in the path",
+  "a name that no file can have",
+  "a stream of a file",
+  "a dot at the end of the path",
+  "signs in the query that nobody escaped",
   "a request from another site",
   "a preflight request",
   "HEAD",
@@ -237,8 +243,8 @@ function pairExtras(text: string, add: (kind: ExtraKind, words: string, text: st
 /** `first`: the request is tried before all others of its kind. */
 type Add = (kind: ExtraKind, words: string, request: HttpRequest, more?: { save?: Record<string, string>; first?: true }) => void;
 
-/** Everything that one recorded request can be changed into. */
-function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[], run: SideRun, add: Add): void {
+/** Everything that one recorded request can be changed into. `file`: see `makeExtras`. */
+function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[], run: SideRun, file: string | undefined, add: Add): void {
   const a = run.answers[from];
   const [path, query] = r.path.split(/\?(.*)/s) as [string, string?];
   const at = (p: string, q = query): HttpRequest => ({ ...r, path: q === undefined || q === "" ? p : `${p}?${q}` });
@@ -284,6 +290,9 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     add("a broken percent sign", "with /%zz at the end", at(`${path.replace(/\/$/, "")}/%zz`));
     add("special letters in the path", "with /a%20b%C3%A9 at the end", at(`${path.replace(/\/$/, "")}/a%20b%C3%A9`));
     if (a?.status === 200 && isFile(path, a)) for (const up of ["/..", "/rewa/..", "/%2e%2e", "/rewa/..%2f"]) add("a parent folder in the path", `with ${up}`, at(`${up}${up.endsWith("f") ? path.slice(1) : path}`));
+    if (a?.status === 200 && isFile(path, a)) for (const odd of oddFilePaths(path, file)) add(odd.kind, odd.words, at(odd.path, ""));
+    if (a?.status === 200 && path.endsWith("/")) for (const dot of [".", "%2e"]) add("a dot at the end of the path", `with ${dot} at the end`, at(`${path}${dot}`));
+    if (a?.status === 200 && (isFile(path, a) || path.endsWith("/"))) for (const raw of ["x=<b>", 'x="y"']) add("signs in the query that nobody escaped", `with ?${raw}`, at(path, query ? `${query}&${raw}` : raw));
     add("an unknown query parameter", "with an unknown query parameter", at(path, query ? `${query}&unexpected=1` : "unexpected=1"));
     if (query === undefined) add("a repeated query parameter", "with an unknown query parameter twice", at(path, "unexpected=1&unexpected=2"));
     for (const name of ["length", "constructor", "__proto__", "toString"]) add("a field with a special name", `with a query parameter ${name}`, at(path, query ? `${query}&${name}=1` : `${name}=1`));
@@ -297,7 +306,7 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     }
     if (a !== undefined && a.status === 200 && header(a, "accept-ranges") === "bytes" && a.body.length > 10) add("a part of the body", "with a Range", { ...r, headers: { ...r.headers, range: "bytes=2-6" } });
   }
-  for (const [name, value] of Object.entries(r.headers)) if (!isLogin(name) && !ONCE.test(name) && !value.includes("{{")) add("the same header twice", `with ${name} twice`, { ...r, twice: { [name]: secondValue(value) } });
+  for (const [name, value] of Object.entries(r.headers)) if (!isLogin(name) && !ONCE.test(name) && !value.includes("{{")) add("the same header twice", `with ${name} twice`, { ...r, twice: { ...r.twice, [name]: secondValue(value) } });
   add("an unknown path", "with /unknown at the end", { ...bare, path: `${path.replace(/\/$/, "")}/unknown` });
   if (path !== "/" && !path.endsWith("/")) add("a slash at the end", "with a slash at the end", at(`${path}/`));
   const used = new Set(requests.filter((x) => x.path.split("?")[0] === path).map((x) => x.method));
@@ -306,7 +315,7 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
 
   if (hasLogin(r)) {
     const other = (change: (secret: string) => string): HttpRequest => ({ ...r, headers: Object.fromEntries(Object.entries(r.headers).map(([n, v]) => [n, isLogin(n) ? otherLogin(n, v, change) : v])) });
-    add("without the login", "without the login", { ...r, headers: Object.fromEntries(Object.entries(r.headers).filter(([n]) => !isLogin(n))) });
+    add("without the login", "without the login", { ...r, twice: undefined, headers: Object.fromEntries(Object.entries(r.headers).filter(([n]) => !isLogin(n))) });
     add("a wrong login", "with a wrong login", other(() => "wrong"));
     // The readable part of a token stays, and only its signature says that it was changed.
     add("a changed login", "with a changed end of the login", other((secret) => `${secret}0000`));
@@ -393,7 +402,7 @@ function repeats(requests: readonly HttpRequest[], worked: (i: number) => boolea
     const restart = requests.map((x) => x.restart && x.session === r.session).lastIndexOf(true) - 1;
     return [...new Set([restart, last])].flatMap((from): Extra[] => {
       const known = `${from} ${key(r)}`;
-      if (i >= from || seen.has(known)) return [];
+      if (i >= from || seen.has(known) || r.raw !== undefined) return [];
       seen.add(known);
       const best = worked(i) && (isSafe(r.method) ? hasLogin(r) && from === (restart > 0 ? restart : last) : r.method === "POST" && from === last);
       return [{ request: { ...r, save: {}, restart: false }, extra: from === last ? "again at the end" : "again before the restart", kind, from, route: routeOf(r), rank: best ? 0 : worked(i) ? 1 : 2 }];
@@ -456,17 +465,17 @@ export function longList(requests: readonly HttpRequest[], run: SideRun, ignore:
   return [];
 }
 
-/** Up to `n` extra requests, chosen evenly over their kinds. */
-export function makeExtras(requests: readonly HttpRequest[], run: SideRun, n: number, seed: number, ignore: readonly string[] = []): Extra[] {
+/** Up to `n` extra requests, chosen evenly over their kinds. `file`: the whole path of a file that no server gives away. */
+export function makeExtras(requests: readonly HttpRequest[], run: SideRun, n: number, seed: number, ignore: readonly string[] = [], file?: string): Extra[] {
   const wrong = ignore.find((k) => !(EXTRA_KINDS as readonly string[]).includes(k));
   if (wrong !== undefined) throw new HttpUsageError(`ignore.extra: ${JSON.stringify(wrong)} is no kind of extra request. The kinds: ${EXTRA_KINDS.join(", ")}`);
   const byKind = new Map<ExtraKind, Extra[]>(EXTRA_KINDS.filter((k) => !ignore.includes(k)).map((k) => [k, []]));
   const seen = new Set(requests.map((r) => key(r)));
   const worked = (i: number): boolean => (run.answers[i]?.status ?? 500) < 400;
   // Two requests may lead to the same one: then it follows the one that worked.
-  const order = [...requests.entries()].sort(([a], [b]) => Number(worked(b)) - Number(worked(a)));
+  const order = [...requests.entries()].filter(([, r]) => r.raw === undefined).sort(([a], [b]) => Number(worked(b)) - Number(worked(a)));
   for (const [from, r] of order) {
-    changes(r, from, requests, run, (kind, words, request, { save, first } = {}) => {
+    changes(r, from, requests, run, file, (kind, words, request, { save, first } = {}) => {
       const made = { ...request, name: r.name, save: {}, restart: false };
       if (!byKind.has(kind) || seen.has(key(made))) return;
       seen.add(key(made));
@@ -481,7 +490,7 @@ export function makeExtras(requests: readonly HttpRequest[], run: SideRun, n: nu
   return out;
 }
 
-const key = (r: HttpRequest): string => JSON.stringify([r.session, r.method, r.path, r.headers, r.body, r.twice]);
+const key = (r: HttpRequest): string => JSON.stringify([r.session, r.method, r.path, r.headers, r.body, r.twice, r.raw]);
 
 /** The recorded requests with each extra behind the request it comes from: the ones that only read first, then the plainest. */
 export function withExtras(requests: readonly HttpRequest[], extras: readonly Extra[]): Step[] {

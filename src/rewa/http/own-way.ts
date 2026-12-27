@@ -21,12 +21,14 @@ interface OwnWayInput {
   port: Answer;
   /** What the original answered to the recorded request behind this one. */
   plain?: Answer;
+  /** The port gives the answer that belongs to the recorded request. */
+  asPlain?: boolean;
   /** The original takes a header that stands there twice as if it stood there once. */
   takesOne?: boolean;
 }
 
 /** Why any other answer of the port may be right; undefined when it has to be the one of the original. */
-export function ownWay({ step, original, port, plain, takesOne }: OwnWayInput): string | undefined {
+export function ownWay({ step, original, port, plain, asPlain, takesOne }: OwnWayInput): string | undefined {
   switch (step.kind as ExtraKind | undefined) {
     case "a number out of range":
     case "half of an emoji":
@@ -36,6 +38,14 @@ export function ownWay({ step, original, port, plain, takesOne }: OwnWayInput): 
       return isRefusal(port.status) || port.status === plain?.status ? "each library reads a broken content type in its own way" : undefined;
     case "a standard header with an edge value":
       return original.status !== port.status && SOUND.has(original.status) && SOUND.has(port.status) ? "the standard allows both answers" : undefined;
+    case "a file outside of the folder":
+      return isGood(original.status) && isRefusal(port.status) ? "the original gives away a file outside of its folder, and the port does not" : undefined;
+    case "a stream of a file":
+      return isGood(original.status) && isRefusal(port.status) ? "the port refuses a name with a colon, which only Windows takes for a file" : undefined;
+    case "a dot at the end of the path":
+      return asPlain === true || (port.status >= 300 && port.status < 500) ? "each library cleans such a path in its own way" : undefined;
+    case "signs in the query that nobody escaped":
+      return isGood(original.status) && port.status === 400 ? "the port refuses signs that an address may not hold" : undefined;
     case "the same header twice":
       return takesOne === false && port.status !== 0 && port.status < 500 ? "each library reads a header that comes twice in its own way" : undefined;
     default:

@@ -92,7 +92,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	path := r.URL.Path
 	if path == "/slow" {
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(300 * time.Millisecond)
 		send(w, 200, map[string]bool{"done": true})
 		return
 	}

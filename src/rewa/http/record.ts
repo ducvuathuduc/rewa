@@ -14,7 +14,7 @@ import { commandFiles, rewaVersion } from "../app/record.js";
 import { AppRefusal, type FileState } from "../app/snapshot.js";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
 import type { Answer } from "./client.js";
-import { type HttpConfig, type HttpRequest, HttpUsageError, allStarts, loadHttpConfig, loadRequests } from "./config.js";
+import { type HttpConfig, type HttpRequest, HttpUsageError, allStarts, loadHttpConfig, loadRequests, singleBraced } from "./config.js";
 import type { Call } from "./outgoing.js";
 import { type Crash, type SideRun, type Step, runSide } from "./run.js";
 import { type ChangingGroup, type Group, type StepResult, asksOf, compareRuns, groupChanging, groupDifferences, isChance, stepName } from "./runs.js";
@@ -73,6 +73,7 @@ export interface Problem {
 }
 
 export interface HttpRecordOutcome {
+  /** Incomplete with `recorded` above 0: the other answers are kept, and the check compares them. */
   status: "complete" | "incomplete";
   exitCode: 0 | 3;
   dir: string;
@@ -266,7 +267,7 @@ function runProblems(r: SideRun, steps: readonly Step[], config: HttpConfig): Pr
     const a = r.answers[i];
     const crash = r.crashes.find((c) => c.step === i);
     if (crash !== undefined) out.push({ text: `The original went away during ${request.name} (${crash.how}).`, log: crash.log, next: "Take this request out of the requests file, or fix the original first." });
-    else if (a?.failure !== undefined && !["endless", "large"].includes(a.failure.kind))
+    else if (a?.failure !== undefined && !["endless", "large", "invalid"].includes(a.failure.kind))
       out.push({
         text: `The original gave no usable answer to ${request.name}: ${a.failure.text}.`,
         next: a.failure.kind === "timeout" ? `Take the request out, or raise limits.timeoutMs (${config.limits.timeoutMs} now) when it only needs more time.` : "Take this request out of the requests file: there is no answer to compare with.",
@@ -276,6 +277,15 @@ function runProblems(r: SideRun, steps: readonly Step[], config: HttpConfig): Pr
   }
   return out;
 }
+
+/** Answers that came and that no client can read: a body that is not packed as its header says, or no HTTP at all. The other answers are worth as much as before. */
+const unreadable = (config: HttpConfig, requests: readonly HttpRequest[], run: SideRun): Problem[] =>
+  requests.flatMap(({ name }, i) => {
+    const a = run.answers[i];
+    if (a?.failure?.kind !== "invalid" || (a.status > 0 && config.ignore.bodies.includes(name))) return [];
+    const next = a.status === 0 ? "Take this request out of the requests file: there is no answer to compare with." : `Take this request out of the requests file, or add ${JSON.stringify(name)} to "ignore": {"bodies": [...]} in ${basename(config.file)}: then only its status and headers are compared.`;
+    return [{ text: `The original gave no usable answer to ${name}: ${a.failure.text}.`, next }];
+  });
 
 /** Clears `out` when it is empty or an earlier record; refuses any other folder. */
 function prepareOut(config: HttpConfig, out: string): void {
@@ -343,24 +353,26 @@ async function writeRecord(config: HttpConfig, requests: readonly HttpRequest[],
   const statuses: Record<string, number> = {};
   for (const a of answers) statuses[a!.status] = (statuses[a!.status] ?? 0) + 1;
   const changing = groupChanging(results, steps);
+  const unread = status === "complete" ? unreadable(config, requests, runs[0]!) : [];
   return {
-    status,
-    exitCode: status === "complete" ? 0 : 3,
+    status: unread.length === 0 ? status : "incomplete",
+    exitCode: status === "complete" && unread.length === 0 ? 0 : 3,
     dir,
     recordFile,
     total: requests.length,
-    recorded: status === "complete" ? answers.length : 0,
+    recorded: status === "complete" ? requests.length - unread.length : 0,
     statuses,
     changing,
     notCompared: results.flatMap((r) => r.notCompared.map((what) => ({ request: stepName(steps[r.step]), what }))),
-    problems,
+    problems: [...problems, ...unread],
     hints: status === "complete" ? recordHints(config, requests, runs[0]!, changing) : [],
     ...(runs[0]?.calls === undefined ? {} : { calls: runs[0].calls.length }),
     ms: Date.now() - started,
   };
 }
 
-const LOGIN_ADVICE = 'For a key, add "headers": {"x-api-key": "<test key>"} to the configuration: every request gets it. For a login, record it first, save its token or cookie with "save", and send it in the later requests.';
+/** Without the name of a real header: the filter for secrets takes the value behind it out of every text. */
+const LOGIN_ADVICE = 'For a key, add "headers": {"<name of its header>": "<test key>"} to the configuration: every request gets it. For a login, record it first, save its token or cookie with "save", and send it in the later requests.';
 
 /** Why a record proves too little although both sides agree: no request got to what the program does, or a service was never asked. */
 export function provesNothing(config: HttpConfig, run: SideRun): Problem | undefined {
@@ -384,6 +396,12 @@ export function recordHints(config: HttpConfig, requests: readonly HttpRequest[]
   const out: string[] = [];
   const asked = new Set((run.calls ?? []).map((c) => c.to));
   for (const name of Object.keys(config.outgoing)) if (!asked.has(name)) out.push(`No request made the original ask the service ${name}. Check that the server reads its address where {outgoing:${name}} stands, or add a request that needs ${name}.`);
+  const [braced, ...others] = requests.filter((r) => singleBraced(r) !== undefined);
+  if (braced !== undefined) {
+    const name = singleBraced(braced)!;
+    const isSaved = requests.some((r) => Object.hasOwn(r.save, name));
+    out.push(`${braced.name}${others.length === 0 ? " sends" : ` and ${plural(others.length, "more request")} send`} {${name}} as it is written. ${isSaved ? `To send the saved value, write {{${name}}}.` : `To send a value of an earlier answer, write {{${name}}} and add "save": {"${name}": "/id"} to the request that gets it.`}`);
+  }
   const answers = run.answers.map((a, i) => ({ a: a!, r: requests[i]! })).filter((x) => x.a !== undefined);
   const refused = answers.filter((x) => x.a.status === 401 || x.a.status === 403);
   if (refused.length > 0 && refused.length >= answers.length / 3) out.push(`${refused.length} of ${answers.length} answers say that a login or a key is needed (${refused[0]!.a.status}). ${LOGIN_ADVICE}`);
@@ -458,7 +476,8 @@ export async function expectedRuns(config: HttpConfig, requests: readonly HttpRe
   const steps = requests.map((request) => ({ request }));
   const renew = async (recorded: Recorded): Promise<{ expected: Expected } | { problems: Problem[] }> => {
     const out = await writeRecord(config, requests, recorded, { ...o, out: dir }, Date.now());
-    return out.status === "complete" ? { expected: readHttpRecord(dir, config) } : { problems: out.problems };
+    // An answer that nobody can read is named by the comparison itself.
+    return recorded.problems.length === 0 ? { expected: readHttpRecord(dir, config) } : { problems: out.problems };
   };
   if (!hasHttpRecord(dir)) {
     if (o.recorded !== undefined) throw new HttpUsageError(`there is no finished record in ${o.recorded}. Make one with rewa http record --config ${basename(config.file)} --out ${o.recorded}`);

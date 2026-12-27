@@ -270,7 +270,7 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
   if (first.crashes.length === 0 && wrong * 2 <= steps.length) {
     if (extra > 0) {
       const theirs = expected.runs[0]!;
-      const made = makeExtras(requests, theirs, extra, seed, config.ignore.extra);
+      const made = makeExtras(requests, theirs, extra, seed, config.ignore.extra, config.file);
       // A verification names the number of the check that it repeats.
       const chosen = o.extra === undefined || extra === usualExtra(theirs) ? affordable(made, theirs) : made;
       tooSlow = made.length - chosen.length;
@@ -293,7 +293,7 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
   if (open.length > 0) {
     const { request, what } = open[0]!;
     const files = open.filter((x) => x.request === FILES).length;
-    const accepted = request === FILES ? `When the file does not matter, name it in "ignore": {"files": [...]} in ${basename(config.file)}.` : `When that is all right, add ${JSON.stringify(request)} to "ignore": {"bodies": [...]} in ${basename(config.file)}: its status and headers are still compared.`;
+    const accepted = request === FILES ? `When the file does not matter, name it in "ignore": {"files": [...]} in ${basename(config.file)}.` : what.startsWith("the answer is not valid HTTP") ? "Take this request out of the requests file: the original gives no answer to compare with." : `When that is all right, add ${JSON.stringify(request)} to "ignore": {"bodies": [...]} in ${basename(config.file)}: its status and headers are still compared.`;
     // An answer that still comes is as a rule a slow one, and only a feed never ends.
     const slow = what.includes("did not end within") ? `When the answer only needs more time, raise "limits": {"timeoutMs": ${Math.min(600_000, 3 * config.limits.timeoutMs)}} in ${basename(config.file)}. When it never ends: ` : "";
     return finish("incomplete", {

@@ -1,4 +1,4 @@
-"""The port of server.mjs in Python, with a server of its own on plain sockets. BUG names its mistake; without it the port is right."""
+"""The port of server.mjs in Python, with a server of its own on plain sockets. BUG names its mistakes; without it the port is right."""
 import json
 import os
 import queue
@@ -8,7 +8,7 @@ import time
 from functools import cmp_to_key
 from urllib.parse import parse_qs, urlsplit
 
-BUG = os.environ.get("BUG", "")
+BUGS = set(os.environ.get("BUG", "").split())
 notes = [{"id": 1, "title": "pear", "stars": 3}, {"id": 2, "title": "apple", "stars": 1}, {"id": 3, "title": "fig", "stars": 2}]
 lock = threading.Lock()
 broken = False
@@ -60,7 +60,7 @@ def answer(method, target, body):
     if url.path == "/":
         return 200, {"ok": True}
     if url.path == "/slow":
-        time.sleep(0.5)
+        time.sleep(0.3)
         return 200, {"done": True}
     if url.path == "/notes" and method == "GET":
         sort = parse_qs(url.query, keep_blank_values=True).get("sort", [None])[0]
@@ -68,7 +68,7 @@ def answer(method, target, body):
             return 200, notes
         if sort not in notes[0]:
             raise KeyError(sort)
-        return 200, sorted(notes, key=(lambda n: n[sort]) if BUG == "types" else cmp_to_key(lambda a, b: less(b[sort], a[sort]) - less(a[sort], b[sort])))
+        return 200, sorted(notes, key=(lambda n: n[sort]) if "types" in BUGS else cmp_to_key(lambda a, b: less(b[sort], a[sort]) - less(a[sort], b[sort])))
     if url.path == "/notes" and method == "POST":
         try:
             v = json.loads(body or "{}", parse_int=whole)
@@ -98,9 +98,9 @@ def read_request(f):
         headers.append((name.lower(), value.strip()))
     lengths = [v for n, v in headers if n == "content-length"]
     chunked = any(n == "transfer-encoding" for n, _ in headers)
-    if BUG != "length" and ((chunked and lengths) or len(set(lengths)) > 1 or not all(v.isdigit() for v in lengths)):
+    if "length" not in BUGS and ((chunked and lengths) or len(set(lengths)) > 1 or not all(v.isdigit() for v in lengths)):
         raise Refused
-    if chunked and not (BUG == "length" and lengths):
+    if chunked and not ("length" in BUGS and lengths):
         body = b""
         while (size := int(f.readline().split(b";")[0], 16)) > 0:
             body += f.read(size)
@@ -113,7 +113,7 @@ def read_request(f):
 
 
 def write(s, status, value, keep, bare=False):
-    data = json.dumps(value if BUG == "infinite" else finite(value)).encode()
+    data = json.dumps(value if "infinite" in BUGS else finite(value)).encode()
     head = f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\nConnection: {'keep-alive' if keep else 'close'}\r\n\r\n"
     s.sendall(head.encode() + (b"" if bare else data))
 
@@ -122,7 +122,7 @@ def serve(s):
     """Answers the requests of one connection. An error of the program ends the thread when BUG is "pool"."""
     global broken, current
     # A pool gives a thread to a connection, so these ports close it after each answer.
-    alone = BUG in ("pool", "eight", "one")
+    alone = bool({"pool", "eight", "one"} & BUGS)
     with s, s.makefile("rb") as f:
         while True:
             try:
@@ -134,7 +134,7 @@ def serve(s):
                 return
             method, target, body, keep = request
             keep = keep and not alone
-            if BUG == "mixed":
+            if "mixed" in BUGS:
                 current = target
                 time.sleep(0.002)
                 target = current
@@ -143,9 +143,9 @@ def serve(s):
                     raise RuntimeError("the lock is broken")
                 status, value = answer(method, target, body)
             except Exception:
-                broken = BUG == "lock"
+                broken = "lock" in BUGS
                 write(s, 500, {"error": "internal error"}, keep, method == "HEAD")
-                if BUG == "pool":
+                if "pool" in BUGS:
                     raise
                 status = None
             if status is not None:
@@ -166,12 +166,12 @@ def work():
             pass
 
 
-if BUG in ("pool", "eight", "one"):
-    for _ in range(1 if BUG == "one" else 8):
+if bool({"pool", "eight", "one"} & BUGS):
+    for _ in range(1 if "one" in BUGS else 8):
         threading.Thread(target=work, daemon=True).start()
 while True:
     connection, _ = listener.accept()
-    if BUG in ("pool", "eight", "one"):
+    if bool({"pool", "eight", "one"} & BUGS):
         waiting.put(connection)
     else:
         threading.Thread(target=lambda c=connection: serve(c), daemon=True).start()

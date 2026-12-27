@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkHttp } from "../../src/rewa/http/check.js";
 import { recordHttp } from "../../src/rewa/http/record.js";
+import { recordText } from "../../src/rewa/http/report.js";
+import { redact } from "../../src/redact.js";
 import { removeTemp } from "../../src/temp.js";
 import { findPython, requireToolchain } from "../helpers/toolchains.js";
 
@@ -129,8 +131,72 @@ createServer((req, res) => res.writeHead(200, { "content-type": "application/jso
     const config = project("hints");
     lines(join(work, "hints/requests.jsonl"), [{ name: "login", method: "POST", path: "/login", json: { name: "ada" } }, { path: "/me" }, { path: "/me", headers: { authorization: "Bearer x" } }]);
     const { hints } = await recordHttp(config);
-    expect(hints[0]).toBe('2 of 3 answers say that a login or a key is needed (401). For a key, add "headers": {"x-api-key": "<test key>"} to the configuration: every request gets it. For a login, record it first, save its token or cookie with "save", and send it in the later requests.');
+    expect(hints[0]).toBe('2 of 3 answers say that a login or a key is needed (401). For a key, add "headers": {"<name of its header>": "<test key>"} to the configuration: every request gets it. For a login, record it first, save its token or cookie with "save", and send it in the later requests.');
     expect(hints[1]).toContain('login sets the cookie sid, and no request sends it back. To test what comes after it, add "save": {"sid": "cookie:sid"}');
+    // The command writes them through this filter for secrets, which must find none in an example.
+    for (const hint of hints) expect(redact(hint, [])).toBe(hint);
+  });
+
+  it("names a request that sends the name of a value and not the value", async () => {
+    const config = project("hints");
+    const hintsOf = async (requests: object[]): Promise<string[]> => {
+      lines(join(work, "hints/requests.jsonl"), requests);
+      return (await recordHttp(config)).hints.filter((h) => h.includes("{etag}"));
+    };
+    const save = { path: "/posts", save: { etag: "header:etag" } };
+    expect(await hintsOf([{ ...save, save: {} }, { name: "again", path: "/posts", headers: { "if-none-match": "{etag}" } }, { path: "/posts/{etag}" }])).toEqual(['again and 1 more request send {etag} as it is written. To send a value of an earlier answer, write {{etag}} and add "save": {"etag": "/id"} to the request that gets it.']);
+    expect(await hintsOf([{ path: "/posts/1", save: { etag: "/id" } }, { name: "one", path: "/posts/{etag}?a={}" }])).toEqual(["one sends {etag} as it is written. To send the saved value, write {{etag}}."]);
+    expect(await hintsOf([{ path: "/posts/1", save: { etag: "/id" } }, { name: "one", path: "/posts/{{etag}}", headers: { "x-data": '{"a":{"etag":1}}' } }])).toEqual([]);
+  });
+});
+
+/** Sends a body that is not packed as it says, the first bytes of a packed one, and something that is no HTTP. */
+const UNREADABLE = `import { createServer } from "node:http";
+import { gzipSync } from "node:zlib";
+createServer((q, s) => {
+  if (q.url === "/packed") return s.writeHead(200, { "content-encoding": "br", "x-kind": "br" }).end("not packed at all");
+  if (q.url === "/part") return s.writeHead(206, { "content-encoding": "gzip" }).end(gzipSync("hello").subarray(0, 4));
+  if (q.url === "/odd") return q.socket.end("HELLO\\r\\n\\r\\n");
+  s.end(process.env.BODY);
+}).listen(process.env.PORT, "127.0.0.1");
+`;
+
+describe("an answer that nobody can read", () => {
+  it("costs only its own request: the others are kept and compared, and the result names it", async () => {
+    const dir = join(work, "unreadable");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "server.mjs"), UNREADABLE);
+    const all = [{ name: "home", path: "/" }, { name: "packed", path: "/packed" }, { name: "part", path: "/part" }];
+    lines(join(dir, "requests.jsonl"), [...all, { name: "odd", path: "/odd" }]);
+    const config = join(dir, "rewa.http.json");
+    const put = (body: string, more: object = {}): void => {
+      const side = (BODY: string): object => ({ run: ["node", "server.mjs"], env: { PORT: "{port}", BODY } });
+      writeFileSync(config, JSON.stringify({ schema: "rewa.http/1", source: side("hello"), candidate: side(body), requests: "requests.jsonl", ...more }));
+    };
+    put("hello");
+    const r = await recordHttp(config);
+    expect(r).toMatchObject({ status: "incomplete", exitCode: 3, total: 4, recorded: 1 });
+    expect(r.problems.map((p) => p.text)).toEqual([
+      expect.stringMatching(/^The original gave no usable answer to packed: the body is not br: /),
+      expect.stringMatching(/^The original gave no usable answer to part: the body is not gzip: /),
+      expect.stringMatching(/^The original gave no usable answer to odd: the answer is not valid HTTP: /),
+    ]);
+    const said = recordText(r, { cwd: dir, paint: (_, t) => t }, config);
+    expect(said).toMatch(/^! INCOMPLETE {3}1 of 4 requests recorded /);
+    expect(said).toContain('add "packed" to "ignore": {"bodies": [...]}');
+    expect(said).toContain("The other answers are kept, and rewa http check --config rewa.http.json compares them.");
+
+    // The other answers are there: a right port is not passed in silence, and a wrong one is found.
+    const open = await checkHttp(config, { extra: 0 });
+    expect(open).toMatchObject({ decision: "incomplete", differences: [], reason: expect.stringMatching(/^3 requests could not be compared in full\. packed: the body: the body is not br: /) });
+    put("goodbye");
+    expect((await checkHttp(config, { extra: 0 })).differences).toMatchObject([{ requests: ["home"], part: "body", original: "hello", port: "goodbye" }]);
+
+    // What a person accepts by name is left out, and the rest still counts.
+    lines(join(dir, "requests.jsonl"), all);
+    put("hello", { ignore: { bodies: ["packed", "part"] } });
+    expect(await recordHttp(config)).toMatchObject({ status: "complete", exitCode: 0, recorded: 3, problems: [] });
+    expect(await checkHttp(config, { extra: 0 })).toMatchObject({ decision: "passed", differences: [], notCompared: [] });
   });
 });
 

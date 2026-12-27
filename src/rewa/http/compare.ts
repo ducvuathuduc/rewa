@@ -174,6 +174,9 @@ const FRAMEWORK_PAGE = new RegExp(
   ].join("|"),
 );
 
+/** Whether a library wrote this error and not the program: one of its pages, or no words at all. */
+export const isLibraryError = (a: Answer): boolean => a.status >= 400 && (a.body.length === 0 || FRAMEWORK_PAGE.test(bodyText(a) ?? ""));
+
 /** What an error page says, without its title, its tags and the trace behind the first line. */
 const pageText = (a: Answer): string => seen(oneSpelling((bodyText(a) ?? "").replace(/<head>.*?<\/head>|<title>.*?<\/title>/gs, " ").split(/<br>|\n\s+at /)[0]!).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim());
 
@@ -186,6 +189,20 @@ function isRedirect(a: Answer): boolean {
 
 const SPECIAL: Record<string, string> = { "39": "&#39;", "34": "&quot;", "38": "&amp;", "60": "&lt;", "62": "&gt;" };
 const NAMED: Record<string, string> = { apos: "&#39;", quot: "&quot;", amp: "&amp;", lt: "&lt;", gt: "&gt;" };
+
+/** A script or a style of an HTML page: its tag, and the text in it. A browser reads that text as it is. */
+const AS_IT_IS = /(<(script|style)\b[^>]*>)(.*?)(?=<\/\2\b|$)/gis;
+
+/** `oneSpelling` for a page of HTML, where a script and a style keep each sign. */
+function onePage(page: string): string {
+  let out = "";
+  let end = 0;
+  for (const m of page.matchAll(AS_IT_IS)) {
+    out += oneSpelling(page.slice(end, m.index) + m[1]!) + m[3]!;
+    end = m.index + m[0].length;
+  }
+  return out + oneSpelling(page.slice(end));
+}
 
 /**
  * One spelling for the signs of a page: `&#039;`, `&#39;` and `&apos;` are one
@@ -476,9 +493,10 @@ function compareBody(samples: readonly Answer[], moments: readonly Moment[], por
   c.part = "body";
   const bodies = samples.map(readBody);
   const isPage = samples.every((s) => /\b(?:html|xml)\b/.test(typeOf(s)));
+  const isHtml = samples.every((s) => typeOf(s) === "text/html");
   const read = (a: Answer): string | undefined => {
     const t = bodyText(a);
-    return t !== undefined && isPage ? oneSpelling(t) : t;
+    return t === undefined || !isPage ? t : isHtml ? onePage(t) : oneSpelling(t);
   };
   const text = read(port);
   if (bodies.every((b) => "json" in b)) {
@@ -726,7 +744,7 @@ const cookieText = (k: Cookie): string => seen(k.value);
 
 /** The answer in one line: `404 {"error":"not found"}`. */
 export function answerText(a: Answer): string {
-  if (a.failure !== undefined && a.status === 0) return a.failure.text;
+  if (a.status === 0) return a.failure?.text ?? "the server closed the connection without an answer";
   const text = bodyText(a);
   const to = header(a, "location");
   const body = a.events ? "(server-sent events)" : text === undefined ? `(${bytesText(a.body)})` : text.trim().replace(/\s*\n\s*/g, " ");
@@ -768,6 +786,10 @@ export function compareAnswer(i: AnswerInput): Result {
   const c = new Comparison({ portMoment: i.portMoment, links: i.links, name: i.name ?? i.request.name, ignore: i.ignore }, "answer");
   const [first] = i.samples as [Answer];
   const { port } = i;
+  if (first.failure?.kind === "invalid" && first.status === 0) {
+    c.notCompared.push(first.failure.text);
+    return c;
+  }
   if (port.failure !== undefined && first.failure?.kind !== port.failure.kind) {
     c.differ("", answerText(first), port.failure.text, { cause: `failure ${port.failure.kind}` });
     return c;
@@ -783,6 +805,13 @@ export function compareAnswer(i: AnswerInput): Result {
   const samples = same.map((k) => i.samples[k]!);
   const moments = same.map((k) => i.moments[k]!);
   const length = i.request.method === "HEAD" && i.length !== false;
+  // Only for these the client neither asked to close nor used the connection again.
+  const { closed } = samples[0]!;
+  if (i.request.raw !== undefined && port.closed !== closed && samples.every((s) => s.closed === closed)) {
+    const words = (yes: boolean | undefined): string => (yes === true ? "closed behind the answer" : "left open");
+    c.part = "connection";
+    c.differ("", words(closed), words(port.closed));
+  }
   // The words of such a page belong to the framework; a client acts on the status.
   if (port.status >= 400 && samples.every((s) => FRAMEWORK_PAGE.test(bodyText(s) ?? "") && !("json" in readBody(s)))) {
     compareHeaders(samples, moments, port, c, { page: true, length });

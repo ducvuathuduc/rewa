@@ -7,7 +7,7 @@ const by = (field) => (a, b) => (a[field] > b[field] ? 1 : a[field] < b[field] ?
 
 const answer = (req, url, body) => {
   if (url.pathname === "/") return [200, { ok: true }];
-  if (url.pathname === "/slow") return [200, { done: true }, 500];
+  if (url.pathname === "/slow") return [200, { done: true }, 300];
   if (url.pathname === "/notes" && req.method === "GET") {
     const sort = url.searchParams.get("sort");
     if (sort !== null && !Object.hasOwn(notes[0], sort)) throw new Error(`no field ${sort}`);

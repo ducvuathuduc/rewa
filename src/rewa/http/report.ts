@@ -11,6 +11,7 @@ import type { Style } from "../../ui.js";
 import type { HttpCheckResult } from "./check.js";
 import { TRACE, nearTexts } from "./compare.js";
 import type { HttpRequest } from "./config.js";
+import { OUTSIDE } from "./odd-paths.js";
 import type { HttpVerifyResult } from "./receipt.js";
 import { type HttpRecordOutcome, defaultHttpRecordDir, plural } from "./record.js";
 import { type ChangingGroup, type Group, isSpare } from "./runs.js";
@@ -84,6 +85,7 @@ function pair(original: string, port: string): [string, string] {
 
 /** `POST /posts {"title":"a"}` */
 export function requestText(r: HttpRequest): string {
+  if (r.raw !== undefined) return cut(oneLine(r.raw.trim()), VALUE_MAX);
   const body = r.body === undefined ? "" : "json" in r.body ? JSON.stringify(r.body.json) : "text" in r.body ? oneLine(r.body.text) || "(empty body)" : `(${Buffer.from(r.body.base64, "base64").length} bytes)`;
   return cut(`${r.method} ${r.path}${body === "" ? "" : ` ${body}`}`, VALUE_MAX);
 }
@@ -193,7 +195,7 @@ function exception(r: HttpCheckResult): string | undefined {
   const spare = [...new Set(r.differences.filter(isSpare).map((d) => d.part))];
   if (spare.length > 0) return `When no client needs the ${andMore(spare)}, a person can leave ${spare.length === 1 ? "it" : "them"} out with "ignore": {"headers": ${JSON.stringify(spare.map((p) => p.replace(/^header /, "")))}} in ${basename(r.config)}.`;
   const kinds = [...new Set(r.differences.map((d) => d.kind))];
-  if (kinds.length > 3 || !kinds.every((k) => k !== undefined) || r.differences.some((d) => d.cause === "broken" || d.cause === "raw")) return undefined;
+  if (kinds.length > 3 || !kinds.every((k) => k !== undefined) || r.differences.some((d) => ["broken", "raw", OUTSIDE].includes(d.cause))) return undefined;
   return `Only requests that REWA made up differ. When no client sends such ones, a person can leave them out with "ignore": {"extra": ${JSON.stringify(kinds)}} in ${basename(r.config)}.`;
 }
 
@@ -276,13 +278,14 @@ export function recordText(r: HttpRecordOutcome, f: Pick<ReportFacts, "cwd" | "p
   const { paint } = f;
   const out: string[] = [];
   if (r.status === "incomplete") {
-    out.push(`${paint("warn", "! INCOMPLETE   nothing was recorded")}   ${seconds(r.ms)}`);
+    out.push(`${paint("warn", `! INCOMPLETE   ${r.recorded === 0 ? "nothing was" : `${r.recorded} of ${plural(r.total, "request")}`} recorded`)}   ${seconds(r.ms)}`);
     for (const p of r.problems.slice(0, SHOWN)) {
       out.push("", ...wrap(p.text));
       if (p.log !== undefined && p.log.length > 0) out.push("", ...indent(p.log.map((l) => cut(l, 200))));
       if (p.next !== undefined) out.push("", ...nextLines(p.next));
     }
     if (r.problems.length > SHOWN) out.push("", `and ${r.problems.length - SHOWN} more problems of this kind`);
+    if (r.recorded > 0) out.push("", `The other answers are kept, and rewa http check --config ${seenFrom(f.cwd, config)} compares them.`);
     return `${out.join("\n")}\n`;
   }
   const answers = Object.entries(r.statuses).map(([status, n]) => `${n} with ${status}`);

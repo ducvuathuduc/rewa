@@ -111,8 +111,9 @@ const requestShape = z
   .object({
     name: z.string().min(1).max(100).regex(/^[^\u0000-\u001f]*$/, "one line of text").optional(),
     method: z.string().regex(/^[A-Za-z][A-Za-z-]{0,31}$/, "a method such as GET").optional(),
-    path: z.string().min(1).max(65_536),
-    headers: z.record(z.string(), z.string()).optional(),
+    path: z.string().min(1).max(65_536).optional(),
+    headers: z.record(z.string(), z.union([z.string(), z.array(z.string()).min(1).max(100)])).optional(),
+    raw: z.string().min(1).max(1_048_576).regex(/^[\u0000-\u00ff]*$/, "one character for each byte, up to \\u00ff").optional(),
     json: z.unknown().optional(),
     text: z.string().optional(),
     base64: z.string().optional(),
@@ -120,7 +121,8 @@ const requestShape = z
     restart: z.boolean().optional(),
     session: z.string().min(1).max(100).optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.path !== undefined || r.raw !== undefined, { path: ["path"], message: "Required" });
 
 /** The body of a request: a JSON value whose numbers keep their text, a text, or bytes. */
 export type RequestBody = { json: unknown } | { text: string } | { base64: string };
@@ -130,8 +132,10 @@ export interface HttpRequest {
   method: string;
   path: string;
   headers: Record<string, string>;
-  /** Headers that go out a second time with this value. Only REWA makes such requests. */
-  twice?: Record<string, string>;
+  /** Headers that go out once more with each of these values. */
+  twice?: Record<string, string | string[]>;
+  /** The whole request, one character for each byte. Method and path are only its first line. */
+  raw?: string;
   body?: RequestBody;
   /** Name -> where the answer holds the value: `/id`, `header:location`, `cookie:sid`, or `match:value="(.*?)"` for the first group in a text. */
   save: Record<string, string>;
@@ -347,9 +351,15 @@ export function requestPath(path: string, field: string): string {
   return bare!.replace(/\{\{.*?\}\}|[^\u0021-\u007e]+|["<>\\^`{|}]/gu, (m) => (m.startsWith("{{") ? m : escapeText(m)));
 }
 
+/** The name in `{etag}`, in a path or a header: such a text goes out as it is, and as a rule `{{etag}}` was meant. */
+export function singleBraced(r: Pick<HttpRequest, "path" | "headers">): string | undefined {
+  const path = r.path.replace(/%7b/gi, "{").replace(/%7d/gi, "}");
+  return [path, ...Object.values(r.headers).flat()].flatMap((t) => /(?<!\{)\{([A-Za-z_][\w-]*)\}(?!\})/.exec(t)?.[1] ?? [])[0];
+}
+
 /** Every text of a request in which `{{name}}` may stand. */
 function textsOf(r: HttpRequest): string[] {
-  const out = [r.path, ...Object.values(r.headers)];
+  const out = [r.path, ...Object.values(r.headers), ...Object.values(r.twice ?? {}).flat(), r.raw ?? ""];
   const visit = (v: unknown): void => {
     if (typeof v === "string") out.push(v);
     else if (Array.isArray(v)) v.forEach(visit);
@@ -364,18 +374,21 @@ export function placeholders(r: HttpRequest): string[] {
   return [...new Set(textsOf(r).flatMap((t) => [...t.matchAll(PLACEHOLDER)].map((m) => m[1]!)))];
 }
 
-/** Checks headers and writes their names in lower case. */
-function headersOf(given: Record<string, string>, where: string): Record<string, string> {
+/** Checks headers and writes their names in lower case. Of a list it gives the first value. */
+function headersOf(given: Record<string, string | string[]>, where: string): Record<string, string> {
   for (const [name, value] of Object.entries(given)) {
     try {
       validateHeaderName(name);
-      validateHeaderValue(name, value);
+      for (const v of [value].flat()) validateHeaderValue(name, v);
     } catch {
       throw new HttpUsageError(`${where}: the header ${JSON.stringify(name)} holds a character that HTTP does not allow`);
     }
   }
-  return Object.fromEntries(Object.entries(given).map(([n, v]) => [n.toLowerCase(), v]));
+  return Object.fromEntries(Object.entries(given).map(([n, v]) => [n.toLowerCase(), [v].flat()[0]!]));
 }
+
+/** What a request holds besides its bytes. */
+const BESIDE_RAW = ["method", "path", "headers", "json", "text", "base64"] as const;
 
 /** Reads one line of the requests file; `where` names it in an error. */
 export function parseRequest(line: string, where: string): HttpRequest {
@@ -390,6 +403,14 @@ export function parseRequest(line: string, where: string): HttpRequest {
   const d = r.data;
   const bodies = (["json", "text", "base64"] as const).filter((k) => Object.hasOwn(raw as object, k));
   if (bodies.length > 1) throw new HttpUsageError(`${where}: give one body, not ${bodies.join(" and ")}`);
+  const more = { save: d.save ?? {}, restart: d.restart ?? false, session: d.session ?? "" };
+  if (d.raw !== undefined) {
+    const beside = BESIDE_RAW.filter((k) => Object.hasOwn(raw as object, k));
+    if (beside.length > 0) throw new HttpUsageError(`${where}: raw holds the whole request, so take out ${beside.join(" and ")}`);
+    const line = d.raw.split(/\r?\n/)[0]!;
+    const [word = "", target = "/"] = line.split(" ");
+    return { name: d.name ?? (line.slice(0, 100) || "raw"), method: word.toUpperCase(), path: target, headers: {}, raw: d.raw, ...more };
+  }
   const method = (d.method ?? (bodies.length === 0 ? "GET" : "POST")).toUpperCase();
   if (method === "CONNECT") throw new HttpUsageError(`${where}: CONNECT opens a tunnel and has no answer to compare`);
   const headers = headersOf(d.headers ?? {}, where);
@@ -402,16 +423,16 @@ export function parseRequest(line: string, where: string): HttpRequest {
     }
   }
   if (d.base64 !== undefined && !/^[A-Za-z0-9+/\s]*={0,2}\s*$/.test(d.base64)) throw new HttpUsageError(`${where}: base64 holds other characters`);
-  const path = requestPath(d.path, where);
+  const path = requestPath(d.path!, where);
+  const again = Object.fromEntries(Object.entries(d.headers ?? {}).flatMap(([n, v]) => (Array.isArray(v) && v.length > 1 ? [[n.toLowerCase(), v.slice(1)]] : [])));
   return {
     name: d.name ?? `${method} ${path}`,
     method,
     path,
     headers,
+    ...(Object.keys(again).length === 0 ? {} : { twice: again }),
     ...(bodies[0] === undefined ? {} : { body: { [bodies[0]]: d[bodies[0]] } as RequestBody }),
-    save: d.save ?? {},
-    restart: d.restart ?? false,
-    session: d.session ?? "",
+    ...more,
   };
 }
 
@@ -442,7 +463,7 @@ function readRequests(file: string, headers?: Record<string, string>): HttpReque
     for (let n = 2; used.has(name); n++) name = `${r.name} #${n}`;
     used.add(name);
     for (const s of Object.keys(r.save)) saved.add(s);
-    out.push({ ...r, name, headers: { ...headers, ...r.headers } });
+    out.push({ ...r, name, headers: r.raw === undefined ? { ...headers, ...r.headers } : {} });
     if (out.length > MAX_REQUESTS) throw new HttpUsageError(`the requests file holds more than ${MAX_REQUESTS} requests`);
   }
   if (out.length === 0) throw new HttpUsageError(`the requests file holds no requests. A complete line: ${EXAMPLE_REQUEST}`);

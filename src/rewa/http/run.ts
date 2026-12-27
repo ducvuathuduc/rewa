@@ -5,7 +5,8 @@
 // same server give the same text.
 
 import { isUtf8 } from "node:buffer";
-import { basename } from "node:path";
+import { writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { canonicalDigest } from "../canonical.js";
 import { ExactNumber } from "../exact-json.js";
 import { pathForms } from "../app/normalize.js";
@@ -15,6 +16,7 @@ import { type Answer, Connection, type Outgoing, isFailure, isGood, send, status
 import { header, readBody } from "./compare.js";
 import { type HttpConfig, type HttpRequest, PLACEHOLDER, type SideName, escapeText, isSafe, placeholders, routeOf } from "./config.js";
 import { type Json, JsonNumber, atPath, jsonText } from "./json.js";
+import { OUTSIDE, OUTSIDE_FILE, OUTSIDE_TEXT } from "./odd-paths.js";
 import { type Call, type Services, startServices } from "./outgoing.js";
 import { type HttpServer, ServerDown, answers, freshDigests, makeBox, resetData, settleFiles, sideWords, sleep, startServer } from "./servers.js";
 
@@ -175,6 +177,7 @@ const isForm = (headers: Record<string, string>): boolean => /^application\/x-ww
 
 /** The request as it goes out, with the saved values filled in. */
 export function outgoing(r: HttpRequest, saved: ReadonlyMap<string, Json>): Outgoing {
+  if (r.raw !== undefined) return { method: r.method, path: r.path, headers: {}, raw: Buffer.from(fillText(r.raw, saved), "latin1") };
   let path = fillText(r.path, saved, escapeText);
   // A saved link, such as the Location of an answer, is a path already.
   const link = /^\{\{\s*([\w-]+)\s*\}\}/.exec(r.path);
@@ -183,7 +186,7 @@ export function outgoing(r: HttpRequest, saved: ReadonlyMap<string, Json>): Outg
     path = (to.startsWith("/") ? to : `/${to}`) + fillText(r.path.slice(link[0].length), saved, escapeText);
   }
   const headers = Object.fromEntries(Object.entries(r.headers).map(([k, v]) => [k, fillText(v, saved)]));
-  const twice = r.twice === undefined ? {} : { twice: r.twice };
+  const twice = r.twice === undefined ? {} : { twice: Object.fromEntries(Object.entries(r.twice).map(([k, v]) => [k, [v].flat().map((x) => fillText(x, saved))])) };
   if (r.body === undefined) return { method: r.method, path, headers, ...twice };
   const [body, type] =
     "json" in r.body ? [Buffer.from(fillJson(r.body.json, saved)), "application/json"] : "text" in r.body ? [Buffer.from(fillText(r.body.text, saved, isForm(headers) ? escapeText : undefined)), "text/plain; charset=utf-8"] : [Buffer.from(r.body.base64, "base64"), "application/octet-stream"];
@@ -281,7 +284,7 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
       }
       await s.server.stop();
       // Python keeps its compiled modules next to the program: no data, and no other language has them.
-      run.files.set(name, new Map([...walkTree(s.box.cwd, config.limits.fileBytes)].filter(([path]) => !/(?:^|\/)__pycache__\//.test(path))));
+      run.files.set(name, new Map([...walkTree(s.box.cwd, config.limits.fileBytes)].filter(([path]) => !/(?:^|\/)__pycache__\//.test(path) && basename(path) !== OUTSIDE_FILE)));
     } finally {
       s.box.dispose();
     }
@@ -336,6 +339,7 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
         if (s === undefined) {
           const box = makeBox(config);
           try {
+            if (steps.some((x) => x.kind === OUTSIDE)) writeFileSync(join(box.cwd, ...config[side].cwd.split("/"), OUTSIDE_FILE), OUTSIDE_TEXT);
             s = await up(box, r.variant);
           } catch (e) {
             box.dispose();

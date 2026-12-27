@@ -84,19 +84,21 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
     return app !== undefined && app.dir !== "" ? `part of the ${app.kind} app ${app.name}` : undefined;
   };
   const reasons = new Map<string, { files: number; paths: string[] }>();
-  const files = project.files.filter((f) => {
+  const files = mainLast(project.files.filter((f) => {
+    // An empty `__init__.py` has nothing that another language would need.
+    if (f.lines === 0) return false;
     const why = kept(f);
     if (why === undefined) return true;
     const r = reasons.get(why) ?? { files: 0, paths: [] };
     reasons.set(why, { files: r.files + 1, paths: [...r.paths, f.path] });
     return false;
-  });
+  }));
   for (const [why, r] of reasons) stays.push({ path: commonDir(r.paths), files: r.files, why });
 
   const groups = grouped(files);
-  const roots = new Set(project.parts.map((p) => p.dir));
-  const layout = createLayout(o, files, roots);
+  const layout = createLayout(o, files, project.parts);
   const ids = named(groups);
+  const order = new Map(groups.map((g, i) => [g, i]));
   const usedBy = new Map<Group, string[]>(groups.map((g) => [g, []]));
   for (const g of groups) for (const u of g.uses) usedBy.get(u)!.push(ids.get(g)!);
   // The test that loads the least says the most about a file.
@@ -111,7 +113,7 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
       language: mostly(g.files),
       files: g.files.map((f) => ({ path: f.path, lines: f.lines, to: layout(f) })),
       lines: g.files.reduce((n, f) => n + f.lines, 0),
-      uses: g.uses.map((x) => ids.get(x)!),
+      uses: [...g.uses].sort((a, b) => order.get(a)! - order.get(b)!).map((x) => ids.get(x)!),
       usedBy: usedBy.get(g)!,
       packages: [...new Set(g.files.flatMap((f) => f.packages))].sort(),
       tests: [...new Set(g.files.flatMap((f) => testsOf.get(f.path) ?? []))],
@@ -127,13 +129,33 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
     to: o.to,
     out: o.out,
     languages: [...languages].map(([id, l]) => ({ id, ...l })).sort((a, b) => b.lines - a.lines),
-    parts: project.parts,
+    parts: o.only === undefined ? project.parts : partsOf(o.only, project.parts, files),
     packages,
     waves: Math.max(0, ...groups.map((g) => g.wave)),
     assets: project.assets,
     stays,
     leftOut: project.leftOut,
   };
+}
+
+/** What the folder that is rewritten ships. A program that begins in it may be declared above it, such as in the package.json beside `src`. */
+function partsOf(only: string, parts: readonly Part[], files: readonly SourceFile[]): Part[] {
+  const own = parts.filter((p) => p.dir === only || p.dir.startsWith(`${only}/`));
+  if (own.length > 0 || !files.some((f) => f.starts)) return own;
+  const above = parts.filter((p) => (p.kind === "command" || p.kind === "service") && (p.dir === "" || only.startsWith(`${p.dir}/`)));
+  return above.filter((p) => !above.some((q) => q.dir.length > p.dir.length));
+}
+
+/** Programs in these languages find their parts by annotations: the file they begin in comes after the ones below it that no code names. */
+function mainLast(files: SourceFile[]): SourceFile[] {
+  const used = new Set(files.flatMap((f) => f.uses));
+  const alone = files.filter((f) => !f.starts && !used.has(f.path));
+  return files.map((f) => {
+    if (!f.starts || !/^(?:java|kotlin|scala|csharp)$/.test(f.language)) return f;
+    const dir = posix.dirname(f.path);
+    const found = alone.filter((x) => dir === "." || x.path.startsWith(`${dir}/`)).map((x) => x.path);
+    return { ...f, uses: [...new Set([...f.uses, ...found])] };
+  });
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -342,7 +364,7 @@ function commonDir(paths: readonly string[]): string {
 }
 
 const ENTRY = /^(?:index|mod|lib|main|__init__|__main__|program|app)$/i;
-const slug = (s: string): string => s.replace(/([a-z\d])([A-Z])/g, "$1-$2").replace(/[^A-Za-z\d]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "code";
+export const slug = (s: string): string => s.replace(/([a-z\d])([A-Z])/g, "$1-$2").replace(/[^A-Za-z\d]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "code";
 const stem = (path: string): string => posix.basename(path).replace(/\.\w+$/, "");
 /** Folders that only say where code is. */
 const PLAIN = /^(?:src|lib|app|main|java|kotlin|scala|python|packages|pkg|internal|source|sources|com|org|net|io)$/i;
@@ -389,16 +411,19 @@ function named(groups: readonly Group[]): Map<Group, string> {
 type Layout = (f: SourceFile) => string;
 
 /** The usual place of a file in a project of the new language, under the same names. */
-function createLayout(o: PlanOptions, files: readonly SourceFile[], roots: ReadonlySet<string>): Layout {
+function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: readonly Part[]): Layout {
   const { to } = o;
-  const tops = [...roots].sort((a, b) => b.length - a.length);
-  const several = [...roots].filter((r) => r !== "").length > 1;
+  const tops = [...new Set(parts.map((p) => p.dir))].sort((a, b) => b.length - a.length);
+  const several = tops.filter((r) => r !== "").length > 1;
+  const starts = programs(files, parts);
   /** Folder names below the source folder, then the name of the file. */
   const place = (f: SourceFile): { dirs: string[]; name: string; root: string } => {
     const root = tops.find((r) => r !== "" && f.path.startsWith(`${r}/`)) ?? "";
     let parts = (root === "" ? f.path : f.path.slice(root.length + 1)).replace(/(\.\w+)+$/, (end) => (/^\.\w+$/.test(end) ? "" : end.replace(/\.\w+$/, "").replaceAll(".", "-"))).split("/");
     parts = parts.join("/").replace(/^(?:src\/main\/(?:java|kotlin|scala)|src|lib|app|source|sources)\/(?=.)/i, "").split("/");
-    return { dirs: [...(several && root !== "" ? [root.split("/").at(-1)!] : []), ...parts.slice(0, -1)], name: parts.at(-1)!, root };
+    // REWA and most tools leave out what lies in a folder of these names.
+    const dirs = [...(several && root !== "" ? [root.split("/").at(-1)!] : []), ...parts.slice(0, -1)].map((d) => (!FILLED.test(d) ? d : /^bin$/i.test(d) ? "commands" : `${d}code`));
+    return { dirs, name: parts.at(-1)!, root };
   };
   const pack = commonPackage(files.map((f) => place(f).dirs));
   /** Folders every file is in say nothing in the new project; Java and Kotlin name their package after them. */
@@ -407,17 +432,18 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], roots: Reado
     return { dirs: to === "java" || to === "kotlin" ? dirs : dirs.slice(pack.length), name };
   };
   // Go has no packages that import each other: folders that do become one package.
-  const together = to === "go" ? foldersTogether(files, (f) => inner(f).dirs.join("/")) : new Map<string, string>();
+  const together = to === "go" ? foldersTogether(files.filter((f) => !starts.has(f.path)), (f) => inner(f).dirs.join("/")) : new Map<string, string>();
   /** A header of a C file with the same name: both become one file. */
   const code = new Map(files.filter((f) => /\.(?:c|cc|cpp|cxx|mm?)$/i.test(f.path)).map((f) => [f.path.replace(/\.\w+$/, ""), f]));
   const twin = (f: SourceFile): SourceFile | undefined => (to === "c" || to === "cpp" || !/\.h\w*$/i.test(f.path) ? undefined : code.get(f.path.replace(/\.\w+$/, "")));
   const seen = new Map<string, string>();
-  /** The first of these paths that no other file has. */
+  /** The first of these paths that no other file has. Rust takes `router.rs` and `router/mod.rs` for the same module. */
   const once = (f: SourceFile, ...paths: string[]): string => {
+    const key = (p: string): string => (to === "rust" ? p.replace(/\/mod\.rs$/, ".rs") : p).toLowerCase();
     const [path = ""] = paths;
     const end = posix.extname(f.path).slice(1) || "2";
-    const free = [...paths, path.replace(/(\.\w+)$/, `_${end}$1`), ...Array.from({ length: 50 }, (_, i) => path.replace(/(\.\w+)$/, `_${i + 2}$1`))].find((p) => (seen.get(p.toLowerCase()) ?? f.path) === f.path) ?? path;
-    seen.set(free.toLowerCase(), f.path);
+    const free = [...paths, path.replace(/(\.\w+)$/, `_${end}$1`), ...Array.from({ length: 50 }, (_, i) => path.replace(/(\.\w+)$/, `_${i + 2}$1`))].find((p) => (seen.get(key(p)) ?? f.path) === f.path) ?? path;
+    seen.set(key(free), f.path);
     return free;
   };
   const made = new Map<string, string>();
@@ -428,15 +454,23 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], roots: Reado
     if (other !== undefined) return layout(other);
     const { dirs, name } = inner(f);
     const entry = ROOT_FILE.test(name);
+    /** The program that begins in this file: it gets the place where the tools of the new language look for one. */
+    const begins = starts.get(f.path);
+    const only = starts.size === 1;
     const snake = (s: string): string => notWord(inCase(slug(s), "snake"), WORDS[to] ?? "");
     const pascal = (s: string): string => inCase(slug(s), "pascal");
     const below = (case_: (s: string) => string, end: string, ...top: string[]): string => posix.join(...top, ...dirs.map(case_), `${case_(name)}${end}`);
     let path: string;
     switch (to) {
       case "rust":
-        path = !entry ? below(snake, ".rs", "src") : dirs.length === 0 ? (/^main$/i.test(name) || COMMANDS.test(f.path) ? "src/main.rs" : "src/lib.rs") : posix.join("src", ...dirs.map(snake), "mod.rs");
+        if (begins !== undefined) path = only ? "src/main.rs" : posix.join("src/bin", `${snake(begins)}.rs`);
+        else path = !entry ? below(snake, ".rs", "src") : dirs.length === 0 ? "src/lib.rs" : posix.join("src", ...dirs.map(snake), "mod.rs");
         break;
       case "go": {
+        if (begins !== undefined) {
+          path = posix.join("cmd", slug(begins), "main.go");
+          break;
+        }
         const file = entry && dirs.length > 0 ? dirs.at(-1)! : name;
         const home = together.get(dirs.join("/"));
         const below = home === undefined || home === dirs.join("/") ? [] : dirs.slice(home === "" ? 0 : home.split("/").length);
@@ -447,11 +481,13 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], roots: Reado
         break;
       }
       case "typescript":
-        path = posix.join("src", ...dirs, `${name.replace(/^__init__$/, "index")}.ts`);
+        path = posix.join("src", ...dirs, `${name.replace(/^__init__$/, "index").replace(/^__main__$/, "main")}.ts${f.path.endsWith("x") ? "x" : ""}`);
         break;
       case "python":
         // One package around all files: they import each other as `from .other import name`.
-        path = below((s) => snake(s), ".py", snake(o.name ?? "app")).replace(/\/index\.py$/, "/__init__.py");
+        path = below(snake, ".py", snake(o.name ?? "app"));
+        if (begins === undefined) path = path.replace(/\/index\.py$/, "/__init__.py");
+        else if (only) path = posix.join(snake(o.name ?? "app"), "__main__.py");
         break;
       case "java":
       case "kotlin": {
@@ -460,16 +496,16 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], roots: Reado
         break;
       }
       case "csharp":
-        path = below(pascal, ".cs", "src");
+        path = begins !== undefined && only ? "src/Program.cs" : below(pascal, ".cs", "src");
         break;
       case "php":
-        path = below(pascal, ".php", "src");
+        path = begins === undefined ? below(pascal, ".php", "src") : posix.join("bin", `${slug(begins)}.php`);
         break;
       case "ruby":
-        path = below(snake, ".rb", "lib");
+        path = begins === undefined ? below(snake, ".rb", "lib") : posix.join("bin", `${snake(begins)}.rb`);
         break;
       case "dart":
-        path = below(snake, ".dart", "lib", "src");
+        path = begins === undefined ? below(snake, ".dart", "lib", "src") : posix.join("bin", `${snake(begins)}.dart`);
         break;
       case "cpp":
         path = below(snake, /\.h\w*$/.test(f.path) ? ".hpp" : ".cpp", "src");
@@ -490,7 +526,8 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], roots: Reado
 
 /** Words that cannot name a module or a package of the language. */
 const WORDS: Partial<Record<string, string>> = {
-  rust: "as async await box break const continue crate do dyn else enum extern false final fn for gen if impl in let loop macro match mod move mut priv pub ref return self static struct super trait true try type typeof unsafe unsized use virtual where while yield",
+  // `lib` and `main` are the two roots of a package, `bin` is the folder of its programs.
+  rust: "as async await bin box break const continue crate do dyn else enum extern false final fn for gen if impl in let lib loop macro main match mod move mut priv pub ref return self static struct super trait true try type typeof unsafe unsized use virtual where while yield",
   python: "and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try type while with yield",
   java: "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null",
   kotlin: "as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while",
@@ -500,9 +537,28 @@ const WORDS: Partial<Record<string, string>> = {
 const goPackage = (name: string): string =>
   /^(?:break|case|chan|const|continue|default|defer|else|fallthrough|for|func|go|goto|if|import|interface|map|package|range|return|select|struct|switch|type|var|main|test)$/.test(name) ? `${name}s` : name;
 
-const COMMANDS = /(^|\/)(?:cli|main|bin|__main__)\.\w+$/i;
+/** Folders that tools fill. */
+const FILLED = /^(?:node_modules|dist|build|out|target|vendor|coverage|bin|obj|venv)$/i;
+
 /** Files that stand for their folder. */
 const ROOT_FILE = /^(?:index|mod|lib|main|__init__|__main__)$/i;
+
+/** The files in which a program begins, each with a name for it: the one the project lists, else the one of the file. */
+function programs(files: readonly SourceFile[], parts: readonly Part[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const starts = files.filter((f) => f.starts);
+  for (const f of starts) {
+    const inside = (dir: string): boolean => dir === "" || f.path.startsWith(`${dir}/`);
+    const listed = parts.filter((p) => p.kind === "command" && inside(p.dir));
+    const own = stem(f.path);
+    const folder = posix.basename(posix.dirname(f.path));
+    const base = listed.length === 1 && starts.filter((x) => listed[0]!.dir === "" || x.path.startsWith(`${listed[0]!.dir}/`)).length === 1 ? listed[0]!.name : !ENTRY.test(own) ? own : folder !== "." && !PLAIN.test(folder) ? folder : "app";
+    let name = base;
+    for (let n = 2; [...out.values()].includes(name); n++) name = `${base}-${n}`;
+    out.set(f.path, name);
+  }
+  return out;
+}
 
 /** `com/acme/app`, when every file is below it. */
 function commonPackage(dirs: readonly string[][]): string[] {

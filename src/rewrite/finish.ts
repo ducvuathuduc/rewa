@@ -1,0 +1,363 @@
+// `rewrite check --all`: the whole port at once, as it is in its folder now.
+// Every function of every package is compared again, then the finished program
+// with the checks of `rewa app`, `rewa http` and `rewa web`. The result is
+// "passed" only when nothing is left open, and names what nothing compared.
+
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { currentKeyValues } from "../config.js";
+import type { GateRow, PackageGateResult } from "../port-project/package-gate.js";
+import { redact, redactValue } from "../redact.js";
+import { replayApp } from "../rewa/app/replay.js";
+import { checkWeb } from "../rewa/web/check.js";
+import type { CommandContext } from "../toolkit-cli/command.js";
+import type { ProgressLine } from "../toolkit-cli/gate-progress.js";
+import { compilerLines, fromHere } from "../toolkit-cli/gate-summary.js";
+import { languageName } from "../toolkit-cli/languages.js";
+import { CliStop } from "../toolkit-cli/shared.js";
+import { paint } from "../ui.js";
+import { type Answer, briefCommand, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
+import { type Found, buildStage, failedBuild, filesNamed, judge, notCompared, pairOf, readableOutput, settle } from "./check.js";
+import { apiNames, compareFunctions, unwritten } from "./compare.js";
+import { type CheckKind, checkFiles, howToWrite, partChecks } from "./parts.js";
+import { type Stage, type Staged, dropEmptyLists, goodFiles, leaveStage, linked, ownership, planned, portFiles, settings, takeStage, writeModuleLists } from "./port.js";
+import { standings } from "./progress.js";
+import { type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, readState, replaceFile, writeJson } from "./state.js";
+import { plainBuild } from "./targets.js";
+import { type Declared, declarations, findLater } from "./units.js";
+
+/** What every check of a finished program gives back. */
+interface ProgramResult {
+  decision: "passed" | "failed" | "incomplete";
+  reason?: string;
+  reportFile?: string;
+}
+interface Compared {
+  name: string;
+  status: string;
+  differences: readonly { witness: string }[];
+}
+/** What some of them say about a difference: `app` in its cases, `web` in its flows, `http` once for each cause. */
+interface ProgramReport extends ProgramResult {
+  build?: { ok: boolean; output: string };
+  cases?: readonly Compared[];
+  flows?: readonly Compared[];
+  differences?: readonly { requests: readonly string[]; part: string; place: string; original: string; port: string }[];
+}
+type ProgramCheck = (configPath: string, o: { runsDir: string; runId: string; log: (line: string) => void }) => Promise<ProgramReport>;
+
+/** `rewa http check`, connected by the command line. */
+export const HTTP_SERVICE = "checkHttp";
+
+interface PartResult extends ProgramResult {
+  /** The part of the project, or the file when it belongs to none. */
+  name: string;
+  kind?: CheckKind;
+  file?: string;
+  /** Nobody has written the file yet. */
+  missing?: true;
+  /** One line for each place that differs. */
+  differs?: string[];
+}
+
+/** One line for each place where a finished program differs, or what its compiler says. */
+function differing(x: ProgramReport): string[] {
+  if (x.build?.ok === false) return compilerLines(x.build.output).filter((l) => l !== "").slice(0, 8);
+  const first = (c: Compared): string => (c.differences[0]?.witness ?? "differs").replaceAll("(source)", "(original)").replaceAll("(candidate)", "(port)");
+  return [
+    ...(x.cases ?? []).filter((c) => c.status === "failed").map((c) => `${c.name}: ${first(c)}`),
+    ...(x.flows ?? []).filter((c) => c.status === "failed").map(first),
+    ...(x.differences ?? []).map((d) => `${d.requests[0] ?? "a request"}: ${[d.part, d.place].filter((w) => w !== "").join(" ")}: original ${d.original}, port ${d.port}`),
+  ];
+}
+
+export async function checkAll(ctx: CommandContext, r: Rewrite, args: { approve?: boolean }, line: ProgressLine): Promise<Answer> {
+  if (args.approve !== true) throw new CliStop(3, `this check runs the original and the port on this computer. Allow it: ${command(ctx, r.root, "check --all --approve")}`);
+  const started = Date.now();
+  const began = new Date(started).toISOString();
+  const registry = ctx.registry();
+  await changeState(r, () => writeModuleLists(r, new Set()));
+
+  const stage = takeStage(r);
+  let state = readState(r);
+  let build: string | undefined;
+  const unread = new Map<string, string>();
+  try {
+    line.say("Building the whole port ...");
+    const pair = pairOf(registry, r.plan.languages[0]!.id, r.plan.to);
+    const before = state;
+    const owner = ownership(r);
+    // Only what somebody is writing right now may be broken: it stays out, and is not done.
+    const busy = new Set(standings(r, before).filter((x) => x.standing === "working").map((x) => x.p));
+    const built = await buildStage(r, stage, (left) => wholePort(r, before, left), (own) => plainBuild(pair, stage.port, own), (f) => ((p) => (p === undefined ? busy.size === 0 : !busy.has(p)))(owner(f)), new Set());
+    if (built.result.exitCode === 127 || built.result.exitCode === 124) throw new CliStop(3, built.result.output);
+    const inside = [...taken(r, before, new Set(built.left))];
+    const ownFiles = (p: PlannedPackage): string[] => built.own.filter((f) => owner(f) === p);
+    const results = new Map<PlannedPackage, Found>();
+    if (built.result.exitCode !== 0) {
+      build = readableOutput(ctx, r, stage, built.result.output);
+      const bad = new Set(filesNamed(r, readableOutput({ ...ctx, cwd: r.port }, r, stage, built.result.output), new Map(built.own.map((f) => [f, f]))).map((f) => owner(f)));
+      for (const p of inside) if (bad.has(p)) results.set(p, { status: "differs", gate: failedBuild(build), unchecked: [], unwritten: [], compiles: false });
+    } else {
+      for (const [p, found] of await compareAll(ctx, r, before, stage, inside, ownFiles, unread, line)) results.set(p, found);
+    }
+    state = await changeState(r, (state) => {
+      for (const [p, found] of results) settle(r, p, state, { stage, own: ownFiles(p), began, found });
+      // A package that does not compile was not checked on its own: it still is what it was before.
+      for (const id of built.left) if (state[id] !== undefined && state[id]!.status !== "blocked") state[id]!.reason = "does not build";
+      return state;
+    });
+    const left = r.plan.packages.filter((p) => p.part === "code" && !inside.includes(p) && state[p.id]!.status !== "blocked").map((p) => p.id);
+    const why = build !== undefined ? "the port does not build" : left.length > 0 ? `${few(left)} ${left.length === 1 ? "is" : "are"} not finished` : undefined;
+    const parts = why === undefined ? await checkParts(ctx, r, line) : partChecks(r).map(({ part }): PartResult => ({ name: `${part.name} (${part.kind})`, decision: "incomplete", reason: `not checked, because ${why}` }));
+    line.end();
+    return report(ctx, r, { state, results, build, unread, parts, ms: Date.now() - started });
+  } finally {
+    leaveStage(stage);
+  }
+}
+
+/** The packages that take part with their files in the port: all are there, nobody gave it up, and what it uses takes part or has an older version. */
+function taken(r: Rewrite, state: State, without: ReadonlySet<string>): Set<PlannedPackage> {
+  const [out, there] = [new Set<PlannedPackage>(), new Set<string>()];
+  // The plan has them in the order of work, so what a package uses comes before it.
+  for (const p of r.plan.packages) {
+    const own = state[p.id]!.status !== "blocked" && !without.has(p.id) && p.uses.every((u) => there.has(u)) && planned(r, p).every((f) => existsSync(join(r.port, f)));
+    if (own || goodFiles(r, p.id).length > 0) there.add(p.id);
+    if (own && p.part === "code") out.add(p);
+  }
+  return out;
+}
+
+/** The port as it is, except packages that are not written or blocked: their last version that compiled takes part. */
+function wholePort(r: Rewrite, state: State, without: ReadonlySet<string>): Staged {
+  const owner = ownership(r);
+  const inside = taken(r, state, without);
+  const files = new Map<string, string>();
+  const own: string[] = [];
+  for (const p of r.plan.packages) if (!inside.has(p)) for (const [f, path] of goodFiles(r, p.id)) files.set(f, path);
+  for (const f of portFiles(r)) {
+    const of = owner(f);
+    if (of === undefined ? without.has(f) : !inside.has(of)) continue;
+    files.set(f, join(r.port, f));
+    if (of !== undefined) own.push(f);
+  }
+  for (const f of settings(r)) files.set(f, join(r.port, f));
+  dropEmptyLists(files, owner);
+  return { files, own };
+}
+
+/** Compares the functions of these packages, one run for each language of the original. */
+async function compareAll(ctx: CommandContext, r: Rewrite, state: State, stage: Stage, packages: readonly PlannedPackage[], ownFiles: (p: PlannedPackage) => string[], unread: Map<string, string>, line: ProgressLine): Promise<Map<PlannedPackage, Found>> {
+  const registry = ctx.registry();
+  const out = new Map<PlannedPackage, Found>();
+  line.say(`Reading the declarations of ${count(packages.length, "package")} ...`);
+  for (const language of new Set(packages.map((p) => p.language))) {
+    const of = packages.filter((p) => p.language === language);
+    const pair = pairOf(registry, language, r.plan.to);
+    const declared = new Map<PlannedPackage, Declared[]>();
+    for (const p of of) {
+      if (!unread.has(language)) {
+        const why = await findLater(registry, r, p, true);
+        if (why !== undefined) unread.set(language, why);
+      }
+      declared.set(p, p.units === undefined || p.units.length === 0 ? [] : await declarations(pair, r, p, true));
+    }
+    const call = [...declared.values()].flat().filter((d) => d.error === undefined);
+    const own = of.flatMap(ownFiles);
+    const gate: PackageGateResult = call.length === 0 ? { decision: "passed", exitCode: 0, units: [], notChecked: [] } : await compareFunctions(ctx, r, pair, stage.port, own, call, line);
+    const names = apiNames(call);
+    for (const p of of) {
+      const mine = new Set(declared.get(p)!.filter((d) => d.error === undefined).map((d) => names.get(d)!));
+      const part: PackageGateResult = { ...gate, units: gate.units.filter((u) => mine.has(u.api)), notChecked: gate.notChecked.filter((n) => mine.has(n.api)), ...(gate.build === undefined ? {} : { build: gate.build }) };
+      out.set(p, judge(r, p, state, part, declared.get(p)!, unwritten(r, p, stage.port, ownFiles(p)), p.units === undefined ? unread.get(language) : undefined, gate.build === undefined || mine.size === 0));
+    }
+  }
+  return out;
+}
+
+/** Runs every check of the finished program that has a file, and names the parts that have none. */
+async function checkParts(ctx: CommandContext, r: Rewrite, line: ProgressLine): Promise<PartResult[]> {
+  const parts = partChecks(r);
+  const files = checkFiles(r);
+  const runsDir = join(r.dir, "runs");
+  mkdirSync(runsDir, { recursive: true });
+  const checks: Record<CheckKind, ProgramCheck | undefined> = {
+    app: (configPath, o) => replayApp({ configPath, ...o }),
+    web: (configPath, o) => checkWeb({ configPath, ...o }),
+    http: ctx.services[HTTP_SERVICE] as ProgramCheck | undefined,
+  };
+  const out: PartResult[] = parts.filter((c) => !c.exists).map(({ part, kind, file }) =>
+    kind === undefined ? { name: `${part.name} (${part.kind})`, decision: "incomplete", reason: "REWA has no check for it, so try it by hand" } : { name: `${part.name} (${part.kind})`, kind, file: file!, missing: true, decision: "incomplete", reason: `not checked yet: ${file} is missing` },
+  );
+  for (const { kind, file } of files) {
+    const part = parts.find((c) => c.file === file && c.exists)?.part;
+    const base = { name: part === undefined ? file : `${part.name} (${part.kind})`, kind, file };
+    line.say(`Comparing the finished program: ${file} ...`);
+    const run = checks[kind];
+    if (run === undefined) {
+      out.push({ ...base, decision: "incomplete", reason: `not checked: run "rewa ${kind} check --config ${file}"` });
+      continue;
+    }
+    try {
+      const result = await run(join(r.root, file), { runsDir, runId: ctx.newRunId().replace(/^cli-/, `${kind}-`), log: () => undefined });
+      const { decision, reason, reportFile } = result;
+      const differs = differing(result);
+      out.push({ ...base, decision, ...(reason === undefined ? {} : { reason }), ...(reportFile === undefined ? {} : { reportFile }), ...(differs.length === 0 ? {} : { differs }) });
+    } catch (error) {
+      // A wrong file, or a program that does not start: the functions are compared nevertheless.
+      out.push({ ...base, decision: "incomplete", reason: (error as Error).message.split("\n")[0]! });
+    }
+  }
+  return out;
+}
+
+interface Whole {
+  state: State;
+  results: ReadonlyMap<PlannedPackage, Found>;
+  build: string | undefined;
+  unread: ReadonlyMap<string, string>;
+  parts: readonly PartResult[];
+  ms: number;
+}
+
+/** Everything a check of the whole port found, in groups. */
+interface Sum {
+  decision: "passed" | "failed" | "incomplete";
+  packages: number;
+  done: PlannedPackage[];
+  differ: PlannedPackage[];
+  blocked: PlannedPackage[];
+  open: PlannedPackage[];
+  onlyBuilt: PlannedPackage[];
+  functions: GateRow[];
+  calls: number;
+  unchecked: Uncalled[];
+}
+
+function sumUp(r: Rewrite, w: Whole): Sum {
+  const code = r.plan.packages.filter((p) => p.part === "code");
+  const status = (p: PlannedPackage): string => w.state[p.id]!.status;
+  const differ = code.filter((p) => w.results.get(p)?.status === "differs");
+  const rest = code.filter((p) => !differ.includes(p));
+  const done = rest.filter((p) => /^(?:passed|built)$/.test(status(p)));
+  const blocked = rest.filter((p) => status(p) === "blocked");
+  const open = rest.filter((p) => !done.includes(p) && !blocked.includes(p));
+  const found = [...w.results.values()];
+  const functions = found.flatMap((f) => f.gate.units);
+  const unchecked = found.flatMap((f) => f.unchecked);
+  const failed = w.build !== undefined || differ.length > 0 || w.parts.some((x) => x.decision === "failed");
+  // Only a check of the finished program covers what no call compared.
+  const covered = w.parts.length > 0 ? w.parts.every((x) => x.decision === "passed") : functions.length > 0 && unchecked.length === 0 && w.unread.size === 0;
+  return {
+    decision: failed ? "failed" : covered && blocked.length === 0 && open.length === 0 ? "passed" : "incomplete",
+    packages: code.length, done, differ, blocked, open, onlyBuilt: done.filter((p) => status(p) === "built"), functions, calls: functions.reduce((n, u) => n + u.cases, 0), unchecked,
+  };
+}
+
+const failing = (f: Found): GateRow[] => f.gate.units.filter((u) => u.verdict !== "parity");
+
+/** What is wrong with a package, in a few words. */
+function wrong(f: Found): string {
+  if (!f.compiles) return "does not build";
+  const bad = failing(f);
+  const said = [...(bad.length === 0 ? [] : [`${few(bad.map((u) => u.api), 6)} ${bad.length === 1 ? "differs" : "differ"}`]), ...(f.unwritten.length === 0 ? [] : [`${count(f.unwritten.length, "place")} without a body`])];
+  return said.length > 0 ? said.join(", ") : (f.gate.reason ?? "cannot be checked").split("\n")[0]!;
+}
+
+/** One differing call for each of the first functions that differ. */
+const examples = (f: Found): string[] =>
+  failing(f).slice(0, 3).map((u) => {
+    const [e] = u.examples ?? [];
+    return e === undefined ? `    ${u.api}: ${(u.build ?? u.reason ?? "fails").split("\n")[0]}` : `    ${e.call}   original ${e.original}, port ${e.port}`;
+  });
+
+const TITLES = {
+  passed: { style: "good", sign: "✓", text: (name: string) => `PASSED   ${name} does what the original does in every compared case` },
+  failed: { style: "bad", sign: "✗", text: (name: string) => `FAILED   ${name} does not do what the original does yet` },
+  incomplete: { style: "warn", sign: "!", text: () => "INCOMPLETE   nothing differs, but not everything was compared" },
+} as const;
+
+function whatNext(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum): string {
+  const again = `run ${command(ctx, r.root, "check --all --approve")} again`;
+  const ids = (list: readonly PlannedPackage[]): string => few(list.map((p) => p.id));
+  if (s.differ.length > 0) {
+    // What a wrong package gives to the ones that use it is wrong there too.
+    const lowest = s.differ.filter((p) => ![...linked(r, p.id, "uses")].some((u) => s.differ.some((q) => q.id === u)));
+    const first = lowest.length > 0 ? lowest : s.differ;
+    const above = s.differ.filter((p) => !first.includes(p));
+    return `repair ${ids(first)}${above.length === 0 ? "" : ` (${ids(above)} ${above.length === 1 ? "uses it and may be right" : "use it and may be right"})`}, run ${checkCommand(ctx, r, first[0]!)}, then ${again}`;
+  }
+  if (w.build !== undefined) return `repair these errors, then ${again}`;
+  if (s.open.length > 0) {
+    const written = s.open.find((p) => planned(r, p).every((f) => existsSync(join(r.port, f))));
+    return written === undefined ? `${command(ctx, r.root, "next")}. When all packages are done, ${again}` : `finish ${ids(s.open)}. ${checkCommand(ctx, r, written)} shows what is wrong. Then ${again}`;
+  }
+  if (s.blocked.length > 0) return `take the blocked ${s.blocked.length === 1 ? "package" : "packages"} up again: ${briefCommand(ctx, r, s.blocked[0]!)}. Then ${again}`;
+  const failed = w.parts.find((x) => x.decision === "failed");
+  if (failed !== undefined) return `repair what ${failed.name} shows${failed.reportFile === undefined ? "" : ` (${fromHere(ctx.cwd, failed.reportFile)})`}, then ${again}`;
+  const missing = w.parts.find((x) => x.missing === true);
+  if (missing !== undefined) return `write ${howToWrite(r, missing.kind!, missing.file!).join("\n  ")}\n  Then ${again}`;
+  const open = w.parts.find((x) => x.decision === "incomplete" && x.kind !== undefined);
+  if (open !== undefined) return `solve what ${open.name} says, then ${again}`;
+  return s.decision === "passed" ? "the port is ready. Tell the user what was compared, and what was not" : "nothing is left to repair. Tell the user what was not compared, and try that by hand";
+}
+
+/** The findings in paragraphs; `full` for the report, which has all of them. */
+function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boolean): string[][] {
+  const most = full ? Infinity : 8;
+  const ids = (list: readonly PlannedPackage[]): string => few(list.map((p) => p.id), most);
+  return [
+    [
+      `${s.done.length} of ${count(s.packages, "package")} done, ${count(s.functions.length, "function")} compared in ${count(s.calls, "call")}, ${(w.ms / 1000).toFixed(1)} s.`,
+      ...(s.onlyBuilt.length === 0 ? [] : [`Only compiled, nothing in them was called: ${ids(s.onlyBuilt)}`]),
+    ],
+    w.build === undefined ? [] : compilerLines(w.build).map((l) => (l === "" ? "" : `    ${l}`)),
+    s.differ.length === 0 ? [] : [
+      "Differs:",
+      ...s.differ.slice(0, most).flatMap((p) => [`  ${p.id}: ${wrong(w.results.get(p)!)}`, ...(w.build === undefined ? examples(w.results.get(p)!) : [])]),
+      ...(s.differ.length > most ? [`  and ${count(s.differ.length - most, "more package")}`] : []),
+    ],
+    [
+      ...s.blocked.slice(0, most).map((p) => `Blocked: ${p.id}: ${w.state[p.id]!.reason ?? "no reason given"}`),
+      ...(s.blocked.length > most ? [`Blocked: ${s.blocked.length - most} more`] : []),
+      ...(s.open.length === 0 ? [] : [`Not done: ${ids(s.open)}`]),
+    ],
+    w.parts.length === 0 ? [] : ["The finished program:", ...w.parts.flatMap((x) => [
+      `  ${x.name}: ${x.decision === "incomplete" ? x.reason : `${x.decision}${x.reason === undefined ? "" : `, ${x.reason}`}`}${x.reportFile === undefined ? "" : ` (${fromHere(ctx.cwd, x.reportFile)})`}`,
+      ...((all = []) => [...all.slice(0, most).map((l) => `    ${l}`), ...(all.length > most ? [`    and ${count(all.length - most, "more", "more")}`] : [])])(x.differs),
+    ])],
+    [...[...w.unread].map(([language, why]) => `REWA cannot read the ${languageName(language)} functions: ${why}`), ...notCompared(s.unchecked, full ? Infinity : 6)],
+  ];
+}
+
+function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
+  const { plan } = r;
+  const s = sumUp(r, w);
+  const next = whatNext(ctx, r, w, s);
+  const said = TITLES[s.decision];
+  const title = w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`) : "The whole port does not build, so nothing was compared";
+  const keys = currentKeyValues();
+  const json = {
+    schema: "rewa.rewrite-report/1", name: plan.name, to: plan.to, decision: s.decision, ms: w.ms, functions: s.functions.length, calls: s.calls,
+    packages: plan.packages.map((p) => {
+      const { status, functions, cases, differs, unchecked, reason } = w.state[p.id]!;
+      return { package: p.id, status, files: p.files.map((f) => f.to), functions, cases, differs, unchecked, ...(reason === undefined ? {} : { reason }) };
+    }),
+    blocked: s.blocked.map((p) => p.id), open: s.open.map((p) => p.id), onlyCompiled: s.onlyBuilt.map((p) => p.id), unread: [...w.unread].map(([language, why]) => ({ language, why })), parts: w.parts, next,
+  };
+  replaceFile(join(r.dir, "report.md"), redact(markdown(title, findings(ctx, r, w, s, true), s, w), keys));
+  writeJson(join(r.dir, "report.json"), redactValue(json, keys));
+  const text = paragraphs([paint(said.style, `${said.sign} ${title}`)], ...findings(ctx, r, w, s, false), [`Next: ${next}`, paint("dim", `Full report: ${here(ctx, r, ".rewa/rewrite/report.md")}   Data: ${here(ctx, r, ".rewa/rewrite/report.json")}`)]);
+  return { exitCode: s.decision === "passed" ? 0 : s.decision === "failed" ? 1 : 3, text, json };
+}
+
+/** The report for people: the findings, then every function and every differing call. */
+function markdown(title: string, all: readonly string[][], s: Sum, w: Whole): string {
+  // Two spaces keep a line of its own in Markdown.
+  const text = paragraphs(...all).replace(/\u001b\[[\d;]*m/g, "").replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
+  const functions = s.functions.map((u) => `- ${u.api}: ${u.verdict === "parity" ? "matches" : "differs"} in ${count(u.cases, "call")}`);
+  const calls = s.differ.flatMap((p) => failing(w.results.get(p)!)).flatMap((u) => u.examples ?? []).map((e) => `- \`${e.call.replaceAll("`", "'")}\`: original ${e.original}, port ${e.port}`);
+  const list = (name: string, rows: readonly string[]): string => (rows.length === 0 ? "" : `\n## ${name}\n\n${rows.join("\n")}\n`);
+  return `# ${title.replace(/ {2,}/, ": ")}\n\n${text}${list("Functions", functions)}${list("Calls that differ", calls)}`;
+}

@@ -1,0 +1,333 @@
+// The functions of the original that REWA can call: which ones a package has,
+// what each one is called in the port and which declaration it needs there.
+// Reading them needs the compiler of the original, so it happens once: `start`
+// stores the names in the plan and the declarations beside it.
+
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join, posix, resolve, sep } from "node:path";
+import type { DefaultRegistry } from "../adapters/index.js";
+import { KitBuildError, inCase, nameOfFile } from "../adapters/lang/kit.js";
+import { isOpen } from "../adapters/lang/learn.js";
+import { bodyOf } from "../adapters/lang/literals.js";
+import { codeFile } from "../adapters/lang/near.js";
+import { PythonToolError } from "../adapters/lang/python.js";
+import type { AdapterPair, SourceAdapter } from "../adapters/types.js";
+import { inParallel } from "../engine/parallel.js";
+import type { UnitRef } from "../engine/types.js";
+import { languageName } from "../toolkit-cli/languages.js";
+import { lacks } from "./libraries.js";
+import { type Plan, type PlannedPackage, type PlannedUnit, type Rewrite, type Uncalled, locked, readJson, writeJson } from "./state.js";
+
+/** Languages that REWA reads file by file, so a folder of the project can be read without the rest. */
+const BY_FILE = new Set(["typescript", "javascript", "python"]);
+/** Languages in which only a run of the original may tell which functions there are, or what they take. */
+const RUNS = new Set(["javascript", "python", "php", "ruby", "csharp"]);
+
+export interface Found {
+  units: UnitRef[];
+  uncalled: (UnitRef & { reason: string })[];
+  /** Languages whose functions could not be listed, with the reason. */
+  unread: { language: string; why: string }[];
+}
+
+/**
+ * The functions of these packages, as far as REWA can read their languages here. `from`: the folder that holds
+ * their files, for languages that need not be read as a whole.
+ */
+export async function findUnits(registry: DefaultRegistry, root: string, to: string, packages: readonly PlannedPackage[], o: { approved: boolean; from?: string }): Promise<Found> {
+  const out: Found = { units: [], uncalled: [], unread: [] };
+  /** TypeScript and JavaScript have one reader, which reads both. */
+  const read = new Map<string, Pick<Found, "units" | "uncalled">>();
+  for (const language of new Set(packages.map((p) => p.language))) {
+    const pair = `${language}->${to}`;
+    if (!registry.has(pair)) {
+      out.unread.push({ language, why: `REWA cannot call ${languageName(language)} functions yet` });
+      continue;
+    }
+    const source = registry.get(pair).source();
+    if (source.listingRuns && !o.approved) {
+      out.unread.push({ language, why: "listing them loads the files, which runs code in them. Allow it with --approve" });
+      continue;
+    }
+    const files = new Set(packages.filter((p) => p.language === language && p.part !== "outline").flatMap((p) => p.files.map((f) => f.path)));
+    const base = BY_FILE.has(language) ? (o.from ?? "") : "";
+    const reader = language === "javascript" ? "typescript" : language;
+    try {
+      const all = read.get(reader) ?? { units: await source.discoverUnits(join(root, base)), uncalled: (await source.leftOut?.(join(root, base))) ?? [] };
+      read.set(reader, all);
+      const own = <U extends UnitRef>(units: readonly U[]): U[] => units.map((u) => ({ ...u, file: posix.join(base, u.file) })).filter((u) => files.has(u.file));
+      const [units, uncalled] = [own(all.units), own(all.uncalled)];
+      out.units.push(...units);
+      out.uncalled.push(...uncalled);
+    } catch (error) {
+      out.unread.push({ language, why: firstProblem((error as Error).message, root) });
+    } finally {
+      source.dispose?.();
+    }
+  }
+  return out;
+}
+
+/**
+ * Finds the functions of a package that `start` left for later, because the original could not be read then or is
+ * very large. Tells why, when it cannot find them now either.
+ */
+export async function findLater(registry: DefaultRegistry, r: Rewrite, p: PlannedPackage, approved: boolean): Promise<string | undefined> {
+  if (p.units !== undefined || p.part === "outline") return undefined;
+  const byFile = BY_FILE.has(p.language);
+  const of = byFile ? [p] : r.plan.packages.filter((x) => x.language === p.language && x.part !== "outline");
+  const folders = p.files.map((f) => posix.dirname(f.path));
+  const from = byFile && folders.every((d) => d === folders[0]) && folders[0] !== "." ? folders[0] : undefined;
+  const found = await findUnits(registry, r.root, r.plan.to, of, { approved, ...(from === undefined ? {} : { from }) });
+  if (found.unread.length > 0) return found.unread[0]!.why;
+  const path = join(r.dir, "units.json");
+  await locked(r.dir, () => {
+    // Another agent may have done the same meanwhile: the first names stay.
+    const known = existsSync(path) ? readJson<Record<string, Pick<PlannedPackage, "units" | "uncalled">>>(path) : {};
+    for (const x of r.plan.packages) Object.assign(x, known[x.id]);
+    assignUnits(r.plan, r.root, found, of);
+    for (const x of of) known[x.id] = { units: x.units, uncalled: x.uncalled };
+    writeJson(path, known);
+  });
+  return undefined;
+}
+
+/** The line of a compiler's or runtime's output that says what is wrong, with paths from the project on. */
+function firstProblem(output: string, root: string): string {
+  const lines = output.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
+  return (lines.find((l) => /\berror\b/i.test(l)) ?? lines[0] ?? "it does not load here").replaceAll(resolve(root) + sep, "").replaceAll("\\", "/").slice(0, 300);
+}
+
+/** What lets REWA read an original that needs libraries. */
+const LIBRARIES: Readonly<Record<string, string>> = {
+  java: "Most often its libraries are missing: put their jars into target/dependency (`mvn dependency:copy-dependencies`) or name them in REWA_CLASSPATH. ",
+  kotlin: "Most often its libraries are missing: put their jars into target/dependency or name them in REWA_CLASSPATH. ",
+  go: "Most often its modules are missing: run `go mod download`. ",
+  php: "Most often its libraries are missing: run `composer install`. ",
+  ruby: "Most often its libraries are missing: run `bundle install`. ",
+};
+export const readable = (language: string): string => LIBRARIES[language] ?? "";
+
+const lastName = (symbol: string): string => symbol.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-1)!;
+const plain = (name: string): string => name.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+
+/**
+ * Gives these packages their functions, each with its name in the port where that is not its own: a default export
+ * needs one, and so does the second function of the same name in a file. Go counts all files of a folder as one.
+ */
+export function assignUnits(plan: Plan, root: string, found: Pick<Found, "units" | "uncalled">, packages: readonly PlannedPackage[]): void {
+  const scope = (p: PlannedPackage, unit: UnitRef): string => {
+    const to = p.files.find((f) => f.path === unit.file)!.to;
+    return plan.to === "go" ? posix.dirname(to) : plan.to === "c" ? "" : to;
+  };
+  const taken = new Set(plan.packages.flatMap((p) => (p.units ?? []).map((u) => `${scope(p, u)}|${plain(u.name ?? lastName(u.symbol))}`)));
+  const group = <U extends UnitRef>(units: readonly U[]): Map<string, U[]> => {
+    const out = new Map<string, U[]>();
+    for (const u of units) out.set(u.file, [...(out.get(u.file) ?? []), u]);
+    return out;
+  };
+  const [units, uncalled] = [group(found.units), group(found.uncalled)];
+  for (const p of packages) {
+    // The bodies come with the packages after an outline.
+    if (p.units !== undefined || p.part === "outline") continue;
+    p.units = p.files.flatMap((f) => units.get(f.path) ?? []).map((u): PlannedUnit => {
+      const own = lastName(u.symbol === "default" ? defaultName(readFileSync(join(root, u.file), "utf8"), u.file) : u.symbol);
+      const owner = u.symbol.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-2) ?? nameOfFile(u.file);
+      const names = [own, inCase(`${owner}-${own}`, "camel"), ...Array.from({ length: 50 }, (_, i) => `${own}${i + 2}`)];
+      const name = names.find((n) => !taken.has(`${scope(p, u)}|${plain(n)}`)) ?? own;
+      taken.add(`${scope(p, u)}|${plain(name)}`);
+      return { file: u.file, symbol: u.symbol, ...(name === lastName(u.symbol) ? {} : { name }) };
+    });
+    const left = p.files.flatMap((f) => uncalled.get(f.path) ?? []).map((u): Uncalled => ({ name: u.symbol === "default" ? nameOfFile(u.file) : u.symbol, reason: u.reason }));
+    if (left.length > 0) p.uncalled = left;
+  }
+}
+
+const defaultName = (text: string, file: string): string => /\bexport\s+default\s+(?:async\s+)?(?:function\b\s*\*?\s*)?(?!function\b|async\b|class\b|new\b|await\b)([A-Za-z_$][\w$]*)/.exec(text)?.[1] ?? nameOfFile(file);
+
+// ---------------------------------------------------------------------------
+// Declarations
+
+/** One function of a package and the declaration its port needs. */
+export interface Declared {
+  unit: UnitRef;
+  /** Its name in the port, in the spelling of the original. */
+  name: string;
+  port?: string;
+  /** Parameters that REWA has no values for, so no call gives them. */
+  never?: string[];
+  /** Parameters nothing declares a type for: `port` has the one that calls of the original show. */
+  found?: string[];
+  /** The same as long as REWA may not call it: nobody knows yet what these are, or only what the tests give them. */
+  undeclared?: string[];
+  /** Why REWA cannot call it. */
+  error?: string;
+}
+
+/** The words with a small or a capital letter in front: `remove` and `Remove`. */
+const either = (words: string): string => words.split("|").map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join("|");
+/**
+ * Code that changes files or a database, starts programs or talks to other computers, in any language. A check of a
+ * whole project calls every function it finds, with values such as "" and ".": never one that could delete something.
+ */
+const ACTS = new RegExp(
+  [
+    // Files, by names that mean nothing else.
+    String.raw`\b(?:${either("unlink|rmdir|rmtree|rimraf|mkdir|mkdtemp|writeFile|appendFile|copyFile|createWriteStream|ftruncate|fwrite|fputs|deleteRecursively|writeAsString|writeAsBytes|writeText|writeBytes")}|makedirs|file_put_contents|write_text|write_bytes|FileWriter|FileOutputStream|StreamWriter|ofstream|FileUtils|OpenOptions|O_(?:WRONLY|RDWR|CREATE|APPEND|TRUNC))`,
+    String.raw`\b(?:rm|cp|rename|truncate|chmod|chown|symlink|link|delete|create)Sync\b|\bawait\s+(?:rm|cp|rename|truncate|chmod|symlink)\s*\(`,
+    // Names that others use as well, so what stands before or in them counts.
+    String.raw`\b(?:fs|fsp|fse|fsPromises|os|shutil|File|Files|IO|Directory|filesystem)\s*(?:\.|::)\s*(?:promises\.)?(?:${either("rm|cp|remove|delete|rename|move|copy|create|write|append|output|empty|truncate|chmod|chown|symlink|link|replace|touch|system|popen|exec|spawn|kill")})`,
+    String.raw`\b(?:path|Path(?:\([^()]*\))?)\s*\.\s*(?:rename|touch|chmod|symlink_to)|\.(?:${either("delete")})\s*\(\s*\)|\.(?:renameTo|createNewFile)\s*\(|\bremove\(\w+\.c_str\(\)\)|(?<![\w$>:])(?:rename|copy|touch|chmod|symlink)\s*\(\s*\$`,
+    String.raw`\bf?open\s*\([^()]*,\s*["'][rwaxb+]*[wax+][rwaxb+]*["']`,
+    // Databases.
+    String.raw`\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|(?:CREATE|DROP|ALTER|TRUNCATE)\s+TABLE)\b`,
+    String.raw`\b(?:db|database|conn|connection|cur|cursor|session|tx|trx|pool|client|pdo|mysqli|stmt|statement|knex)\s*(?:\.|->)\s*(?:${either("exec|execute|query|run|commit|add|insert|update|delete|merge|flush|save")})\w*\s*\(`,
+    String.raw`\.(?:save|destroy|commit|(?:insert|update|delete)(?:One|Many)|find(?:One|ById)And\w+|bulkWrite|bulk_(?:create|update)|(?:get|update)_or_create|executemany|executescript|executeUpdate|ExecuteNonQuery|SaveChanges\w*|saveAll)\s*\(|\.(?:save|create|update|destroy)!|\.(?:delete|update|destroy)_all\b`,
+    // Programs and other computers.
+    String.raw`\bchild_process\b|(?<![.\w])(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork|system|popen|shell_exec|passthru|proc_open)\s*\((?![^()]*\)[^;{}]*\{)|(?<![.\w"'])system\s+["']|\bsubprocess\b|ProcessBuilder|getRuntime\(\)\.exec|\bProcess\.(?:${either("start|run")})|\bexec\.Command|\bCommand::new`,
+    String.raw`(?<![.\w])fetch\s*\(\s*[^)\s]|\baxios\b|XMLHttpRequest|WebSocket|\bhttps?\.(?:${either("get|request|post|put|createServer|listenAndServe")})|\brequests\.(?:get|post|put|patch|delete|head|request|Session)\b|\burllib|\bhttpx\b|\baiohttp\b|HttpClient|HttpURLConnection|\bsocket\.|\bnet\.(?:Dial|Listen|connect|createConnection|createServer)|\breqwest\b|\bcurl_|Net::HTTP|\.listen\s*\(|\bsmtplib\b|\b(?:sendMail|send_mail)\b`,
+  ].join("|"),
+);
+
+/**
+ * The declarations of a package's functions, kept in `briefs/`. `run`: the original may be called, which shows what a
+ * parameter without a type takes. After the time `until` the rest is left for the next command that needs it.
+ */
+export async function declarations(pair: AdapterPair, r: Rewrite, p: PlannedPackage, run: boolean, until = Infinity): Promise<Declared[]> {
+  const path = join(r.dir, "briefs", `${p.id}.json`);
+  const kept = new Map((existsSync(path) ? readJson<Declared[]>(path) : []).filter((d) => !run || d.undeclared === undefined).map((d) => [`${d.unit.file}#${d.unit.symbol}`, d]));
+  const units = p.units ?? [];
+  if (units.every((u) => kept.has(`${u.file}#${u.symbol}`))) return [...kept.values()];
+  const source = pair.source();
+  let near: Source[] | undefined;
+  const others = (): Source[] => (near ??= around(r, p));
+  let rows: Declared[];
+  try {
+    const read = await inParallel(units, async (u) => kept.get(`${u.file}#${u.symbol}`) ?? (Date.now() > until ? undefined : declared(pair, source, r, u, others, run)));
+    rows = read.filter((d) => d !== undefined);
+  } finally {
+    source.dispose?.();
+  }
+  const failing = rows.filter((d) => d.error?.endsWith(FAILED));
+  const why = failing.length === 0 ? undefined : await lacks(r, [p]);
+  if (why !== undefined) {
+    // Nothing is kept: once they are installed, the next command reads all of it again.
+    for (const d of failing) d.error = why;
+    return rows;
+  }
+  mkdirSync(join(r.dir, "briefs"), { recursive: true });
+  writeJson(path, rows);
+  return rows;
+}
+
+/** Whether the brief of this package has to call the original, or to load it, before it can say everything. */
+export function asksToRun(r: Rewrite, p: PlannedPackage): boolean {
+  if (p.part === "outline") return r.plan.packages.some((q) => q.uses.includes(p.id) && asksToRun(r, q));
+  const path = join(r.dir, "briefs", `${p.id}.json`);
+  const kept = existsSync(path) ? readJson<Declared[]>(path) : [];
+  return kept.some((d) => d.undeclared !== undefined) || (kept.length !== p.units?.length && RUNS.has(p.language));
+}
+
+async function declared(pair: AdapterPair, source: SourceAdapter, r: Rewrite, u: PlannedUnit, others: () => Source[], run: boolean): Promise<Declared> {
+  const row: Declared = { unit: { file: u.file, symbol: u.symbol }, name: u.name ?? lastName(u.symbol) };
+  const text = reached(sourceAt(join(r.root, u.file)), lastName(u.symbol), others);
+  try {
+    // First of all: to find out what a parameter takes, REWA calls the function too.
+    if (ACTS.test(text)) throw new Error("it changes files or a database, starts programs or uses the network, and REWA calls no such function");
+    const sig = await source.readSignature(r.root, row.unit, undefined, run);
+    const undeclared = sig.params.filter((x) => isOpen(x.type) || (!run && sig.inferred?.includes(x.name))).map((x) => x.name);
+    // What JavaScript returns is only known when it has run: the code before that says `null` where a text comes later.
+    if (isOpen(sig.returns) || (!run && pair.sourceLang === "javascript")) undeclared.push("its result");
+    if (undeclared.length > 0) return { ...row, undeclared };
+    const never = (sig.omitted ?? []).filter((o) => !o.includes("."));
+    if (sig.params.length === 0 && never.length > 0) throw new Error(`${never.join(", ")} ${never.length === 1 ? "has" : "have"} no declared type`);
+    if (sig.params.length === 0 && /^(?:null|undefined|null,bool,int,float,str)$/.test(sig.returns.t === "union" ? sig.returns.of.map((m) => m.t).join() : sig.returns.t)) throw new Error("it takes nothing and returns nothing that REWA could compare");
+    const port = pair.style?.signatures()({ ...sig, unit: { file: u.file, symbol: row.name } }, /\b(?:throw|raise)\b/.test(text)).replace(/\(null \| boolean \| bigint \| number \| string\)|null \| boolean \| bigint \| number \| string/g, "unknown");
+    // A module of the original that is one function stays one.
+    const whole = pair.targetLang === "typescript" && (u.symbol === "default" || sig.access === "default" || sig.access === "module");
+    return { ...row, ...(port === undefined ? {} : { port: whole ? port.replace(/^export function/m, "export default function") : port }), ...(never.length === 0 ? {} : { never }), ...(sig.inferred === undefined ? {} : { found: sig.inferred }) };
+  } catch (error) {
+    // A compiler that is missing or fails today says nothing about the function.
+    if (error instanceof KitBuildError || error instanceof PythonToolError) throw error;
+    const message = (error as Error).message.replace(`${u.file}#${u.symbol}`, "");
+    const unknown = run ? undefined : /nothing in the code or its tests shows what (\S+) is/.exec(message)?.[1];
+    return unknown === undefined ? { ...row, error: plainReason(message) } : { ...row, undeclared: [unknown] };
+  }
+}
+
+const FAILED = " with every value REWA tried";
+/** What the gate says when the original did not answer a single call. */
+export const NO_ANSWER = /no recordable cases$/;
+
+/** Why a function cannot be called, in the words of its writer. */
+export function plainReason(message: string): string {
+  if (NO_ANSWER.test(message)) return "the original gives no answer to any call";
+  const text = message.replace(/^[\s:]+/, "").replace(/^return\b/, "its result").replace(/^parameter /, "");
+  const [, what, type = "", why = ""] = /^([^:]+): type (.+?) (says nothing about its values|is a function|cannot be compared|has no value form|is an unconstrained type parameter|has too many parts|has private members|nests too deeply)/s.exec(text) ?? [];
+  if (what === undefined) return text.replace(/^nothing declares what (.*?),? and \S+ failed with everything REWA passed.*$/s, (_, names: string) => (/^\s*are$/.test(names) ? "it failed" : `nothing declares what ${names}, and it failed`) + FAILED);
+  if (why === "is a function") return `${what} is a function`;
+  if (/^(?:any|unknown)$/.test(type)) return `${what} has no declared type`;
+  return `${what} has the type ${type.length > 60 ? `${type.slice(0, 57)}...` : type}, which ${/^cannot|^has no value/.test(why) ? "REWA cannot compare" : why}`;
+}
+
+// ---------------------------------------------------------------------------
+// What a function runs
+
+interface Source {
+  text: string;
+  /** Names that a line of it may define. */
+  names: ReadonlyMap<string, unknown>;
+  bodies: Map<string, string | undefined>;
+}
+const NEAR_FILES = 100;
+const MOST_BODIES = 200;
+/** A name that more files define than this, such as `get`, says nothing about who calls it. */
+const MOST_PLACES = 4;
+/** A call, and a function that is handed on by its name. */
+const USED = /([A-Za-z_$][\w$]*)\s*\(|(?<=[(,]\s*)([A-Za-z_$][\w$]*)(?=\s*[,)])/g;
+const sources = new Map<string, Source>();
+
+function sourceAt(path: string): Source {
+  const known = sources.get(path);
+  if (known !== undefined) return known;
+  const text = readFileSync(path, "utf8");
+  const source: Source = { text, names: codeFile(text).names, bodies: new Map() };
+  sources.set(path, source);
+  return source;
+}
+
+/** The files of a package and of what it uses, the nearest first. */
+function around(r: Rewrite, p: PlannedPackage): Source[] {
+  const byId = new Map(r.plan.packages.map((x) => [x.id, x]));
+  const queue = [p];
+  const files = new Set<string>();
+  for (let at = 0; at < queue.length && files.size < NEAR_FILES; at++) {
+    for (const f of queue[at]!.files) files.add(f.path);
+    for (const id of queue[at]!.uses) if (!queue.includes(byId.get(id)!)) queue.push(byId.get(id)!);
+  }
+  return [...files].slice(0, NEAR_FILES).map((f) => sourceAt(join(r.root, f)));
+}
+
+function bodyIn(source: Source, name: string): string | undefined {
+  if (!source.names.has(name)) return undefined;
+  if (!source.bodies.has(name)) source.bodies.set(name, bodyOf(source.text, name));
+  return source.bodies.get(name);
+}
+
+/** The code that a call of this function can reach: its own, and that of the functions it calls or hands on, as far as these files define them. */
+function reached(own: Source, name: string, others: () => readonly Source[]): string {
+  // A function without a name of its own is what its file is for.
+  const texts = [bodyIn(own, name) ?? own.text];
+  const seen = new Set([name]);
+  for (let at = 0; at < texts.length && texts.length < MOST_BODIES; at++) {
+    for (const [, called, given] of texts[at]!.matchAll(USED)) {
+      const next = called ?? given!;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      const here = bodyIn(own, next);
+      const found = here === undefined ? others().flatMap((f) => bodyIn(f, next) ?? []) : [here];
+      if (found.length <= MOST_PLACES) texts.push(...found);
+    }
+  }
+  return texts.join("\n");
+}

@@ -1,0 +1,68 @@
+// The rewrite as one function: the command line and the MCP tool give it the
+// same arguments and print the same text.
+
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { currentKeyValues } from "../config.js";
+import { redact, redactValue } from "../redact.js";
+import type { CommandContext } from "../toolkit-cli/command.js";
+import { type ProgressLine, progressLine } from "../toolkit-cli/gate-progress.js";
+import { CliStop } from "../toolkit-cli/shared.js";
+import type { Answer } from "./answer.js";
+import { type BriefArgs, brief } from "./brief.js";
+import { check } from "./check.js";
+import { checkAll } from "./finish.js";
+import { block, next, note, status } from "./progress.js";
+import { type StartArgs, start } from "./start.js";
+import { HOME, logCommand, openRewrite } from "./state.js";
+
+export interface RewriteArgs extends Partial<StartArgs>, BriefArgs {
+  action: "start" | "next" | "brief" | "check" | "status" | "note" | "block";
+  /** `check`: the whole port and the finished program. */
+  all?: boolean;
+  /** `next`: how many packages it names. */
+  count?: number;
+  /** `note`. */
+  text?: string;
+  /** `block`. */
+  why?: string;
+}
+
+export async function rewriteTool(args: RewriteArgs, ctx: CommandContext): Promise<Answer> {
+  const line = progressLine(ctx.io.err, process.stderr.isTTY === true && ctx.env.TERM !== "dumb");
+  const began = Date.now();
+  let dir = args.action === "start" ? join(resolve(ctx.cwd, args.repo ?? "."), HOME) : undefined;
+  let answer: Answer;
+  try {
+    answer = await run(args, ctx, line, (found) => (dir = found));
+  } catch (error) {
+    if (!(error instanceof CliStop)) throw error;
+    answer = { exitCode: error.exitCode, text: `rewa rewrite ${args.action}: ${error.message}\n`, json: { error: error.message } };
+  } finally {
+    line.end();
+  }
+  // What a program printed may hold a key of this computer. A brief has only declarations, where `authorization: string` is none.
+  if (args.action === "check") answer = { ...answer, text: redact(answer.text, currentKeyValues()), json: redactValue(answer.json, currentKeyValues()) };
+  if (dir !== undefined && existsSync(join(dir, "plan.json"))) logCommand(dir, { command: [args.action, args.all === true ? "--all" : args.package].filter((w) => w !== undefined).join(" "), exit: answer.exitCode, result: answer.text.split("\n")[0]!, ms: Date.now() - began });
+  return answer;
+}
+
+async function run(args: RewriteArgs, ctx: CommandContext, line: ProgressLine, opened: (dir: string) => void): Promise<Answer> {
+  if (args.action === "start") return start(ctx, args as StartArgs, line);
+  const r = openRewrite(ctx.cwd, args.repo);
+  opened(r.dir);
+  switch (args.action) {
+    case "next":
+      return next(ctx, r, args);
+    case "brief":
+      return brief(ctx, r, args);
+    case "check":
+      return args.all === true ? checkAll(ctx, r, args, line) : check(ctx, r, args, line);
+    case "status":
+      return status(ctx, r);
+    case "note":
+      return note(ctx, r, args);
+    case "block":
+      return block(ctx, r, args);
+  }
+}

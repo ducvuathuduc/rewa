@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { scanProject } from "../../src/rewrite/scan.js";
@@ -58,6 +59,30 @@ describe("what a file uses", () => {
 });
 
 describe("what is no source of the program", () => {
+  it("leaves out what a build made from src and what Git ignores, and still finds the program", () => {
+    const files = {
+      "package.json": JSON.stringify({ name: "serve", bin: { serve: "./lib/cli/run.js" }, main: "./lib/index.js" }),
+      "src/cli/run.js": "import { a } from '../a';\nconsole.log(a);\n",
+      "src/a.js": "export const a = 1;\n",
+      "src/index.js": "export * from './a';\n",
+      "lib/cli/run.js": "const { a } = require('../a');\nconsole.log(a);\n",
+      "lib/a.js": "exports.a = 1;\n",
+      "lib/index.js": "module.exports = require('./a');\n",
+    };
+    const compiled = scan(files);
+    expect(compiled.files.map((f) => [f.path, f.starts])).toEqual([["src/a.js", undefined], ["src/cli/run.js", true], ["src/index.js", undefined]]);
+    expect(compiled.leftOut.map((l) => l.why)).toContain("these are compiled from the files in src");
+    // A lib folder of its own has other names than src.
+    const own = scan({ "package.json": "{}", "src/a.js": "export const a = 1;\n", "lib/b.js": "exports.b = 1;\n", "lib/c.js": "exports.c = 1;\n" });
+    expect(own.files.map((f) => f.path)).toEqual(["lib/b.js", "lib/c.js", "src/a.js"]);
+    const root = project({ ".gitignore": "gen/\n", "package.json": "{}", "index.js": "exports.a = 1;\n", "gen/b.js": "exports.b = 1;\n" });
+    made.push(root);
+    execFileSync("git", ["init", "-q", "."], { cwd: root });
+    const ignored = scanProject(root);
+    expect(ignored.files.map((f) => f.path)).toEqual(["index.js"]);
+    expect(ignored.leftOut).toEqual([{ path: "gen/b.js", files: 1, why: "Git ignores these files: they are built from others or belong to this computer" }]);
+  });
+
   it("sorts tests, pages, tools, settings and generated code out", () => {
     const p = scan({
       "package.json": '{ "name": "shop" }',

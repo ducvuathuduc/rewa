@@ -4,6 +4,7 @@
 // an HTTP service, pages). Files are only read. Nothing here runs or needs a
 // compiler, so a project of any size and state can be scanned.
 
+import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { KITS } from "../adapters/lang/kits.js";
@@ -58,6 +59,32 @@ function skipped(root: string, path: string, beside: readonly string[]): boolean
   if (name === "env" || name === "venv") return existsSync(join(root, path, "pyvenv.cfg"));
   return OUTPUT_DIRS.has(name) && !/(^|\/)src\//.test(path);
 }
+/** The files that Git keeps or would keep; undefined outside a repository, or when Git ignores the whole folder. */
+function keptByGit(root: string): ((path: string) => boolean) | undefined {
+  try {
+    const out = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 2 ** 28, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    const kept = new Set(out.split("\0"));
+    // A submodule is one entry of the list: its files are part of the project.
+    const modules = existsSync(join(root, ".gitmodules")) ? [...readFileSync(join(root, ".gitmodules"), "utf8").matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)].map((m) => `${m[1]!}/`) : [];
+    return kept.size < 2 ? undefined : (path) => kept.has(path) || modules.some((m) => path.startsWith(m));
+  } catch {
+    return undefined;
+  }
+}
+
+const COMPILED = /^((?:.*\/)?)(?:lib|es|esm|cjs|umd|commonjs|module)\/(.+)\.[cm]?js$/;
+/** The source that a compiled script was made from: `src/cli/run.ts` for `lib/cli/run.js`. */
+const sourceOf = (path: string, has: (path: string) => boolean): string | undefined => {
+  const m = COMPILED.exec(path);
+  return m === null ? undefined : ["ts", "tsx", "mts", "js", "jsx", "mjs", "coffee"].map((end) => `${m[1]}src/${m[2]}.${end}`).find(has);
+};
+
+/** Scripts in `lib` that a build made from `src`: most files there have the same name in both. */
+function compiled(paths: readonly string[], has: (path: string) => boolean): Set<string> {
+  const folders = groupBy(paths.filter((p) => COMPILED.test(p)), (p) => p.slice(0, p.length - COMPILED.exec(p)![2]!.length - posix.extname(p).length));
+  return new Set([...folders.values()].flatMap((all) => (all.filter((p) => sourceOf(p, has) !== undefined).length * 10 >= all.length * 6 ? all : [])));
+}
+
 /** Scripts and settings of the build, not part of the program. */
 const TOOLING = /(^|\/)(?:[\w.-]+\.config\.[cm]?[jt]s|[Gg]runtfile\.\w+|[Gg]ulpfile\.\w+|[Jj]akefile\.\w+|setup\.py|conftest\.py|build\.rs|noxfile\.py|Rakefile|Makefile\.\w+|package-info\.java|module-info\.java)$|\.d\.[cm]?ts$|\.min\.js$/;
 const TOOL_DIR = /(^|\/)(?:scripts|tools|benchmarks?|benchsuite|fuzz(?:ing)?|examples?|samples?|docs?|demos?|_*fixtures?_*|_*mocks?_*)\//;
@@ -115,6 +142,7 @@ export function scanProject(root: string, except: readonly string[] = []): Proje
     // Pages and pictures of the tests, the examples and the manual are no part of the program.
     if (!/(?:^|\/)(?:tests?|__tests__|specs?|e2e|testdata)\//.test(before(path)) && !TOOL_DIR.test(before(path))) assets.set(dir, (assets.get(dir) ?? 0) + 1);
   };
+  const kept = keptByGit(root);
   let left = MAX_FILES;
   const visit = (dir: string, depth: number): void => {
     const entries = readdirSync(join(root, dir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
@@ -126,6 +154,10 @@ export function scanProject(root: string, except: readonly string[] = []): Proje
         continue;
       }
       if (!e.isFile() || e.name.startsWith(".")) continue;
+      if (kept?.(path) === false) {
+        if (languageOf(path) !== undefined) leave(path, "Git ignores these files: they are built from others or belong to this computer");
+        continue;
+      }
       if (left-- <= 0) throw new Error(`the project has more than ${MAX_FILES.toLocaleString("en-US")} files; run REWA in one of its folders`);
       const manifest = MANIFEST.test(e.name);
       const language = languageOf(path);
@@ -146,6 +178,10 @@ export function scanProject(root: string, except: readonly string[] = []): Proje
     }
   };
   visit("", 0);
+  for (const path of compiled([...texts.keys()], (p) => texts.has(p))) {
+    leave(path, "these are compiled from the files in src");
+    texts.delete(path);
+  }
 
   const program = [...texts.keys()].filter((p) => !tooling(p) && !inTests(languageOf(p)!, p));
   for (const p of texts.keys()) if (tooling(p) && !inTests(languageOf(p)!, p) && !/\.d\.[cm]?ts$|-info\.java$/.test(p)) leave(p, "these help the developers of the project, users do not get them");
@@ -153,7 +189,7 @@ export function scanProject(root: string, except: readonly string[] = []): Proje
   const uses = createResolver(texts, manifests, new Set(program));
   const found = new Map(program.map((path) => [path, uses(path)]));
   const used = new Set([...found].flatMap(([path, { files }]) => files.filter((f) => f !== path)));
-  const listed = new Set([...manifests].filter(([p]) => posix.basename(p) === "package.json").flatMap(([p, text]) => Object.values(commandsOf(looseJson(text))).map((f) => posix.join(posix.dirname(p), String(f)))));
+  const listed = new Set([...manifests].filter(([p]) => posix.basename(p) === "package.json").flatMap(([p, text]) => Object.values(commandsOf(looseJson(text))).map((f) => posix.join(posix.dirname(p), String(f))).map((f) => (texts.has(f) ? f : (sourceOf(f.replace(/(^|\/)(?:dist|build|out)\//, "$1lib/"), (s) => texts.has(s)) ?? f)))));
   const files = program.map((path): SourceFile => {
     const language = languageOf(path)!.id;
     const text = texts.get(path)!;

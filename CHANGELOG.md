@@ -8,6 +8,7 @@
 - **A wrong port of a Rust original could pass** when only one variant of an enum was wrong and that variant has named fields. REWA could not make such a value. Now it tries every variant.
 - Methods of a Rust type that REWA cannot create are named as not checked.
 - When no input of one form could be used, such as one kind of object, the result names that form and is incomplete instead of passed.
+- `rewa rewrite` planned a project twice when a `lib` folder held the compiled form of `src`. It now leaves out compiled files and files that Git ignores.
 - Calls with keyword arguments in the tests of a Python original are used as inputs.
 - A port of a Python original in TypeScript or Go can use the usual error names of its language for ten more kinds of errors.
 

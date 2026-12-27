@@ -130,9 +130,9 @@ A library of nine functions, written by hand in each language. Each pair gets a 
 | Language pairs | 110 |
 | Right ports that passed | 110 of 110 |
 | Wrong ports that passed | 0 |
-| Planted mistakes that REWA named | 972 of 981 |
-| Compared calls | 583,679 |
-| Median time for nine functions | 29.3 s |
+| Planted mistakes that REWA named | 990 of 990 |
+| Compared calls | 983,093 |
+| Median time for nine functions | 22.4 s |
 
 Limits: nine small functions, written by the authors of REWA, on Windows only. [Method and results](bench/language-matrix/README.md)
 

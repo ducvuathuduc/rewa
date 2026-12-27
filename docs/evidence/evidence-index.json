@@ -3387,7 +3387,7 @@
     },
     {
       "id": "rewa.matrix.cases",
-      "number": "583679",
+      "number": "983093",
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "languageMatrix.cases"
@@ -3415,14 +3415,14 @@
     },
     {
       "id": "rewa.matrix.caught",
-      "number": "972",
+      "number": "990",
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "languageMatrix.wrong.caught"
     },
     {
       "id": "rewa.matrix.planted",
-      "number": "981",
+      "number": "990",
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "languageMatrix.wrong.functions"

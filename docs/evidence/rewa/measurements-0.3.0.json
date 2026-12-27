@@ -7,14 +7,14 @@
   "languageMatrix": {
     "from": "bench/language-matrix/results/2026-12-27.json",
     "pairs": 110,
-    "cases": 583679,
+    "cases": 983093,
     "right": {
       "passed": 110
     },
     "wrong": {
       "passed": 0,
-      "caught": 972,
-      "functions": 981
+      "caught": 990,
+      "functions": 990
     }
   },
   "gateAccuracy": {

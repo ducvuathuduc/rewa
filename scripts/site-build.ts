@@ -672,7 +672,7 @@ export function main(
         { path: join(outDir, "llms.txt"), content: docs.llmsTxt },
         { path: join(outDir, "llms-full.txt"), content: docs.pages.map(page => {
           const source = sources.find(s => s.slug === page.slug)!;
-          const body = parseFrontMatter(source.markdown).body.trim();
+          const body = parseFrontMatter(source.markdown).body.replace(ANCHOR_RE, "").trim();
           // The full text lives at the site root, outside each guide's URL.
           const linked = body.replace(/\]\((\.\.?\/[^)\s]+)\)/g, (_, href: string) => `](${new URL(href, page.url).href})`);
           return page.url + "\n\n" + linked;

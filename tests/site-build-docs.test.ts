@@ -51,6 +51,7 @@ describe("REWA homepage", () => {
     for (const page of ["install", "getting-started", "gate", "limits", "benchmark"]) expect(home).toContain(`href="docs/${page}/"`);
     expect(home).toContain('href="llms.txt"');
     expect(home).toContain('href="llms-full.txt"');
+    expect(readFileSync("site/llms-full.txt", "utf8")).not.toContain("<!--@");
     expect(load("site/docs-src/getting-started.md")).toContain("npx -y rewa-agents demo");
     expect(DEFAULT_BASE_URL).toBe("https://preview.twinport.pages.dev");
   });

@@ -10,9 +10,9 @@ Does `rewa gate` work for every pair of languages? Each pair gets a right port, 
 | Right ports that passed | 110 of 110 |
 | Functions that matched in the right ports | 990 of 990 |
 | Wrong ports that passed | 0 |
-| Planted mistakes that REWA named | 972 of 981 |
-| Compared calls | 583,679 |
-| Median time for one gate of nine functions | 29.3 s |
+| Planted mistakes that REWA named | 990 of 990 |
+| Compared calls | 983,093 |
+| Median time for one gate of nine functions | 22.4 s |
 
 The times come from a 20-core Windows laptop with five gates at a time. The result files are in `results/`.
 

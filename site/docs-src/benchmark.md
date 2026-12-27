@@ -17,9 +17,9 @@ We wrote a sample library of nine functions by hand in each language. A second c
 | Right ports that passed | 110<!--@rewa.matrix.right-passed--> of 110<!--@rewa.matrix.pairs--> |
 | Functions that matched in the right ports | 990 of 990 |
 | Wrong ports that passed | 0<!--@rewa.matrix.wrong-passed--> |
-| Planted mistakes that were named | 972<!--@rewa.matrix.caught--> of 981<!--@rewa.matrix.planted--> |
-| Compared calls | 583,679<!--@rewa.matrix.cases--> |
-| Median time for nine functions | 29.3 s |
+| Planted mistakes that were named | 990<!--@rewa.matrix.caught--> of 990<!--@rewa.matrix.planted--> |
+| Compared calls | 983,093<!--@rewa.matrix.cases--> |
+| Median time for nine functions | 22.4 s |
 
 The runs used five checks at a time on a 20-core Windows laptop.
 

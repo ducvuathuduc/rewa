@@ -125,9 +125,9 @@ Một thư viện chín hàm, viết tay bằng từng ngôn ngữ. Mỗi cặp 
 | Số cặp ngôn ngữ | 110 |
 | Bản port đúng được cho qua | 110 trên 110 |
 | Bản port sai lọt qua | 0 |
-| Lỗi cài sẵn được REWA nêu tên | 972 trên 981 |
-| Số lời gọi đã so | 583,679 |
-| Thời gian trung vị cho chín hàm | 29.3 giây |
+| Lỗi cài sẵn được REWA nêu tên | 990 trên 990 |
+| Số lời gọi đã so | 983,093 |
+| Thời gian trung vị cho chín hàm | 22.4 giây |
 
 Giới hạn: chỉ chín hàm nhỏ, do chính tác giả REWA viết, và chỉ đo trên Windows. [Cách đo và kết quả](bench/language-matrix/README.md)
 

@@ -44,4 +44,4 @@ Exit codes: 0 passed, 1 a flow differs, 3 something could not be compared. Canva
 
 React to SolidJS: a component body runs once, destructured props lose reactivity, effects run at another time and list keys become `<For>`.
 
-A pass prints a receipt for `rewa web verify --receipt <receipt>`. The MCP tool `web_check` does step 3 with `config`.
+A pass prints a receipt for `rewa web verify --receipt <receipt>`. The MCP tool `compare` does step 3 with `config`.

@@ -37,8 +37,8 @@ export interface McpArgs {
 
 export function usage(): string {
   return `Usage: ${NAME} [--approve] [--tools core|all] [--runs-dir <dir>] [--max-parallel <n>] [--help]\n\n`
-    + "  --approve         Allow the tools that run code (gate, app_replay, web_check and, with --tools all, record, replay, fuzz, review, guard, project, check and selftest).\n"
-    + "  --tools <set>     core (default): plan, gate, app_replay, web_check and doctor. all: every tool.\n"
+    + "  --approve         Allow the tools that run code (rewrite, gate, compare and, with --tools all, record, replay, fuzz, review, guard, project, check, app_replay, web_check and selftest).\n"
+    + "  --tools <set>     core (default): rewrite, plan, gate, compare and doctor. all: every tool.\n"
     + "  --uuid-go-root <dir>  Allow the fixed UUID verification in this trusted checkout only.\n"
     + "  --go-project <dir> <digest>  Trust this checkout at this source digest: gate may run it and the port inside it.\n"
     + "  --runs-dir <dir>  Directory for session logs, engine runs and review receipts.\n"

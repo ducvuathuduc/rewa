@@ -45,7 +45,7 @@ export const GATE_SKILLS: readonly GateSkill[] = Object.freeze([
     template: "rewa-port.md.tmpl",
     editsFiles: true,
     compatibility: "Requires Node.js 22 or later and the compiler or runtime of both languages.",
-    references: ["apps", "web"],
+    references: ["apps", "servers", "web"],
   },
   {
     slug: "gate",

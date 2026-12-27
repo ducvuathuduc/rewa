@@ -52,7 +52,7 @@ function capture(argv: string[]): { code: number; out: string; err: string } {
   return { code: runGenerator(argv, io), out, err };
 }
 
-const PAGES = [...catalogTargets().map((t) => `rewa-port/references/${t.id}`), "rewa-port/references/apps", "rewa-port/references/web", "rewa-gate/references/receipts", "rewa-gate/references/projects"];
+const PAGES = [...catalogTargets().map((t) => `rewa-port/references/${t.id}`), "rewa-port/references/apps", "rewa-port/references/servers", "rewa-port/references/web", "rewa-gate/references/receipts", "rewa-gate/references/projects"];
 const FILE_COUNT = GATE_SKILLS.length + PAGES.length + ROLES.length;
 
 describe("Catalog_Generator determinism (Req 17.4)", () => {
@@ -207,6 +207,7 @@ describe("Catalog render failures (Req 17.9)", () => {
       'templates/skills/x.md.tmpl: parameter "missing"',
     );
     expect(() => renderTemplate("a {{ok}} {{ b", { ok: "1" }, "t")).toThrow(CatalogRenderError);
+    expect(renderTemplate("{{ok}} \\{\\{id\\}\\}", { ok: "1" }, "t")).toBe("1 {{id}}");
   });
 
   it("exits 1, names the template and parameter, and leaves the output directory unchanged", () => {

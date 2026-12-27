@@ -15,6 +15,8 @@ import { findWebPair } from "./pairs.js";
 
 export const WEB_SCHEMA = "rewa.web/1";
 export const FLOWS_SCHEMA = "rewa.web-flows/1";
+const EXAMPLE_FLOWS = `{"schema":"${FLOWS_SCHEMA}","flows":[{"name":"login","steps":[{"goto":"/"},{"click":{"role":"button","name":"Sign in"}},{"snapshot":"signed-in"}]}]}`;
+export const EXAMPLE_WEB_CONFIG = `{"schema":"${WEB_SCHEMA}","source":{"serve":{"name":"original","run":["npm","start"],"ready":"http://localhost:3000/"}},"candidate":{"serve":{"name":"port","run":["npm","start","--prefix","port"],"ready":"http://localhost:3001/"}},"flows":"flows.json"}, with the steps in flows.json: ${EXAMPLE_FLOWS}`;
 /** The app normalizers that apply to page text; `crlf` has no meaning in a page. */
 export const WEB_NORMALIZERS = ["timestamps", "uuids"] as const;
 export type WebNormalizer = (typeof WEB_NORMALIZERS)[number];
@@ -303,7 +305,7 @@ export function loadWebConfig(path: string): WebConfig {
   const parsed = configShape.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `/${i.path.join("/")}: ${i.message}`).join("; ");
-    throw new WebUsageError(`${file} is not a ${WEB_SCHEMA} configuration: ${issues}`);
+    throw new WebUsageError(`${file} is not a ${WEB_SCHEMA} configuration: ${issues}. A complete one: ${EXAMPLE_WEB_CONFIG}`);
   }
   const c = parsed.data;
   if (c.pair !== undefined) findWebPair(c.pair);

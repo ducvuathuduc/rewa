@@ -109,7 +109,7 @@ export interface CallOptions {
 /**
  * Progress of one call. Every value is higher than the one before, as MCP
  * requires: a gate counts functions and adds a thousandth for each quiet
- * interval, any other call counts seconds.
+ * interval, and so does a call that says what it does. Any other call counts seconds.
  */
 export function callProgress(name: string, send: SendProgress, everyMs = PROGRESS_MS): { told(p: ToolProgress): void; stop(): void } {
   const started = Date.now();
@@ -118,15 +118,15 @@ export function callProgress(name: string, send: SendProgress, everyMs = PROGRES
   const step = (): number => Number((last + 0.001).toFixed(3));
   const timer = setInterval(() => {
     const s = Math.round((Date.now() - started) / 1000);
-    if (now !== undefined && step() > now.total) return;
-    last = name === "gate" ? step() : s;
-    send({ progress: last, ...(now === undefined ? {} : { total: now.total }), message: now === undefined ? `${name} running for ${s} s` : `${now.message} (${s} s)` });
+    if (now?.total !== undefined && step() > now.total) return;
+    last = name === "gate" || now !== undefined ? step() : s;
+    send({ progress: last, ...(now?.total === undefined ? {} : { total: now.total }), message: now === undefined ? `${name} running for ${s} s` : `${now.message} (${s} s)` });
   }, everyMs);
   return {
     told(p) {
       now = p;
-      last = Math.max(p.progress, step());
-      send({ progress: last, total: p.total, message: p.message });
+      last = Math.max(p.progress ?? 0, step());
+      send({ progress: last, ...(p.total === undefined ? {} : { total: p.total }), message: p.message });
     },
     stop: () => clearInterval(timer),
   };
@@ -274,7 +274,7 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
       ignoredApprovalFields: outcome.ignoredApprovalFields,
       fields: errors.map((e) => e.field),
       ...(typeof r.verdict === "string" ? { verdict: r.verdict } : {}),
-      ...((name === "review" || name === "project" || name === "check" || name === "verify" || name === "selftest" || name === "app_replay" || name === "web_check" || name === "gate") && typeof r.decision === "string" ? { decision: r.decision } : {}),
+      ...((name === "review" || name === "project" || name === "check" || name === "verify" || name === "selftest" || name === "app_replay" || name === "web_check" || name === "compare" || name === "gate") && typeof r.decision === "string" ? { decision: r.decision } : {}),
       ...(typeof r.divergenceCount === "number" ? { divergenceCount: r.divergenceCount } : {}),
       ...(typeof r.reportPath === "string" && name !== "parity_report" ? { reportPath: r.reportPath } : {}),
     });

@@ -30,4 +30,4 @@ Originals: typescript, python, javascript, java, kotlin, csharp, php, ruby, rust
 - More than 100 functions: allow 10 minutes.
 - `rewa` is not on PATH: write `npx -y rewa-agents`. The MCP tools `plan` and `gate` do steps 1 and 3.
 
-Read one page when you need it: `references/<target>.md` (rules and traps of that language), `references/apps.md` (command-line programs), `references/web.md` (web apps). A receipt that another person can replay: the `rewa-gate` Skill.
+Read one page when you need it: `references/<target>.md` (rules and traps of that language), `references/apps.md` (command-line programs), `references/servers.md` (web servers), `references/web.md` (web apps). A receipt that another person can replay: the `rewa-gate` Skill.

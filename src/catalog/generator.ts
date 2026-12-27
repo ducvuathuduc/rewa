@@ -100,7 +100,7 @@ export interface GenerateOptions {
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g;
 
-/** Replace every `{{key}}`. A key with no value, or an empty value, throws. */
+/** Replace every `{{key}}`. A key with no value, or an empty value, throws. `\\{\\{id\\}\\}` stands for the text `{{id}}`. */
 export function renderTemplate(text: string, params: Readonly<Record<string, string>>, template: string): string {
   const out = normalizeEol(text).replace(PLACEHOLDER, (_m, key: string) => {
     const value = Object.prototype.hasOwnProperty.call(params, key) ? params[key] : undefined;
@@ -114,7 +114,7 @@ export function renderTemplate(text: string, params: Readonly<Record<string, str
     const line = out.slice(0, stray.index).split("\n").length;
     throw new CatalogRenderError(template, stray[0], `malformed placeholder on line ${line}`);
   }
-  return out;
+  return out.replaceAll("\\{\\{", "{{").replaceAll("\\}\\}", "}}");
 }
 
 function normalizeEol(text: string): string {
@@ -135,8 +135,8 @@ export const GATE_RULE_TEMPLATE = [
 /** The last lines of the main Skill: which page or help text holds the rest. */
 const DETAILS = {
   pages:
-    "Read one page when you need it: `references/<target>.md` (rules and traps of that language), `references/apps.md` (command-line programs), `references/web.md` (web apps). A receipt that another person can replay: the `{{gateSkill}}` Skill.",
-  help: "A command-line program: `{{cli}} app replay --help`. A web app: `{{cli}} web check --help`. A Node.js upgrade: `{{cli}} upgrade --help`.",
+    "Read one page when you need it: `references/<target>.md` (rules and traps of that language), `references/apps.md` (command-line programs), `references/servers.md` (web servers), `references/web.md` (web apps). A receipt that another person can replay: the `{{gateSkill}}` Skill.",
+  help: "A command-line program: `{{cli}} app replay --help`. A web server: `{{cli}} http check --help`. A web app: `{{cli}} web check --help`. A Node.js upgrade: `{{cli}} upgrade --help`.",
 };
 
 function readTemplate(templatesDir: string, sub: "skills" | "skills/references" | "agents", file: string): { text: string; label: string } {

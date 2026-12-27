@@ -17,7 +17,7 @@ import { findCommand, parseFlags } from "../../src/toolkit-cli/command.js";
 
 const DiscoverResult = z.object({ supportedVersions: z.array(z.string()), resultType: z.string(), serverInfo: z.object({ name: z.string(), version: z.string() }) });
 
-const WRITE_TOOLS = ["record", "replay", "fuzz", "gate", "review", "guard", "project", "check", "selftest", "app_replay", "web_check"];
+const WRITE_TOOLS = ["rewrite", "compare", "record", "replay", "fuzz", "gate", "review", "guard", "project", "check", "selftest", "app_replay", "web_check"];
 
 let dir: string;
 let runs: string;
@@ -85,6 +85,12 @@ describe("tool metadata", () => {
 
   it("prints commands the CLI accepts for every tool that needs approval", () => {
     const calls: [ToolName, Record<string, unknown>][] = [
+      ["rewrite", { action: "check", package: "cart", repoRoot: "src" }],
+      ["rewrite", { action: "check", all: true }],
+      ["compare", { config: "rewa.http.json" }],
+      ["compare", { config: "rewa.web.json" }],
+      ["compare", { config: "rewa.app.json" }],
+      ["compare", { config: "rewa.app.json", speed: true }],
       ["gate", { portDir: "port", repoRoot: "src", unit: "src/a.ts#add", tracePath: "t.jsonl", seed: 3, configPath: "c.json", pair: "typescript->go" }],
       ["record", { pair: "typescript->go", unit: "src/a.ts#add", configPath: "c.json", fixturePath: "f.jsonl" }],
       ["replay", { pair: "typescript->go", unit: "src/a.ts#add", tracePath: "t.jsonl", portDir: "port" }],
@@ -98,7 +104,7 @@ describe("tool metadata", () => {
       ["selftest", {}],
     ];
     for (const d of ["port", "src", "rec", "runs"]) mkdirSync(join(dir, d), { recursive: true });
-    for (const f of ["t.jsonl", "c.json", "f.jsonl", "rewa.app.json", "rewa.web.json", "h.json", "m.json"]) writeFileSync(join(dir, f), "{}");
+    for (const f of ["t.jsonl", "c.json", "f.jsonl", "rewa.app.json", "rewa.web.json", "rewa.http.json", "h.json", "m.json"]) writeFileSync(join(dir, f), "{}");
     for (const [name, args] of calls) {
       const command = toolCommand(name, args)!;
       expect(command, name).toMatch(/^npx -y rewa-agents /);

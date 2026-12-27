@@ -77,6 +77,16 @@ import { WebUsageError } from "../rewa/web/config.js";
 import { WebRefusal } from "../rewa/web/browser.js";
 import { WEB_PAIRS } from "../rewa/web/pairs.js";
 import { homedir } from "node:os";
+import { rewriteTool } from "../rewrite/tool.js";
+import { checkHttp } from "../rewa/http/check.js";
+import { EXAMPLE_HTTP_CONFIG, HTTP_SCHEMA } from "../rewa/http/config.js";
+import { APP_SCHEMA } from "../rewa/app/config.js";
+import { EXAMPLE_WEB_CONFIG, WEB_SCHEMA } from "../rewa/web/config.js";
+import { appReplayCommand } from "../toolkit-cli/commands/app.js";
+import { httpCheckCommand } from "../toolkit-cli/commands/http.js";
+import { measureCommand } from "../toolkit-cli/commands/measure.js";
+import { webCheckCommand } from "../toolkit-cli/commands/web.js";
+import type { CommandContext, CommandSpec } from "../toolkit-cli/command.js";
 import type { GuardAction, GuardDecision } from "../types.js";
 import type { ProposedAction, ToolStatus } from "./session-log.js";
 
@@ -112,12 +122,36 @@ export const toolOutputSchema = () => z.object(TOOL_OUTPUT_SHAPE).passthrough();
 
 /** Server instructions sent at initialize: the gate loop an agent should follow. */
 export const SERVER_INSTRUCTIONS =
-  "REWA runs a port and its original on the same inputs and shows each call that differs. Write the whole port first, " +
-  "then call gate with portDir: one call checks every public function. Fix every listed difference, then call gate again. " +
-  "Stop when accepted is true. Use app_replay for a command-line program and web_check for a web app. Report everything " +
+  "REWA rewrites software in another language and compares it with the original. Whole project: call rewrite with action start and " +
+  "give each package to one sub-agent. One library or function: write all of it, then call gate with portDir. Fix every listed difference, " +
+  "then call gate again. Stop when accepted is true. Finished program, web server or web app: compare. Report everything " +
   "under notChecked as unchecked, never as correct. If a tool answers that approval is required, follow its next field.";
 
 export const TOOL_SCHEMAS = {
+  rewrite: {
+    title: "Rewrite a whole project",
+    annotations: WRITES,
+    description: "Rewrite a whole project in another language, one package for each writer. start plans it and creates the new project. next names the packages that can be written now. brief gives a writer everything for one package. check compares that package with the original, and with all=true the finished program. The answers name terminal commands: `rewrite check cart` is also this tool with action check and package cart.",
+    shape: {
+      action: z.enum(["start", "next", "brief", "check", "status", "note", "block"]),
+      to: str("start: the new language, for example rust or go.").optional(),
+      only: str("start: one folder of the project, for example one part of a large one.").optional(),
+      package: str("brief, check, block: a package as next names it.").optional(),
+      all: z.boolean().describe("check: the whole new project and the finished program.").optional(),
+      text: str("note: a decision that every writer has to follow. block: what is in the way.").optional(),
+      again: z.boolean().describe("brief: a package that somebody has begun. start: plan anew.").optional(),
+      repoRoot: str("The project. Default: the server's working directory.").optional(),
+    },
+  },
+  compare: {
+    title: "Compare a finished program, web server or web app",
+    annotations: WRITES,
+    description: "Compare a finished program, web server or web app with the original, in any two languages. Its configuration says which: rewa.app/1 compares exit code, output and files; rewa.http/1 status, headers, cookies, bodies and files; rewa.web/1 the pages in Chromium. The first call also records the original. accepted: true is the only pass.",
+    shape: {
+      config: str("JSON file you write in the working directory, such as rewa.http.json. Without it the answer shows a complete example. Its commands run as written."),
+      speed: z.boolean().describe("true: when it passes, also compare time, memory and size. Not for web pages.").optional(),
+    },
+  },
   list_pairs: {
     title: "List language pairs",
     annotations: READ_ONLY,
@@ -333,7 +367,7 @@ export const TOOL_SCHEMAS = {
     annotations: WRITES,
     description: "Check a web app against its port in Chromium: run the same user flows on both and compare page text, structure, URL, API calls and page errors. The first call also records the original. accepted=true is the only pass.",
     shape: {
-      config: str("rewa.web/1 JSON file in the working directory; `rewa web record --help` shows one. Its commands run as written."),
+      config: str(`rewa.web/1 JSON file in the working directory, for example ${EXAMPLE_WEB_CONFIG}. Its commands run as written.`),
       recorded: str("Record folder. Default: .rewa/web-record next to the configuration; delete it to record again after the original changed.").optional(),
     },
   },
@@ -341,13 +375,13 @@ export const TOOL_SCHEMAS = {
 
 export type ToolName = keyof typeof TOOL_SCHEMAS;
 
-export const TOOL_NAMES: readonly ToolName[] = ["list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay", "web_check"];
+export const TOOL_NAMES: readonly ToolName[] = ["rewrite", "compare", "list_pairs", "plan", "record", "replay", "fuzz", "gate", "parity_report", "audit_verify", "evidence_check", "review", "handoff", "project", "guard", "check", "verify", "evidence_show", "doctor", "selftest", "app_replay", "web_check"];
 
 /** What a server offers unless it is started with --tools all: one call per kind of check, so little of an agent's context goes to tool texts. */
-export const CORE_TOOLS: readonly ToolName[] = ["plan", "gate", "app_replay", "web_check", "doctor"];
+export const CORE_TOOLS: readonly ToolName[] = ["rewrite", "plan", "gate", "compare", "doctor"];
 
 /** Tools that answer with the text of the command line instead of JSON: it says the same in fewer tokens. */
-export const TEXT_TOOLS: readonly ToolName[] = ["plan", "gate", "doctor"];
+export const TEXT_TOOLS: readonly ToolName[] = ["rewrite", "compare", "plan", "gate", "doctor"];
 
 /** Tools that only read files (or, for verify, write only their own run directory) and need no approval. */
 export const READ_ONLY_TOOLS: readonly ToolName[] = TOOL_NAMES.filter((n) => TOOL_SCHEMAS[n].annotations.readOnlyHint);
@@ -446,8 +480,9 @@ export interface ToolContext {
 /** What a call has done so far; its worker process sends it to the server next to its audit events. */
 export interface ToolProgress {
   type: "progress";
-  progress: number;
-  total: number;
+  /** Both are missing when the call only says what it does now. */
+  progress?: number;
+  total?: number;
   message: string;
 }
 
@@ -462,6 +497,13 @@ export function gateProgressMessage(p: GateProgress): string {
 function sendProgress(p: GateProgress): void {
   if (process.env.REWA_MCP_CALL_WORKER !== "1") return;
   process.send?.({ type: "progress", progress: p.done, total: p.total, message: gateProgressMessage(p) } satisfies ToolProgress);
+}
+
+/** What a command says on its way, as the message of the next progress. */
+function sayProgress(text: string): void {
+  const message = text.trim().split("\n").at(-1)!.replace(/ \.\.\.$/, "");
+  if (message === "" || process.env.REWA_MCP_CALL_WORKER !== "1") return;
+  process.send?.({ type: "progress", message } satisfies ToolProgress);
 }
 
 /** Thrown inside a tool to stop with a blocked or failed result. */
@@ -484,14 +526,15 @@ const COMMAND: Partial<Record<ToolName, string>> = {
   check: "check", selftest: "selftest", app_replay: "app replay", web_check: "web check",
 };
 /** Commands that run code only with --approve. */
-const ASKS: readonly ToolName[] = ["plan", "record", "replay", "fuzz", "gate"];
+const ASKS: readonly ToolName[] = ["rewrite", "plan", "record", "replay", "fuzz", "gate"];
 /** Arguments whose flag has another name; undefined when the command has no such flag. */
 const FLAG: Record<string, string | undefined> = { repoRoot: "repo", configPath: "config", tracePath: "trace", fixturePath: "fixture", pool: undefined };
 
 /** A tool call as one command for a terminal; undefined when a value cannot be quoted for every shell. */
 export function toolCommand(name: ToolName, args: Readonly<Record<string, unknown>>): string | undefined {
-  const words = ["npx -y rewa-agents", COMMAND[name] ?? name];
-  for (const [key, value] of Object.entries({ ...(name === "gate" ? { repoRoot: "." } : {}), ...args } as Record<string, unknown>)) {
+  const { action, speed, ...rest } = args as { action?: string; speed?: boolean };
+  const words = ["npx -y rewa-agents", name === "rewrite" ? `rewrite ${action}` : name === "compare" ? (speed === true ? "measure" : compareCommand(String(args.config))) : COMMAND[name] ?? name];
+  for (const [key, value] of Object.entries({ ...(name === "gate" ? { repoRoot: "." } : {}), ...rest } as Record<string, unknown>)) {
     const flag = key in FLAG ? FLAG[key] : key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
     if (flag === undefined || value === false || APPROVAL_FIELD.test(key)) continue;
     const text = Array.isArray(value) ? value.join(",") : String(value);
@@ -1336,6 +1379,68 @@ const selftestTool: Handler<"selftest"> = async (call) => {
   };
 };
 
+/** A command of the command line, run here: what it prints is the answer, and its steps are the progress of the call. */
+function commandContext(call: Call, print: (text: string) => void): CommandContext {
+  return {
+    io: { out: print, err: sayProgress },
+    product: ANYWHERE,
+    cwd: call.ctx.cwd,
+    env: process.env,
+    registry: () => call.ctx.registry,
+    runsDir: call.ctx.runsDir,
+    newRunId: () => `cli-${call.ctx.nextRunId()}`,
+    services: { checkHttp },
+  };
+}
+/** The agent can type these commands without an installed `rewa`. */
+const ANYWHERE = { displayName: "REWA", cliName: "npx -y rewa-agents" };
+
+/** Stops a call that runs code when the server was started without permission. */
+function mustBeAllowed(call: Call, folder: string): void {
+  const output = resolve(call.ctx.runsDir);
+  call.propose(new Guard({ sourceDir: call.ctx.cwd, sandboxDir: output, allowedHosts: [], approved: call.ctx.approved, dryRun: false }), { kind: "write", path: join(output, folder) });
+}
+
+const rewriteProject: Handler<"rewrite"> = async (call, { action, repoRoot, text, ...rest }) => {
+  const repo = call.read(repoRoot ?? call.ctx.cwd);
+  if (!isDir(repo)) throw notFound([{ field: "repoRoot", message: `directory not found: ${repo}` }]);
+  if (action === "check") mustBeAllowed(call, "rewrite");
+  const r = await rewriteTool({ ...rest, action, repo, approve: call.ctx.approved, ...(text === undefined ? {} : action === "block" ? { why: text } : { text }) }, commandContext(call, () => undefined));
+  return { status: "ok", exitCode: r.exitCode, ...(action === "check" ? { accepted: r.exitCode === 0 } : {}), text: r.text };
+};
+
+/** What compares each kind of finished program, and a complete configuration of it. */
+const FINISHED: Record<string, { command: CommandSpec; example: string; file: RegExp }> = {
+  [HTTP_SCHEMA]: { command: httpCheckCommand, example: EXAMPLE_HTTP_CONFIG, file: /http|server|api/i },
+  [WEB_SCHEMA]: { command: webCheckCommand, example: EXAMPLE_WEB_CONFIG, file: /web|page|ui/i },
+  [APP_SCHEMA]: { command: appReplayCommand, example: EXAMPLE_CONFIG, file: /(?:)/ },
+};
+const guessed = (file: string): (typeof FINISHED)[string] => Object.values(FINISHED).find((k) => k.file.test(file))!;
+
+/** `http check` for rewa.http.json: the command for a configuration, by its name. */
+const compareCommand = (config: string): string => guessed(config.replace(/^.*[\\/]/, "")).command.name;
+
+const compareTool: Handler<"compare"> = async (call, args) => {
+  mustBeAllowed(call, "rewa-compare");
+  if (!isFile(call.read(args.config))) {
+    const { example } = guessed(args.config);
+    throw new Stop({ status: "not found", errors: [{ field: "config", message: `there is no ${args.config}. Write it first, for example ${example}` }] });
+  }
+  const config = scopedPath(call, "config", args.config, [resolve(call.ctx.cwd)], "file");
+  const kind = FINISHED[String((readJson(config, "config") as { schema?: unknown } | null)?.schema)];
+  if (kind === undefined) throw invalid([{ field: "config", message: `"schema" has to be ${Object.keys(FINISHED).join(", ")}. For example ${guessed(args.config).example}` }]);
+  let said = "";
+  const answer = (exitCode: number, text: string): ToolBody => ({ status: "ok", accepted: exitCode === 0, decision: exitCode === 0 ? "passed" : exitCode === 1 ? "failed" : exitCode === 2 ? "usage" : "incomplete", exitCode, text: `accepted: ${exitCode === 0}\n${text}` });
+  try {
+    const command = args.speed === true && kind.command !== webCheckCommand ? measureCommand : kind.command;
+    const runs = kind.command === httpCheckCommand ? {} : { "runs-dir": join(resolve(call.ctx.runsDir), "rewa-compare") };
+    return answer(await command.run({ config, ...runs }, commandContext(call, (text) => (said += text))), said);
+  } catch (e) {
+    if (e instanceof CliStop) return answer(e.exitCode, `${said}${e.message}\n`);
+    throw e;
+  }
+};
+
 /** Failed app cases returned inline by app_replay; the rest are in the report file. */
 const APP_WITNESSES = 5;
 
@@ -1421,6 +1526,8 @@ const HANDLERS: { [N in ToolName]: Handler<N> } = {
     const report = await doctorReport({ ...(args.task === undefined ? {} : { task: args.task }), home: homedir(), env: process.env, platform: process.platform });
     return { status: "ok", ...report, exitCode: report.ok ? 0 : DOCTOR_MISSING, text: doctorText(report, plain) };
   },
+  rewrite: rewriteProject,
+  compare: compareTool,
   selftest: selftestTool,
   app_replay: appReplayTool,
   web_check: webCheckTool,

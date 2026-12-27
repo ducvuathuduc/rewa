@@ -23,6 +23,7 @@ describe("commandProblems", () => {
   it("names a tool that the MCP server hides by default", () => {
     expect(commandProblems("Call the `verify` tool.")).toEqual(["the MCP server does not show the tool verify by default"]);
     expect(commandProblems("allowed-tools: mcp__rewa__generate_go_tests")).toEqual(["the MCP server does not show the tool generate_go_tests by default"]);
-    expect(commandProblems("Run `rewa verify --help`, the `gate` tool or `web_check`.")).toEqual([]);
+    expect(commandProblems("Run `rewa verify --help`, the `gate` tool or `compare`.")).toEqual([]);
+    expect(commandProblems("The MCP tool `web_check` does it.")).toEqual(["the MCP server does not show the tool web_check by default"]);
   });
 });

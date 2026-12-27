@@ -30,4 +30,4 @@ Originals: typescript, python, javascript, java, kotlin, csharp, php, ruby, rust
 - More than 100 functions: allow 10 minutes.
 - `rewa` is not on PATH: write `npx -y rewa-agents`. The MCP tools `plan` and `gate` do steps 1 and 3.
 
-A command-line program: `rewa app replay --help`. A web app: `rewa web check --help`. A Node.js upgrade: `rewa upgrade --help`.
+A command-line program: `rewa app replay --help`. A web server: `rewa http check --help`. A web app: `rewa web check --help`. A Node.js upgrade: `rewa upgrade --help`.

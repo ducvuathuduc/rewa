@@ -8,12 +8,13 @@
  * two Skills with the same bytes, and the main Skill has one reference page per
  * target language of the adapter registry.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { defaultPairs } from "../../src/adapters/index.js";
 import { loadAppConfig, loadCases } from "../../src/rewa/app/config.js";
+import { loadHttpConfig, loadRequests } from "../../src/rewa/http/config.js";
 import { loadFlows, loadWebConfig } from "../../src/rewa/web/config.js";
 
 const ROOT = resolve(__dirname, "..", "..");
@@ -110,7 +111,7 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
     expect(targets.length).toBeGreaterThan(0);
     for (const dir of SKILL_DIRS) {
       const pages = (name: string): string[] => readdirSync(join(ROOT, dir, name, "references")).sort();
-      expect(pages("rewa-port")).toEqual([...targets, "apps", "web"].map((p) => `${p}.md`).sort());
+      expect(pages("rewa-port")).toEqual([...targets, "apps", "servers", "web"].map((p) => `${p}.md`).sort());
       expect(pages("rewa-gate")).toEqual(["projects.md", "receipts.md"]);
     }
     for (const target of targets) {
@@ -120,7 +121,7 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
     }
   });
 
-  it("prints app and web configurations that the loaders accept", () => {
+  it("prints app, server and web configurations that the loaders accept", () => {
     const dir = mkdtempSync(join(tmpdir(), "rewa-pages-"));
     try {
       const file = (name: string, text: string): string => {
@@ -130,6 +131,10 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
       const [config, cases] = jsonBlocks(page("rewa-port", "apps"));
       file("cases.jsonl", cases!);
       expect(loadCases(loadAppConfig(file("rewa.app.json", config!)))).toHaveLength(1);
+      const [server, requests] = jsonBlocks(page("rewa-port", "servers"));
+      file("requests.jsonl", requests!);
+      mkdirSync(join(dir, "data"));
+      expect(loadRequests(loadHttpConfig(file("rewa.http.json", server!))).map((r) => r.name)).toEqual(["create", "read", "login", "me", "after restart"]);
       const [web, flows] = jsonBlocks(page("rewa-port", "web"));
       file("flows.json", flows!);
       expect(loadFlows(loadWebConfig(file("rewa.web.json", web!)))).toHaveLength(1);

@@ -31,4 +31,4 @@
 
 Exit codes: 0 passed, 1 a case differs, 3 something could not be compared. When a value such as a date changes on each run, name a normalizer in `normalize`. After a change to the original, run `{{cli}} app record --config rewa.app.json`.
 
-A pass prints a receipt. Another person replays it with `{{cli}} app verify --receipt <receipt>`. The MCP tool `app_replay` does step 3 with `config`.
+A pass prints a receipt. Another person replays it with `{{cli}} app verify --receipt <receipt>`. The MCP tool `compare` does step 3 with `config`. `{{cli}} measure --config rewa.app.json` compares time, memory and size.

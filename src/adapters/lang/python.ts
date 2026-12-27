@@ -29,13 +29,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import type { Canonical } from "../../engine/canonical.js";
+import { type Canonical, float } from "../../engine/canonical.js";
 import { CASE_TIME_LIMIT_MS, type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import { canonicalSchema } from "../../engine/harness-protocol.js";
 import type { Case, CanonicalType, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import type { CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, ToolchainReq } from "../types.js";
 import { marked } from "./kit.js";
 import { caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
+import { OPEN, learned, needsLearning } from "./learn.js";
 import { NearReader } from "./near.js";
 
 /** Directory of the Python harness programs (`<package root>/harness/python`). */
@@ -67,10 +68,7 @@ export const PYTHON_FLAGS = ["-B", "-X", "utf8"] as const;
 export const PYTHON_TOOL_TIMEOUT_MS = 60_000;
 
 /** Type of an un-annotated (or `Any`) parameter or return. */
-export const PYTHON_ANY: CanonicalType = {
-  t: "union",
-  of: [{ t: "null" }, { t: "bool" }, { t: "int" }, { t: "float" }, { t: "str" }],
-};
+export const PYTHON_ANY: CanonicalType = OPEN;
 
 export const PYTHON_INSTALL_HINT =
   "Install Python 3.9 or later from https://www.python.org/downloads/ and put `python` on PATH " +
@@ -146,7 +144,7 @@ const canonicalTypeSchema: z.ZodType<CanonicalType> = z.lazy(() =>
       object: z.literal(true).optional(),
       fields: z.array(z.object({ name: z.string(), type: canonicalTypeSchema, optional: z.literal(true).optional() }).strict()).optional(),
     }).strict(),
-    z.object({ t: z.literal("union"), of: z.array(canonicalTypeSchema).min(1) }).strict(),
+    z.object({ t: z.literal("union"), of: z.array(canonicalTypeSchema).min(1), open: z.literal(true).optional() }).strict(),
   ]),
 ) as z.ZodType<CanonicalType>;
 
@@ -182,6 +180,19 @@ const harvestSchema = z
 export type PythonSignatureDetail = z.output<typeof signatureSchema>;
 
 // ---------------------------------------------------------------------------
+
+/** Python takes an int wherever a float is declared: `return 0` is 0.0 for the caller, and a port has one type for both. */
+function asFloats(value: Canonical, type: CanonicalType): Canonical {
+  const members = type.t === "union" ? type.of : [type];
+  if (value.t === "int") {
+    const n = Number(value.v);
+    return members.some((m) => m.t === "float") && !members.some((m) => m.t === "int") && Number.isFinite(n) && BigInt(n) === BigInt(value.v) ? float(n) : value;
+  }
+  const t = members.find((m) => m.t === value.t);
+  if ((value.t === "list" && t?.t === "list") || (value.t === "set" && t?.t === "set")) return { ...value, v: value.v.map((x, i) => asFloats(x, (t.t === "list" ? t.items?.[i] : undefined) ?? t.of)) };
+  if (value.t !== "map" || t?.t !== "map") return value;
+  return { ...value, v: value.v.map(([k, x]): [Canonical, Canonical] => [asFloats(k, t.key), asFloats(x, t.fields?.find((f) => k.t === "str" && f.name === k.v)?.type ?? t.value)]) };
+}
 
 function checkUnitRef(unit: UnitRef): void {
   const file = unit.file;
@@ -270,10 +281,13 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
   /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
   const asRecords = (o: CaseResult, { params, returns }: UnitSignature): CaseResult => {
     if (o.kind === "missing") return o;
-    const mutated = o.mutated.map((m) => ({ ...m, value: params[m.position] === undefined ? m.value : marked(m.value, params[m.position]!.type) }));
-    return o.kind === "return" ? { ...o, value: marked(o.value, returns), mutated } : { ...o, mutated };
+    const typed = (v: Canonical, t: CanonicalType): Canonical => asFloats(marked(v, t), t);
+    const mutated = o.mutated.map((m) => ({ ...m, value: params[m.position] === undefined ? m.value : typed(m.value, params[m.position]!.type) }));
+    return o.kind === "return" ? { ...o, value: typed(o.value, returns), mutated } : { ...o, mutated };
   };
   const caseOptions: RunCaseOptions = { toolchainVars: PYTHON_ENV_VARS, parentEnv: opts.parentEnv, keyValues: opts.keyValues, timeoutMs: opts.caseTimeoutMs ?? CASE_TIME_LIMIT_MS };
+  const runCases = async (repoRoot: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]> =>
+    (await runCasesInChild(runner(repoRoot), signature, cases, pinned(env), caseOptions)).map((o) => (o === undefined ? undefined : asRecords(o, signature)));
 
   return {
     async discoverUnits(repoRoot: string): Promise<UnitRef[]> {
@@ -286,12 +300,14 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
 
     readSignatureDetail,
 
-    // `evidence` (fixture Cases) is accepted for signature compatibility only;
-    // the Python signature rules do not infer types from values.
-    async readSignature(repoRoot: string, unit: UnitRef, _evidence?: readonly Case[]): Promise<UnitSignature> {
+    async readSignature(repoRoot: string, unit: UnitRef, evidence: readonly Case[] = [], run = false): Promise<UnitSignature> {
       const d = await readSignatureDetail(repoRoot, unit);
       const params: ParamSignature[] = d.params.map((p) => (p.mutable ? { name: p.name, type: p.type, mutable: true } : { name: p.name, type: p.type }));
-      return { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns };
+      const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns };
+      if (!run || !needsLearning(signature)) return signature;
+      const own = readFileSync(join(repoRoot, d.unit.file), "utf8");
+      const { cases } = await harvestDetail(repoRoot, signature);
+      return learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...evidence, ...cases].map((c) => c.args), run: (s, list, env) => runCases(repoRoot, s, list, env) });
     },
 
     harvestDetail,
@@ -317,8 +333,6 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       return asRecords(await runCaseInChild(runner(repoRoot), signature, cs, pinned(env), caseOptions), signature);
     },
 
-    async runCases(repoRoot: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]> {
-      return (await runCasesInChild(runner(repoRoot), signature, cases, pinned(env), caseOptions)).map((o) => (o === undefined ? undefined : asRecords(o, signature)));
-    },
+    runCases,
   };
 }

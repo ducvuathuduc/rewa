@@ -26,12 +26,12 @@
 // Every Case is compared; there is no cap and no early stop (Requirements 5.3, 5.4).
 
 import type { AdapterPair, ErrorMapRow } from "../adapters/types.js";
-import type { Canonical } from "./canonical.js";
+import { type Canonical, utf8, utf8Value } from "./canonical.js";
 import { type NumericPolicy, type ValueDiff, diffValues, intBoundsFromTypeMap } from "./numeric-policy.js";
 import { TIMEOUT_KIND } from "./child-runner.js";
 import { type RunConfig, matchesMessages } from "./run-config.js";
 import { encodeCanonical } from "./trace-codec.js";
-import type { CaseOrigin, Divergence, DivergenceDetail, DivergenceKind, MutatedArg, Observation, ObservationView } from "./types.js";
+import type { CaseOrigin, Divergence, DivergenceDetail, DivergenceKind, MutatedArg, Observation, ObservationView, ObservedError } from "./types.js";
 
 export interface DifferOptions {
   /** The Adapter_Pair's Error_Map; source kinds match by exact type name (Requirement 9.5). */
@@ -60,23 +60,6 @@ export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "
   };
 }
 
-/** What a UTF-8 string holds in place of a lone surrogate. */
-const utf8 = (s: string): string => s.replace(/\p{Cs}/gu, "\ufffd");
-
-function utf8Value(c: Canonical): Canonical {
-  switch (c.t) {
-    case "str":
-      return { ...c, v: utf8(c.v) };
-    case "list":
-    case "set":
-      return { ...c, v: c.v.map(utf8Value) } as Canonical;
-    case "map":
-      return { ...c, v: c.v.map(([k, v]): [Canonical, Canonical] => [utf8Value(k), utf8Value(v)]) };
-    default:
-      return c;
-  }
-}
-
 /** The Observation as a language with UTF-8 strings can give it; the same object when nothing changes. */
 export function utf8Observation(o: Observation): Observation {
   if (!/\\ud[89a-f][0-9a-f]{2}/i.test(JSON.stringify(o))) return o;
@@ -100,10 +83,23 @@ export function normalizeStdout(s: string): string {
   return s.replace(/\r\n/g, "\n");
 }
 
-/** Target kind the Error_Map gives for a source kind (exact type name), or undefined when unmapped. */
-export function expectedTargetKind(errorMap: readonly ErrorMapRow[], sourceKind: string): string | undefined {
-  return errorMap.find((r) => r.source === sourceKind)?.target;
-}
+type ErrorName = Pick<ObservedError, "kind" | "bases" | "own">;
+
+/**
+ * The row for an error of the original. A class of the standard library that
+ * has none counts as the nearest class it extends: Date::Error is an
+ * ArgumentError. A class of the program itself keeps its own name.
+ */
+const rowFor = (errorMap: readonly ErrorMapRow[], source: ErrorName): ErrorMapRow | undefined => {
+  for (const name of [source.kind, ...(source.own === true ? [] : (source.bases ?? []))]) {
+    const row = errorMap.find((r) => r.source === name);
+    if (row !== undefined) return row;
+  }
+  return undefined;
+};
+
+/** Target kind the Error_Map gives for an error of the original, or undefined when unmapped. */
+export const expectedTargetKind = (errorMap: readonly ErrorMapRow[], source: ErrorName): string | undefined => rowFor(errorMap, source)?.target;
 
 /** What a runner calls a Rust panic. */
 const PANIC_KIND = "panic";
@@ -114,12 +110,15 @@ export const sameKind = (a: string, b: string): boolean => authoredName(a) === a
 
 /**
  * Whether a port may answer `target` where the original threw `source`: as
- * mapped, or its own class of the same name. Two runs that REWA had to stop
- * show nothing about each other, so a time limit is not such a name.
+ * mapped, a class of its own that extends one of those, or its own class of the
+ * same name. Two runs that REWA had to stop show nothing about each other, so a
+ * time limit is not such a name.
  */
-export function sameError(errorMap: readonly ErrorMapRow[], source: string, target: string): boolean {
-  const row = errorMap.find((r) => r.source === source) ?? (source === TIMEOUT_KIND ? undefined : errorMap.find((r) => r.source === "*"));
-  if (row?.target === target || row?.accepts?.includes(target) === true) return true;
+export function sameError(errorMap: readonly ErrorMapRow[], from: ErrorName, to: ErrorName): boolean {
+  const { kind: source } = from;
+  const { kind: target } = to;
+  const row = rowFor(errorMap, from) ?? (source === TIMEOUT_KIND ? undefined : errorMap.find((r) => r.source === "*"));
+  if ([target, ...(to.own === true ? (to.bases ?? []) : [])].some((name) => row?.target === name || row?.accepts?.includes(name) === true)) return true;
   // `*`: any error the port's author named, but not another one the original's language has, and not a crash.
   if (row?.accepts?.includes("*") === true && target !== PANIC_KIND && !errorMap.some((r) => r.source === target)) return true;
   return source !== TIMEOUT_KIND && (row === undefined || row.accepts !== undefined) && sameKind(source, target);
@@ -187,9 +186,9 @@ export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence 
   if (tgt.kind === "missing" || tgt.kind !== src.kind) hit("outcome", "outcome");
 
   // Errors (Requirements 9.3-9.5).
-  const expected = src.kind === "throw" ? expectedTargetKind(opts.errorMap, src.error.kind) : undefined;
+  const expected = src.kind === "throw" ? expectedTargetKind(opts.errorMap, src.error) : undefined;
   if (src.kind === "throw" && tgt.kind === "throw") {
-    if (!sameError(opts.errorMap, src.error.kind, tgt.error.kind)) hit("error kind", expected === undefined ? "unmapped error" : "error kind");
+    if (!sameError(opts.errorMap, src.error, tgt.error)) hit("error kind", expected === undefined ? "unmapped error" : "error kind");
     else if (src.error.message !== tgt.error.message && (opts.messageMatching || opts.authored?.(src.error.message))) hit("error message", "error message");
   }
 

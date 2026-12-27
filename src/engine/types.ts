@@ -30,7 +30,8 @@ export type CanonicalType =
   | { t: "set"; of: CanonicalType }
   /** `object`: a plain object (record, struct) with string keys, not a Map; `fields` are its declared properties, `omits` the optional ones that are never passed because they hold a function or another value without a form; `self`: the declared name of a type that contains itself, such as a tree, here followed a few levels down. */
   | { t: "map"; key: CanonicalType; value: CanonicalType; object?: true; fields?: ObjectField[]; omits?: string[]; self?: string }
-  | { t: "union"; of: CanonicalType[]; self?: string };
+  /** `open`: nothing declares what it is; the members are only what is tried when nobody finds out more. */
+  | { t: "union"; of: CanonicalType[]; self?: string; open?: true };
 
 export interface ObjectField {
   name: string;
@@ -104,6 +105,10 @@ export interface ObservedError {
   /** The Error_Map target kind, when the map was applied (design writes it as "RangeError->panic"). */
   mappedKind?: string;
   message: string;
+  /** The classes its class extends, nearest first. */
+  bases?: string[];
+  /** The program declares this class; without it the error comes from the language or its standard library. */
+  own?: true;
 }
 
 /** The recorded outcome of running one Case. */

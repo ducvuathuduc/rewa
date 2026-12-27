@@ -75,7 +75,7 @@ describe("Node runner (harness/node/runner.mjs)", () => {
   });
 
   it("reports a thrown error by its kind", async () => {
-    expect(await run(node, F, "fail", [str("bad")])).toEqual({ kind: "throw", error: { kind: "RangeError", message: "bad" }, stdout: "", mutated: [] });
+    expect(await run(node, F, "fail", [str("bad")])).toEqual({ kind: "throw", error: { kind: "RangeError", message: "bad", bases: ["Error"] }, stdout: "", mutated: [] });
   });
 
   it("captures the Unit's stdout and the post-call state of mutable arguments", async () => {
@@ -87,7 +87,7 @@ describe("Node runner (harness/node/runner.mjs)", () => {
 
   it("awaits promises: fulfilled returns, rejected throws, unsettled times out", async () => {
     expect(await run(node, F, "later", [int(21)])).toEqual(returns(int(42), "after await\n"));
-    expect(await run(node, F, "rejectLater", [str("nope")])).toEqual({ kind: "throw", error: { kind: "TypeError", message: "nope" }, stdout: "", mutated: [] });
+    expect(await run(node, F, "rejectLater", [str("nope")])).toEqual({ kind: "throw", error: { kind: "TypeError", message: "nope", bases: ["Error"] }, stdout: "", mutated: [] });
     const t = await run(node, F, "never", [], { timeoutMs: 1_500 });
     expect(t.kind).toBe("throw");
     if (t.kind === "throw") expect(t.error.kind).toBe("timeout");
@@ -156,7 +156,7 @@ describe("Python runner (harness/python/twinport_runner.py)", () => {
   });
 
   it("reports a raised exception by its class name", async () => {
-    expect(await run(py, F, "fail", [str("bad")])).toEqual({ kind: "throw", error: { kind: "ValueError", message: "bad" }, stdout: "", mutated: [] });
+    expect(await run(py, F, "fail", [str("bad")])).toEqual({ kind: "throw", error: { kind: "ValueError", message: "bad", bases: ["Exception", "BaseException"] }, stdout: "", mutated: [] });
   });
 
   it("captures the Unit's stdout and the post-call state of mutable arguments", async () => {

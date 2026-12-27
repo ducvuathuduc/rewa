@@ -6,7 +6,7 @@
  * For all valid Trace_File texts, parse -> print -> parse yields the entries of
  * the first parse, and printing the second parse is byte-identical to the first
  * print. For all metadata and entries, printing does not depend on the order of
- * map entries, set members or Pinned_Environment variables in the input.
+ * map entries and set members in an answer or of Pinned_Environment variables.
  *
  * On failure fast-check reports the seed and shrink path in the error message;
  * rerun with `{ seed, path }` added to RUNS to reproduce.
@@ -27,14 +27,13 @@ function reorderMutated(m: readonly MutatedArg[]): MutatedArg[] {
   return m.map((a) => ({ ...a, value: reorder(a.value) }));
 }
 
-/** The same entry with every map's entries and set's members in reverse order. */
+/** The same entry with the entries of every map and the members of every set in the answer in reverse order. Arguments keep the order in which the original got them. */
 function reorderEntry(e: TraceEntry): TraceEntry {
-  const args = e.args.map(reorder);
-  if (!("obs" in e)) return { ...e, args };
+  if (!("obs" in e)) return e;
   const obs = e.obs.kind === "return"
     ? { ...e.obs, value: reorder(e.obs.value), mutated: reorderMutated(e.obs.mutated) }
     : { ...e.obs, mutated: reorderMutated(e.obs.mutated) };
-  return { ...e, args, obs };
+  return { ...e, obs };
 }
 
 /** The same Pinned_Environment with its variables and default marks in reverse order. */

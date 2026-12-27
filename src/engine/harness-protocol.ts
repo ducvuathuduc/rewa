@@ -227,7 +227,7 @@ export const observationLineSchema = z.discriminatedUnion("kind", [
     .object({
       v: z.literal(PROTOCOL_VERSION),
       kind: z.literal("throw"),
-      error: z.object({ kind: z.string().min(1), message: z.string() }).strict(),
+      error: z.object({ kind: z.string().min(1), message: z.string(), bases: z.array(z.string()).optional(), own: z.literal(true).optional() }).strict(),
       stdout: z.string(),
       mutated: z.array(mutatedSchema),
       stdoutOverflow: z.boolean().optional(),
@@ -300,5 +300,5 @@ export function observationFromLine(
   }));
   return line.kind === "return"
     ? { kind: "return", value: line.value, stdout: line.stdout, mutated }
-    : { kind: "throw", error: { kind: line.error.kind, message: line.error.message }, stdout: line.stdout, mutated };
+    : { kind: "throw", error: line.error, stdout: line.stdout, mutated };
 }

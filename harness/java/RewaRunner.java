@@ -129,6 +129,14 @@ public final class RewaRunner {
     }
   }
 
+  /** The classes an error extends, and whether the program declares it itself. */
+  static String family(Class<?> of) {
+    List<String> bases = new ArrayList<>();
+    for (Class<?> c = of.getSuperclass(); c != null && c != Object.class; c = c.getSuperclass()) bases.add(quote(c.getSimpleName()));
+    boolean library = of.getModule().isNamed() || of.getName().startsWith("kotlin.");
+    return ",\"bases\":[" + String.join(",", bases) + "]" + (library ? "" : ",\"own\":true");
+  }
+
   static String quote(String s) {
     StringBuilder b = new StringBuilder("\"");
     for (int i = 0; i < s.length(); i++) {
@@ -724,7 +732,7 @@ public final class RewaRunner {
     } catch (InvocationTargetException e) {
       Throwable t = e.getCause();
       String kind = t.getClass().getSimpleName();
-      outcome = "\"kind\":\"throw\",\"error\":{\"kind\":" + quote(kind.isEmpty() ? t.getClass().getName() : kind) + ",\"message\":" + quote(t.getMessage() == null ? "" : t.getMessage()) + "}";
+      outcome = "\"kind\":\"throw\",\"error\":{\"kind\":" + quote(kind.isEmpty() ? t.getClass().getName() : kind) + ",\"message\":" + quote(t.getMessage() == null ? "" : t.getMessage()) + family(t.getClass()) + "}";
     } finally {
       System.out.flush();
       System.setOut(console);

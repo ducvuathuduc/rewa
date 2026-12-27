@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { currentKeyValues } from "../../config.js";
 import { fixtureEvidence } from "../../engine/fixture-file.js";
 import { sourceOutcomes } from "../../engine/engine-run.js";
+import { cannotHold } from "../../adapters/limits.js";
 import { planForSource } from "../../engine/fuzzer.js";
 import { record, traceFileName } from "../../engine/recorder.js";
 import { fromRun, fromScan, mustRefuse, refuse } from "../../engine/refuse.js";
@@ -110,7 +111,7 @@ export const recordCommand: CommandSpec = {
       const source = pair.source();
       let signature: UnitSignature;
       try {
-        signature = await source.readSignature(repoRoot, unit, fixture === undefined ? undefined : fixtureEvidence(fixture.text));
+        signature = await source.readSignature(repoRoot, unit, fixture === undefined ? undefined : fixtureEvidence(fixture.text), true);
       } catch (e) {
         throw new CliStop(EXIT.incomplete, `${id}: ${(e as Error).message}`);
       }
@@ -122,7 +123,7 @@ export const recordCommand: CommandSpec = {
           return code;
         }
       }
-      const fuzzPlan = await planForSource(source, repoRoot, signature, { seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap });
+      const fuzzPlan = await planForSource(source, repoRoot, signature, { seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap, cannotHold: cannotHold(pair.pair) });
       const rec = await record({
         repoRoot,
         unit,
@@ -133,6 +134,7 @@ export const recordCommand: CommandSpec = {
         toolchain,
         sandbox,
         generated: fuzzPlan.cases,
+        sortedTables: pair.sortedTables,
         tracePath,
         keyValues,
         ...(fixture === undefined ? {} : { fixture }),

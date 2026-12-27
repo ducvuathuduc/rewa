@@ -39,6 +39,7 @@ import { packagePlan } from "../toolkit-cli/repo.js";
 import { type GateProgress, type PackageGateResult, gateGoPackage, gatePackage, gateResult, gateUnits, isGoPackage, oneByOne, trackGate, watchBuild } from "../port-project/package-gate.js";
 import { portBrief } from "../port-project/brief.js";
 import { detectPair } from "../adapters/detect.js";
+import { cannotHold } from "../adapters/limits.js";
 import { type EngineRunResult, runEngine, sourceOutcomes, unitFileStem } from "../engine/engine-run.js";
 import { fixtureEvidence } from "../engine/fixture-file.js";
 import { planForSource } from "../engine/fuzzer.js";
@@ -741,7 +742,7 @@ async function prepare(
 ): Promise<{ toolchain: Toolchain; signature: UnitSignature }> {
   const toolchain = await sourceToolchain(call, setup.pair, setup.sandbox);
   try {
-    return { toolchain, signature: await source.readSignature(setup.repoRoot, setup.unit, evidence) };
+    return { toolchain, signature: await source.readSignature(setup.repoRoot, setup.unit, evidence, call.ctx.approved) };
   } catch (e) {
     throw notFound([{ field: "unit", message: `${unitId(setup.unit)}: ${(e as Error).message}` }]);
   }
@@ -854,7 +855,7 @@ const plan: Handler<"plan"> = async (call, args) => {
     return { status: "ok", pair: pair.pair, repoRoot, ...packagePlan(repoRoot, path => call.read(path)) };
   }
   proposeListing(call, pair);
-  const brief = await portBrief(pair, repoRoot, (path) => call.read(path));
+  const brief = await portBrief(pair, repoRoot, (path) => call.read(path), call.ctx.approved);
   return { status: "ok", ...brief, text: planText(brief, "write the whole port, then call gate with portDir.", plain) };
 };
 
@@ -878,7 +879,7 @@ const recordTool: Handler<"record"> = async (call, args) => {
         return { status: "refused", unit: id, verdict: "refused", reason: r.reason, signals: r.signals };
       }
     }
-    const fuzzPlan = await planForSource(source, repoRoot, signature, { seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap });
+    const fuzzPlan = await planForSource(source, repoRoot, signature, { seed: config.fuzzSeed, caseBudget: config.caseBudget, typeMap: pair.typeMap, cannotHold: cannotHold(pair.pair) });
     const rec = await record({
       repoRoot,
       unit,
@@ -889,6 +890,7 @@ const recordTool: Handler<"record"> = async (call, args) => {
       toolchain,
       sandbox,
       generated: fuzzPlan.cases,
+      sortedTables: pair.sortedTables,
       tracePath,
       keyValues: call.ctx.keyValues,
       ...(fixture === undefined ? {} : { fixture }),

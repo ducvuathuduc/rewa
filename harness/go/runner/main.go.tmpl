@@ -46,6 +46,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"math/big"
 	"os"
@@ -604,22 +605,28 @@ func encode(v reflect.Value, depth int) (any, error) {
 		return tagged{"list", out}, nil
 	case reflect.Map:
 		set := isSetType(t)
-		out := make([]any, 0, v.Len())
+		// Go walks a map in another order every time, and two walks of one map have to read the same.
+		rows := make(map[string]any, v.Len())
 		it := v.MapRange()
 		for it.Next() {
 			k, err := encode(it.Key(), depth+1)
 			if err != nil {
 				return nil, err
 			}
-			if set {
-				out = append(out, k)
-				continue
+			row := k
+			if !set {
+				x, err := encode(it.Value(), depth+1)
+				if err != nil {
+					return nil, err
+				}
+				row = []any{k, x}
 			}
-			x, err := encode(it.Value(), depth+1)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, []any{k, x})
+			text, _ := json.Marshal(row)
+			rows[string(text)] = row
+		}
+		out := make([]any, 0, len(rows))
+		for _, text := range slices.Sorted(maps.Keys(rows)) {
+			out = append(out, rows[text])
 		}
 		if set {
 			return tagged{"set", out}, nil

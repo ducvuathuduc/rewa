@@ -102,6 +102,11 @@ export class NearReader {
 
   /** Undefined when the function says nothing itself: then the whole file is the best guess. */
   read(root: string, unitFile: string, code: string, symbol: string): Said | undefined {
+    return saidOf(this.text(root, unitFile, code, symbol));
+  }
+
+  /** The text of a function and of what it uses, in its own file and in the others of its program. */
+  text(root: string, unitFile: string, code: string, symbol: string): string {
     const others = (): CodeFile[] => {
       const key = `${root}\0${unitFile}`;
       let files = this.programs.get(key);
@@ -113,7 +118,7 @@ export class NearReader {
       }
       return files;
     };
-    return saidOf(nearText(code, symbol, others));
+    return nearText(code, symbol, others);
   }
 }
 

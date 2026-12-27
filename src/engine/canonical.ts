@@ -121,6 +121,26 @@ export const set = (v: Canonical[]): Canonical => ({ t: "set", v });
 export const object = (v: [string, Canonical][]): Canonical => ({ t: "map", v: v.map(([k, x]) => [str(k), x]), object: true });
 /** `v` as the entries of `of`: a plain object stays one. */
 export const entriesOf = (v: [Canonical, Canonical][], of: { object?: true }): Canonical => (of.object === undefined ? { t: "map", v } : { t: "map", v, object: true });
+/** What a UTF-8 string holds in place of a lone surrogate. */
+export const utf8 = (s: string): string => s.replace(/\p{Cs}/gu, "\ufffd");
+
+/** The value as a language with UTF-8 strings holds it. */
+export function utf8Value(c: Canonical): Canonical {
+  switch (c.t) {
+    case "str":
+      return { ...c, v: utf8(c.v) };
+    case "list":
+    case "set":
+      return { ...c, v: c.v.map(utf8Value) } as Canonical;
+    case "map":
+      return { ...c, v: c.v.map(([k, v]): [Canonical, Canonical] => [utf8Value(k), utf8Value(v)]) };
+    default:
+      return c;
+  }
+}
+
+/** The entries whose keys stay apart in every language. */
+export const apart = (entries: [Canonical, Canonical][]): [Canonical, Canonical][] => entries.filter(([k], i) => entries.findIndex(([x]) => canonicalEquals(utf8Value(x), utf8Value(k))) === i);
 export const datetime = (ms: bigint | number | string, zone?: string): Canonical => ({
   t: "datetime",
   v: zone === undefined ? { ms: intValue(String(ms)).toString() } : { ms: intValue(String(ms)).toString(), zone },

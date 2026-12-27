@@ -37,7 +37,7 @@ export function tsRattlePair(): AdapterPair {
   return {
     pair: TS_RATTLE_PAIR, sourceLang: "typescript", targetLang: "rattle",
     source: () => checked(new NodeSourceAdapter()), target: createRattleTarget,
-    utf8Text: true, typeMap: rustMap(TS_GO_TYPE_MAP), errorMap: errors("Error", "RangeError", "TypeError"),
+    utf8Text: true, sortedTables: true, typeMap: rustMap(TS_GO_TYPE_MAP), errorMap: errors("Error", "RangeError", "TypeError"),
     toolchains: [nodeToolchain("source"), rattleToolchain()], scanner: nodeScanner,
     experimental: RATTLE_EXPERIMENTAL_NOTE,
   };
@@ -47,7 +47,7 @@ export function pyRattlePair(): AdapterPair {
   return {
     pair: PY_RATTLE_PAIR, sourceLang: "python", targetLang: "rattle",
     source: () => checked(createPythonSource()), target: createRattleTarget,
-    utf8Text: true, typeMap: rustMap(PY_GO_TYPE_MAP), errorMap: errors("ValueError", "TypeError", "KeyError", "ZeroDivisionError"),
+    utf8Text: true, sortedTables: true, typeMap: rustMap(PY_GO_TYPE_MAP), errorMap: errors("ValueError", "TypeError", "KeyError", "ZeroDivisionError"),
     toolchains: [pythonToolchain(), rattleToolchain()], scanner: pythonScanner,
     experimental: RATTLE_EXPERIMENTAL_NOTE,
   };

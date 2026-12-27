@@ -10,7 +10,7 @@ compatibility: Requires Node.js 22 or later and the compiler or runtime of both 
 REWA runs the original and your port on the same inputs and prints each call that differs.
 
 1. Print the declarations the port needs and the traps in this source, once:
-   `rewa plan --pair "typescript->go" --repo <original>`
+   `rewa plan --pair "typescript->go" --repo <original> --approve`
 2. Write the whole port in its own folder, build it and run its own tests. Do not gate after each function.
 3. Check every public function in one run:
    `rewa gate --repo <original> --port-dir <port> --approve`

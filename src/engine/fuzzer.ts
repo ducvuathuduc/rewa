@@ -52,6 +52,7 @@ import {
   float,
   int,
   list,
+  apart,
   entriesOf,
   nul,
   object,
@@ -81,6 +82,8 @@ export interface FuzzerOptions {
   dictionary?: InputDictionary;
   /** Seed of the extra random Cases (see the header); none without it. */
   secondSeed?: number;
+  /** Why the original or the port has no value for a part of an input (`adapters/limits.ts`); such a Case is left out. */
+  cannotHold?: (value: Canonical) => string | undefined;
 }
 
 export type PlannedKind = "edge" | "tuple" | "related" | "random" | "source";
@@ -104,6 +107,8 @@ export interface FuzzPlan {
   cases: Case[];
   /** The unrepresentable Cases, in order. */
   unrepresentable: PlannedCase[];
+  /** How many Cases one of the two languages has no value for, by reason; they are not planned. */
+  leftOut?: ReadonlyMap<string, number>;
 }
 
 // ---------------------------------------------------------------------------
@@ -323,9 +328,9 @@ class Generator {
         const out: Canonical[] = [];
         for (let i = 0; i < n; i++) {
           const v = this.value(type.of, rng, depth + 1, words);
-          if (!out.some((o) => canonicalEquals(o, v))) out.push(v);
+          out.push(v);
         }
-        return set(out);
+        return set(apart(out.map((v) => [v, v])).map(([v]) => v));
       }
       case "map": {
         if (type.fields !== undefined) {
@@ -337,9 +342,9 @@ class Generator {
         for (let i = 0; i < n; i++) {
           const k = this.value(type.key, rng, depth + 1, words);
           const v = this.value(type.value, rng, depth + 1, words);
-          if (!out.some((o) => canonicalEquals(o[0], k))) out.push([k, v]);
+          out.push([k, v]);
         }
-        return entriesOf(out, type);
+        return entriesOf(apart(out), type);
       }
       case "union":
         if (type.of.length === 0) throw new TypeError("union type with no members");
@@ -680,8 +685,18 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
     }
   }
 
+  const leftOut = new Map<string, number>();
+  if (opts.cannotHold !== undefined) {
+    const kept = planned.filter((p) => {
+      const why = p.case.args.map(opts.cannotHold!).find((r) => r !== undefined);
+      if (why !== undefined) leftOut.set(why, (leftOut.get(why) ?? 0) + 1);
+      return why === undefined;
+    });
+    planned.splice(0, planned.length, ...kept);
+  }
   const unrepresentable = planned.filter((p) => p.unrepresentable !== undefined);
   return {
+    ...(leftOut.size > 0 ? { leftOut } : {}),
     summary: { seed: opts.seed, edgeCases, tupleCases, ...(relatedCases > 0 ? { relatedCases } : {}), randomCases: budget + extra, ...(sourceCases > 0 ? { sourceCases } : {}), unrepresentable: unrepresentable.length },
     planned,
     cases: planned.filter((p) => p.unrepresentable === undefined).map((p) => p.case),
@@ -722,7 +737,7 @@ export async function planForSource(
 ): Promise<FuzzPlan> {
   const fuzzer = new Fuzzer(opts);
   const dictionary = await source.harvestDictionary?.(repoRoot, signature);
-  return planCases(signature, { ...fuzzer.opts, dictionary, secondSeed: opts.secondSeed });
+  return planCases(signature, { ...fuzzer.opts, dictionary, secondSeed: opts.secondSeed, cannotHold: opts.cannotHold });
 }
 
 /**

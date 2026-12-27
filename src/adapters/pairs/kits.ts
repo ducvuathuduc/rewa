@@ -39,6 +39,7 @@ interface Target {
   /** The language tells undefined from null. */
   undefined?: true;
   utf8Text?: true;
+  sortedTables?: true;
   zeroEndsMessage?: true;
 }
 
@@ -68,9 +69,9 @@ const SOURCES: readonly Source[] = [
 
 const TARGETS: readonly Target[] = [
   { id: "typescript", create: () => byExportName(new NodeTargetAdapter()), types: { ...JS_TYPES, int: "number/bigint", decimal: "string" }, errors: JS_ERRORS, int: "unbounded", toolchains: () => [nodeToolchain("target"), tscToolchain("target")], style: TYPESCRIPT_STYLE, undefined: true },
-  { id: "go", create: (errorMap) => createGoTargetAdapter({ errorMap }), types: GO_TYPES, errors: GO_ERRORS, int: GO_INT64_RANGE, toolchains: () => [goToolchain()], style: goStyle, utf8Text: true },
-  { id: "rust", create: () => ({ ...createKitTarget(rust), requiresCompleteTrace: true }), types: rust.types, errors: rust.errors, int: rust.int, toolchains: () => [rustToolchain()], style: rustStyle, utf8Text: true },
-  ...KITS.filter((k) => k !== rust && !k.sourceOnly).map((k): Target => ({ id: k.id, create: () => createKitTarget(k), types: k.types, errors: k.errors, int: k.int, toolchains: () => [as("target", k.toolchain())], style: kitStyle(k), utf8Text: k.utf8Text, zeroEndsMessage: k.zeroEndsMessage })),
+  { id: "go", create: (errorMap) => createGoTargetAdapter({ errorMap }), types: GO_TYPES, errors: GO_ERRORS, int: GO_INT64_RANGE, toolchains: () => [goToolchain()], style: goStyle, utf8Text: true, sortedTables: true },
+  { id: "rust", create: () => ({ ...createKitTarget(rust), requiresCompleteTrace: true }), types: rust.types, errors: rust.errors, int: rust.int, toolchains: () => [rustToolchain()], style: rustStyle, utf8Text: true, sortedTables: true },
+  ...KITS.filter((k) => k !== rust && !k.sourceOnly).map((k): Target => ({ id: k.id, create: () => createKitTarget(k), types: k.types, errors: k.errors, int: k.int, toolchains: () => [as("target", k.toolchain())], style: kitStyle(k), utf8Text: k.utf8Text, sortedTables: k.sortedTables, zeroEndsMessage: k.zeroEndsMessage })),
 ];
 
 /** Meanings a port may answer with for an error of the original. A crash never stands for a deliberate error. */
@@ -262,6 +263,7 @@ function pairOf(source: Source, target: Target): AdapterPair {
     toolchains: [...source.toolchains(), ...target.toolchains()],
     style: target.style,
     ...(target.utf8Text === undefined ? {} : { utf8Text: target.utf8Text }),
+    ...(target.sortedTables === undefined ? {} : { sortedTables: target.sortedTables }),
     ...(source.scanner === undefined ? {} : { scanner: source.scanner }),
   };
 }

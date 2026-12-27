@@ -27,8 +27,8 @@ import { type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCa
 import type { Case, CanonicalType, MutatedArg, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import type { BuildResult, CaseEnv, HarvestResult, InputDictionary, IntRange, PortStyle, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 import { bodyOf, caseLetters, literalCalls, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
+import { OPEN, isOpen, learned, needsLearning, opened } from "./learn.js";
 import { NearReader } from "./near.js";
-import { typeShown } from "./node.js";
 
 /** What an error stands for, so an idiomatic port may use its own language's class. */
 export type ErrorConcept = "general" | "value" | "range" | "type" | "index" | "key" | "zero" | "syntax" | "unsupported";
@@ -87,6 +87,8 @@ export interface LanguageKit {
   int: IntRange | "unbounded";
   /** `AdapterPair.utf8Text`. */
   utf8Text?: true;
+  /** `AdapterPair.sortedTables`. */
+  sortedTables?: true;
   /** An error's message ends at its first zero byte, so no pair with this language compares what follows. */
   zeroEndsMessage?: true;
   /** Lists and maps are one type: the keys 0, 1, 2 make a list. */
@@ -301,12 +303,24 @@ const runner = (c: ChildCommand): ChildCommand => ({ ...c, args: [...c.args, "ru
 // ---------------------------------------------------------------------------
 // The language as the original
 
-const ANY_VALUE: CanonicalType = { t: "union", of: [{ t: "null" }, { t: "bool" }, { t: "int" }, { t: "float" }, { t: "str" }] };
+/** The plain values that test calls pass, for parameters whose type says little or nothing. */
+const shownCalls = (tests: readonly string[], f: KitFunction): Canonical[][] =>
+  tests.flatMap((text) => literalCalls(text, f.name, f.params.map((p) => (p.loose ? undefined : (p.type ?? undefined))), f.params.map((p) => p.name)).calls);
 
-/** Parameter types as the values in test calls show them. */
-function shownTypes(tests: readonly string[], f: KitFunction): (CanonicalType | undefined)[] {
-  const calls = tests.flatMap((text) => literalCalls(text, f.name, f.params.map((p) => (p.loose ? undefined : (p.type ?? undefined))), f.params.map((p) => p.name)).calls);
-  return f.params.map((_, i) => typeShown(calls.map((args) => args[i]!)));
+/** A type with what the runner lists as "anything" marked as open. In a language with one kind of array, a bare one is a list or a map. */
+function openType(kit: LanguageKit, type: CanonicalType): CanonicalType {
+  const t = opened(type);
+  if (t.t === "union") return { ...t, of: t.of.map((m) => openType(kit, m)).flatMap((m) => (m.t === "union" && m.open !== true ? m.of : [m])) };
+  return kit.oneArray && t.t === "list" && t.of === OPEN ? { t: "union", of: [t, { t: "map", key: { t: "str" }, value: OPEN }] } : t;
+}
+
+/** Records whose keys are written as texts, `row["price"]`: what the runner would otherwise give names for keys. */
+function withTextKeys(value: Canonical, type: CanonicalType | undefined): Canonical {
+  const t = type?.t === "union" ? type.of.find((m) => m.t === value.t) : type;
+  if (value.t === "list" && t?.t === "list") return { ...value, v: value.v.map((x, i) => withTextKeys(x, t.items?.[i] ?? t.of)) };
+  if (value.t !== "map" || t?.t !== "map") return value;
+  const entries = value.v.map(([k, x]): [Canonical, Canonical] => [k, withTextKeys(x, t.fields?.find((f) => k.t === "str" && f.name === k.v)?.type ?? t.value)]);
+  return t.fields !== undefined && t.object === undefined ? { t: "map", v: entries } : { ...value, v: entries };
 }
 
 const orNull = (type: CanonicalType): CanonicalType => (type.t === "null" || (type.t === "union" && type.of.some((m) => m.t === "null")) ? type : { t: "union", of: [...(type.t === "union" ? type.of : [type]), { t: "null" }] });
@@ -352,6 +366,11 @@ export function createKitSource(kit: LanguageKit): SourceAdapter {
     }
     return { cases, skipped };
   };
+  const sent = (c: Case, signature: UnitSignature): Case => ({ ...c, args: c.args.map((a, i) => withTextKeys(a, signature.params[i]?.type)) });
+  const runCases = async (root: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(ObservationView | undefined)[]> => {
+    const { command } = await project.prepare(root, false);
+    return (await runCasesInChild(runner(command), signature, cases.map((c) => sent(c, signature)), pinned(env), caseOptions())).map((o) => (o === undefined ? undefined : own(o, signature)));
+  };
   return {
     ...(kit.listingRuns ? { listingRuns: true as const } : {}),
     async discoverUnits(root) {
@@ -360,16 +379,19 @@ export function createKitSource(kit: LanguageKit): SourceAdapter {
     async leftOut(root) {
       return (await project.prepare(root)).functions.filter((f) => f.whole).map((f) => ({ file: f.file, symbol: f.symbol, reason: f.error ?? "not a function" }));
     },
-    async readSignature(root, unit) {
+    async readSignature(root, unit, evidence = [], run = false) {
       const f = await find(root, unit);
-      const shown = f.params.some((p) => p.type === null || p.loose) ? shownTypes(tests(root), f) : [];
-      const code = kit.nullCheck === undefined ? "" : (bodyOf(readFileSync(join(resolve(root), f.file), "utf8"), f.name) ?? "");
-      const params = f.params.map(({ loose, ...p }, i): ParamSignature => {
-        const type = (loose ? shown[i] : undefined) ?? p.type ?? shown[i];
-        if (type === undefined) throw new Error(`${unit.file}#${unit.symbol}: parameter ${p.name} has no declared type and no test calls ${f.name} with plain values`);
-        return { ...p, type: takesNull(kit, code, p.name) ? orNull(type) : type };
+      const file = readFileSync(join(resolve(root), f.file), "utf8");
+      const calls = f.params.some((p) => p.type === null || p.loose) ? [...evidence.map((c) => c.args), ...shownCalls(tests(root), f)] : [];
+      const code = kit.nullCheck === undefined ? "" : (bodyOf(file, f.name) ?? "");
+      const params = f.params.map(({ loose, ...p }): ParamSignature => {
+        const type = p.type === null ? OPEN : loose ? openType(kit, p.type) : p.type;
+        return { ...p, type: !isOpen(type) && takesNull(kit, code, p.name) ? orNull(type) : type };
       });
-      return { unit: { file: f.file, symbol: f.symbol }, params, returns: f.returns ?? ANY_VALUE };
+      const signature: UnitSignature = { unit: { file: f.file, symbol: f.symbol }, params, returns: f.returns === null ? OPEN : f.returns };
+      // A language whose files are loaded to list its functions has been approved to run by now.
+      if (!needsLearning(signature) || !(run || kit.listingRuns)) return signature;
+      return learned(signature, { text: near.text(resolve(root), f.file, file, f.symbol), name: f.name, calls, run: (s, cases, env) => runCases(root, s, cases, env) });
     },
     harvestRealInputs: async (root, signature) => harvest(root, signature),
     async harvestDictionary(root, signature): Promise<InputDictionary> {
@@ -385,12 +407,9 @@ export function createKitSource(kit: LanguageKit): SourceAdapter {
     },
     async runCase(root, signature, cs, env): Promise<ObservationView> {
       const { command } = await project.prepare(root, false);
-      return own(await runCaseInChild(runner(command), signature, cs, pinned(env), caseOptions()), signature);
+      return own(await runCaseInChild(runner(command), signature, sent(cs, signature), pinned(env), caseOptions()), signature);
     },
-    async runCases(root, signature, cases, env) {
-      const { command } = await project.prepare(root, false);
-      return (await runCasesInChild(runner(command), signature, cases, pinned(env), caseOptions())).map((o) => (o === undefined ? undefined : own(o, signature)));
-    },
+    runCases,
   };
 }
 
@@ -554,6 +573,15 @@ export function createKitTarget(kit: LanguageKit): TargetAdapter {
 const TAKEN = new Set(["Array", "Boolean", "Date", "Error", "Function", "List", "Map", "Number", "Object", "Option", "Record", "Result", "Set", "String", "Type", "Vec"]);
 
 /** The types of a port that need a declaration of their own, each under a name that says where it was seen first. */
+/** `lines` is a list, and what it holds is a line. */
+export function singular(name: string): string {
+  const other = { people: "person", children: "child" }[name.toLowerCase()];
+  if (other !== undefined) return other;
+  if (/(?:ss|us|is|news|series|data)$/i.test(name)) return name;
+  if (/\w{2}ies$/i.test(name)) return name.replace(/ies$/i, "y");
+  return /(?:ss|x|z|ch|sh)es$/i.test(name) ? name.slice(0, -2) : name.replace(/(?<=\w\w)s$/i, "");
+}
+
 export class NamedTypes {
   private readonly names = new Map<string, string>();
   private declared: string[] = [];
@@ -621,8 +649,9 @@ class KitTypes extends NamedTypes {
       if (kit.record !== undefined) return this.named(hint, t, (name) => kit.record!(name, fields()), t.fields.map((f) => inCase(f.name, "pascal")));
     }
     const name = kit.spelled?.[t.t] ?? kit.types[t.t];
-    if (t.t === "list" || t.t === "set") return name.replace("T", () => this.type(t.of, hint, true));
-    if (t.t === "map") return name.replace("K", () => this.type(t.key, hint, true)).replace(/V(?=\W*$)/, () => this.type(t.value, hint, true));
+    const one = singular(hint);
+    if (t.t === "list" || t.t === "set") return name.replace("T", () => this.type(t.of, one, true));
+    if (t.t === "map") return name.replace("K", () => this.type(t.key, one, true)).replace(/V(?=\W*$)/, () => this.type(t.value, one, true));
     return (inside ? kit.boxed?.[t.t] : undefined) ?? name;
   }
 }

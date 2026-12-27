@@ -195,11 +195,23 @@ function isData(v) {
   return typeof ctor === "function" && !(v instanceof Error) && !(v instanceof Promise) && /^class\b/.test(Function.prototype.toString.call(ctor));
 }
 
+/** The classes an error extends, and whether the program declares it itself. */
+function familyOf(e, kind) {
+  const names = [];
+  for (let p = Object.getPrototypeOf(e); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    if (typeof p.constructor === "function" && Object.hasOwn(p, "constructor")) names.push(p.constructor.name);
+  }
+  const ctor = e.constructor;
+  const native = typeof ctor !== "function" || /\[native code\]\s*\}$/.test(Function.prototype.toString.call(ctor)) || ctor === globalThis.DOMException || /^ERR_/.test(String(e.code ?? ""));
+  return { bases: [...new Set(names)].filter((n) => n !== "" && n !== kind), ...(native ? {} : { own: true }) };
+}
+
 function errorOf(e) {
   if (e !== null && typeof e === "object" && typeof e.message === "string") {
     const ctor = typeof e.constructor?.name === "string" ? e.constructor.name : "";
     const name = typeof e.name === "string" && e.name !== "" ? e.name : "Error";
-    return { kind: name === "Error" && ctor !== "" && ctor !== "Object" ? ctor : name, message: e.message };
+    const kind = name === "Error" && ctor !== "" && ctor !== "Object" ? ctor : name;
+    return { kind, message: e.message, ...familyOf(e, kind) };
   }
   let message;
   try {

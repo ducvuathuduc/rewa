@@ -21,7 +21,7 @@
 // Language-neutral by rule (Requirement 2.2): nothing here names a language.
 
 import type { InputDictionary } from "../adapters/types.js";
-import { type Canonical, bool, bytes, canonicalEquals, datetime, decimal, entriesOf, float, int, list, nul, object, parseFloatText, set, str, undef } from "./canonical.js";
+import { type Canonical, apart, bool, bytes, canonicalEquals, datetime, decimal, entriesOf, float, int, list, nul, object, parseFloatText, set, str, undef } from "./canonical.js";
 import { allowed, matching } from "./patterns.js";
 import type { Prng } from "./prng.js";
 import type { CanonicalType, ParamSignature } from "./types.js";
@@ -274,7 +274,7 @@ class Rows {
         if (row !== undefined) return set(row);
         const found = holds(`${path}[]`) ? [make(type.of, `${path}[]`)] : [];
         const more = Array.from({ length: this.size(rng, depth) }, () => draw(type.of));
-        return set([...found, ...more].filter((x, i, all) => all.findIndex((y) => canonicalEquals(x, y)) === i));
+        return set(apart([...found, ...more].map((x) => [x, x])).map(([x]) => x));
       }
       case "map": {
         if (type.fields !== undefined) {
@@ -286,7 +286,7 @@ class Rows {
           }));
         }
         const row = each(`${path}{k}`, (made): [Canonical, Canonical] => [made(type.key), draw(type.value)]) ?? each(`${path}{v}`, (made): [Canonical, Canonical] => [draw(type.key), made(type.value)]);
-        if (row !== undefined) return entriesOf(row.filter(([k], i) => row.findIndex(([x]) => canonicalEquals(x, k)) === i), type);
+        if (row !== undefined) return entriesOf(apart(row), type);
         const found: [Canonical, Canonical][] = inside ? [[holds(`${path}{k}`) ? make(type.key, `${path}{k}`) : draw(type.key), holds(`${path}{v}`) || how.empty ? make(type.value, `${path}{v}`) : draw(type.value)]] : [];
         const more: [Canonical, Canonical][] = [];
         for (let n = inside ? 2 : this.size(rng, depth); n > 0; n--) {
@@ -295,7 +295,10 @@ class Rows {
           more.push([draw(type.key), before.length > 0 && rng.chance(1, 3) ? rng.pick(before)[1] : draw(type.value)]);
         }
         const all = how.item === "first" ? [...found, ...more] : [...more.filter(([k]) => !found.some(([x]) => canonicalEquals(x, k))), ...found];
-        return entriesOf(all.filter(([k], i) => all.findIndex(([x]) => canonicalEquals(x, k)) === i), type);
+        const once = apart(all);
+        // Sorted by value, a NaN among others leaves the order to the algorithm.
+        const ordered = once.filter(([, v]) => !hasNaN(v));
+        return entriesOf(once.length < 2 ? once : ordered.length > 0 ? ordered : once.slice(0, 1), type);
       }
       default:
         return this.scalar(type, param, rng);

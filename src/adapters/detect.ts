@@ -5,7 +5,9 @@ import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { KITS } from "./lang/kits.js";
 
-/** Manifests at the root settle a language; without one the most files do. */
+/** A package.json stands for JavaScript and for TypeScript, unless a tsconfig.json says which. */
+const NODE = "package.json";
+/** Of the languages with a manifest at the root, or of all when none has one, the one with the most files is the language of a folder. */
 const LANGUAGES: readonly { id: string; manifest?: RegExp; file: RegExp }[] = [
   { id: "typescript", manifest: /^tsconfig(\..+)?\.json$/, file: /(?<!\.d)\.[mc]?tsx?$/ },
   { id: "javascript", file: /(?<!\.config)\.[mc]?jsx?$/ },
@@ -17,8 +19,8 @@ const MAX_ENTRIES = 20_000;
 
 /** Languages found in `dir`, most likely first. Dot folders, build output and `except` are not read. */
 export function languagesIn(dir: string, except?: string): string[] {
-  const score = new Map<string, number>();
-  const add = (id: string, n: number): void => void score.set(id, (score.get(id) ?? 0) + n);
+  const files = new Map<string, number>();
+  const manifests = new Set<string>();
   let left = MAX_ENTRIES;
   const walk = (d: string, depth: number): void => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
@@ -28,14 +30,16 @@ export function languagesIn(dir: string, except?: string): string[] {
         if (depth < MAX_DEPTH && !e.name.startsWith(".") && !SKIP.has(e.name) && path !== except) walk(path, depth + 1);
         continue;
       }
+      if (depth === 0 && e.name === NODE) manifests.add(NODE);
       for (const l of LANGUAGES) {
-        if (depth === 0 && l.manifest?.test(e.name)) add(l.id, MAX_ENTRIES);
-        if (l.file.test(e.name)) add(l.id, 1);
+        if (depth === 0 && l.manifest?.test(e.name)) manifests.add(l.id);
+        if (l.file.test(e.name)) files.set(l.id, (files.get(l.id) ?? 0) + 1);
       }
     }
   };
   walk(resolve(dir), 0);
-  return [...score].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const named = (id: string): boolean => manifests.has(id) || (manifests.has(NODE) && !manifests.has("typescript") && /^(?:java|type)script$/.test(id));
+  return [...files].sort(([a, x], [b, y]) => Number(named(b)) - Number(named(a)) || y - x).map(([id]) => id);
 }
 
 /** The first registered pair for the languages of the two directories; throws with what was found when there is none. */

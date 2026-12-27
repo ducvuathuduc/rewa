@@ -40,6 +40,7 @@ import { readFileSync } from "node:fs";
 import type { CaseEnv, SourceAdapter } from "../adapters/types.js";
 import { currentKeyValues } from "../config.js";
 import { type Canonical, canonicalEquals } from "./canonical.js";
+import { isRuntimeLimit, sortedTables } from "../adapters/limits.js";
 import { TIMEOUT_KIND } from "./child-runner.js";
 import { type FixtureFileError, fixtureEvidence, parseFixtureFile } from "./fixture-file.js";
 import { inParallel } from "./parallel.js";
@@ -85,6 +86,8 @@ export interface RecordOptions {
   tracePath?: string;
   /** Key values to redact; default `currentKeyValues()`. */
   keyValues?: readonly string[];
+  /** `AdapterPair.sortedTables`. */
+  sortedTables?: true;
 }
 
 /** A Case the source could not observe (Requirement 3.7). */
@@ -221,8 +224,6 @@ type ObservedPair = [first: ObservationView, second: ObservationView];
 
 const unstable = ([a, b]: ObservedPair): boolean => observationDiff(a, b).length > 0;
 const timedOut = (o: ObservationView): boolean => o.kind === "throw" && o.error.kind === TIMEOUT_KIND;
-/** Deeper than the stack goes. Where that ends is a fact of the computer and the language, so a port says nothing about it. */
-const tooDeep = (o: ObservationView): boolean => o.kind === "throw" && (/^(?:RecursionError|StackOverflowError|SystemStackError)$/.test(o.error.kind) || /^Maximum call stack size exceeded/.test(o.error.message));
 
 /** One Case under one zone and locale. */
 export interface CaseRun {
@@ -418,7 +419,7 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   };
 
   const evidence = opts.fixture === undefined ? undefined : fixtureEvidence(opts.fixture.text);
-  const signature = await opts.adapter.readSignature(opts.repoRoot, opts.unit, evidence);
+  const signature = await opts.adapter.readSignature(opts.repoRoot, opts.unit, evidence, true);
 
   // 1. Fixture file first: an error stops the run before any Case runs.
   let fixtureCases: Case[] = [];
@@ -435,13 +436,14 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   // 2. Real_Inputs in read order, deduped.
   const harvest = await opts.adapter.harvestRealInputs(opts.repoRoot, signature);
   summary.skippedRealInputs = harvest.skipped;
-  const realRead: Case[] = [...harvest.cases, ...fixtureCases].map((c) => ({ ...c, origin: "real" }));
+  const passed = (c: Case): Case => (opts.sortedTables === true ? { ...c, args: c.args.map((a, i) => sortedTables(a, signature.params[i]?.type)) } : c);
+  const realRead: Case[] = [...harvest.cases, ...fixtureCases].map((c) => ({ ...passed(c), origin: "real" }));
   const real = dedupeRealInputs(realRead);
   summary.duplicateRealInputs = real.dropped;
 
   // 3. Generated_Inputs in the order produced.
   const src = opts.generated === undefined ? [] : isCaseSource(opts.generated) ? opts.generated.cases(signature) : opts.generated;
-  const generated: Case[] = (await collect(src)).map((c) => ({ ...c, origin: "generated" }));
+  const generated: Case[] = (await collect(src)).map((c) => ({ ...passed(c), origin: "generated" }));
 
   // 4. Every Case x (zone, locale), each run twice.
   const combos: CaseEnv[] = combinations(opts.env);
@@ -460,7 +462,7 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   for (let i = 0; i < pairs.length; i++) {
     const { cs, env, ci } = jobs[i];
     const pair = pairs[i];
-    if (pair === undefined || (cs.origin === "generated" && tooDeep(pair[0]))) {
+    if (pair === undefined || (cs.origin === "generated" && (pair[0].kind === "throw" && isRuntimeLimit(pair[0].error)))) {
       summary.unansweredGenerated++;
       continue;
     }

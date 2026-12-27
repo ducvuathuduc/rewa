@@ -3,18 +3,24 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
+import { isOpen } from "../adapters/lang/learn.js";
 import { bodyOf } from "../adapters/lang/literals.js";
 import { originalSignature } from "../adapters/pairs/style.js";
 import type { AdapterPair } from "../adapters/types.js";
 import { languageTitle } from "../catalog/targets.js";
 import { trapsFor } from "../catalog/traps.js";
 import { unitId } from "../engine/run-config.js";
+import type { CanonicalType } from "../engine/types.js";
 import { type Binding, type Param, analyze, snapshot } from "./analyze.js";
 import { gateUnits, isGoPackage } from "./package-gate.js";
 
 export interface BriefUnit {
   unit: string;
   original?: string;
+  /** Parameters nothing declares a type for: REWA found the one shown here by reading and calling the original. */
+  found?: string[];
+  /** The same without permission to call the original: nobody knows their types yet. */
+  undeclared?: string[];
   /** Declaration the gate calls in the port, after the types no earlier function has declared. */
   port?: string;
   /** Why the gate cannot call this Unit; port it and test it natively. */
@@ -30,7 +36,8 @@ export interface PortBrief {
   next: string;
 }
 
-export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (path: string) => string): Promise<PortBrief> {
+/** `run`: the original may be called, which shows what a parameter without a type takes. */
+export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (path: string) => string, run = false): Promise<PortBrief> {
   const source = pair.source();
   try {
     const found = await gateUnits(pair, source, repoRoot, undefined, check);
@@ -42,17 +49,24 @@ export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (pa
     const known = new Map(bindings.map((b) => [b.api, b] as const));
     const declare = pair.style?.signatures();
     const units: BriefUnit[] = [];
+    let tables = false;
     for (const { api, unit } of found.units) {
       const row: BriefUnit = { unit: unitId(unit) };
       const bodies = reachedFrom(sources, unit.symbol);
       for (const body of bodies) reached.add(body);
       const throws = bodies.some((body) => /\b(?:throw|raise)\b/.test(body));
       try {
-        const sig = await source.readSignature(repoRoot, unit);
+        const sig = await source.readSignature(repoRoot, unit, undefined, run);
+        const untyped = sig.params.filter((p) => isOpen(p.type)).map((p) => p.name);
+        if (untyped.length > 0) {
+          units.push({ ...row, undeclared: untyped });
+          continue;
+        }
+        tables ||= pair.sortedTables === true && sig.params.some((p) => hasTable(p.type));
         // The port offers the name that the package gives its users, which is not always the one of the function.
         const named = known.get(api)?.target;
         const inPort = named === undefined ? sig : { ...sig, unit: { ...sig.unit, symbol: named } };
-        units.push({ ...row, original: originalSignature(pair.sourceLang, sig), ...(declare === undefined ? {} : { port: declare(inPort, throws) }) });
+        units.push({ ...row, original: originalSignature(pair.sourceLang, sig), ...(sig.inferred === undefined ? {} : { found: sig.inferred }), ...(declare === undefined ? {} : { port: declare(inPort, throws) }) });
       } catch (e) {
         // The generated Go tests call a whole package through reflection, so mixed types are no obstacle there.
         const { params, target } = known.get(api) ?? {};
@@ -64,13 +78,16 @@ export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (pa
       repoRoot,
       units,
       notChecked: whole ? [] : found.notChecked,
-      rules: [...(pair.style?.rules ?? []), ...(whole ? GO_PACKAGE_RULES : []), ...values(bindings), ...traps(pair, [...files.map((file) => readFileSync(check?.(file) ?? file, "utf8")), ...reached].join("\n"))],
+      rules: [...(pair.style?.rules ?? []), ...(whole ? GO_PACKAGE_RULES : []), ...(tables && !whole ? [SORTED_TABLES] : []), ...values(bindings), ...traps(pair, [...files.map((file) => readFileSync(check?.(file) ?? file, "utf8")), ...reached].join("\n"))],
       next: "Write the whole port, then run gate with its directory. Repair every function listed as failed, then run gate once more.",
     };
   } finally {
     source.dispose?.();
   }
 }
+
+const SORTED_TABLES = "The original keeps the order in which keys were added to a table; the type of the port does not. REWA passes every table with its keys sorted, so go through them in sorted order wherever the order shows in the answer.";
+const hasTable = (t: CanonicalType): boolean => (t.t === "map" ? t.fields === undefined || t.fields.some((f) => hasTable(f.type)) : t.t === "list" ? hasTable(t.of) : t.t === "union" ? t.of.some(hasTable) : t.t === "set");
 
 const SKIP = /^(?:\.|(?:node_modules|target|vendor|dist|build|out|go-port|tests?|__tests__)$)/;
 

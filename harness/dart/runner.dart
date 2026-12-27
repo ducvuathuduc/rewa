@@ -522,6 +522,21 @@ class Written implements Stdout {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// The classes an error extends or implements, and whether the program declares it itself.
+Map<String, Object?> family(Object e) {
+  final type = reflect(e).type;
+  final bases = <String>{};
+  for (ClassMirror? c = type; c != null && c.superclass != null; c = c.superclass) {
+    if (c != type) bases.add(MirrorSystem.getName(c.simpleName));
+    bases.addAll(c.superinterfaces.map((i) => MirrorSystem.getName(i.simpleName)));
+  }
+  final home = type.owner;
+  return {
+    'bases': [...bases],
+    if (home is LibraryMirror && home.uri.scheme != 'dart') 'own': true,
+  };
+}
+
 Map<String, Object?> thrown(Object e) {
   String? message;
   try {
@@ -530,7 +545,7 @@ Map<String, Object?> thrown(Object e) {
     // Not every class has one.
   }
   final kind = e is Error || e is Exception ? '${e.runtimeType}'.replaceFirst('_', '') : 'Exception';
-  return {'kind': kind, 'message': message ?? '$e'};
+  return {'kind': kind, 'message': message ?? '$e', ...family(e)};
 }
 
 Future<Map<String, Object?>> call(Fn f, Map line) async {

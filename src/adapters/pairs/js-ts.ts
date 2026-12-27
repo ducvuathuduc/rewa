@@ -38,13 +38,22 @@ export const JS_TS_ERROR_MAP: readonly ErrorMapRow[] = [
   { source: "timeout", target: "timeout" },
 ];
 
+/** TypeScript in the same project is code that is ported already, such as the port itself. */
+function onlyJavaScript(source: NodeSourceAdapter): NodeSourceAdapter {
+  const [discoverUnits, leftOut] = [source.discoverUnits.bind(source), source.leftOut.bind(source)];
+  const javascript = <T extends { file: string }>(units: T[]): T[] => units.filter((u) => !/\.[mc]?tsx?$/.test(u.file));
+  source.discoverUnits = async (root) => javascript(await discoverUnits(root));
+  source.leftOut = async (root) => javascript(await leftOut(root));
+  return source;
+}
+
 /** A fresh JavaScript -> TypeScript Adapter_Pair. */
 export function jsTsPair(): AdapterPair {
   return {
     pair: JS_TS_PAIR,
     sourceLang: "javascript",
     targetLang: "typescript",
-    source: () => watchArguments(new NodeSourceAdapter()),
+    source: () => watchArguments(onlyJavaScript(new NodeSourceAdapter())),
     target: () => new NodeTargetAdapter(),
     typeMap: JS_TS_TYPE_MAP.map((r) => ({ ...r })),
     errorMap: JS_TS_ERROR_MAP.map((r) => ({ ...r })),

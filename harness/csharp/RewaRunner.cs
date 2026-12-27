@@ -90,6 +90,16 @@ public static class RewaRunner
         }
     }
 
+    /// <summary>The classes an error extends, and whether the program declares it itself.</summary>
+    static string Family(Type of)
+    {
+        var bases = new List<string>();
+        for (Type? t = of.BaseType; t is not null && t != typeof(object); t = t.BaseType) bases.Add(Quote(t.Name));
+        string from = of.Assembly.GetName().Name ?? "";
+        bool library = from.StartsWith("System", StringComparison.Ordinal) || from.StartsWith("Microsoft.", StringComparison.Ordinal) || from == "mscorlib";
+        return $",\"bases\":[{string.Join(",", bases)}]{(library ? "" : ",\"own\":true")}";
+    }
+
     static string Quote(string s)
     {
         var b = new StringBuilder("\"");
@@ -495,7 +505,7 @@ public static class RewaRunner
         }
         catch (Exception e) when (e is not Cannot)
         {
-            outcome = $"\"kind\":\"throw\",\"error\":{{\"kind\":{Quote(e.GetType().Name)},\"message\":{Quote(e.Message)}}}";
+            outcome = $"\"kind\":\"throw\",\"error\":{{\"kind\":{Quote(e.GetType().Name)},\"message\":{Quote(e.Message)}{Family(e.GetType())}}}";
         }
         finally
         {

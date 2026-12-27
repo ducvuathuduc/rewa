@@ -50,6 +50,7 @@ import { renderParityPatchArtifact } from "../patch.js";
 import { type DifferOptions, differOptions, utf8Observation } from "./differ.js";
 import { LAST_DIGITS } from "./numeric-policy.js";
 import { authoredMessages } from "../adapters/authored.js";
+import { cannotHold } from "../adapters/limits.js";
 import { fixtureEvidence } from "./fixture-file.js";
 import { type FuzzPlan, planForSource, unrepresentableDivergences } from "./fuzzer.js";
 import { GATE_ENGINE, type GateDecision, type GateInput, decideVerdict, stubCheck } from "./parity-gate.js";
@@ -90,7 +91,7 @@ export interface EngineRunOptions {
   /** Directory of the ported Unit; passed to the Target_Adapter and read for the Stub_Gate and the patch. */
   portDir: string;
   /** The Adapter_Pair's name and tables. */
-  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text">;
+  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text" | "sortedTables">;
   /** Validated run configuration (`loadRunConfig`). */
   config: RunConfig;
   sandbox: Sandbox;
@@ -332,7 +333,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   let before = opts.before;
 
   const evidence = opts.fixture === undefined ? undefined : fixtureEvidence(opts.fixture.text);
-  const signature: UnitSignature = await opts.source.readSignature(opts.repoRoot, opts.unit, evidence);
+  const signature: UnitSignature = await opts.source.readSignature(opts.repoRoot, opts.unit, evidence, true);
 
   if (differ.policy.tolerance === undefined && (await opts.source.harvestDictionary?.(opts.repoRoot, signature))?.near?.approximate === true) {
     differ.policy = { ...differ.policy, tolerance: LAST_DIGITS };
@@ -501,9 +502,12 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
         seed: opts.config.fuzzSeed,
         caseBudget: opts.config.caseBudget,
         typeMap: opts.pair.typeMap,
+        cannotHold: cannotHold(opts.pair.pair),
         // A port that is written after the recording has no text yet.
         ...(opts.beforeReplay === undefined ? { secondSeed: portSeed() } : {}),
       });
+
+  for (const [why, n] of plan?.leftOut ?? []) notes.push(`${n} input(s) made by REWA are left out: ${why}`);
 
   // ---- 3. record, or read the given Trace_File -----------------------------
   if (opts.tracePath === undefined) {
@@ -517,13 +521,14 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       toolchain: opts.toolchain,
       sandbox,
       generated: plan?.cases ?? [],
+      sortedTables: opts.pair.sortedTables,
       ...(opts.fixture === undefined ? {} : { fixture: opts.fixture }),
       keyValues,
     });
     skippedRealInputs = rec.skippedRealInputs;
     duplicateRealInputs = rec.duplicateRealInputs;
     orderMatters = rec.orderMatters === true;
-    if (rec.unansweredGenerated > 0) notes.push(`${rec.unansweredGenerated} run(s) of generated inputs are left out: the original itself ran out of time or of stack`);
+    if (rec.unansweredGenerated > 0) notes.push(`${rec.unansweredGenerated} run(s) of generated inputs are left out: the original itself ran out of time, stack or memory, or the number is larger than its language takes there`);
     if (rec.oversizedGenerated > 0) notes.push(`${rec.oversizedGenerated} run(s) of generated inputs are left out: the original's answer is larger than ${TRACE_LIMITS.lineBytes / 2048} KB`);
     switch (rec.status) {
       case "recorded":

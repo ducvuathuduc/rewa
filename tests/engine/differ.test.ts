@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdapterPair } from "../../src/adapters/types.js";
 import { decimal, float, int, type Canonical } from "../../src/engine/canonical.js";
-import { type CaseComparison, type DifferOptions, compareCase, differOptions } from "../../src/engine/differ.js";
+import { type CaseComparison, compareCase, differOptions, type DifferOptions, expectedTargetKind, sameError } from "../../src/engine/differ.js";
 import { ConfigError, createSecretTest, formatIssue } from "../../src/engine/pinned-env.js";
 import { loadRunConfig, resolveRunConfig, unitId } from "../../src/engine/run-config.js";
 import type { Observation } from "../../src/engine/types.js";
@@ -145,6 +145,29 @@ describe("Differ: declared float tolerance (Requirements 8.5, 8.7)", () => {
       const r = resolveRunConfig({ floatTolerance: { [UNIT]: { absolute: v, reason: "r" } } }, configOpts);
       expect(r.ok).toBe(false);
     }
+  });
+});
+
+describe("Differ: the classes an error extends", () => {
+  const errorMap = [{ source: "ArgumentError", target: "ValueError", accepts: ["ValueError"] }, { source: "StandardError", target: "RuntimeError", accepts: ["RuntimeError", "ValueError"] }];
+  const libraryError = { kind: "Error", bases: ["ArgumentError", "StandardError", "Exception"] };
+  const ownError = { kind: "NoFunds", bases: ["ArgumentError", "StandardError"], own: true as const };
+
+  it("takes an error of the standard library as the nearest class that has a mapping", () => {
+    expect(sameError(errorMap, libraryError, { kind: "ValueError" })).toBe(true);
+    expect(sameError(errorMap, libraryError, { kind: "RuntimeError" })).toBe(false);
+    expect(sameError(errorMap, { kind: "Error" }, { kind: "ValueError" })).toBe(false);
+    expect(expectedTargetKind(errorMap, libraryError)).toBe("ValueError");
+  });
+
+  it("keeps the name of a class the program declares", () => {
+    expect(sameError(errorMap, ownError, { kind: "ValueError" })).toBe(false);
+    expect(sameError(errorMap, ownError, { kind: "NoFundsError", own: true })).toBe(true);
+  });
+
+  it("accepts a class of the port that extends an accepted one, and no class of its runtime that does", () => {
+    expect(sameError(errorMap, { kind: "ArgumentError" }, { kind: "BadDate", bases: ["ValueError", "Exception"], own: true })).toBe(true);
+    expect(sameError(errorMap, { kind: "ArgumentError" }, { kind: "UnicodeDecodeError", bases: ["ValueError", "Exception"] })).toBe(false);
   });
 });
 

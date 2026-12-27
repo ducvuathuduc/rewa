@@ -270,7 +270,7 @@ def run(c: dict, fn, params: list) -> dict:
     except _r.HarnessError:
         raise
     except BaseException as e:  # noqa: BLE001  (every error of the port is an outcome)
-        obs = {"v": 1, "kind": "throw", "error": {"kind": type(e).__name__, "message": str(e)}}
+        obs = {"v": 1, "kind": "throw", "error": _r.thrown(e)}
     finally:
         sys.stdout = real
     obs["stdout"] = cap.text()

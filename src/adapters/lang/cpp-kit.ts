@@ -373,6 +373,7 @@ const FILE = /\.(?:c|cpp|cc|cxx|h|hh|hpp|hxx)$/;
 export const cpp: LanguageKit = {
   id: "cpp",
   utf8Text: true,
+  sortedTables: true,
   zeroEndsMessage: true,
   title: "C++",
   file: FILE,

@@ -694,7 +694,7 @@ export async function runApprovedBenchmark(o: ApprovedBenchmarkOptions): Promise
             try {
               const pair = pairs.get(task.pair);
               const cases = suite.tests.flatMap(({ assertions }) => assertions.map(({ args }) => ({ origin: "real" as const, args })));
-              const signature = await pair.source().readSignature(source(task), task, cases);
+              const signature = await pair.source().readSignature(source(task), task, cases, true);
               return await runPortedSourceTests(suite, portDir, signature, pair.target());
             } finally {
               pairs.disposeAll();

@@ -52,6 +52,7 @@ export function tsGoPair(): AdapterPair {
     target: () => createGoTargetAdapter({ errorMap }),
     typeMap: TS_GO_TYPE_MAP.map((r) => ({ ...r })),
     utf8Text: true,
+    sortedTables: true,
     errorMap,
     toolchains: [nodeToolchain("source"), goToolchain()],
     style: goStyle,

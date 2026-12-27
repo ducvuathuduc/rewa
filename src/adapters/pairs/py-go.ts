@@ -51,6 +51,7 @@ export function pyGoPair(): AdapterPair {
     target: () => createGoTargetAdapter({ errorMap }),
     typeMap: PY_GO_TYPE_MAP.map((r) => ({ ...r })),
     utf8Text: true,
+    sortedTables: true,
     errorMap,
     toolchains: [pythonToolchain(), goToolchain()],
     style: goStyle,

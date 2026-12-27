@@ -321,13 +321,17 @@ The plan has three parts:
 - **Conventions.** How to return an error, an optional value or an object in the new language.
 - **Traps in this source.** Calls that give another answer in the new language, with both values and a replacement.
 
+## Code without types
+
+Python, Ruby, PHP and JavaScript often do not say which values a function takes. With `--approve`, REWA calls the original with simple values and keeps the types that work. The plan marks each of them, so that you can correct one.
+
+```bash
+rewa plan --pair "python->go" --repo . --approve
+```
+
 ## When it asks for approval
 
 For most originals the plan only reads files. For C#, PHP and Ruby, REWA must load the files to list the functions, and that runs code in them. Allow it with `--approve`.
-
-```bash
-rewa plan --pair "php->go" --repo . --approve
-```
 
 ## Options
 
@@ -336,7 +340,7 @@ rewa plan --pair "php->go" --repo . --approve
 | `--pair` | The two languages, as `rewa pairs` lists them. Required |
 | `--repo` | Folder of the original. Default: the current folder |
 | `--json` | Prints the plan as one JSON document |
-| `--approve` | Allows the plan of a C#, PHP or Ruby original |
+| `--approve` | Lets REWA run the original to list its functions and find missing types |
 
 Next, write the whole port and [check it](https://preview.twinport.pages.dev/docs/gate/).
 

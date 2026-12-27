@@ -17,9 +17,14 @@ export const PLAN_COMMAND = "plan";
 /** The plan as text; `next` says what to do after the port is written. */
 export function planText(plan: PortBrief, next: string, paint: (style: Style, text: string) => string): string {
   const out = [`${paint("bold", "REWA plan")}  ${plan.pair}  ${plan.units.length} public functions`];
-  for (const u of plan.units) {
+  const undeclared = plan.units.filter((u) => u.undeclared !== undefined);
+  if (undeclared.length > 0) {
+    out.push("", `${paint("warn", "!")} ${undeclared.length === 1 ? "1 function declares" : `${undeclared.length} functions declare`} no types for ${undeclared.length === 1 ? "its" : "their"} parameters. Run the plan again with --approve: REWA calls ${undeclared.length === 1 ? "it" : "them"} to find out what ${undeclared.length === 1 ? "it takes" : "they take"}.`);
+    out.push(...undeclared.map((u) => `  ${u.unit}  ${u.undeclared!.join(", ")}`));
+  }
+  for (const u of plan.units.filter((u) => u.undeclared === undefined)) {
     out.push("", `${paint("bold", u.unit)}`);
-    if (u.original !== undefined) out.push(`  original  ${u.original}`);
+    if (u.original !== undefined) out.push(`  original  ${u.original}${u.found === undefined ? "" : `   (${u.found.join(", ")}: no declared type, found by calling the original)`}`);
     if (u.port !== undefined) out.push(...u.port.split("\n").map((line, i) => `  ${i === 0 ? "port    " : "        "}  ${line}`));
     if (u.error !== undefined) out.push(`  ${paint("warn", "!")} not checked: ${u.error}`);
   }
@@ -50,13 +55,13 @@ export const planCommand: CommandSpec = {
       example: "--repo .",
     },
     { name: "json", kind: "boolean", description: "Print the plan as one JSON document.", example: "--json" },
-    { name: "approve", kind: "boolean", description: "Allow the plan of a C#, PHP or Ruby original: its files are loaded to list the functions, which runs code in them." },
+    { name: "approve", kind: "boolean", description: "Allow the plan to run code of the original: REWA calls functions that declare no types to find out what they take, and loads the files of a C#, PHP or Ruby original to list them." },
   ],
   examples: ['plan --pair "typescript->go"', 'plan --pair "python->rust" --repo lib --json'],
   async run(flags, ctx) {
     const pair = lookupPair(ctx.registry(), flags.pair as string);
     requireListing(pair.source(), flags.approve === true);
-    const plan = await portBrief(pair, (flags.repo as string | undefined) ?? ctx.cwd);
+    const plan = await portBrief(pair, (flags.repo as string | undefined) ?? ctx.cwd, undefined, flags.approve === true);
     const next = `write the whole port, then run: ${ctx.product.cliName} gate --port-dir <port> --approve`;
     ctx.io.out(flags.json === true ? `${JSON.stringify(plan, null, 1)}\n` : planText(plan, next, paint));
     return 0;

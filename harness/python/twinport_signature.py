@@ -36,7 +36,7 @@ signature -> {"unit": {...}, "params": [{"name", "type", "annotation", "mutable"
     type X = ..., X: TypeAlias = ... and X = ... -> what they stand for; NewType -> its
       base; a TypeVar -> its bound or constraints, else ANY.
   A parameter (or the return) with no hint, or the hint Any/object, gets the type
-  ANY = null | bool | int | float | str and its name is listed in "untyped"
+  ANY = null | bool | int | float | str, marked "open", and its name is listed in "untyped"
   ("<return>" for the return). A bare container (list, dict, set) holds ANY.
   A hint with no Canonical_Value form (any other class, Callable, date ...) and a
   parameter the runner cannot pass positionally (*args, **kwargs, a keyword-only
@@ -83,7 +83,7 @@ TUPLE_NAMES = frozenset({"tuple", "Tuple"})
 MAP_NAMES = frozenset({"dict", "Dict", "Mapping", "MutableMapping"})
 SET_NAMES = frozenset({"set", "Set", "frozenset", "FrozenSet", "AbstractSet", "MutableSet"})
 
-ANY = {"t": "union", "of": [{"t": "null"}, {"t": "bool"}, {"t": "int"}, {"t": "float"}, {"t": "str"}]}
+ANY = {"t": "union", "of": [{"t": "null"}, {"t": "bool"}, {"t": "int"}, {"t": "float"}, {"t": "str"}], "open": True}
 
 MUTATORS = frozenset({
     "append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse",

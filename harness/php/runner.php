@@ -581,6 +581,17 @@ final class RewaRunner
     }
 
     /** @param list<?array> $types */
+    /** The classes an error extends, and whether the program declares it itself. */
+    private static function family(Throwable $e): array
+    {
+        $c = new ReflectionClass($e);
+        $bases = [];
+        for ($p = $c->getParentClass(); $p !== false; $p = $p->getParentClass()) {
+            $bases[] = $p->getShortName();
+        }
+        return ['bases' => $bases] + ($c->isInternal() ? [] : ['own' => true]);
+    }
+
     public static function call(ReflectionFunctionAbstract $f, array $types, array $line): array
     {
         date_default_timezone_set($line['env']['zone']);
@@ -617,7 +628,7 @@ final class RewaRunner
         } catch (RewaCannot $e) {
             throw $e;
         } catch (Throwable $e) {
-            $o = ['kind' => 'throw', 'error' => ['kind' => (new ReflectionClass($e))->getShortName(), 'message' => mb_scrub_or($e->getMessage())]];
+            $o = ['kind' => 'throw', 'error' => ['kind' => (new ReflectionClass($e))->getShortName(), 'message' => mb_scrub_or($e->getMessage())] + self::family($e)];
         } finally {
             while (ob_get_level() > $level + 1) {
                 ob_end_flush();
@@ -640,6 +651,10 @@ function mb_scrub_or(string $s): string
 }
 
 (function (array $argv): void {
+    if (getenv('REWA_STRICT') === '1') {
+        // While REWA finds out what a parameter takes, a warning means that this value is not it.
+        set_error_handler(fn (int $n, string $m) => error_reporting() & $n ? throw new ErrorException($m, 0, $n) : true);
+    }
     ini_set('serialize_precision', '-1');
     ini_set('precision', '14');
     [, $root, $list, $mode] = $argv;

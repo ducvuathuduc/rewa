@@ -74,10 +74,11 @@ export interface SourceAdapter {
   /** Public classes whose methods no Case can call: a run names them as not compared instead of passing without them. */
   leftOut?(repoRoot: string): Promise<(UnitRef & { reason: string })[]>;
   /**
-   * Real_Input Cases from outside the checkout (a fixture file); an adapter
-   * may use their values to infer an untyped parameter.
+   * `evidence`: Real_Input Cases from outside the checkout (a fixture file); an adapter
+   * may use their values to infer an untyped parameter. `run`: the original may be called
+   * to find out what a parameter without a type takes; without it such a place stays open.
    */
-  readSignature(repoRoot: string, unit: UnitRef, evidence?: readonly Case[]): Promise<UnitSignature>;
+  readSignature(repoRoot: string, unit: UnitRef, evidence?: readonly Case[], run?: boolean): Promise<UnitSignature>;
   harvestRealInputs(repoRoot: string, signature: UnitSignature): Promise<HarvestResult>;
   /**
    * Text the Unit's tests, declared types and source show, for the Fuzzer.
@@ -197,6 +198,8 @@ export interface AdapterPair {
   typeMap: TypeMapRow[];
   /** Includes "timeout" -> "timeout". */
   errorMap: ErrorMapRow[];
+  /** A table of the target keeps no order of its own, so both sides get every table with its keys sorted: an answer that shows the order then has one to agree on. */
+  sortedTables?: true;
   /** The target keeps text as UTF-8, which has no place for half of a surrogate pair: U+FFFD there equals it. */
   utf8Text?: true;
   toolchains: ToolchainReq[];

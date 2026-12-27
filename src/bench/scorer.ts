@@ -231,7 +231,7 @@ export async function scoreRun(input: ScoreInput, opts: ScoreOptions = {}): Prom
       input.signature ??
       (await (() => {
         if (input.repoRoot === undefined) throw new ScorerError(`run ${input.runId}: repoRoot or signature is required`);
-        return pair.source().readSignature(input.repoRoot, input.unit, input.fixtureText === undefined ? undefined : fixtureEvidence(input.fixtureText));
+        return pair.source().readSignature(input.repoRoot, input.unit, input.fixtureText === undefined ? undefined : fixtureEvidence(input.fixtureText), true);
       })());
     const target = pair.target();
     const differ = scorerDifferOptions(pair);

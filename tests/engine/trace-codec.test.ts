@@ -124,7 +124,14 @@ describe("printTrace layout", () => {
     ]);
     const vars1 = { ...HEADER, env: { ...HEADER.env, vars: { Z: "1", A: "2" } } };
     const vars2 = { ...HEADER, env: { ...HEADER.env, vars: { A: "2", Z: "1" } } };
-    expect(print([ret([a], nul)], vars1)).toBe(print([ret([b], nul)], vars2));
+    expect(print([ret([nul], a)], vars1)).toBe(print([ret([nul], b)], vars2));
+  });
+
+  it("keeps the order of an argument, so the port gets the table the original got", () => {
+    const given = [map([[str("b"), set([int(2), int(1)])], [str("a"), set([int(1)])]])];
+    const parsed = parseTrace(print([ret(given, nul)]));
+    expect(parsed.ok && parsed.entries[0]!.args).toEqual(given);
+    expect(() => print([ret([map([[str("a"), nul], [str("b"), nul], [str("a"), nul]])], nul)])).toThrow(/duplicate map key/);
   });
 
   it("prints zero entries with the digest of the empty input", () => {

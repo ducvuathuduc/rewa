@@ -53,6 +53,7 @@ import { compiler } from "../../compiler.js";
 import { CANONICAL_TAGS, type Canonical, type CanonicalTag, entriesOf, floatText, object, parseFloatText } from "../../engine/canonical.js";
 import { childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import type { Case, CanonicalType, ObjectField, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
+import { OPEN, learned, needsLearning } from "./learn.js";
 import { caseLetters, numberLiterals, stringsIn } from "./literals.js";
 import { saidOf } from "./near.js";
 import { testCalls } from "./test-rows.js";
@@ -811,23 +812,41 @@ export const functionOf = (checker: ts.TypeChecker, sf: ts.SourceFile, symbol: s
 export interface SignatureContext {
   repoRoot?: string;
   evidence?: readonly Case[];
+  /** The original may be called: a parameter that nothing declares is left open for learn.ts, which tries it out. */
+  open?: true;
 }
 
-/** The type that holds all the values, or undefined when they do not show one (only empty lists, for example). */
-export function typeShown(values: readonly (Canonical | { t: "datetime" })[]): CanonicalType | undefined {
+/** The type that holds all the values, or undefined when they do not show one: only empty lists, for example, unless `empty` says what those hold. */
+export function typeShown(values: readonly (Canonical | { t: "datetime" })[], empty?: CanonicalType): CanonicalType | undefined {
   const types: CanonicalType[] = [];
-  const lists = values.filter((v): v is Extract<Canonical, { t: "list" }> => v.t === "list");
-  const members = lists.length === 0 ? undefined : typeShown(lists.flatMap((l) => l.v));
-  if (members !== undefined) types.push({ t: "list", of: members });
-  const objects = values.filter((v): v is Extract<Canonical, { t: "map" }> => v.t === "map" && v.object === true);
+  const maps = values.filter((v): v is Extract<Canonical, { t: "map" }> => v.t === "map");
+  for (const t of ["list", "set"] as const) {
+    const all = values.filter((v): v is Extract<Canonical, { t: "list" | "set" }> => v.t === t);
+    // PHP has one kind of array: an empty one beside a dictionary is an empty dictionary.
+    if (all.length === 0 || (maps.length > 0 && all.every((l) => l.v.length === 0))) continue;
+    const of = typeShown(all.flatMap((l) => l.v), empty) ?? empty;
+    if (of !== undefined) types.push({ t, of });
+  }
+  // `{ "/api/*": "/$1" }` is a table, whatever the language calls it.
+  const named = (o: Extract<Canonical, { t: "map" }>): boolean => o.object === true && o.v.every(([k]) => k.t === "str" && /^[\p{L}_$][\p{L}\p{N}_$-]*$/u.test(k.v));
+  const objects = maps.every(named) ? maps : [];
+  const tables = objects.length > 0 ? [] : maps;
+  if (tables.length > 0) {
+    const keys = typeShown(tables.flatMap((o) => o.v.map(([k]) => k))) ?? { t: "str" as const };
+    // PHP makes a number of the key "12".
+    const key = keys.t === "union" && keys.of.some((m) => m.t === "str") ? { t: "str" as const } : keys;
+    const value = typeShown(tables.flatMap((o) => o.v.map(([, x]) => x)), empty) ?? empty;
+    if (value !== undefined) types.push({ t: "map", key, value });
+  }
   if (objects.length > 0) {
     const seen = new Map<string, Canonical[]>();
     for (const o of objects) for (const [k, x] of o.v) seen.set((k as { v: string }).v, [...(seen.get((k as { v: string }).v) ?? []), x]);
     const fields = [...seen].flatMap(([name, xs]): ObjectField[] => {
-      const type = typeShown(xs);
+      const type = typeShown(xs, empty) ?? (xs.some((x) => x.t === "list") ? (empty === undefined ? undefined : { t: "list" as const, of: empty }) : undefined);
       return type === undefined ? [] : [{ name, type, ...(xs.length < objects.length ? { optional: true as const } : {}) }];
     });
     if (fields.length > 0) types.push({ t: "map", key: { t: "str" }, value: unionOf(fields.map((f) => f.type)), object: true, fields });
+    else if (empty !== undefined) types.push({ t: "map", key: { t: "str" }, value: empty });
   }
   for (const v of values) if (v.t !== "list" && v.t !== "set" && v.t !== "map") types.push({ t: v.t });
   return types.length === 0 ? undefined : unionOf(types);
@@ -923,14 +942,18 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
     if (p.anyUnknown !== undefined || (p.used && evidence[i] !== undefined)) {
       const shown = evidence[i];
       if (shown !== undefined) canonical = shown;
+      else if (ctx.open === true) canonical = OPEN;
       else failure = new SignatureError(`${where}: nothing in the code or its tests shows what ${p.name} is; give it a type${JS_FILE.test(absFile) ? " with a JSDoc @param comment" : ""}`);
     } else {
-      if (loose) anyInside = { t: "union", of: [{ t: "float" }, { t: "str" }] };
+      if (loose) anyInside = ctx.open === true ? OPEN : { t: "union", of: [{ t: "float" }, { t: "str" }], open: true };
       try {
         canonical = canonicalTypeOf(checker, p.type, `${where} parameter ${p.name}`);
+        // How the code uses it is a guess, and calling the original shows whether it is right.
+        if (p.used && ctx.open === true) canonical = { t: "union", of: canonical.t === "union" ? canonical.of : [canonical], open: true };
       } catch (e) {
         if (!(e instanceof SignatureError)) throw e;
-        failure = e;
+        if (p.used && ctx.open === true) canonical = OPEN;
+        else failure = e;
       } finally {
         anyInside = undefined;
       }
@@ -961,10 +984,12 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
   }
 
   const ret = sig.getReturnType();
-  if (loose) anyInside = ANY_RESULT;
+  // What a call returns says more than what the compiler makes of code without types.
+  const says = !loose || ctx.open !== true || sig.declaration === undefined || sig.declaration.type !== undefined || ts.getJSDocReturnType(sig.declaration) !== undefined;
+  if (loose) anyInside = ctx.open === true ? OPEN : ANY_RESULT;
   let returns: CanonicalType;
   try {
-    returns = resultOf(checker, checker.getAwaitedType(ret) ?? ret, sig, `${where} return`);
+    returns = says ? resultOf(checker, checker.getAwaitedType(ret) ?? ret, sig, `${where} return`) : OPEN;
   } finally {
     anyInside = undefined;
   }
@@ -1681,7 +1706,7 @@ export class SignatureCache {
   }
 
   read(abs: string, unit: UnitRef, ctx: SignatureContext = {}): UnitSignature {
-    const key = `${abs}#${unit.symbol}#${ctx.evidence === undefined ? "" : JSON.stringify(ctx.evidence)}`;
+    const key = `${abs}#${unit.symbol}#${ctx.open === true}#${ctx.evidence === undefined ? "" : JSON.stringify(ctx.evidence)}`;
     let s = this.reads.get(key);
     if (s === undefined) {
       s = signatureFromProgram(this.program(abs), abs, unit, ctx);
@@ -1986,12 +2011,17 @@ export class NodeSourceAdapter implements SourceAdapter {
     return out;
   }
 
-  async readSignature(repoRoot: string, unit: UnitRef, evidence?: readonly Case[]): Promise<UnitSignature> {
+  async readSignature(repoRoot: string, unit: UnitRef, evidence?: readonly Case[], run = false): Promise<UnitSignature> {
     const root = resolve(repoRoot);
     const abs = absUnitFile(root, unit.file);
-    const sig = this.sigs.read(abs, unit, { repoRoot: root, ...(evidence === undefined ? {} : { evidence }) });
+    const read = this.sigs.read(abs, unit, { repoRoot: root, ...(evidence === undefined ? {} : { evidence }), ...(run ? { open: true } : {}) });
     const access = this.sigs.access(abs, unit.symbol)?.kind;
-    return access === undefined ? sig : { ...sig, access };
+    const signature = access === undefined ? read : { ...read, access };
+    if (!run || !needsLearning(signature)) return signature;
+    const { cases } = await this.harvestRealInputs(repoRoot, signature);
+    // The types the compiler wrote down as comments are in the signature already.
+    const text = this.sigs.textOf(abs, unit.symbol).replace(/\/\*\* @type \{[\s\S]*?\} \*\/ ?/g, "");
+    return learned(signature, { text, name: unit.symbol, calls: [...(evidence ?? []), ...cases].map((c) => c.args), script: true, run: (s, list, env) => this.runCases(repoRoot, s, list, env) });
   }
 
   async harvestRealInputs(repoRoot: string, signature: UnitSignature): Promise<HarvestResult> {

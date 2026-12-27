@@ -5,7 +5,7 @@ import type { CanonicalType, UnitSignature } from "../../engine/types.js";
 import type { PortStyle } from "../types.js";
 import { go } from "../lang/go-kit.js";
 import { goName } from "../lang/go.js";
-import { NamedTypes, inCase, nameInPort, notWord, portNames } from "../lang/kit.js";
+import { NamedTypes, inCase, nameInPort, notWord, portNames, singular } from "../lang/kit.js";
 import { snakeCase } from "../lang/rust.js";
 import { rust } from "../lang/rust-kit.js";
 
@@ -35,11 +35,11 @@ class GoTypes extends NamedTypes {
       case "datetime":
         return "time.Time";
       case "list":
-        return `[]${this.type(t.of, hint)}`;
+        return `[]${this.type(t.of, singular(hint))}`;
       case "set":
-        return `map[${this.type(t.of, hint)}]struct{}`;
+        return `map[${this.type(t.of, singular(hint))}]struct{}`;
       case "map":
-        if (t.fields === undefined || t.fields.some((f) => !/^[A-Za-z]\w*$/.test(f.name))) return `map[${this.type(t.key, hint)}]${this.type(t.value, hint)}`;
+        if (t.fields === undefined || t.fields.some((f) => !/^[A-Za-z]\w*$/.test(f.name))) return `map[${this.type(t.key, singular(hint))}]${this.type(t.value, singular(hint))}`;
         return this.named(hint, t, (name) => `type ${name} struct { ${t.fields!.map((f) => {
           const type = this.type(f.type, f.name);
           return `${upper(f.name)} ${f.optional && !/^(?:\*|\[\]|map|any)/.test(type) ? `*${type}` : type} \`json:"${f.name}${f.optional ? ",omitempty" : ""}"\``;
@@ -119,15 +119,15 @@ class RustTypes extends NamedTypes {
         return rest.length > 0 && rest.length < t.of.length ? `Option<${inner}>` : inner;
       }
       case "list":
-        return t.items === undefined ? `Vec<${this.type(t.of, hint)}>` : `(${t.items.map((x, i) => this.type(x, `${hint}_${i + 1}`)).join(", ")}${t.items.length === 1 ? "," : ""})`;
+        return t.items === undefined ? `Vec<${this.type(t.of, singular(hint))}>` : `(${t.items.map((x, i) => this.type(x, `${hint}_${i + 1}`)).join(", ")}${t.items.length === 1 ? "," : ""})`;
       case "map":
-        if (t.fields === undefined) return `HashMap<${this.type(t.key, hint)}, ${this.type(t.value, hint)}>`;
+        if (t.fields === undefined) return `HashMap<${this.type(t.key, singular(hint))}, ${this.type(t.value, singular(hint))}>`;
         return this.named(hint, t, (name) => `pub struct ${name} { ${t.fields!.map((f) => {
           const type = this.held(this.type(f.type, f.name));
           return `pub ${rustName(f.name)}: ${f.optional && !type.startsWith("Option<") ? `Option<${type}>` : type}`;
         }).join(", ")} }`);
       default:
-        return t.t === "undefined" ? rust.types.null : rust.types[t.t].replace("<T>", () => (t.t === "set" ? `<${this.type(t.of, hint)}>` : ""));
+        return t.t === "undefined" ? rust.types.null : rust.types[t.t].replace("<T>", () => (t.t === "set" ? `<${this.type(t.of, singular(hint))}>` : ""));
     }
   }
 

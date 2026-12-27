@@ -210,9 +210,11 @@ const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=
 /**
  * Validate a Canonical value (in memory or freshly JSON-parsed) and return its
  * normal form: fixed key order, normalised int/float/bytes payloads, map entries
- * and set members sorted by `compareCanonical`. Throws `Fail`.
+ * and set members sorted by `compareCanonical`. An argument is `given`: its
+ * entries stay in the order in which the original got them, because the port has
+ * to get the same. Throws `Fail`.
  */
-function normalizeValue(x: unknown, depth: number, holes = true): Canonical {
+function normalizeValue(x: unknown, depth: number, holes = true, given = false): Canonical {
   if (depth > TRACE_LIMITS.depth) throw limitFail("depth");
   if (!isObj(x) || typeof x.t !== "string") throw bad(`value is not a tagged object: ${show(x)}`);
   const t = x.t;
@@ -255,7 +257,7 @@ function normalizeValue(x: unknown, depth: number, holes = true): Canonical {
     }
     case "list": {
       if (!Array.isArray(v)) throw bad("list payload is not an array");
-      const items = v.map((m) => normalizeValue(m, depth + 1, holes));
+      const items = v.map((m) => normalizeValue(m, depth + 1, holes, given));
       if (!Object.prototype.hasOwnProperty.call(x, "holes")) return { t: tag, v: items };
       if (!holes) throw bad("list holes need trace format 2");
       const h = x.holes;
@@ -271,29 +273,30 @@ function normalizeValue(x: unknown, depth: number, holes = true): Canonical {
     }
     case "set": {
       if (!Array.isArray(v)) throw bad("set payload is not an array");
-      const members = v.map((m) => normalizeValue(m, depth + 1, holes)).sort(compareCanonical);
+      const asGiven = v.map((m) => normalizeValue(m, depth + 1, holes, given));
+      const members = [...asGiven].sort(compareCanonical);
       for (let i = 1; i < members.length; i++) {
         if (compareCanonical(members[i - 1], members[i]) === 0) {
           throw new Fail("duplicate map key or set member", "duplicate set member");
         }
       }
-      return { t: tag, v: members };
+      return { t: tag, v: given ? asGiven : members };
     }
     case "map": {
       if (!Array.isArray(v)) throw bad("map payload is not an array");
-      const entries = v.map((e): [Canonical, Canonical] => {
+      const asGiven = v.map((e): [Canonical, Canonical] => {
         if (!Array.isArray(e) || e.length !== 2) throw bad("map entry is not a [key, value] pair");
-        return [normalizeValue(e[0], depth + 1, holes), normalizeValue(e[1], depth + 1, holes)];
+        return [normalizeValue(e[0], depth + 1, holes, given), normalizeValue(e[1], depth + 1, holes, given)];
       });
-      entries.sort((a, b) => compareCanonical(a[0], b[0]) || compareCanonical(a[1], b[1]));
+      const entries = [...asGiven].sort((a, b) => compareCanonical(a[0], b[0]) || compareCanonical(a[1], b[1]));
       for (let i = 1; i < entries.length; i++) {
         if (compareCanonical(entries[i - 1][0], entries[i][0]) === 0) {
           throw new Fail("duplicate map key or set member", "duplicate map key");
         }
       }
-      if (!Object.prototype.hasOwnProperty.call(x, "object")) return { t: tag, v: entries };
+      if (!Object.prototype.hasOwnProperty.call(x, "object")) return { t: tag, v: given ? asGiven : entries };
       if (x.object !== true || entries.some(([k]) => k.t !== "str")) throw bad("an object value needs string keys and object: true");
-      return { t: tag, v: entries, object: true };
+      return { t: tag, v: given ? asGiven : entries, object: true };
     }
   }
   throw bad(`unhandled value type ${show(tag)}`);
@@ -325,15 +328,19 @@ function normalizeObservation(x: unknown, r: Redactor, holes: boolean): Observat
   if (x.kind === "throw") {
     if (!keysOk(x, ["kind", "error", "stdout", "mutated"])) throw bad("throw obs needs kind, error, stdout and mutated");
     const e = x.error;
-    if (!isObj(e) || !keysOk(e, ["kind", "message"], ["mappedKind"])) throw bad("obs.error needs kind and message");
+    if (!isObj(e) || !keysOk(e, ["kind", "message"], ["mappedKind", "bases", "own"])) throw bad("obs.error needs kind and message");
     if (typeof e.kind !== "string" || typeof e.message !== "string") throw bad("obs.error kind and message must be strings");
     const hasMapped = Object.prototype.hasOwnProperty.call(e, "mappedKind");
     if (hasMapped && typeof e.mappedKind !== "string") throw bad("obs.error.mappedKind is not a string");
-    // Fixed key order: kind, mappedKind, message.
+    if (e.bases !== undefined && !(Array.isArray(e.bases) && e.bases.every((b) => typeof b === "string"))) throw bad("obs.error.bases is not a list of strings");
+    if (e.own !== undefined && e.own !== true) throw bad("obs.error.own is not true");
+    // Fixed key order: kind, mappedKind, message, bases, own.
     const error: ObservedError = {
       kind: e.kind,
       ...(hasMapped ? { mappedKind: e.mappedKind as string } : {}),
       message: r(e.message),
+      ...(e.bases === undefined ? {} : { bases: e.bases as string[] }),
+      ...(e.own === undefined ? {} : { own: true }),
     };
     return { kind: "throw", error, stdout: r(x.stdout), mutated: normalizeMutated(x.mutated, holes) };
   }
@@ -359,7 +366,7 @@ function normalizeEntry(x: unknown, r: Redactor, holes = true): TraceEntry {
     ...(hasSeed ? { seed: x.seed as number } : {}),
     zone: x.zone,
     locale: x.locale,
-    args: x.args.map((a) => normalizeValue(a, 1, holes)),
+    args: x.args.map((a) => normalizeValue(a, 1, holes, true)),
   };
   if (isObs) return { ...head, obs: normalizeObservation(x.obs, r, holes) };
   const u = x.unrecordable;

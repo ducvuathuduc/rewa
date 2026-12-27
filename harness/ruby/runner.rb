@@ -233,6 +233,16 @@ module RewaRunner
     klass.new(*values.values)
   end
 
+  def short(klass) = klass.name.to_s.split("::").last
+
+  # The classes an error extends, and whether the program declares it itself.
+  def family(klass)
+    bases = klass.ancestors.grep(Class).drop(1).take_while { |c| c != Object }.filter_map { |c| short(c) }
+    file = klass.name && Object.const_source_location(klass.name)&.first
+    own = file.is_a?(String) && File.expand_path(file).start_with?("#{@root}/")
+    { "bases" => bases, **(own ? { "own" => true } : {}) }
+  end
+
   def text(s)
     u = s.encoding == Encoding::UTF_8 || s.encoding == Encoding::ASCII_8BIT || s.encoding == Encoding::US_ASCII ? s.dup.force_encoding("UTF-8") : s.encode("UTF-8")
     u.valid_encoding? ? u : nil
@@ -379,7 +389,7 @@ module RewaRunner
     rescue Cannot
       raise
     rescue Exception => e # rubocop:disable Lint/RescueException
-      o = { "kind" => "throw", "error" => { "kind" => e.class.name.to_s.split("::").last || "Exception", "message" => text(e.message) || e.message.scrub } }
+      o = { "kind" => "throw", "error" => { "kind" => short(e.class) || "Exception", "message" => text(e.message) || e.message.scrub, **family(e.class) } }
     ensure
       $stdout = console
     end
@@ -396,6 +406,7 @@ module RewaRunner
   end
 
   def main(root, list_file, mode)
+    @root = File.expand_path(root)
     files = JSON.parse(File.read(list_file, encoding: "UTF-8"))
     # Whatever a file prints while it loads is not a result.
     $stdout = $stderr

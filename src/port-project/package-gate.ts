@@ -512,7 +512,7 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
       for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
         const { api, unit } = next;
         try {
-          const { omitted } = await source.readSignature(o.repoRoot, unit);
+          const { omitted } = await source.readSignature(o.repoRoot, unit, undefined, true);
           if (omitted !== undefined) notes.push(neverGiven(api, omitted));
         } catch (e) {
           notChecked.push({ api, reason: (e as Error).message });

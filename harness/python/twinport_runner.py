@@ -492,6 +492,15 @@ def _emit(obs: dict) -> None:
     _PROTO_OUT.flush()
 
 
+def thrown(e: BaseException) -> dict:
+    """An error with the classes it extends, and whether the program declares it itself."""
+    cls = type(e)
+    bases = [b.__name__ for b in cls.__mro__[1:] if issubclass(b, BaseException)]
+    file = getattr(sys.modules.get(cls.__module__), "__file__", None) or ""
+    library = not file.endswith(".py") or file.startswith(_os.path.dirname(_os.__file__)) or "site-packages" in file or "dist-packages" in file
+    return {"kind": cls.__name__, "message": str(e), "bases": bases, **({} if library else {"own": True})}
+
+
 def annotations(fn) -> list:
     """The annotation of each parameter a Case line gives a value for."""
     hints = hints_of(fn)
@@ -523,7 +532,7 @@ def run(c: dict, fn, hints: list) -> dict:
             result = list(result)  # a generator runs, prints and may raise while it is read
         outcome = {"kind": "return", "value": None, "result": result}
     except BaseException as e:  # noqa: BLE001  (every Unit exception is an outcome)
-        outcome = {"kind": "throw", "error": {"kind": type(e).__name__, "message": str(e)}}
+        outcome = {"kind": "throw", "error": thrown(e)}
     finally:
         sys.stdout = real_stdout
 

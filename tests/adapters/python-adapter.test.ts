@@ -124,7 +124,7 @@ describe("Python Source_Adapter", () => {
     const ok = await py.runCase(root, greet, { origin: "real", args: [str("Lan"), str("!")] }, env);
     expect(ok).toEqual({ kind: "return", value: str("Xin chào, Lan!"), stdout: "", mutated: [] });
     const err = await py.runCase(root, greet, { origin: "generated", args: [str("")] }, env);
-    expect(err).toEqual({ kind: "throw", error: { kind: "ValueError", message: "empty name" }, stdout: "", mutated: [] });
+    expect(err).toEqual({ kind: "throw", error: { kind: "ValueError", message: "empty name", bases: ["Exception", "BaseException"] }, stdout: "", mutated: [] });
   });
 
   it("records the post-call state of a mutable argument", async () => {

@@ -38,6 +38,8 @@ export interface PlannedPackage extends WorkPackage {
 export interface Plan extends RewritePlan {
   /** What the project is called: the name of the new crate, module or package. */
   name: string;
+  /** The version of REWA that looked for the functions; plans of older ones do not say it. */
+  rewa?: string;
   /** The one folder of the project that is rewritten. */
   only?: string;
   /** Files in which a program begins, relative to the port. */
@@ -110,8 +112,7 @@ function loadRewrite(root: string, cli: string): Rewrite {
     const found = readJson<Record<string, Pick<PlannedPackage, "units" | "uncalled">>>(later);
     for (const p of plan.packages) Object.assign(p, found[p.id]);
   }
-  const taken = join(dir, SKIPPED);
-  if (existsSync(taken)) leaveOut(plan, readJson<Skipped[]>(taken));
+  leaveOut(plan, readSkipped({ dir }));
   return { root, dir, port: join(root, plan.out), plan };
 }
 
@@ -121,6 +122,16 @@ export interface Skipped {
   why: string;
 }
 export const SKIPPED = "skipped.json";
+export const readSkipped = (r: Pick<Rewrite, "dir">): Skipped[] => ((path) => (existsSync(path) ? readJson<Skipped[]>(path) : []))(join(r.dir, SKIPPED));
+
+/** A difference between the port and the original that somebody keeps, and no case shows. It is only told: no check reads it to decide. */
+export interface KnownDifference {
+  what: string;
+  why: string;
+}
+export const KNOWN = "known.json";
+export const readKnown = (r: Pick<Rewrite, "dir">): KnownDifference[] => ((path) => (existsSync(path) ? readJson<KnownDifference[]>(path) : []))(join(r.dir, KNOWN));
+
 /** How the reason of a function begins that a person took out. */
 export const TAKEN = "taken out: ";
 /** Whether somebody means this function: by its name, or with its file in front. */

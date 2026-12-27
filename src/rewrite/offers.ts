@@ -15,7 +15,7 @@ import { count, few } from "./answer.js";
 import { type Choice, choicesIn, choicesOfHelp, isHelp } from "./options.js";
 import { type CheckKind, checkFiles, partChecks } from "./parts.js";
 import { type Route, matcher, plainPath, routesIn, routesOfOpenApi } from "./routes.js";
-import { type Rewrite, SKIPPED, type Skipped, TAKEN, locked, meansUnit, readJson, steady, writeJson } from "./state.js";
+import { type Rewrite, SKIPPED, TAKEN, locked, meansUnit, readJson, readSkipped, steady, writeJson } from "./state.js";
 
 export interface Offer {
   kind: "route" | "command" | "option" | "library" | "function";
@@ -202,7 +202,6 @@ function uses(args: readonly string[], name: string): boolean {
 // What a person took out
 
 const skippedFile = (r: Rewrite): string => join(r.dir, SKIPPED);
-const readSkipped = (r: Rewrite): Skipped[] => (existsSync(skippedFile(r)) ? readJson<Skipped[]>(skippedFile(r)) : []);
 
 /** Whether somebody means this offer: by its name, by one of its names, or by the file that declares it. */
 function names(o: Offer, said: string): boolean {

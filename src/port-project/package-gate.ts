@@ -502,6 +502,18 @@ function objectText(v: Canonical, js: boolean): string {
   return `leaves the object with ${valueText({ ...shown, v: [...shown.v].sort(([a], [b]) => (valueText(a, js) < valueText(b, js) ? -1 : 1)) }, js)}`;
 }
 
+/** Properties that the object of the original has after a call and the one of the port does not show at all. */
+function notShown(d: Divergence, at: number): string[] {
+  const shown = (o: ObservationView): Canonical | undefined => {
+    const after = o.kind === "missing" ? undefined : o.mutated.find((m) => m.position === at)?.value;
+    return after?.t === "list" ? after.v[0] : undefined;
+  };
+  const [original, port] = [shown(d.source), shown(d.target)];
+  if (original?.t !== "map" || port?.t !== "map") return [];
+  const known = new Set(port.v.map(([k]) => (k.t === "str" ? k.v : "")));
+  return original.v.flatMap(([k, v]) => (k.t === "str" && v.t !== "undefined" && !known.has(k.v) ? [k.v] : []));
+}
+
 /** What one side did, limited to what the other side did differently. `at`: where the calls on an object stand. */
 function outcome(o: ObservationView, fields: readonly string[], js: boolean, at?: number): string {
   if (o.kind === "missing") return `gives no result: ${o.reason}`;
@@ -535,7 +547,11 @@ export function example(name: string, d: Divergence, js: boolean, combos: number
   }
   [original, port] = nearDifference(original, port, TEXT_MAX);
   const call = callText(name, d.case, js, at);
-  if (at !== undefined) return { call, original, port, real: d.shrunkFrom !== undefined || d.origin === "real" };
+  if (at !== undefined) {
+    const lacks = notShown(d, at);
+    const how = lacks.length === 1 ? `add a method ${lacks[0]}(&self) or a public field ${lacks[0]} with a plain value` : "add for each a method with &self or a public field with a plain value";
+    return { call, original, port: lacks.length === 0 ? port : `does not show ${lacks.join(", ")} (${how}), ${port}`, real: d.shrunkFrom !== undefined || d.origin === "real" };
+  }
   const after = d.after === undefined ? "" : ` after ${d.after} other call${d.after === 1 ? "" : "s"} in the same process`;
   return { call: `${call}${after}${combos > 1 ? ` in ${d.zone}, ${d.locale}` : ""}`, original, port, real: d.origin === "real" };
 }

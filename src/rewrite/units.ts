@@ -14,11 +14,13 @@ import { PythonToolError } from "../adapters/lang/python.js";
 import type { AdapterPair, SourceAdapter } from "../adapters/types.js";
 import { inParallel } from "../engine/parallel.js";
 import type { UnitRef, UnitSignature } from "../engine/types.js";
+import { rewaVersion } from "../rewa/app/record.js";
+import type { CommandContext } from "../toolkit-cli/command.js";
 import { languageName } from "../toolkit-cli/languages.js";
-import { count } from "./answer.js";
+import { command, count, few } from "./answer.js";
 import { lacks } from "./libraries.js";
 import { eachModule, inModules, modulesOf } from "./modules.js";
-import { type Plan, type PlannedPackage, type PlannedUnit, type Rewrite, type Uncalled, locked, readJson, writeJson } from "./state.js";
+import { type Plan, type PlannedPackage, type PlannedUnit, type Rewrite, type Uncalled, locked, meansUnit, readJson, readSkipped, writeJson } from "./state.js";
 
 /** Languages that REWA reads file by file, so a folder of the project can be read without the rest. */
 const BY_FILE = new Set(["typescript", "javascript", "python"]);
@@ -120,6 +122,52 @@ export async function findLater(registry: DefaultRegistry, r: Rewrite, p: Planne
   });
   return undefined;
 }
+
+/** Functions that a plan lacks: each package with them alone, named so that no name is there twice. */
+interface Lacking {
+  of: ReadonlyMap<PlannedPackage, PlannedPackage>;
+  /** Whether every language of the original could be read. If not, a later look may find more. */
+  all: boolean;
+}
+
+/** The functions that this version of REWA finds in these packages and the plan of an older one lacks. */
+export async function findLacking(registry: DefaultRegistry, r: Rewrite, packages: readonly PlannedPackage[], approved: boolean): Promise<Lacking> {
+  const known = packages.filter((p) => p.units !== undefined && p.part !== "outline");
+  const taken = readSkipped(r);
+  const has = new Set(known.flatMap((p) => p.units!.map((u) => `${u.file}#${u.symbol}`)));
+  const found = await findUnits(registry, r.root, r.plan.to, known, { approved, whole: r.plan.folders === undefined, among: r.plan.packages });
+  const lacking = { ...found, units: found.units.filter((u) => !has.has(`${u.file}#${u.symbol}`) && !taken.some((t) => meansUnit(u, t.name))) };
+  const out = new Map<PlannedPackage, PlannedPackage>();
+  for (const p of known) {
+    const { units: _, uncalled: __, ...rest } = p;
+    const fresh: PlannedPackage = rest;
+    assignUnits(r.plan, r.root, lacking, [fresh]);
+    if (fresh.units!.length > 0) out.set(p, fresh);
+  }
+  return { of: out, all: found.unread.length === 0 };
+}
+
+/** Adds these functions to the plan. What this version says about the others that it cannot call takes the place of the older words. */
+export const addLacking = (r: Rewrite, lacking: Lacking): Promise<void> =>
+  locked(r.dir, () => {
+    const path = join(r.dir, "units.json");
+    const plan = readJson<Plan>(join(r.dir, "plan.json"));
+    const known = existsSync(path) ? readJson<Record<string, Pick<PlannedPackage, "units" | "uncalled" | "module">>>(path) : {};
+    for (const [{ id }, fresh] of lacking.of) {
+      // As stored: here a function that a person took out is still in the list.
+      const units = [...(known[id]?.units ?? plan.packages.find((p) => p.id === id)!.units ?? []), ...fresh.units!];
+      known[id] = { units, uncalled: fresh.uncalled ?? [], ...(fresh.module === undefined ? {} : { module: fresh.module }) };
+    }
+    if (lacking.of.size > 0) writeJson(path, known);
+    if (lacking.all) writeJson(join(r.dir, "plan.json"), { ...plan, rewa: rewaVersion() });
+  });
+
+/** One line for a plan that lacks functions, with the command that adds them. Reads the original only when another version of REWA made the plan. */
+export async function lackingLine(ctx: CommandContext, r: Rewrite, packages: readonly PlannedPackage[], approved: boolean): Promise<{ names: string[]; line: string[] }> {
+  const names = r.plan.rewa === rewaVersion() ? [] : namesOf(await findLacking(ctx.registry(), r, packages, approved));
+  return { names, line: names.length === 0 ? [] : [`This version of REWA finds ${count(names.length, "function")} that the plan lacks: ${few(names, 8)}. Add ${names.length === 1 ? "it" : "them"}: ${command(ctx, r.root, `start --to ${r.plan.to} --approve`)}. What is written stays.`] };
+}
+export const namesOf = (lacking: Lacking): string[] => [...lacking.of.values()].flatMap((p) => p.units!.map((u) => u.name ?? u.symbol));
 
 /** The packages whose functions are found together with those of `p`, and from where. */
 function readTogether(r: Rewrite, p: PlannedPackage): { of: PlannedPackage[]; from?: string; whole?: boolean } {
@@ -278,7 +326,7 @@ export async function declarations(pair: AdapterPair, r: Rewrite, p: PlannedPack
   } finally {
     source.dispose?.();
   }
-  const failing = rows.filter((d) => d.error?.endsWith(FAILED));
+  const failing = rows.filter((d) => d.error?.endsWith(FAILED) || / stopped after \d+ seconds of trying/.test(d.error ?? ""));
   const why = failing.length === 0 ? undefined : await lacks(r, [p]);
   if (why !== undefined) {
     // Nothing is kept: once they are installed, the next command reads all of it again.
@@ -312,7 +360,7 @@ function written(pair: AdapterPair, rows: readonly Read[]): Declared[] {
     const owner = `${row.unit.file}#${row.unit.symbol.split(".")[0]}`;
     const declare = (sig.calls === undefined ? undefined : classes.get(owner)) ?? pair.style.signatures();
     if (sig.calls !== undefined) classes.set(owner, declare);
-    const port = declare({ ...sig, unit: { file: row.unit.file, symbol: row.name } }, throws).replace(/\(null \| boolean \| bigint \| number \| string\)|null \| boolean \| bigint \| number \| string/g, "unknown");
+    const port = declare({ ...sig, unit: { file: row.unit.file, symbol: row.name } }, throws, row.makingThrows).replace(/\(null \| boolean \| bigint \| number \| string\)|null \| boolean \| bigint \| number \| string/g, "unknown");
     // A module of the original that is one function stays one.
     const whole = pair.targetLang === "typescript" && (row.unit.symbol === "default" || sig.access === "default" || sig.access === "module");
     return { ...row, port: whole ? port.replace(/^export function/m, "export default function") : port };

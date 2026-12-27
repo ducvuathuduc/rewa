@@ -42,7 +42,7 @@ describe("the brief of a package with classes", () => {
       pub fn list(&mut self) -> Vec<String>
     }
 `);
-    expect(text).toContain("impl LruCache {\n      pub fn new(max: f64) -> LruCache\n");
+    expect(text).toContain("impl LruCache {\n      pub fn new(max: f64) -> Result<LruCache, (&'static str, String)>\n");
     expect(text).toContain("(new LruCache throws for some values: return that error)");
     expect(text).not.toContain("(new Cart throws");
     expect(text.match(/pub struct Item \{/g)).toHaveLength(1);

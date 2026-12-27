@@ -12,7 +12,7 @@ import type { StubHit } from "../engine/types.js";
 import type { GateRow, PackageGateResult } from "../port-project/package-gate.js";
 import type { CommandContext } from "../toolkit-cli/command.js";
 import type { ProgressLine } from "../toolkit-cli/gate-progress.js";
-import { type GateFacts, fromHere, gateJson, gateText, saveGateResult } from "../toolkit-cli/gate-summary.js";
+import { type GateFacts, byReason, fromHere, gateJson, gateText, saveGateResult } from "../toolkit-cli/gate-summary.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { paint } from "../ui.js";
 import { type Answer, briefCommand, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
@@ -23,8 +23,9 @@ import { type Stage, type Staged, fillStage, keepGood, leaveStage, linked, owner
 import { sameMistakes, standings } from "./progress.js";
 import { declareAll } from "./start.js";
 import { type PackageState, type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, packageOf, readState, replaceFile } from "./state.js";
+import { chooseToolchain } from "./targets.js";
 import { withUsed } from "./unchanged.js";
-import { type Declared, declarations, findLater, plainReason, whatTheyAre } from "./units.js";
+import { type Declared, declarations, findLater, lackingLine, plainReason, whatTheyAre } from "./units.js";
 
 /** From this failed check in a row on, repairing one thing after the other leads nowhere. */
 const WRITE_ANEW = 3;
@@ -61,6 +62,7 @@ export async function check(ctx: CommandContext, r: Rewrite, args: { package?: s
   const declared = p.units === undefined || p.units.length === 0 || p.part === "outline" ? [] : await declarations(pair, r, p, args.approve === true);
   const call = declared.filter((d) => d.error === undefined);
   if (args.approve !== true && (call.length > 0 || LOADING_RUNS.test(r.plan.to))) throw new CliStop(3, `this check runs ${call.length > 0 ? `${count(call.length, "function")} of the original and of the port` : "code of the port"} on this computer. Allow it: ${checkCommand(ctx, r, p)}`);
+  await chooseToolchain(pair, checkCommand(ctx, r, p));
 
   await changeState(r, (state) => {
     const s = state[p.id]!;
@@ -84,8 +86,9 @@ export async function check(ctx: CommandContext, r: Rewrite, args: { package?: s
     const why = gate.build === undefined && call.length > 0 && gate.units.length === 0 ? await lacks(r, [p]) : undefined;
     if (why !== undefined) throw new CliStop(3, `nothing of ${p.id} was compared: ${why}. Install its libraries with ${howToInstall(r.root, [p])}, then run ${checkCommand(ctx, r, p)} again`);
     const found = judge(r, p, readState(r), gate, declared, holes, unknown, built.result.exitCode === 0);
+    const lacking = await lackingLine(ctx, r, [p], args.approve === true);
     line.end();
-    return await store(ctx, r, p, { stage, own: built.own, left: built.left, began, found, call, line, pair });
+    return await store(ctx, r, p, { stage, own: built.own, left: built.left, began, found, call, line, pair, lacking });
   } finally {
     leaveStage(stage);
   }
@@ -202,6 +205,8 @@ interface Checked {
   call: readonly Declared[];
   line: ProgressLine;
   pair: AdapterPair;
+  /** Functions that this version of REWA finds in the package and the plan of an older one lacks. */
+  lacking: { names: string[]; line: string[] };
 }
 
 async function store(ctx: CommandContext, r: Rewrite, p: PlannedPackage, c: Checked): Promise<Answer> {
@@ -226,17 +231,17 @@ async function store(ctx: CommandContext, r: Rewrite, p: PlannedPackage, c: Chec
   const next = good ? `${p.id} is done, so its writer stops here. Whoever leads the rewrite goes on with ${command(ctx, r.root, done === now.length ? "check --all --approve" : "next")}` : nextRepair(ctx, r, p, found, failing, state[p.id]!, facts);
   const text = good
     ? paragraphs(
-        [...passed(p, found, facts), ...without(ctx, r, c.left, p)],
+        [...passed(p, found, facts), ...c.lacking.line, ...without(ctx, r, c.left, p)],
         [`${done} of ${count(now.length, "package")} done.${opened.length === 0 ? "" : ` ${opened.length === 1 ? "1 package can start" : `${opened.length} packages can start`} now: ${few(opened.map((x) => x.id), 8)}`}`, ...(older.length === 0 ? [] : [`${few(older)} ${older.length === 1 ? "was" : "were"} checked with an earlier version of ${p.id}. Check again: ${checkCommand(ctx, r, { id: older[0]! })}`]), ...(p.usedBy.length === 0 || p.part === "outline" || state[p.id]!.told !== undefined ? [] : [`What the writers of ${few(p.usedBy, 3)} cannot see in its declarations: ${command(ctx, r.root, `note --for ${p.id} "<one sentence>"`)}`])],
         [`Next: ${next}`],
       )
-    : failure(found, facts, report, next, [...without(ctx, r, c.left, p), ...sameMistakes(ctx, r, repeated(r, state).filter((m) => m.packages.includes(p.id)))]);
+    : failure(found, facts, report, next, [...c.lacking.line, ...without(ctx, r, c.left, p), ...sameMistakes(ctx, r, repeated(r, state).filter((m) => m.packages.includes(p.id)))]);
   return {
     exitCode: good ? 0 : 1,
     text,
     json: {
       ...gateJson(found.gate, facts, JSON_CALLS), schema: "rewa.rewrite-check/1", package: p.id, status: found.status, decision: good ? "passed" : "failed", tries: state[p.id]!.tries, notChecked: found.unchecked, unwritten: found.unwritten,
-      done, total: now.length, free: free.map((x) => x.p.id), ...(older.length === 0 ? {} : { older }), next, ...(report === undefined ? {} : { report }),
+      done, total: now.length, free: free.map((x) => x.p.id), ...(older.length === 0 ? {} : { older }), ...(c.lacking.names.length === 0 ? {} : { lacking: c.lacking.names }), next, ...(report === undefined ? {} : { report }),
     },
   };
 }
@@ -273,12 +278,11 @@ function shortly(f: Found, failing: readonly GateRow[]): string {
   return failing.length > 0 ? `${failing.length} of ${count(f.gate.units.length, "function")} ${failing.length === 1 ? "differs" : "differ"}` : (f.gate.reason ?? "cannot be checked").split("\n")[0]!;
 }
 
-/** One line per reason for what no call compared. */
+/** One line per reason for what no call compared: the first ones, or with `most` as Infinity all of them with every name. */
 export function notCompared(unchecked: readonly Uncalled[], most = 6): string[] {
-  const reasons = new Map<string, string[]>();
-  for (const u of unchecked) reasons.set(u.reason, [...(reasons.get(u.reason) ?? []), u.name]);
-  const lines = [...reasons].map(([reason, names]) => `${paint("warn", "!")} not compared: ${few(names, 8)}: ${reason}`);
-  return lines.length <= most ? lines : [...lines.slice(0, most), `${paint("warn", "!")} not compared: ${count([...reasons.values()].slice(most).flat().length, "more", "more")} for other reasons`];
+  const all = byReason(unchecked);
+  const lines = all.map(([reason, of]) => `${paint("warn", "!")} not compared: ${few(of.map((u) => u.name), most === Infinity ? Infinity : 8)}: ${reason}`);
+  return lines.length <= most ? lines : [...lines.slice(0, most), `${paint("warn", "!")} not compared: ${count(all.slice(most).flatMap(([, of]) => of).length, "more", "more")} for other reasons`];
 }
 
 function passed(p: PlannedPackage, f: Found, facts: GateFacts): string[] {

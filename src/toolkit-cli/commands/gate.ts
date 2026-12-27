@@ -29,7 +29,7 @@ import { terminalOf } from "../../tui/terminal.js";
 import { paint } from "../../ui.js";
 import type { CommandContext, CommandSpec } from "../command.js";
 import { type ProgressLine, progressLine } from "../gate-progress.js";
-import { FAILED_BEFORE, type GateFacts, gateAfter, gateJson, gateText, saveGateResult } from "../gate-summary.js";
+import { FAILED_BEFORE, type GateFacts, gateAfter, gateJson, gateText, nothingToCall, saveGateResult } from "../gate-summary.js";
 import {
   CliStop,
   checkToolchains,
@@ -167,7 +167,7 @@ async function gateWholePackage(flags: Readonly<Record<string, unknown>>, ctx: C
   const source = pair.source();
   requireListing(source, flags.approve === true);
   const found = await gateUnits(pair, source, repoRoot, portDir).finally(() => source.dispose?.());
-  if (found.units.length === 0) throw new CliStop(3, `no public function to gate: ${JSON.stringify(found.notChecked)}`);
+  if (found.units.length === 0) throw new CliStop(3, nothingToCall(found.notChecked));
   const first = { unit: found.units[0].unit, sandbox: open(found.units[0].unit) };
   const toolchain = await checkToolchains(ctx.registry(), pair, first.sandbox);
   const line = progress(flags, ctx);

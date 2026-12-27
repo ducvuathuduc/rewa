@@ -55,7 +55,7 @@ export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (pa
       const row: BriefUnit = { unit: unitId(unit) };
       const bodies = reachedFrom(sources, unit.symbol);
       for (const body of bodies) reached.add(body);
-      const throws = bodies.some((body) => /\b(?:throw|raise)\b/.test(body));
+      const throws = bodies.some((body) => THROWS.test(body));
       try {
         const sig = await source.readSignature(repoRoot, unit, undefined, run);
         const untyped = sig.params.filter((p) => isOpen(p.type)).map((p) => p.name);
@@ -67,7 +67,7 @@ export async function portBrief(pair: AdapterPair, repoRoot: string, check?: (pa
         // The port offers the name that the package gives its users, which is not always the one of the function.
         const named = known.get(api)?.target;
         const inPort = named === undefined ? sig : { ...sig, unit: { ...sig.unit, symbol: named } };
-        units.push({ ...row, original: originalSignature(pair.sourceLang, sig), ...(sig.inferred === undefined ? {} : { found: sig.inferred }), ...(declare === undefined ? {} : { port: declare(inPort, throws) }) });
+        units.push({ ...row, original: originalSignature(pair.sourceLang, sig), ...(sig.inferred === undefined ? {} : { found: sig.inferred }), ...(declare === undefined ? {} : { port: declare(inPort, throws, sig.calls !== undefined && reachedFrom(sources, unit.symbol.split(".")[0]!).some((body) => THROWS.test(body))) }) });
       } catch (e) {
         // The generated Go tests call a whole package through reflection, so mixed types are no obstacle there.
         const { params, target } = known.get(api) ?? {};
@@ -108,9 +108,10 @@ function sourcesAround(files: readonly string[], check: (path: string) => string
   return [...found.values()];
 }
 
-/** The body of a function and of every function it calls, as far as these files define them. */
+/** The body of a function and of every function it calls, as far as these files define them. The name of a class stands for its constructor. */
 export function reachedFrom(sources: readonly string[], symbol: string): string[] {
-  const seen = new Set<string>();
+  // By these names it would be the constructor of every class.
+  const seen = new Set(["constructor", "__init__", "__post_init__"]);
   const bodies: string[] = [];
   const visit = (name: string): void => {
     if (seen.has(name)) return;
@@ -119,12 +120,16 @@ export function reachedFrom(sources: readonly string[], symbol: string): string[
       const body = bodyOf(code, name);
       if (body === undefined) continue;
       bodies.push(body);
+      const above = /\bsuper\b/.test(body) ? new RegExp(`\\bclass\\s+${name.replace(/\$/g, "\\$&")}\\s*(?:extends\\s+|\\(\\s*)([\\w$]+)`).exec(code)?.[1] : undefined;
+      if (above !== undefined) visit(above);
       for (const m of body.matchAll(/(?<![\w$])([A-Za-z_$][\w$]*)\s*\(/g)) visit(m[1]!);
     }
   };
   visit(symbol.split(/[.#:]+/).at(-1)!);
   return bodies;
 }
+
+const THROWS = /\b(?:throw|raise)\b/;
 
 /** A function whose types the plan cannot write down: the caller accepts `any` for each. */
 function mixedGo(symbol: string, params: readonly Param[], throws: boolean): string {

@@ -8,7 +8,9 @@ import { float, int, str, undef, type Canonical } from "../../src/engine/canonic
 import type { EngineRunResult } from "../../src/engine/engine-run.js";
 import type { Divergence, ParityReport } from "../../src/engine/types.js";
 import { type GateRow, type NotChecked, type PackageGateResult, type UnitRun, gateResult } from "../../src/port-project/package-gate.js";
-import { compilerLines, gateText, saveGateResult } from "../../src/toolkit-cli/gate-summary.js";
+import { planText } from "../../src/toolkit-cli/commands/plan.js";
+import { compilerLines, gateText, nothingToCall, saveGateResult } from "../../src/toolkit-cli/gate-summary.js";
+import { notCompared } from "../../src/rewrite/check.js";
 
 const PAIR = { pair: "typescript->rust", sourceLang: "typescript", targetLang: "rust" } as AdapterPair;
 const dirs: string[] = [];
@@ -42,6 +44,42 @@ function run(api: string, verdict: string, report: Partial<ParityReport> = {}, f
     } as unknown as EngineRunResult,
   };
 }
+
+describe("a reason that holds for many functions", () => {
+  const WHY = "REWA cannot make an object of Builder: nothing declares what font is";
+  const methods = Array.from({ length: 23 }, (_, i) => `Builder.step${i + 1}`);
+  const rows: NotChecked[] = [...methods.map((api) => ({ api, reason: WHY })), { api: "main", reason: "it takes nothing and returns nothing that REWA could compare" }];
+  const once = (said: string): void => {
+    expect(said.split(WHY)).toHaveLength(2);
+    for (const name of [...methods, "main"]) expect(said).toMatch(new RegExp(`${name}\\b`));
+  };
+
+  it("is written once with all names, in the text, in report.md and in the plan", () => {
+    const r = gateResult(PAIR, [run("double", "parity")], rows);
+    const f = facts();
+    once(gateText(r, f, plain));
+    expect(saveGateResult(r, f, [])).toBe(true);
+    once(readFileSync(join(f.cwd, ".rewa", "last", "report.md"), "utf8"));
+    const units = [{ unit: "a.py#double", original: "double(n: int) -> int" }, ...rows.map((n) => ({ unit: `a.py#${n.api}`, error: n.reason }))];
+    const said = planText({ pair: PAIR.pair, repoRoot: f.cwd, units, notChecked: [{ api: "LIMIT", reason: "not a function" }], rules: [], next: "" }, "go on", plain);
+    once(said);
+    expect(said).toContain("a.py#double\n  original  double(n: int) -> int\n");
+    expect(said).toContain("! not checked: LIMIT: not a function\n");
+  });
+
+  it("has all names in the report of a rewrite, and the first ones in its text", () => {
+    const unchecked = rows.map(({ api, reason }) => ({ name: api, reason }));
+    once(notCompared(unchecked, Infinity).join("\n"));
+    expect(notCompared(unchecked)[0]).toContain("Builder.step8 and 15 more: ");
+  });
+
+  it("is said in a sentence with the names when nothing can be compared", () => {
+    const said = nothingToCall([{ api: "Basket", reason: "its methods are not compared: add. REWA cannot make such an object: items has no declared type" }, { api: "cli:shop", reason: "a command; check it with `rewa app`" }]);
+    expect(said).toBe("REWA can call no public function of the original, so nothing was compared:\n    Basket: its methods are not compared: add. REWA cannot make such an object: items has no declared type\n    cli:shop: a command; check it with `rewa app`\nTo compare what they do, write a small program that uses them, once in each language: rewa app replay --help");
+    once(nothingToCall(rows));
+    expect(nothingToCall([])).toBe("the original has no public function, so there is nothing to compare. To compare two programs: rewa app replay --help");
+  });
+});
 
 describe("gate summary", () => {
   it("shows one example per failing function, names the rest and stays under 6,000 characters with 40 of 60 failing", () => {

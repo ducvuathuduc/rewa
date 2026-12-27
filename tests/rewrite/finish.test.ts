@@ -56,13 +56,14 @@ describe("the check of the whole port", () => {
     const a = await all(at);
     expect(a.exitCode, a.text).toBe(0);
     expect(a.text).toContain("PASSED   tiny in TypeScript does what the original does in every compared case");
-    expect(a.text).toMatch(/tiny \(command\): passed/);
+    expect(a.text).toMatch(/tiny \(command\): passed.*\n {4}2 recorded cases compared, and \d+ extra ones that REWA made from them\./);
     // Also then it says what no call compared.
     expect(a.text).toContain("not compared: each: show is a function");
     expect(a.text).not.toContain("nothing in the port uses");
     expect(last(a)).toContain("Next: the port is ready. Tell the user what was compared, and what was not");
     expect(at.read(`${HOME}/report.md`)).toMatch(/^# PASSED: tiny in TypeScript[\s\S]*## Functions\n\n- round: matches in \d+ calls\n/);
-    expect(JSON.parse(at.read(`${HOME}/report.json`))).toMatchObject({ schema: "rewa.rewrite-report/1", decision: "passed", functions: 3, blocked: [], open: [], onlyCompiled: ["cli"], parts: [{ decision: "passed", file: "rewa.app.json" }] });
+    expect(JSON.parse(at.read(`${HOME}/report.json`))).toMatchObject({ schema: "rewa.rewrite-report/1", decision: "passed", functions: 3, blocked: [], open: [], onlyCompiled: ["cli"], parts: [{ decision: "passed", file: "rewa.app.json", extra: { made: expect.any(Number), differing: 0 }, notes: [expect.stringContaining("2 recorded cases compared, and ")] }] });
+    expect(at.read(`${HOME}/report.md`)).toContain("2 recorded cases compared, and ");
   });
 
   it("fails when only the finished program differs, and shows where", async () => {
@@ -154,5 +155,8 @@ describe("the check of a finished service", () => {
     const failed = await all(at, with_({ decision: "failed", differences: [{ requests: ["home"], part: "status", place: "", original: "200", port: "404" }] }));
     expect([failed.exitCode, failed.text]).toEqual([1, expect.stringContaining("    home: status: original 200, port 404")]);
     expect((await all(at, with_({ decision: "passed" }))).exitCode).toBe(0);
+    // What it saw and did not compare changes no result, and stands in the report.
+    const seen = await all(at, with_({ decision: "passed", config: "rewa.http.json", counts: { requests: 3, compared: 3, extra: 60, leftOut: 1, differingExtra: 0 }, borrowed: { request: "home", line: "at main (server.js:1:2)" } }));
+    expect([seen.exitCode, seen.text]).toEqual([0, expect.stringMatching(/\(service\): passed\n {4}3 recorded requests compared, and 61 extra ones[^\n]*\n {4}Warning: in home the port sends a line of the original's runtime: at main/)]);
   });
 });

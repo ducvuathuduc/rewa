@@ -12,7 +12,7 @@ import { type Offer, isOpen, offersOf, share, skipOffer } from "./offers.js";
 import { partChecks } from "./parts.js";
 import { type Repeated, repeated, saysKind } from "./patterns.js";
 import { changed, usable } from "./port.js";
-import { HOME, type PackageState, type PlannedPackage, type Rewrite, type State, addNote, changeState, locked, packageOf, readJson, readNotes, readState } from "./state.js";
+import { HOME, KNOWN, type PackageState, type PlannedPackage, type Rewrite, type State, addNote, changeState, locked, packageOf, readJson, readKnown, readNotes, readState, writeJson } from "./state.js";
 import { howMany, whatTheyAre } from "./units.js";
 
 /** `status` answers at once: in a larger project only the check of the whole port reads what the original offers. */
@@ -194,9 +194,10 @@ export function status(ctx: CommandContext, r: Rewrite): Answer {
   return { exitCode: 0, text, json: { schema: "rewa.rewrite-status/1", name: r.plan.name, to: r.plan.to, out: r.plan.out, done: done.length, total: rows.length, packages: rows.map(row), parts: parts.map(({ part, kind, file, exists }) => ({ name: part.name, kind: part.kind, check: kind ?? null, file: file ?? null, exists })), notRecorded: offered.flatMap((o) => o.offers.filter(isOpen).map((x) => x.name)), notes: readNotes(r), next: then } };
 }
 
-export async function note(ctx: CommandContext, r: Rewrite, args: { text?: string; for?: string; skip?: string; why?: string }): Promise<Answer> {
+export async function note(ctx: CommandContext, r: Rewrite, args: { text?: string; for?: string; skip?: string; known?: string; why?: string }): Promise<Answer> {
   if (args.for !== undefined) return handOver(ctx, r, args.for, (args.text ?? "").trim().replace(/\s+/g, " "));
   if (args.skip !== undefined) return takeOut(ctx, r, args.skip.trim(), (args.why ?? args.text ?? "").trim().replace(/\s+/g, " "));
+  if (args.known !== undefined) return keepDifference(ctx, r, oneLine(args.known), oneLine(args.why ?? args.text ?? ""));
   const text = (args.text ?? "").trim();
   if (text === "") throw new CliStop(2, `there is no text to note. Write the decision in one sentence: ${command(ctx, r.root, 'note "<text>"')}`);
   await locked(r.dir, () => addNote(r, text));
@@ -248,6 +249,25 @@ async function takeOut(ctx: CommandContext, r: Rewrite, name: string, why: strin
     exitCode: 0,
     text: paragraphs([`Taken out of the final check: ${few(taken.map((o) => o.name), 12)}. The report says so with your reason: ${why}`], [`Next: ${next}`]),
     json: { schema: "rewa.rewrite-note/1", skipped: taken.map((o) => ({ name: o.name, kind: o.kind, at: o.at })), why, next },
+  };
+}
+
+const oneLine = (text: string): string => text.trim().replace(/\s+/g, " ");
+
+/** Keeps a difference that no case shows, so that the final check names it. */
+async function keepDifference(ctx: CommandContext, r: Rewrite, what: string, why: string): Promise<Answer> {
+  if (what === "") throw new CliStop(2, `say what differs and why it stays: ${command(ctx, r.root, 'note --known "<what differs>" --why "<reason>"')}`);
+  if (why === "") throw new CliStop(2, `say why this difference stays, because the report keeps the reason: ${command(ctx, r.root, `note --known ${JSON.stringify(what)} --why "<reason>"`)}`);
+  const known = await locked(r.dir, () => {
+    const all = [...readKnown(r).filter((k) => k.what !== what), { what, why }];
+    writeJson(join(r.dir, KNOWN), all);
+    return all;
+  });
+  const next = command(ctx, r.root, "check --all --approve");
+  return {
+    exitCode: 0,
+    text: paragraphs([`Noted as a known difference: ${what}. The final check names it with your reason: ${why}`, "It changes no result: a difference that a check finds still fails.", `When the port no longer has it, delete it from ${here(ctx, r, `${HOME}/${KNOWN}`)}.`], [`Next: ${next}`]),
+    json: { schema: "rewa.rewrite-note/1", knownDifferences: known, next },
   };
 }
 

@@ -10,6 +10,7 @@
 import { type PortBrief, portBrief } from "../../port-project/brief.js";
 import { type Style, paint } from "../../ui.js";
 import type { CommandSpec } from "../command.js";
+import { byReason } from "../gate-summary.js";
 import { lookupPair, requireListing } from "../shared.js";
 
 export const PLAN_COMMAND = "plan";
@@ -22,13 +23,13 @@ export function planText(plan: PortBrief, next: string, paint: (style: Style, te
     out.push("", `${paint("warn", "!")} ${undeclared.length === 1 ? "1 function declares" : `${undeclared.length} functions declare`} no types for ${undeclared.length === 1 ? "its" : "their"} parameters. Run the plan again with --approve: REWA calls ${undeclared.length === 1 ? "it" : "them"} to find out what ${undeclared.length === 1 ? "it takes" : "they take"}.`);
     out.push(...undeclared.map((u) => `  ${u.unit}  ${u.undeclared!.join(", ")}`));
   }
-  for (const u of plan.units.filter((u) => u.undeclared === undefined)) {
+  for (const u of plan.units.filter((u) => u.undeclared === undefined && u.error === undefined)) {
     out.push("", `${paint("bold", u.unit)}`);
     if (u.original !== undefined) out.push(`  original  ${u.original}${u.found === undefined ? "" : `   (${u.found.join(", ")}: no declared type, found by calling the original)`}`);
     if (u.port !== undefined) out.push(...u.port.split("\n").map((line, i) => `  ${i === 0 ? "port    " : "        "}  ${line}`));
-    if (u.error !== undefined) out.push(`  ${paint("warn", "!")} not checked: ${u.error}`);
   }
-  if (plan.notChecked.length > 0) out.push("", ...plan.notChecked.map((n) => `${paint("warn", "!")} ${n.api}  not checked: ${n.reason}`));
+  const open = [...plan.units.flatMap((u) => (u.error === undefined ? [] : [{ api: u.unit, reason: u.error }])), ...plan.notChecked];
+  if (open.length > 0) out.push("", ...byReason(open).map(([reason, of]) => `${paint("warn", "!")} not checked: ${of.map((n) => n.api).join(", ")}: ${reason}`));
   if (plan.rules.length > 0) out.push("", ...plan.rules.map((r) => `- ${r}`));
   out.push("", `Next: ${next}`);
   return `${out.join("\n")}\n`;

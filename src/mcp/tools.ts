@@ -64,7 +64,7 @@ import { runVerify } from "../rewa/verify.js";
 import { oneObligationContract } from "../toolkit-cli/commands/check.js";
 import { type EvidenceGroups, evidencePage } from "../toolkit-cli/commands/evidence.js";
 import { planText } from "../toolkit-cli/commands/plan.js";
-import { FAILED_BEFORE, type GateFacts, gateJson, gateText, saveGateResult } from "../toolkit-cli/gate-summary.js";
+import { FAILED_BEFORE, type GateFacts, gateJson, gateText, nothingToCall, saveGateResult } from "../toolkit-cli/gate-summary.js";
 import { CliStop, resolveUnit } from "../toolkit-cli/shared.js";
 import type { Style } from "../ui.js";
 import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText } from "../setup/doctor.js";
@@ -142,7 +142,8 @@ export const TOOL_SCHEMAS = {
       text: str("note: a decision that every writer has to follow. block: what is in the way.").optional(),
       for: str("note: a package. Only the writers who use it get the text.").optional(),
       skip: str("note: a route, command or option that nobody has to compare.").optional(),
-      why: str("note with skip: the reason, for the report.").optional(),
+      known: str("note: a difference that stays, for the final report. It changes no result.").optional(),
+      why: str("note with skip or known: the reason, for the report.").optional(),
       again: z.boolean().describe("brief: a package that somebody has begun. start: plan anew.").optional(),
       repoRoot: str("The project. Default: the server's working directory.").optional(),
     },
@@ -1068,7 +1069,7 @@ const gateTool: Handler<"gate"> = async (call, args) => {
   }
   const source = pair.source();
   const found = await gateUnits(pair, source, repoRoot, portDir, (path) => call.read(path)).finally(() => source.dispose?.());
-  if (found.units.length === 0) throw invalid([{ field: "repoRoot", message: `no public function to check: ${JSON.stringify(found.notChecked)}` }]);
+  if (found.units.length === 0) throw invalid([{ field: "repoRoot", message: nothingToCall(found.notChecked) }]);
   const first = { unit: found.units[0].unit, sandbox: open(found.units[0].unit) };
   const toolchain = await sourceToolchain(call, pair, first.sandbox);
   return answer(await gatePackage(

@@ -22,11 +22,12 @@ import { apiNames, compareFunctions, unwritten } from "./compare.js";
 import { LIBRARY, type Offer, type Offered, isOpen, libraryOf, offersOf, openShare, share } from "./offers.js";
 import { type CheckKind, checkFiles, howToWrite, partChecks } from "./parts.js";
 import { type Stage, type Staged, dropEmptyLists, goodFiles, leaveStage, linked, ownership, planned, portFiles, settings, takeStage, writeModuleLists } from "./port.js";
+import { type ProgramNotes, aboutApp, aboutHttp } from "./program-notes.js";
 import { standings } from "./progress.js";
-import { type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, readState, replaceFile, writeJson } from "./state.js";
-import { plainBuild } from "./targets.js";
+import { type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, readKnown, readState, replaceFile, writeJson } from "./state.js";
+import { chooseToolchain, plainBuild } from "./targets.js";
 import { type Result, readResults, resultKeys, writeResults } from "./unchanged.js";
-import { type Declared, declarations, findLater, whatTheyAre } from "./units.js";
+import { type Declared, declarations, findLater, lackingLine, whatTheyAre } from "./units.js";
 import { unusedInPort } from "./unused.js";
 
 /** What every check of a finished program gives back. */
@@ -52,7 +53,10 @@ type ProgramCheck = (configPath: string, o: { runsDir: string; runId: string; lo
 /** `rewa http check`, connected by the command line. */
 export const HTTP_SERVICE = "checkHttp";
 
-interface PartResult extends ProgramResult {
+/** What only some of the checks can tell besides their result. */
+const ABOUT: Readonly<Partial<Record<CheckKind, (result: object) => ProgramNotes>>> = { app: aboutApp, http: aboutHttp };
+
+interface PartResult extends ProgramResult, Partial<ProgramNotes> {
   /** The part of the project, or the file when it belongs to none. */
   name: string;
   kind?: CheckKind;
@@ -79,6 +83,8 @@ export async function checkAll(ctx: CommandContext, r: Rewrite, args: { approve?
   const started = Date.now();
   const began = new Date(started).toISOString();
   const registry = ctx.registry();
+  const pair = pairOf(registry, r.plan.languages[0]!.id, r.plan.to);
+  await chooseToolchain(pair, command(ctx, r.root, "check --all --approve"));
   await changeState(r, () => writeModuleLists(r, new Set()));
 
   const stage = takeStage(r);
@@ -87,7 +93,6 @@ export async function checkAll(ctx: CommandContext, r: Rewrite, args: { approve?
   const unread = new Map<string, string>();
   try {
     line.say("Building the whole port ...");
-    const pair = pairOf(registry, r.plan.languages[0]!.id, r.plan.to);
     const before = state;
     const owner = ownership(r);
     // Only what somebody is writing right now, or gave up, may be broken: it stays out, and is not done.
@@ -128,10 +133,11 @@ export async function checkAll(ctx: CommandContext, r: Rewrite, args: { approve?
     });
     const left = r.plan.packages.filter((p) => p.part === "code" && !inside.includes(p) && state[p.id]!.status !== "blocked").map((p) => p.id);
     const why = build !== undefined ? "the port does not build" : left.length > 0 ? `${few(left)} ${left.length === 1 ? "is" : "are"} not finished` : undefined;
+    const lacking = await lackingLine(ctx, r, r.plan.packages, true);
     const parts = why === undefined ? await checkParts(ctx, r, line) : partChecks(r).map(({ part }): PartResult => ({ name: `${part.name} (${part.kind})`, decision: "incomplete", reason: `not checked, because ${why}` }));
     line.end();
     const unused = build === undefined ? notUsed(r, [...results.values()]) : [];
-    return report(ctx, r, { state, results, build, unread, unused, parts, offered: why === undefined ? offersOf(r) : [], unchanged: [...kept.keys()].map((p) => p.id), ms: Date.now() - started });
+    return report(ctx, r, { state, results, build, unread, unused, lacking, parts, offered: why === undefined ? offersOf(r) : [], unchanged: [...kept.keys()].map((p) => p.id), ms: Date.now() - started });
   } finally {
     leaveStage(stage);
   }
@@ -239,7 +245,8 @@ async function checkParts(ctx: CommandContext, r: Rewrite, line: ProgressLine): 
       const result = await run(join(r.root, file), { runsDir, runId: ctx.newRunId().replace(/^cli-/, `${kind}-`), log: () => undefined });
       const { decision, reason, reportFile } = result;
       const differs = differing(result);
-      out.push({ ...base, decision, ...(reason === undefined ? {} : { reason }), ...(reportFile === undefined ? {} : { reportFile }), ...(differs.length === 0 ? {} : { differs }) });
+      const { extra, notes = [] } = ABOUT[kind]?.(result) ?? {};
+      out.push({ ...base, decision, ...(reason === undefined ? {} : { reason }), ...(reportFile === undefined ? {} : { reportFile }), ...(differs.length === 0 ? {} : { differs }), ...(extra === undefined ? {} : { extra }), ...(notes.length === 0 ? {} : { notes }) });
     } catch (error) {
       // A wrong file, or a program that does not start: the functions are compared nevertheless.
       out.push({ ...base, decision: "incomplete", reason: (error as Error).message.split("\n")[0]! });
@@ -255,6 +262,8 @@ interface Whole {
   unread: ReadonlyMap<string, string>;
   /** Compared functions that nothing in the port uses, although other code of the original calls them. */
   unused: readonly string[];
+  /** Functions that this version of REWA finds and the plan of an older one lacks. */
+  lacking: { names: readonly string[]; line: readonly string[] };
   parts: readonly PartResult[];
   /** What the original offers from outside, with what the recorded requests and cases reach. */
   offered: readonly Offered[];
@@ -338,7 +347,7 @@ function blockedLines(p: PlannedPackage, w: Whole): string[] {
 }
 
 const TITLES = {
-  passed: { style: "good", sign: "✓", text: (name: string) => `PASSED   ${name} does what the original does in every compared case` },
+  passed: { style: "good", sign: "✓", text: (name: string, known: number) => `PASSED${known === 0 ? "" : `, ${count(known, "known difference")}`}   ${name} does what the original does in every compared case` },
   failed: { style: "bad", sign: "✗", text: (name: string) => `FAILED   ${name} does not do what the original does yet` },
   incomplete: { style: "warn", sign: "!", text: () => "INCOMPLETE   nothing differs, but not everything was compared" },
 } as const;
@@ -402,6 +411,7 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
       ...(w.unchanged.length === 0 ? [] : [`Taken over from an earlier check, because nothing they depend on has changed: ${few(w.unchanged, most)}. Compare them again: ${command(ctx, r.root, "check --all --fresh --approve")}`]),
       ...(s.onlyBuilt.length === 0 ? [] : [`Only compiled, nothing in them was called: ${ids(s.onlyBuilt)}`]),
       ...(w.unused.length === 0 ? [] : [`Compared, but nothing in the port uses ${w.unused.length === 1 ? "it" : "them"}: ${few(w.unused, most)}. When the program does this work in another place, no call compared that code.`]),
+      ...w.lacking.line,
     ],
     w.build === undefined ? [] : compilerLines(w.build).map((l) => (l === "" ? "" : `    ${l}`)),
     s.differ.length === 0 ? [] : [
@@ -416,12 +426,13 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
     ],
     w.parts.length === 0 ? [] : ["The finished program:", ...w.parts.flatMap((x) => [
       `  ${x.name}: ${x.decision === "incomplete" ? x.reason : `${x.decision}${x.reason === undefined ? "" : `, ${x.reason}`}`}${x.reportFile === undefined ? "" : ` (${fromHere(ctx.cwd, x.reportFile)})`}`,
-      ...((all = []) => [...all.slice(0, most).map((l) => `    ${l}`), ...(all.length > most ? [`    and ${count(all.length - most, "more", "more")}`] : [])])(x.differs),
+      ...[x.differs ?? [], x.notes ?? []].flatMap((all) => [...all.slice(0, most).map((l) => `    ${l}`), ...(all.length > most ? [`    and ${count(all.length - most, "more", "more")}`] : [])]),
       // Programs of one folder share what is read from its source.
       ...w.offered.filter((o) => o.parts[0] === x.name).flatMap((o) => reach(o, full ? Infinity : 12)),
     ])],
     s.library === undefined ? [] : [`Other programs can call this project as a library (${s.library}), and none of its functions was compared.`],
     ((taken) => (taken === undefined || s.functions.length > 0 ? [] : [`Taken out: ${LIBRARY}: ${taken}`]))(libraryOf(r)?.skipped),
+    ((known) => (known.length === 0 ? [] : ["Known differences, kept on purpose and not compared:", ...known.map((k) => `  ${k.what}: ${k.why}`)]))(readKnown(r)),
     [...[...w.unread].map(([language, why]) => `REWA cannot read the ${languageName(language)} functions: ${why}`), ...notCompared(s.unchecked, full ? Infinity : 6)],
   ];
 }
@@ -431,7 +442,8 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
   const s = sumUp(r, w);
   const next = whatNext(ctx, r, w, s);
   const said = TITLES[s.decision];
-  const title = nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : s.library !== undefined && s.decision === "incomplete" && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed") ? "INCOMPLETE   nothing differs, but no function of the library was compared" : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`) : "The whole port does not build, so nothing was compared";
+  const known = readKnown(r);
+  const title = nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : s.library !== undefined && s.decision === "incomplete" && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed") ? "INCOMPLETE   nothing differs, but no function of the library was compared" : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`, known.length) : "The whole port does not build, so nothing was compared";
   const keys = currentKeyValues();
   const json = {
     schema: "rewa.rewrite-report/1", name: plan.name, to: plan.to, decision: s.decision, ms: w.ms, functions: s.functions.length, calls: s.calls,
@@ -439,7 +451,7 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
       const { status, functions, cases, differs, unchecked, reason } = w.state[p.id]!;
       return { package: p.id, status, files: p.files.map((f) => f.to), functions, cases, differs, unchecked, ...(reason === undefined ? {} : { reason }) };
     }),
-    blocked: s.blocked.map((p) => p.id), open: s.open.map((p) => p.id), onlyCompiled: s.onlyBuilt.map((p) => p.id), unchanged: w.unchanged, unused: w.unused, unread: [...w.unread].map(([language, why]) => ({ language, why })), parts: w.parts, offers: w.offered.flatMap((o) => o.offers.map((x) => ({ ...x, part: o.parts[0] }))), ...(s.library === undefined ? {} : { library: s.library }), next,
+    blocked: s.blocked.map((p) => p.id), open: s.open.map((p) => p.id), onlyCompiled: s.onlyBuilt.map((p) => p.id), unchanged: w.unchanged, unused: w.unused, ...(w.lacking.names.length === 0 ? {} : { lacking: w.lacking.names }), unread: [...w.unread].map(([language, why]) => ({ language, why })), parts: w.parts, offers: w.offered.flatMap((o) => o.offers.map((x) => ({ ...x, part: o.parts[0] }))), ...(s.library === undefined ? {} : { library: s.library }), ...(known.length === 0 ? {} : { knownDifferences: known }), next,
   };
   replaceFile(join(r.dir, "report.md"), redact(markdown(title, findings(ctx, r, w, s, true), s, w), keys));
   writeJson(join(r.dir, "report.json"), redactValue(json, keys));

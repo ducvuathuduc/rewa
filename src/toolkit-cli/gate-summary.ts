@@ -86,12 +86,24 @@ function failure(u: GateRow, paint: Paint): string[] {
   return [...out, `    ${call}   original ${original}, port ${port}`];
 }
 
+/** Each reason once, with everything it holds for: every method of a class that cannot be made has the same one. */
+export function byReason<T extends { reason: string }>(rows: readonly T[]): [reason: string, of: T[]][] {
+  const all = new Map<string, T[]>();
+  for (const n of rows) all.set(n.reason, [...(all.get(n.reason) ?? []), n]);
+  return [...all];
+}
+
 /** Names with their reason, one line per reason. */
 function unchecked(rows: readonly NotChecked[], paint: Paint): string[] {
-  const byReason = new Map<string, NotChecked[]>();
-  for (const n of rows) byReason.set(n.reason, [...(byReason.get(n.reason) ?? []), n]);
-  const groups = [...byReason].map(([reason, of]) => `${paint("warn", "!")} not checked: ${cut(names(of), 1_000)}   ${cut(reason.split(/\r?\n/)[0], 240)}`);
-  return groups.length <= SHOWN ? groups : [...groups.slice(0, SHOWN), `  and ${count([...byReason.values()].slice(SHOWN).flat().length, "more name")} for other reasons`];
+  const all = byReason(rows);
+  const groups = all.map(([reason, of]) => `${paint("warn", "!")} not checked: ${cut(names(of), 1_000)}   ${cut(reason.split(/\r?\n/)[0], 240)}`);
+  return groups.length <= SHOWN ? groups : [...groups.slice(0, SHOWN), `  and ${count(all.slice(SHOWN).flatMap(([, of]) => of).length, "more name")} for other reasons`];
+}
+
+/** What is said when the original has no function that REWA can call. */
+export function nothingToCall(rows: readonly NotChecked[]): string {
+  if (rows.length === 0) return "the original has no public function, so there is nothing to compare. To compare two programs: rewa app replay --help";
+  return ["REWA can call no public function of the original, so nothing was compared:", ...indent(byReason(rows).map(([reason, of]) => `${names(of)}: ${reason}`)), "To compare what they do, write a small program that uses them, once in each language: rewa app replay --help"].join("\n");
 }
 
 /** Text broken at commas, `WIDTH` columns wide. */
@@ -210,7 +222,7 @@ function markdown(r: PackageGateResult, f: GateFacts): string {
     for (const e of u.examples ?? []) out.push(`- ${code(e.call)}: original ${code(e.original)}, port ${code(e.port)}`);
     if (u.report !== undefined) out.push("", `Every recorded value: ${u.report}`);
   }
-  if (r.notChecked.length > 0) out.push("", "## Not checked", "", ...r.notChecked.map((n) => `- ${n.api}: ${n.reason}${n.report === undefined ? "" : ` (${n.report})`}`));
+  if (r.notChecked.length > 0) out.push("", "## Not checked", "", ...byReason(r.notChecked).map(([reason, of]) => `- ${names(of)}: ${reason}${((files) => (files.length === 0 ? "" : ` (${files.join(", ")})`))(of.flatMap((n) => n.report ?? []))}`));
   if (r.notes !== undefined) out.push("", "## Not reached", "", ...r.notes.map((n) => `- ${n}`));
   if (passing(r).length > 0) out.push("", "## Matches", "", ...passing(r).map((u) => `- ${u.api}, ${count(u.cases, "case")}`));
   if (r.evidence !== undefined) out.push("", `Recorded calls and logs: ${r.evidence}`);

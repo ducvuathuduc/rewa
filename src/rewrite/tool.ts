@@ -30,7 +30,9 @@ export interface RewriteArgs extends Partial<StartArgs>, BriefArgs {
   for?: string;
   /** `note`: a route, a command or an option that nobody has to compare. */
   skip?: string;
-  /** `block`, and `note` with `skip`. */
+  /** `note`: a difference that stays, for the final report. */
+  known?: string;
+  /** `block`, and `note` with `skip` or `known`. */
   why?: string;
 }
 

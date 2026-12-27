@@ -7,12 +7,13 @@ import type { DefaultRegistry } from "../adapters/index.js";
 import { filesUnder } from "../adapters/lang/kit.js";
 import { ToolchainMissingError, type ToolchainResult, pairName } from "../adapters/registry.js";
 import type { AuditLog } from "../audit.js";
+import { rewaVersion } from "../rewa/app/record.js";
 import type { CommandContext } from "../toolkit-cli/command.js";
 import type { ProgressLine } from "../toolkit-cli/gate-progress.js";
 import { languageName } from "../toolkit-cli/languages.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { closest } from "../toolkit-cli/suggest.js";
-import { type Answer, command, count, few, here, paragraphs } from "./answer.js";
+import { type Answer, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
 import { howToInstall, notInstalled } from "./libraries.js";
 import { filesOfRewa, howToWrite, partChecks, startOf } from "./parts.js";
 import { planRewrite } from "./plan.js";
@@ -21,7 +22,7 @@ import { ownership } from "./port.js";
 import { MAX_FILES, type Project, scanProject } from "./scan.js";
 import { HOME, type Plan, type PlannedPackage, type Rewrite, changeState, newState, openRewrite, readState, writeJson } from "./state.js";
 import { TARGETS, projectName } from "./targets.js";
-import { type Declared, type Found, type Unread, assignUnits, declarations, findUnits, howMany, readable } from "./units.js";
+import { type Declared, type Found, type Unread, addLacking, assignUnits, declarations, findLacking, findUnits, howMany, namesOf, readable } from "./units.js";
 
 export interface StartArgs {
   to: string;
@@ -56,6 +57,10 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   const open = args.again === true || unused ? undefined : old;
   const out = args.out === undefined && old?.plan.to === to ? old.plan.out : fromRoot(root, args.out ?? to);
   if (out === "" || isAbsolute(out)) throw new CliStop(2, "the rewrite needs a folder of its own beside or below the original: choose another --out");
+  if (open !== undefined && only === undefined && open.plan.to === to && open.plan.out === out) {
+    const added = await addFunctions(ctx, open, args.approve === true, line);
+    if (added !== undefined) return added;
+  }
   // Another folder joins the open rewrite. Anything else would be a second one.
   if (open !== undefined && (only === undefined || open.plan.folders === undefined || open.plan.to !== to || open.plan.out !== out)) throw openAlready(ctx, open);
   // `--only .` is everything.
@@ -70,7 +75,7 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   const made = planRewrite(project, { to, out, name, links: map.links, ...(args.pages === true ? { pages: true } : {}), ...(folders === undefined ? {} : { only: folders }), ...(open === undefined ? {} : { keep: open.plan.packages }) });
   const begins = new Set(project.files.filter((f) => f.starts).map((f) => f.path));
   const programs = made.packages.flatMap((p) => [...p.files.filter((f) => begins.has(f.path)), ...(p.starts ?? [])]).map((f) => posix.relative(out, f.to));
-  const plan: Plan = { ...made, name, programs, parts: made.parts.map((p) => (p.name === "the project" ? { ...p, name: called } : p)), unread: [] };
+  const plan: Plan = { ...made, name, rewa: rewaVersion(), programs, parts: made.parts.map((p) => (p.name === "the project" ? { ...p, name: called } : p)), unread: [] };
   const before = new Map(open?.plan.packages.map((p) => [p.id, p]));
   for (const p of plan.packages) keepFunctions(p, before.get(p.id));
   const added = plan.packages.filter((p) => !before.has(p.id));
@@ -104,6 +109,25 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   writeJson(join(dir, "plan.json"), plan);
   line.end();
   return summary(ctx, r, project, { created, missing: tools.missing, libraries, optional: tried.filter((n) => !libraries.includes(n)), declared, large, lines, added, map, ...(open === undefined || only === undefined ? {} : { joined: only === "" ? "the rest of the project" : only }) });
+}
+
+/** Adds what this version of REWA finds and an older one did not. Everything that is written, checked and noted stays. Undefined when there is nothing to add. */
+async function addFunctions(ctx: CommandContext, r: Rewrite, approved: boolean, line: ProgressLine): Promise<Answer | undefined> {
+  line.say("Looking for functions that the plan lacks ...");
+  const lacking = await findLacking(ctx.registry(), r, r.plan.packages, approved);
+  await addLacking(r, lacking);
+  line.end();
+  if (lacking.of.size === 0) return undefined;
+  const names = namesOf(lacking);
+  const packages = [...lacking.of.keys()];
+  const state = readState(r);
+  const written = packages.find((p) => state[p.id]!.status !== "open");
+  const next = written === undefined ? command(ctx, r.root, "next") : checkCommand(ctx, r, written);
+  return {
+    exitCode: 0,
+    text: paragraphs([`Added ${count(names.length, "function")} that the plan lacked: ${few(names, 12)}. ${packages.length === 1 ? "It belongs" : "They belong"} to ${few(packages.map((p) => p.id), 8)}.`, "What is written, checked and noted stays. The next check of these packages compares the new functions too."], [`Next: ${next}`]),
+    json: { schema: "rewa.rewrite-start/1", name: r.plan.name, to: r.plan.to, out: r.plan.out, addedFunctions: names, packages: packages.map((p) => p.id), next },
+  };
 }
 
 /** A package of the open plan keeps the functions that were found in it. */

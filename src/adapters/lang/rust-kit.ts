@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import { EARLIER_CALL } from "../../engine/differ.js";
 import type { CanonicalType, ObjectField } from "../../engine/types.js";
-import { editionOf, manifestOfCopy, needsCrates, workspaceTables } from "./cargo.js";
+import { editionOf, lockOf, manifestOfCopy, needsCrates, workspaceTables } from "./cargo.js";
 import { type LanguageKit, KitBuildError, type Shell, findTool, harnessDir } from "./kit.js";
 
 type Node = ReturnType<typeof parser.parse>["topNode"];
@@ -524,10 +524,6 @@ class Names {
   }
 }
 
-/** Whether a variant holds one list, and whether that is a list of pairs with a text in front. */
-const isList = ({ tuple }: Variant): boolean => tuple?.length === 1 && tuple[0]!.k === "path" && LISTS.has(tuple[0]!.name);
-const isPairs = (v: Variant): boolean => isList(v) && ((item) => item?.k === "tuple" && item.of.length === 2 && item.of[0]!.k === "path" && TEXT.has(item.of[0]!.name))((v.tuple![0] as { args: readonly Type[] }).args[0]);
-
 /** Unit variants that stand for null in an enum of values. */
 const NULLS = /^(?:Null|None|Nil|Undefined|Missing|Absent)$/;
 
@@ -821,6 +817,7 @@ class Added {
     const holding = (names: RegExp): string => single.filter((v) => v.tuple![0]!.k === "path" && names.test((v.tuple![0] as { name: string }).name)).map(take).join(" ");
     const exact = [["Float", holding(/^f(?:32|64)$/)], ["Int", holding(/^[iu](?:8|16|32|64|128|size)$/)]];
     // {} is an object and [] a list, in whatever order the variants stand. Pairs are an object whose order counts.
+    const { isList, isPairs } = this.forms(d);
     const [objects, pairs, lists] = [single.filter((v) => !isList(v)), single.filter(isPairs), single.filter((v) => isList(v) && !isPairs(v))];
     const byForm = single.length > 1 && pairs.length + lists.length > 0 ? [["Map(..)", [...objects, ...pairs, ...lists]], ["List(_)", [...lists, ...objects, ...pairs]]] as const : [];
     return fn([
@@ -834,6 +831,13 @@ class Added {
     ].join(" "));
   }
 
+  /** Whether a variant holds one list, and whether that is a list of pairs with a text in front, also behind the name of an alias. */
+  private forms(d: Data): Record<"isList" | "isPairs", (v: Variant) => boolean> {
+    const list = ({ tuple }: Variant): Type | undefined => ((t) => (t?.k === "path" && LISTS.has(t.name) ? t.args[0] : undefined))(tuple?.length === 1 ? this.names.real(tuple[0]!, d.module) : undefined);
+    const pair = (t: Type | undefined): boolean => t !== undefined && ((x) => x.k === "tuple" && x.of.length === 2 && ((k) => k.k === "path" && TEXT.has(k.name))(this.names.real(x.of[0]!, d.module)))(this.names.real(t, d.module));
+    return { isList: (v) => list(v) !== undefined, isPairs: (v) => pair(list(v)) };
+  }
+
   private writing(d: Data): string {
     const fn = (body: string): string => `${this.header(d, "Write")} { fn write(&self, o: &mut ::std::string::String) { ${body} } }`;
     const put = (fields: readonly Field[], of: (f: Field) => string): string => fields.map((f) => `w.put(${text(f.label)}, ${of(f)});`).join(" ");
@@ -844,7 +848,8 @@ class Added {
     }
     const shown = this.program.traits.has(`Display ${d.name}`);
     const plain = d.variants!.every((v) => v.fields === undefined && v.tuple === undefined);
-    const hasLists = d.variants!.some((v) => v.tuple?.length === 1 && isList(v) && !isPairs(v));
+    const { isList, isPairs } = this.forms(d);
+    const hasLists = d.variants!.some((v) => isList(v) && !isPairs(v));
     const one = (v: Variant): string => (hasLists && isPairs(v) ? `&${W}::Pairs(&x0[..])` : "x0");
     return fn(`match *self { ${d.variants!.map((v) => {
       const at = `${d.name}::${v.name}`;
@@ -998,6 +1003,9 @@ async function prepare({ root, out, files, sh }: { root: string; out: string; fi
     mkdirSync(join(out, "src"));
     writeFileSync(join(out, "src", "main.rs"), readFileSync(join(harnessDir("rust"), "main.rs"), "utf8"));
     writeFileSync(join(out, "Cargo.toml"), `[package]\nname = "rewa-runner"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\nport = { path = "lib", package = "${name}" }\n[workspace]\n${workspace}`);
+    // The versions that the port was built with: a newer one of a crate may not build here.
+    const locked = lockOf(root);
+    if (locked !== undefined) cpSync(locked, join(out, "Cargo.lock"));
     // Compiled dependencies stay between runs, in the system's temporary folder.
     cargo = { name, target: join(tmpdir(), "rewa-cargo", createHash("sha256").update(root).digest("hex").slice(0, 16)) };
   }

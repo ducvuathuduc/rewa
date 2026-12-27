@@ -1,7 +1,7 @@
 // The Rust language kit: what a port may look like, and what the runner answers.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -259,6 +259,9 @@ describe.skipIf(!links)("Rust kit", () => {
       // Pairs keep the order of an object.
       expect(await same(port("Number(f64), List(Vec<Any>), Object(Vec<(String, Any)>)"))).toEqual(RIGHT);
       expect(await same(port("Object(Vec<(String, Any)>), List(Vec<Any>), Number(f64)"))).toEqual(RIGHT);
+      // Also behind the names of aliases.
+      const aliased = port("Number(f64), List(Row), Object(Pairs)")["port.rs"]!;
+      expect(await same({ "port.rs": `pub type Row = Vec<Any>;\npub type Pairs = Vec<(String, Any)>;\n${aliased}` })).toEqual(RIGHT);
     }, 60_000);
 
     it("may be the one of serde_json or hold a map of indexmap", async (test) => {
@@ -268,6 +271,12 @@ describe.skipIf(!links)("Rust kit", () => {
       const lib = (type: string, code = ""): Record<string, string> => ({ "Cargo.toml": manifest, "src/lib.rs": `${code}pub fn same(v: &${type}) -> ${type} { v.clone() }\n` });
       expect(await same(lib("Any", "use indexmap::IndexMap;\n#[derive(Clone)]\npub enum Any { Number(f64), List(Vec<Any>), Map(IndexMap<String, Any>) }\n"))).toEqual(RIGHT);
       expect((await same(lib("serde_json::Value"))).slice(0, 2)).toEqual(RIGHT.slice(0, 2));
+      // The versions of the port's own lock file count, and not the newest ones.
+      const old = lib("indexmap::IndexMap<String, f64>");
+      const locked = write(mkdtempSync(join(dir, "locked-")), { ...old, "Cargo.toml": manifest.replace('serde_json = "1"\n', "") });
+      spawnSync("cargo", ["update", "--quiet", "indexmap", "--precise", "2.2.0"], { cwd: locked, windowsHide: true, timeout: 60_000 });
+      if (!/name = "indexmap"\nversion = "2\.2\.0"/.test(readFileSync(join(locked, "Cargo.lock"), "utf8").replaceAll("\r\n", "\n"))) return;
+      expect(await target.build(locked)).toEqual({ exitCode: 0, output: "" });
     }, 180_000);
   });
 

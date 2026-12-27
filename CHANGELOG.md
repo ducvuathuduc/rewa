@@ -59,6 +59,7 @@
 - **On Linux and macOS, the virtual environment of a Python program was not used** by `rewa app`, `rewa http` and `rewa measure`. The program now finds its packages.
 - **The final check ended with an internal error as soon as one exported JavaScript function called another one**, or read a property of a JSON file.
 - **A page with a broken script could pass.** Inside of `<script>` and `<style>`, REWA now compares the exact text and no longer reads HTML escapes as signs.
+- **A Rust port is checked with the versions in its own `Cargo.lock`.** Before, REWA took the newest version of each crate, which may not build.
 - **A right Rust port was refused when an enum of values had its list before its map.** `{}` is an object and `[]` a list, in whatever order the variants stand.
 - A right port was refused when a type contains itself, because deeper numbers counted as `bigint`.
 - Both sides get the properties of an object in the same order, also when names such as `10` come first in JavaScript.

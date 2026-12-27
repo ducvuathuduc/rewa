@@ -58,6 +58,17 @@ export function workspaceTables(dir: string): string {
   }
 }
 
+/** The file with the versions a crate was built with: beside it, or beside the workspace around it. */
+export function lockOf(dir: string): string | undefined {
+  const own = join(dir, "Cargo.lock");
+  if (existsSync(own)) return own;
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    const manifest = join(at, "Cargo.toml");
+    if (existsSync(manifest) && tables(readFileSync(manifest, "utf8")).some((t) => /^workspace(?:\.|$)/.test(t.name))) return existsSync(join(at, "Cargo.lock")) ? join(at, "Cargo.lock") : undefined;
+    if (dirname(at) === at) return undefined;
+  }
+}
+
 /** Whether a crate needs others, for itself or for its build script. Only Cargo can build it then. */
 export const needsCrates = (manifest: string): boolean => tables(manifest).some((t) => !t.name.startsWith("patch") && LISTS_CRATES.test(t.name) && /^\s*[\w"'-]/m.test(t.text.slice(t.text.indexOf("\n"))));
 

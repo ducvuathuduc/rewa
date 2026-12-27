@@ -28,6 +28,18 @@ describe("the hand-over from one writer to the next", () => {
     expect((await at.rewa("brief", { package: "main" })).text).not.toContain("--for");
   });
 
+  it("begins the count of failed checks again for the one who takes a package over", async () => {
+    const at = await opened("shop");
+    await at.rewa("brief", { package: "round", by: "a" });
+    const tries = async (args: { by?: string }): Promise<number> => {
+      at.state((s) => void (s.round!.tries = 7));
+      expect((await at.rewa("brief", { package: "round", again: true, ...args })).exitCode).toBe(0);
+      return at.state().round!.tries;
+    };
+    // The same writer only reads its brief once more.
+    expect([await tries({ by: "a" }), await tries({ by: "b" }), await tries({})]).toEqual([7, 0, 0]);
+  });
+
   it("says who has begun without it", async () => {
     const at = await opened("shop");
     at.state((s) => Object.assign(s.round!, { status: "passed" }));

@@ -204,6 +204,26 @@ describe("where the new files go", () => {
     expect(["go", "rust", "python"].map((to) => places(to, two, { name: "shop" }, command)).map((p) => [p["bin/shop.js"], p["bin/admin.js"]])).toEqual([["cmd/shop/main.go", "cmd/admin/main.go"], ["src/bin/shop.rs", "src/bin/admin.rs"], ["shop/commands/shop.py", "shop/commands/admin.py"]]);
   });
 
+  it("gives the command of the package the main file, and a script beside it a file and a name of its own", () => {
+    const listed = (name: string, file: string, calls?: string): Part => part({ kind: "command", name, file, why: "pyproject.toml lists it as a script", ...(calls === undefined ? {} : { calls }) });
+    const files: Files = { "t/__init__.py": "200", "t.py": "200! t/__init__.py", "benchmark.py": "200! t/__init__.py" };
+    const own = (to: string, parts: Part[], from = files) => plan(from, { to, name: "t" }, { parts }).packages.flatMap((p) => [...p.files.filter((f) => /^[^/]+$/.test(f.path)), ...(p.starts ?? [])].map((f) => f.to.replace(/^port\//, ""))).sort();
+    // The function that starts the command stays in its module, and the script called like the package gets another name.
+    const parts = [listed("t", "t/__init__.py", "_main"), part({ kind: "command", name: "benchmark", file: "benchmark.py" })];
+    expect(own("rust", parts)).toEqual(["src/bin/benchmark.rs", "src/bin/t_2.rs", "src/main.rs"]);
+    expect(own("go", parts)).toEqual(["cmd/benchmark/main.go", "cmd/t-2/main.go", "cmd/t/main.go"]);
+    expect(plan(files, { to: "rust", name: "t" }, { parts }).packages.find((p) => p.starts !== undefined)!.starts).toEqual([{ name: "t", from: "t/__init__.py", calls: "_main", to: "port/src/main.rs" }]);
+    // The same for a file that package.json lists.
+    const node: Files = { "bin/t.js": "200! lib/a.js", "tool.js": "200! lib/a.js", "lib/a.js": "200" };
+    expect(places("rust", node, { name: "t" }, { parts: [part({ kind: "command", name: "t", file: "bin/t.js", why: 'package.json lists it under "bin"' })] })).toMatchObject({ "bin/t.js": "src/main.rs", "tool.js": "src/bin/tool.rs" });
+  });
+
+  it("keeps the commands of a folder that is rewritten alone", () => {
+    const parts = [part({ kind: "command", name: "t", file: "t/__init__.py", calls: "_main", why: "pyproject.toml lists it as a script" }), part({ kind: "command", name: "benchmark", file: "benchmark.py" })];
+    const p = plan({ "t/__init__.py": "200", "benchmark.py": "200! t/__init__.py" }, { to: "rust", name: "t", only: ["t"] }, { parts });
+    expect([p.parts.map((x) => x.name), p.packages.flatMap((x) => x.starts ?? []).map((x) => x.to)]).toEqual([["t"], ["port/src/main.rs"]]);
+  });
+
   it("changes names that the language keeps for itself", () => {
     expect(places("rust", { "src/type.ts": "200", "src/match/loop.ts": "200", "src/lib/a.ts": "200", "src/b.ts": "200" })).toEqual({ "src/b.ts": "src/b.rs", "src/lib/a.ts": "src/lib_/a.rs", "src/match/loop.ts": "src/match_/loop_.rs", "src/type.ts": "src/type_.rs" });
     expect(places("python", { "src/import.ts": "200", "src/class/a.ts": "200" }, { name: "my-app" })).toEqual({ "src/class/a.ts": "my_app/class_/a.py", "src/import.ts": "my_app/import_.py" });

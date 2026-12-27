@@ -128,14 +128,16 @@ describe("the functions of a package", () => {
 
   it("get a name in the port where theirs is not enough", () => {
     const files = { "cart/a.ts": "export default function total() {}", "cart/b.ts": "export default (x: number) => x;", "cart/c.ts": "", "other/total.ts": "" };
-    const names = (to: string, target?: (f: string) => string): unknown => {
-      const r = rewrite(to, "typescript", files, target);
+    const names = (to: string, language = "typescript"): unknown => {
+      const r = rewrite(to, language, files);
       assignUnits(r.plan, r.root, { units: [unit("cart/a.ts", "default"), unit("cart/b.ts", "default"), unit("cart/c.ts", "total"), unit("cart/c.ts", "Cart.total"), unit("cart/c.ts", "Item.total"), unit("other/total.ts", "total")], uncalled: [{ ...unit("cart/b.ts", "run"), reason: "it is a class" }] }, r.plan.packages);
       return r.plan.packages.map((p) => [...p.units!.map((u) => u.name ?? u.symbol), ...(p.uncalled ?? []).map((u) => `${u.name}: ${u.reason}`)]);
     };
     // In Go all files of a folder share their names; elsewhere a file has its own.
-    expect(names("go")).toEqual([["total"], ["b", "run: it is a class"], ["cTotal", "cartTotal", "itemTotal"], ["total"]]);
-    expect(names("rust")).toEqual([["total"], ["b", "run: it is a class"], ["total", "cartTotal", "itemTotal"], ["total"]]);
+    expect(names("go", "java")).toEqual([["total"], ["b", "run: it is a class"], ["cTotal", "cartTotal", "itemTotal"], ["total"]]);
+    expect(names("rust", "java")).toEqual([["total"], ["b", "run: it is a class"], ["total", "cartTotal", "itemTotal"], ["total"]]);
+    // A method of an object belongs to its class in the port too.
+    expect(names("rust")).toEqual([["total"], ["b", "run: it is a class"], ["total", "Cart.total", "Item.total"], ["total"]]);
   });
 
   it("are looked for again when `start` could not read them, and the first names stay", async () => {

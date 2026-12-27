@@ -1,7 +1,7 @@
 // `check <package>` on a project that needs only Node: CommonJS to TypeScript. The steps follow each other as they
 // do for a writer, each on what the one before left behind.
 
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Answer } from "../../src/rewrite/answer.js";
@@ -121,6 +121,20 @@ describe("the check of a package", () => {
     expect(json(a)).toMatchObject({ schema: "rewa.rewrite-check/1", package: "round", decision: "failed", tries: 1 });
     // It compiles, so whoever needs it can go on.
     expect(json(await at.rewa("next")).packages.map((p: Json) => p.package)).toEqual(["sum"]);
+  });
+
+  it("shows the error inside a file that nobody planned when the package uses it, and only names it otherwise", async () => {
+    at.write("typescript/src/digits.ts", 'export const half: number = "0.5";\n');
+    at.write(ROUND, `import { half } from "../digits.js";\n${round("return Math.round(x + half - 0.5);")}`);
+    const used = await check(at, "round");
+    expect(used.exitCode).toBe(1);
+    expect(used.text).toContain("typescript/src/digits.ts(1,14): error TS2322");
+    expect(used.text).not.toMatch(/Built without|cannot find module/i);
+    at.write(ROUND, round("return Math.round(x);"));
+    const other = await check(at, "round");
+    expect(other.text).toContain("Next: ");
+    expect(other.text).toContain("Built without src/digits.ts: it does not compile now, and round does not use it.\n  typescript/src/digits.ts(1,14): error TS2322");
+    rmSync(join(at.root, "typescript/src/digits.ts"));
   });
 
   it("passes a right port, and says what can start now", async () => {

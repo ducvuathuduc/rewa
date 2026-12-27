@@ -59,6 +59,7 @@ describe("the check of the whole port", () => {
     expect(a.text).toMatch(/tiny \(command\): passed/);
     // Also then it says what no call compared.
     expect(a.text).toContain("not compared: each: show is a function");
+    expect(a.text).not.toContain("nothing in the port uses");
     expect(last(a)).toContain("Next: the port is ready. Tell the user what was compared, and what was not");
     expect(at.read(`${HOME}/report.md`)).toMatch(/^# PASSED: tiny in TypeScript[\s\S]*## Functions\n\n- round: matches in \d+ calls\n/);
     expect(JSON.parse(at.read(`${HOME}/report.json`))).toMatchObject({ schema: "rewa.rewrite-report/1", decision: "passed", functions: 3, blocked: [], open: [], onlyCompiled: ["cli"], parts: [{ decision: "passed", file: "rewa.app.json" }] });
@@ -73,6 +74,17 @@ describe("the check of the whole port", () => {
     expect(a.text).toMatch(/tiny \(command\): failed.*\n {4}none: .+/);
     expect(last(a)).toContain("Next: repair what tiny (command) shows (");
     at.write("typescript/src/cli.ts", right);
+  });
+
+  it("names a compared function that the port does not use, although the original does", async () => {
+    const right = at.read("typescript/src/cart/sum.ts");
+    expect(right).toMatch(/\bround\(/);
+    at.write("typescript/src/cart/sum.ts", right.replace(/^import .*round.*\n/m, "const own = (x: number): number => (x < 0 ? -Math.round(-x) : Math.round(x));\n").replace(/(?<![\w.])round\b/g, "own"));
+    const a = await all(at);
+    expect(a.exitCode, a.text).toBe(0);
+    expect(a.text).toContain("Compared, but nothing in the port uses it: round. When the program does this work in another place, no call compared that code.");
+    expect(json(a).unused).toEqual(["round"]);
+    at.write("typescript/src/cart/sum.ts", right);
   });
 
   it("names the package to repair first, and the ones that may only differ because of it", async () => {
@@ -94,6 +106,22 @@ describe("the check of the whole port", () => {
     expect(a.text).toContain("The whole port does not build, so nothing was compared");
     expect(a.text).toContain("typescript/src/money/round.ts(1,45): error TS2322");
     written(at, "tiny-typescript", "round");
+  });
+
+  it("repeats what the last check of a blocked package found, and fails because of it", async () => {
+    at.write("typescript/src/money/round.ts", "export function round(x: number): number {\n  return Math.round(x);\n}\n");
+    expect((await at.rewa("check", { package: "round", approve: true })).exitCode).toBe(1);
+    await at.rewa("block", { package: "round", why: "needs a bank" });
+    const a = await all(at);
+    expect(a.exitCode, a.text).toBe(1);
+    expect(a.text).not.toContain("nothing differs");
+    expect(a.text).toContain("1 of 3 packages done, 3 functions compared");
+    expect(a.text).toMatch(/Blocked: round: needs a bank\n {2}Its last check: 1 of 1 function differs\n {4}round\(-\d*\.5\) {3}original returns -\d+, port returns -?\d+/);
+    expect(last(a)).toContain("Next: repair sum, run rewa rewrite check sum --approve");
+    expect(json(a).packages.find((p: Json) => p.package === "round")).toMatchObject({ status: "blocked", differs: ["round"], reason: "needs a bank" });
+    written(at, "tiny-typescript", "round");
+    await at.rewa("brief", { package: "round" });
+    expect((await at.rewa("check", { package: "round", approve: true })).exitCode).toBe(0);
   });
 
   it("does not pass with a blocked package, and compares the others nevertheless", async () => {

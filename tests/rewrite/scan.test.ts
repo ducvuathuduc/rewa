@@ -16,6 +16,23 @@ afterEach(() => made.splice(0).forEach((root) => rmSync(root, { recursive: true,
 const links = async (files: Record<string, string>): Promise<Record<string, string>> =>
   Object.fromEntries((await scan(files)).files.map((f) => [f.path, [f.uses.join(" "), f.packages.join(" ")].join(" / ").replace(/ \/ $/, "")]));
 
+describe("what is only there for some", () => {
+  it("knows a library that the code goes on without", async () => {
+    const p = await scan({
+      "a.py": "import sys\ntry:\n    import wcwidth\nexcept ImportError:\n    wcwidth = None\n\ntry:\n    from fast import go\nexcept (ImportError, OSError):\n    go = None\nimport needed\ntry:\n    import both\nexcept ImportError:\n    pass\nimport both\ntry:\n    import work\n    work.run()\nexcept ValueError:\n    pass\n",
+      "b.js": 'let color;\ntry { color = require("chalk"); } catch { color = null; }\ntry { const { a } = require("deep"); } catch (e) {}\nconst x = require("always");\n',
+    });
+    expect(p.files.map((f) => [f.path, f.packages, f.optional])).toEqual([["a.py", ["both", "fast", "needed", "wcwidth", "work"], ["fast", "wcwidth"]], ["b.js", ["always", "chalk", "deep"], ["chalk", "deep"]]]);
+  });
+
+  it("leaves out a file that only the settings of a test tool name", async () => {
+    const files = { "package.json": JSON.stringify({ name: "x", main: "index.js", tap: { "coverage-map": "map.js" }, jest: { setupFiles: ["<rootDir>/setup.js"], roots: ["used.js"] } }), "index.js": 'module.exports = require("./used");\n', "map.js": "module.exports = (f) => f;\n", "setup.js": "1;\n", "used.js": "module.exports = 1;\n" };
+    const p = await scan(files);
+    expect(p.files.map((f) => f.path)).toEqual(["index.js", "used.js"]);
+    expect(p.leftOut.map((l) => `${l.path}: ${l.why}`)).toEqual(["map.js: these help the developers of the project, users do not get them", "setup.js: these help the developers of the project, users do not get them"]);
+  });
+});
+
 describe("what a file uses", () => {
   it("follows imports of TypeScript and JavaScript, also over tsconfig names, workspaces and index files", async () => {
     expect(await links({

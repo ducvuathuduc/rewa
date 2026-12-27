@@ -60,11 +60,22 @@ function originalKey(r: Rewrite): string {
 /** Languages in which REWA sees which file uses which. */
 const LINKED = /^(?:typescript|javascript|python|rust|go|java|kotlin|csharp|php|ruby|dart|cpp|c)$/;
 
+/** The source files of a copy, each with the ones it uses. */
+const linksIn = async (r: Rewrite, stage: Stage): Promise<Map<string, readonly string[]>> => new Map(LINKED.test(r.plan.to) ? (await scanProject(stage.port)).files.map((f) => [f.path, f.uses] as const) : []);
+
+/** These files of a copy and all that they use, directly or over others. */
+export async function withUsed(r: Rewrite, stage: Stage, files: readonly string[]): Promise<Set<string>> {
+  const links = await linksIn(r, stage);
+  const out = new Set(files);
+  for (const f of out) for (const u of links.get(f) ?? []) out.add(u);
+  return out;
+}
+
 /** For each package the files of the port that its answers can depend on: its own, those of every package they use, and what belongs to nobody. */
 async function dependsOn(r: Rewrite, stage: Stage, packages: readonly PlannedPackage[]): Promise<Map<PlannedPackage, string[]>> {
   const files = Object.keys(readJson<Record<string, string>>(join(stage.dir, "files.json")));
   const owner = ownership(r);
-  const links = new Map(LINKED.test(r.plan.to) ? (await scanProject(stage.port)).files.map((f) => [f.path, f.uses] as const) : []);
+  const links = await linksIn(r, stage);
   const byId = new Map(r.plan.packages.map((p) => [p.id, p]));
   const own = new Map<PlannedPackage | undefined, string[]>();
   for (const f of files) own.set(owner(f), [...(own.get(owner(f)) ?? []), f]);

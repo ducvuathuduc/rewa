@@ -13,8 +13,9 @@ import { codeFile } from "../adapters/lang/near.js";
 import { PythonToolError } from "../adapters/lang/python.js";
 import type { AdapterPair, SourceAdapter } from "../adapters/types.js";
 import { inParallel } from "../engine/parallel.js";
-import type { UnitRef } from "../engine/types.js";
+import type { UnitRef, UnitSignature } from "../engine/types.js";
 import { languageName } from "../toolkit-cli/languages.js";
+import { count } from "./answer.js";
 import { lacks } from "./libraries.js";
 import { eachModule, inModules, modulesOf } from "./modules.js";
 import { type Plan, type PlannedPackage, type PlannedUnit, type Rewrite, type Uncalled, locked, readJson, writeJson } from "./state.js";
@@ -149,6 +150,21 @@ export function readable(language: string, why: string, dir?: string): string {
 }
 
 const lastName = (symbol: string): string => symbol.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-1)!;
+/** A method that REWA calls on an object, `Cart.add`. In the other languages a name with an owner is a function of the class itself. */
+const isMethod = (language: string, unit: UnitRef): boolean => BY_FILE.has(language) && unit.symbol.includes(".");
+type Listed = readonly Pick<PlannedPackage, "language" | "units">[];
+/** The functions of these packages, and among them the methods. */
+const numberOf = (packages: Listed): { all: number; methods: number } => ((all) => ({ all: all.length, methods: all.filter(Boolean).length }))(packages.flatMap((p) => (p.units ?? []).map((u) => isMethod(p.language, u))));
+/** "1 function and 8 methods". */
+export function howMany(packages: Listed): string {
+  const { all, methods } = numberOf(packages);
+  return [...(all > methods || all === 0 ? [count(all - methods, "function")] : []), ...(methods === 0 ? [] : [count(methods, "method")])].join(" and ");
+}
+/** What one of these is called, and what all of them are. */
+export function whatTheyAre(packages: Listed): [one: string, many: string] {
+  const { all, methods } = numberOf(packages);
+  return methods === 0 ? ["function", "functions"] : methods === all ? ["method", "methods"] : ["function", "functions and methods"];
+}
 const plain = (name: string): string => name.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 
 /**
@@ -160,7 +176,7 @@ export function assignUnits(plan: Plan, root: string, found: Pick<Found, "units"
     const to = p.files.find((f) => f.path === unit.file)!.to;
     return plan.to === "go" ? posix.dirname(to) : plan.to === "c" ? "" : to;
   };
-  const taken = new Set(plan.packages.flatMap((p) => (p.units ?? []).map((u) => `${scope(p, u)}|${plain(u.name ?? lastName(u.symbol))}`)));
+  const taken = new Set(plan.packages.flatMap((p) => (p.units ?? []).filter((u) => !isMethod(p.language, u)).map((u) => `${scope(p, u)}|${plain(u.name ?? lastName(u.symbol))}`)));
   const group = <U extends UnitRef>(units: readonly U[]): Map<string, U[]> => {
     const out = new Map<string, U[]>();
     for (const u of units) out.set(u.file, [...(out.get(u.file) ?? []), u]);
@@ -173,6 +189,8 @@ export function assignUnits(plan: Plan, root: string, found: Pick<Found, "units"
     const module = found.modules?.get(p.id);
     if (module !== undefined) p.module = module;
     p.units = p.files.flatMap((f) => units.get(f.path) ?? []).map((u): PlannedUnit => {
+      // Its class tells a method from every other one of the same name.
+      if (isMethod(p.language, u)) return { file: u.file, symbol: u.symbol };
       const own = lastName(u.symbol === "default" ? defaultName(readFileSync(join(root, u.file), "utf8"), u.file) : u.symbol);
       const owner = u.symbol.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-2) ?? nameOfFile(u.file);
       const names = [own, inCase(`${owner}-${own}`, "camel"), ...Array.from({ length: 50 }, (_, i) => `${own}${i + 2}`)];
@@ -202,6 +220,8 @@ export interface Declared {
   found?: string[];
   /** The same as long as REWA may not call it: nobody knows yet what these are, or only what the tests give them. */
   undeclared?: string[];
+  /** A method: making its object throws for some values. */
+  makingThrows?: true;
   /** Why REWA cannot call it. */
   error?: string;
 }
@@ -246,7 +266,7 @@ export async function declarations(pair: AdapterPair, r: Rewrite, p: PlannedPack
   let rows: Declared[];
   try {
     const read = await inParallel(units, async (u) => kept.get(`${u.file}#${u.symbol}`) ?? (Date.now() > until ? undefined : declared(pair, source, r, u, others, run)));
-    rows = read.filter((d) => d !== undefined);
+    rows = written(pair, read.filter((d) => d !== undefined));
   } finally {
     source.dispose?.();
   }
@@ -270,12 +290,36 @@ export function asksToRun(r: Rewrite, p: PlannedPackage): boolean {
   return kept.some((d) => d.undeclared !== undefined) || (kept.length !== p.units?.length && RUNS.has(p.language));
 }
 
-async function declared(pair: AdapterPair, source: SourceAdapter, r: Rewrite, u: PlannedUnit, others: () => Source[], run: boolean): Promise<Declared> {
-  const row: Declared = { unit: { file: u.file, symbol: u.symbol }, name: u.name ?? lastName(u.symbol) };
-  const text = reached(sourceAt(join(r.root, u.file)), lastName(u.symbol), others);
+/** A declaration that is still to be written: what the function takes and gives, and whether it throws. */
+interface Read extends Declared {
+  read?: { sig: UnitSignature; throws: boolean };
+}
+
+/** Writes the declarations. The methods of a class come one after the other: the first one also shows how the object is made and what it lets others read. */
+function written(pair: AdapterPair, rows: readonly Read[]): Declared[] {
+  const classes = new Map<string, ReturnType<NonNullable<AdapterPair["style"]>["signatures"]>>();
+  return rows.map(({ read, ...row }) => {
+    if (read === undefined || pair.style === undefined) return row;
+    const { sig, throws } = read;
+    const owner = `${row.unit.file}#${row.unit.symbol.split(".")[0]}`;
+    const declare = (sig.calls === undefined ? undefined : classes.get(owner)) ?? pair.style.signatures();
+    if (sig.calls !== undefined) classes.set(owner, declare);
+    const port = declare({ ...sig, unit: { file: row.unit.file, symbol: row.name } }, throws).replace(/\(null \| boolean \| bigint \| number \| string\)|null \| boolean \| bigint \| number \| string/g, "unknown");
+    // A module of the original that is one function stays one.
+    const whole = pair.targetLang === "typescript" && (row.unit.symbol === "default" || sig.access === "default" || sig.access === "module");
+    return { ...row, port: whole ? port.replace(/^export function/m, "export default function") : port };
+  });
+}
+
+async function declared(pair: AdapterPair, source: SourceAdapter, r: Rewrite, u: PlannedUnit, others: () => Source[], run: boolean): Promise<Read> {
+  const method = isMethod(pair.sourceLang, u);
+  const row: Declared = { unit: { file: u.file, symbol: u.symbol }, name: u.name ?? (method ? u.symbol : lastName(u.symbol)) };
+  const own = sourceAt(join(r.root, u.file));
+  const cls = method ? classIn(own, u.symbol.split(".")[0]!) : undefined;
+  const text = cls === undefined ? reached(own, [bodyIn(own, lastName(u.symbol)) ?? own.text], [lastName(u.symbol)], others) : reached(own, members(cls, lastName(u.symbol)), [], others);
   try {
     // First of all: to find out what a parameter takes, REWA calls the function too.
-    if (ACTS.test(text)) throw new Error("it changes files or a database, starts programs or uses the network, and REWA calls no such function");
+    if (cls === undefined ? ACTS.test(text) : ACTS.test(reached(own, [cls.text], [], others))) throw new Error(cls === undefined ? "it changes files or a database, starts programs or uses the network, and REWA calls no such function" : "an object of its class changes files or a database, starts programs or uses the network, and REWA calls no such method");
     const sig = await source.readSignature(r.root, row.unit, undefined, run);
     const undeclared = sig.params.filter((x) => isOpen(x.type) || (!run && sig.inferred?.includes(x.name))).map((x) => x.name);
     // What JavaScript returns is only known when it has run: the code before that says `null` where a text comes later.
@@ -284,10 +328,7 @@ async function declared(pair: AdapterPair, source: SourceAdapter, r: Rewrite, u:
     const never = (sig.omitted ?? []).filter((o) => !o.includes("."));
     if (sig.params.length === 0 && never.length > 0) throw new Error(`${never.join(", ")} ${never.length === 1 ? "has" : "have"} no declared type`);
     if (sig.params.length === 0 && /^(?:null|undefined|null,bool,int,float,str)$/.test(sig.returns.t === "union" ? sig.returns.of.map((m) => m.t).join() : sig.returns.t)) throw new Error("it takes nothing and returns nothing that REWA could compare");
-    const port = pair.style?.signatures()({ ...sig, unit: { file: u.file, symbol: row.name } }, /\b(?:throw|raise)\b/.test(text)).replace(/\(null \| boolean \| bigint \| number \| string\)|null \| boolean \| bigint \| number \| string/g, "unknown");
-    // A module of the original that is one function stays one.
-    const whole = pair.targetLang === "typescript" && (u.symbol === "default" || sig.access === "default" || sig.access === "module");
-    return { ...row, ...(port === undefined ? {} : { port: whole ? port.replace(/^export function/m, "export default function") : port }), ...(never.length === 0 ? {} : { never }), ...(sig.inferred === undefined ? {} : { found: sig.inferred }) };
+    return { ...row, read: { sig, throws: THROWS.test(text) }, ...(never.length === 0 ? {} : { never }), ...(sig.inferred === undefined ? {} : { found: sig.inferred }), ...(cls !== undefined && MAKES.some((m) => THROWS.test(reached(own, members(cls, m), [], others))) ? { makingThrows: true as const } : {}) };
   } catch (error) {
     // A compiler that is missing or fails today says nothing about the function.
     if (error instanceof KitBuildError || error instanceof PythonToolError) throw error;
@@ -296,6 +337,10 @@ async function declared(pair: AdapterPair, source: SourceAdapter, r: Rewrite, u:
     return unknown === undefined ? { ...row, error: plainReason(message) } : { ...row, undeclared: [unknown] };
   }
 }
+
+const THROWS = /\b(?:throw|raise)\b/;
+/** What runs when an object is made. */
+const MAKES = ["constructor", "__init__", "__post_init__"];
 
 const FAILED = " with every value REWA tried";
 /** What the gate says when the original did not answer a single call. */
@@ -317,8 +362,8 @@ export function plainReason(message: string): string {
 
 interface Source {
   text: string;
-  /** Names that a line of it may define. */
-  names: ReadonlyMap<string, unknown>;
+  /** Names that a line of it may define, with the numbers of these lines. */
+  names: ReadonlyMap<string, readonly number[]>;
   bodies: Map<string, string | undefined>;
 }
 const NEAR_FILES = 100;
@@ -356,11 +401,37 @@ function bodyIn(source: Source, name: string): string | undefined {
   return source.bodies.get(name);
 }
 
-/** The code that a call of this function can reach: its own, and that of the functions it calls or hands on, as far as these files define them. */
-function reached(own: Source, name: string, others: () => readonly Source[]): string {
-  // A function without a name of its own is what its file is for.
-  const texts = [bodyIn(own, name) ?? own.text];
-  const seen = new Set([name]);
+/** The line `at` of a text and what is indented deeper: a class, or a member of one. */
+function blockAt(text: string, at: number): string {
+  const lines = text.split(/\r?\n/);
+  const deep = (l: string): number => l.length - l.trimStart().length;
+  const end = lines.findIndex((l, i) => i > at && l.trim() !== "" && deep(l) <= deep(lines[at]!) && !/^\s*[)\]}]/.test(l));
+  return lines.slice(at, end < 0 ? undefined : end).join("\n");
+}
+
+/** A class of this file as a source of its own, in which every name is a member. */
+function classIn({ text, names }: Source, name: string): Source | undefined {
+  const at = names.get(name)?.find((i) => /\bclass\b/.test(text.split(/\r?\n/)[i]!));
+  if (at === undefined) return undefined;
+  const own = blockAt(text, at);
+  return { text: own, names: codeFile(own).names, bodies: new Map() };
+}
+
+/** A member of a class and the ones it calls on the same object. */
+function members(cls: Source, name: string, seen = new Set<string>()): string[] {
+  if (seen.has(name)) return [];
+  seen.add(name);
+  const own = (cls.names.get(name) ?? []).filter((at) => at > 0).map((at) => blockAt(cls.text, at));
+  return [...own, ...own.flatMap((text) => [...text.matchAll(/\b(?:this|self)\.#?(\w+)/g)]).flatMap((m) => members(cls, m[1]!, seen))];
+}
+
+/**
+ * The code that a call can reach: what it begins with, and the functions that this calls or hands on, as far as these
+ * files define them. A function without a name of its own begins with its file.
+ */
+function reached(own: Source, begins: readonly string[], names: readonly string[], others: () => readonly Source[]): string {
+  const texts = [...begins];
+  const seen = new Set(names);
   for (let at = 0; at < texts.length && texts.length < MOST_BODIES; at++) {
     for (const [, called, given] of texts[at]!.matchAll(USED)) {
       const next = called ?? given!;

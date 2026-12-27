@@ -55,6 +55,8 @@ describe("rewrite", () => {
 
     await call("rewrite", { action: "note", text: "Money is a whole number of cents" });
     expect(readFileSync(join(dir, ".rewa/rewrite/notes.md"), "utf8")).toContain("Money is a whole number of cents");
+    expect((await call("rewrite", { action: "note", for: id, text: "takes cents" })).text).toContain("Noted for the writers of ");
+    expect((await call("rewrite", { action: "note", skip: "nothing", why: "gone" })).text).toContain("the original has no route, command or option");
     const other = /rewrite brief (\S+)/.exec((await call("rewrite", { action: "next" })).text)![1]!;
     await call("rewrite", { action: "block", package: other, text: "needs a library" });
     expect((await call("rewrite", { action: "status" })).text).toContain(`${other}: needs a library`);

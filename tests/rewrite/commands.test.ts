@@ -93,7 +93,8 @@ describe("next, brief and status", () => {
     expect((await at.rewa("status")).text).toContain("Next: wait until one of them is done, then rewa rewrite next. When nobody works on one any more, take it over: rewa rewrite brief <package> --again");
     expect((await at.rewa("brief", { package: "labels", by: "new" })).exitCode).toBe(3);
     expect((await at.rewa("brief", { package: "labels", by: "new", again: true })).exitCode).toBe(0);
-    expect(at.state().labels).toMatchObject({ status: "differs", by: "new", tries: 2 });
+    // Whoever takes it over has failed no check yet.
+    expect(at.state().labels).toMatchObject({ status: "differs", by: "new", tries: 0 });
   });
 
   it("tells a new session how far everything is and what comes next", async () => {

@@ -139,7 +139,7 @@ async function finish(why) {
     last = await agent(
       [
         `${why} Run \`{{cli}} rewrite check --all --approve\`. It can take many minutes: let it run to its end.`,
-        'When it prints PASSED, answer with passed = true and no parts. Otherwise:',
+        'When it prints PASSED, run it once more with --fresh, which compares also what has not changed. When that prints PASSED too, answer with passed = true and no parts. Otherwise:',
         '- Parts that differ go to other agents. Run `{{cli}} rewrite next --count 50 --json` and answer with the names under "packages".',
         '- A command, a request or a page that differs is yours, and so is a blocked part. Find the cause, repair it in the new version, and repeat the check of that program until it passes. Several differences often share one cause.',
         'Never change the original, a record or a report. Never add a branch for one listed input.',

@@ -25,12 +25,16 @@ export interface WorkPackage {
   usedBy: string[];
   /** Packages from outside the project. */
   packages: string[];
+  /** The ones among them that every file goes on without. */
+  optional?: string[];
   /** Tests of the original that load a file of this package. */
   tests: string[];
   /** Folder of the original in which its functions are read and called, when that is not the project itself. */
   module?: string;
   /** Files it uses that are to be rewritten too and are outside the folders of this plan, each with the folder to add. */
   outside?: { path: string; folder: string }[];
+  /** Commands that call a function of one of its files: each one begins in a small file of its own. */
+  starts?: { name: string; from: string; calls: string; to: string }[];
 }
 
 export interface RewritePlan {
@@ -108,7 +112,7 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
     return why === undefined;
   }));
   const whole = grouped(all, keep);
-  const layout = createLayout(o, all, project.parts, keep);
+  const { layout, startOf } = createLayout(o, all, project.parts, keep);
   const ids = named(whole);
   const { groups, services } = serviceByService(o.only === undefined ? whole : chosen(whole, o.only), project.parts, o.links ?? []);
   const files = groups.filter((g) => !g.outline).flatMap((g) => g.files);
@@ -124,6 +128,8 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
   for (const t of [...project.tests].sort((a, b) => a.uses.length - b.uses.length)) for (const u of t.uses) push(testsOf, u, t.path);
   const packages = groups.map((g, i): WorkPackage => {
     const needs = [...new Set(g.files.flatMap((f) => f.uses.flatMap((u) => outside.get(u) ?? [])))];
+    const starts = g.outline ? [] : g.files.flatMap((f) => startOf(f.path));
+    const optional = [...new Set(g.files.flatMap((f) => f.optional ?? []))].filter((n) => g.files.every((f) => !f.packages.includes(n) || f.optional?.includes(n) === true)).sort();
     return {
       id: ids.get(g)!,
       order: i + 1,
@@ -137,6 +143,8 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
       packages: [...new Set(g.files.flatMap((f) => f.packages))].sort(),
       tests: [...new Set(g.files.flatMap((f) => testsOf.get(f.path) ?? []))],
       ...(needs.length === 0 ? {} : { outside: needs }),
+      ...(starts.length === 0 ? {} : { starts }),
+      ...(optional.length === 0 ? {} : { optional }),
     };
   });
   const languages = new Map<string, { files: number; lines: number }>();
@@ -162,7 +170,7 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
 
 /** What the folder that is rewritten ships. A program that begins in it may be declared above it, such as in the package.json beside `src`. */
 function partsOf(only: string, parts: readonly Part[], files: readonly SourceFile[]): Part[] {
-  const own = parts.filter((p) => p.dir === only || p.dir.startsWith(`${only}/`));
+  const own = parts.filter((p) => p.dir === only || p.dir.startsWith(`${only}/`) || (p.file !== undefined && within(only, p.file)));
   if (own.length > 0 || !files.some((f) => f.starts)) return own;
   const above = parts.filter((p) => (p.kind === "command" || p.kind === "service") && (p.dir === "" || only.startsWith(`${p.dir}/`)));
   return above.filter((p) => !above.some((q) => q.dir.length > p.dir.length));
@@ -514,12 +522,12 @@ function named(groups: readonly Group[]): Map<Group, string> {
 
 type Layout = (f: SourceFile) => string;
 
-/** The usual place of a file in a project of the new language, under the same names. */
-function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: readonly Part[], keep: readonly WorkPackage[]): Layout {
+/** The usual place of a file in a project of the new language, under the same names, and of the commands that call a function of a file. */
+function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: readonly Part[], keep: readonly WorkPackage[]): { layout: Layout; startOf: (path: string) => NonNullable<WorkPackage["starts"]> } {
   const { to } = o;
   const tops = [...new Set(parts.map((p) => p.dir))].sort((a, b) => b.length - a.length);
   const several = tops.filter((r) => r !== "").length > 1;
-  const starts = programs(files, parts);
+  const { starts, commands, main } = programs(files, parts, o.name);
   /** Folder names below the source folder, then the name of the file. */
   const place = (f: SourceFile): { dirs: string[]; name: string; root: string } => {
     const root = tops.find((r) => r !== "" && f.path.startsWith(`${r}/`)) ?? "";
@@ -555,6 +563,8 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: reado
     seen.set(key(free), f.path);
     return free;
   };
+  const snake = (s: string): string => notWord(inCase(slug(s), "snake"), WORDS[to] ?? "");
+  const pascal = (s: string): string => inCase(slug(s), "pascal");
   const layout: Layout = (f) => {
     const known = made.get(f.path);
     if (known !== undefined) return known;
@@ -564,9 +574,7 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: reado
     const entry = ROOT_FILE.test(name);
     /** The program that begins in this file: it gets the place where the tools of the new language look for one. */
     const begins = starts.get(f.path);
-    const only = starts.size === 1;
-    const snake = (s: string): string => notWord(inCase(slug(s), "snake"), WORDS[to] ?? "");
-    const pascal = (s: string): string => inCase(slug(s), "pascal");
+    const only = begins !== undefined && begins === main;
     const below = (case_: (s: string) => string, end: string, ...top: string[]): string => posix.join(...top, ...dirs.map(case_), `${case_(name)}${end}`);
     let path: string;
     switch (to) {
@@ -629,7 +637,34 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: reado
     made.set(f.path, result);
     return result;
   };
-  return layout;
+  /** Where a command begins that only calls a function of another file. */
+  const place_ = (name: string): string => {
+    const only = name === main;
+    switch (to) {
+      case "rust":
+        return only ? "src/main.rs" : `src/bin/${snake(name)}.rs`;
+      case "go":
+        return `cmd/${slug(name)}/main.go`;
+      case "python":
+        return posix.join(snake(o.name ?? "app"), only ? "__main__.py" : `${snake(name)}_main.py`);
+      case "java":
+      case "kotlin":
+        return posix.join("src/main", to, ...pack, `${pascal(name)}Main.${to === "java" ? "java" : "kt"}`);
+      case "csharp":
+        return only ? "src/Program.cs" : `src/${pascal(name)}Program.cs`;
+      case "php":
+        return `bin/${slug(name)}.php`;
+      case "ruby":
+      case "dart":
+        return `bin/${snake(name)}.${to === "ruby" ? "rb" : "dart"}`;
+      default:
+        return `src/${only ? "main" : `${snake(name)}_main`}.${{ typescript: "ts", cpp: "cpp", c: "c" }[to] ?? to}`;
+    }
+  };
+  const kept = keep.flatMap((p) => p.starts ?? []);
+  const startOf = (path: string): NonNullable<WorkPackage["starts"]> =>
+    commands.filter((c) => c.file === path).map((c) => kept.find((k) => k.name === c.name && k.from === path) ?? { name: c.name, from: path, calls: c.calls, to: posix.join(o.out, once({ path: `${path}#${c.name}` } as SourceFile, place_(c.name))) });
+  return { layout, startOf };
 }
 
 /** Words that cannot name a module or a package of the language. */
@@ -651,10 +686,26 @@ const FILLED = /^(?:node_modules|dist|build|out|target|vendor|coverage|bin|obj|v
 /** Files that stand for their folder. */
 const ROOT_FILE = /^(?:index|mod|lib|main|__init__|__main__)$/i;
 
-/** The files in which a program begins, each with a name for it: the one the project lists, else the one of the file. */
-function programs(files: readonly SourceFile[], parts: readonly Part[]): Map<string, string> {
-  const out = new Map<string, string>();
+interface Programs {
+  /** The files in which a program begins, each with a name for it: the one the project lists, else the one of the file. */
+  starts: Map<string, string>;
+  /** Commands that are a function of a file. */
+  commands: { name: string; file: string; calls: string }[];
+  /** The one that users get under the name of the project: the only one, the only one it lists, or the one that is called like it. */
+  main?: string;
+}
+
+function programs(files: readonly SourceFile[], parts: readonly Part[], project = ""): Programs {
+  const commands = parts.flatMap(({ name, file, calls }) => (calls === undefined || !files.some((f) => f.path === file) ? [] : [{ name, file: file!, calls }]));
+  const named = parts.filter((p) => p.kind === "command" && p.file !== undefined && /lists it/.test(p.why));
   const starts = files.filter((f) => f.starts);
+  const listedMain = named.length === 1 ? named[0] : (named.find((p) => slug(p.name) === slug(project)) ?? undefined);
+  const own = starts.filter((f) => /^(?:src\/)?main\.(?:rs|go)$/.test(f.path) || (/(?:^|\/)__main__\.py$/.test(f.path) && /^(?:src\/)?([^/]+)\/__main__\.py$/.exec(f.path)?.[1] === inCase(slug(project), "snake")));
+  const mainFile = listedMain !== undefined ? (listedMain.calls === undefined ? listedMain.file : undefined) : starts.length + commands.length === 1 ? starts[0]?.path : own.length === 1 ? own[0]!.path : undefined;
+  const mainCommand = listedMain?.calls === undefined ? (listedMain === undefined && starts.length === 0 && commands.length === 1 ? commands[0]!.name : undefined) : listedMain.name;
+  const out = new Map<string, string>();
+  // The program under the name of the project keeps it for itself.
+  const taken = new Set([...commands.map((c) => slug(c.name)), ...(mainFile === undefined && mainCommand === undefined ? [] : [slug(project)])]);
   for (const f of starts) {
     const inside = (dir: string): boolean => dir === "" || f.path.startsWith(`${dir}/`);
     const listed = parts.filter((p) => p.kind === "command" && inside(p.dir));
@@ -664,11 +715,13 @@ function programs(files: readonly SourceFile[], parts: readonly Part[]): Map<str
     const [near] = parts.filter((p) => (p.kind === "service" || p.kind === "command") && p.dir !== "" && inside(p.dir)).sort((a, b) => b.dir.length - a.dir.length);
     const alone = near !== undefined && starts.filter((x) => within(near.dir, x.path)).length === 1 && parts.filter((p) => p.dir === near.dir && (p.kind === "service" || p.kind === "command")).length === 1;
     const base = alone && starts.length > 1 ? near.name : listed.length === 1 && starts.filter((x) => listed[0]!.dir === "" || x.path.startsWith(`${listed[0]!.dir}/`)).length === 1 ? listed[0]!.name : !ENTRY.test(own) ? own : folder !== "." && !PLAIN.test(folder) ? folder : "app";
-    let name = base;
-    for (let n = 2; [...out.values()].includes(name); n++) name = `${base}-${n}`;
+    const said = named.find((p) => p.file === f.path)?.name ?? base;
+    let name = said;
+    for (let n = 2; [...out.values()].includes(name) || (f.path !== mainFile && taken.has(slug(name))); n++) name = `${said}-${n}`;
     out.set(f.path, name);
   }
-  return out;
+  const main = mainCommand ?? (mainFile === undefined ? undefined : out.get(mainFile));
+  return { starts: out, commands, ...(main === undefined ? {} : { main }) };
 }
 
 /** `com/acme/app`, when every file is below it. */

@@ -13,6 +13,7 @@ import { partChecks } from "./parts.js";
 import { type Repeated, repeated, saysKind } from "./patterns.js";
 import { changed, usable } from "./port.js";
 import { HOME, type PackageState, type PlannedPackage, type Rewrite, type State, addNote, changeState, locked, packageOf, readJson, readNotes, readState } from "./state.js";
+import { howMany, whatTheyAre } from "./units.js";
 
 /** `status` answers at once: in a larger project only the check of the whole port reads what the original offers. */
 const MOST_FILES = 3_000;
@@ -62,7 +63,7 @@ export function worked({ p, s }: Pick<Row, "p" | "s">): string {
 
 const of = (rows: readonly Row[], ...standing: Standing[]): Row[] => rows.filter((r) => standing.includes(r.standing));
 const ids = (rows: readonly Row[], most = 8): string => few(rows.map((r) => r.p.id), most);
-const functions = (p: PlannedPackage): string => (p.part === "outline" ? "only declarations" : p.units === undefined ? "functions not known yet" : p.units.length === 0 ? "no function to call" : count(p.units.length, "function"));
+const functions = (p: PlannedPackage): string => (p.part === "outline" ? "only declarations" : p.units === undefined ? "functions not known yet" : p.units.length === 0 ? "no function to call" : howMany([p]));
 
 /** Text in columns, two spaces apart. */
 export function columns(rows: readonly (readonly string[])[]): string[] {
@@ -106,7 +107,7 @@ function others(ctx: CommandContext, r: Rewrite, rows: readonly Row[], most: num
   return [
     ...list("working", "In work", worked),
     ...list("changed", "Changed since its check", ({ p }) => `${p.id}. Check it again: ${checkCommand(ctx, r, p)}`),
-    ...list("blocked", "Blocked", ({ p, s }) => `${p.id}: ${s.reason ?? "no reason given"}`),
+    ...list("blocked", "Blocked", ({ p, s }) => `${p.id}: ${s.reason ?? "no reason given"}${s.found === undefined ? "" : `. Its last check: ${s.found}`}`),
   ];
 }
 
@@ -175,7 +176,7 @@ export function status(ctx: CommandContext, r: Rewrite): Answer {
     [
       `${r.plan.name} in ${languageName(r.plan.to)}, folder ${here(ctx, r, r.plan.out)}: ${standsNow(rows)}, ${lines(done).toLocaleString("en-US")} of ${count(lines(rows), "line")}.`,
       ...columns([
-        ["done", String(done.length), `${count(compared, "function")} compared${compiled.length === 0 ? "" : `, ${count(compiled.length, "package")} only compiled`}`],
+        ["done", String(done.length), `${count(compared, ...whatTheyAre(done.map((x) => x.p)))} compared${compiled.length === 0 ? "" : `, ${count(compiled.length, "package")} only compiled`}`],
         ["in work", String(working.length), ""],
         ["can start", String(free.length), ids(free)],
         ["waiting", String(waiting.length), ids(waiting)],
@@ -255,7 +256,8 @@ export async function block(ctx: CommandContext, r: Rewrite, args: { package?: s
   const why = (args.why ?? "").trim().replace(/\s+/g, " ");
   if (why === "") throw new CliStop(2, `say what is in the way, so that somebody can solve it later: ${command(ctx, r.root, `block ${p.id} --why "<text>"`)}`);
   const state = await changeState(r, (state) => {
-    Object.assign(state[p.id]!, { status: "blocked", reason: why, at: new Date().toISOString() });
+    const s = state[p.id]!;
+    state[p.id] = { ...s, status: "blocked", reason: why, at: new Date().toISOString(), ...(s.status === "differs" && s.reason !== undefined ? { found: s.reason } : {}) };
     return state;
   });
   const rows = standings(r, state);

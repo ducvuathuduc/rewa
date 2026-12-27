@@ -14,14 +14,14 @@ import { CliStop } from "../toolkit-cli/shared.js";
 import { closest } from "../toolkit-cli/suggest.js";
 import { type Answer, command, count, few, here, paragraphs } from "./answer.js";
 import { howToInstall, notInstalled } from "./libraries.js";
-import { howToWrite, partChecks, startOf } from "./parts.js";
+import { filesOfRewa, howToWrite, partChecks, startOf } from "./parts.js";
 import { planRewrite } from "./plan.js";
 import { type LinkMap, aboutMap, findLinks, notYet } from "./links.js";
 import { ownership } from "./port.js";
 import { MAX_FILES, type Project, scanProject } from "./scan.js";
 import { HOME, type Plan, type PlannedPackage, type Rewrite, changeState, newState, openRewrite, readState, writeJson } from "./state.js";
 import { TARGETS, projectName } from "./targets.js";
-import { type Declared, type Found, type Unread, assignUnits, declarations, findUnits, readable } from "./units.js";
+import { type Declared, type Found, type Unread, assignUnits, declarations, findUnits, howMany, readable } from "./units.js";
 
 export interface StartArgs {
   to: string;
@@ -63,13 +63,13 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
 
   line.say("Reading the project ...");
   // The folder of a rewrite that was open before holds no original either.
-  const project = await scanProject(root, [out, ...(old === undefined ? [] : [old.plan.out])], folders === undefined ? MAX_FILES : Infinity);
+  const project = await scanProject(root, [out, ...(old === undefined ? [] : [old.plan.out]), ...filesOfRewa(root, old?.plan)], folders === undefined ? MAX_FILES : Infinity);
   const called = project.name ?? basename(root);
   const name = open?.plan.name ?? projectName(to, called);
   const map: LinkMap = { schema: "rewa.rewrite-map/1", links: findLinks(project), unknown: project.unknown ?? [] };
   const made = planRewrite(project, { to, out, name, links: map.links, ...(args.pages === true ? { pages: true } : {}), ...(folders === undefined ? {} : { only: folders }), ...(open === undefined ? {} : { keep: open.plan.packages }) });
   const begins = new Set(project.files.filter((f) => f.starts).map((f) => f.path));
-  const programs = made.packages.flatMap((p) => p.files).filter((f) => begins.has(f.path)).map((f) => posix.relative(out, f.to));
+  const programs = made.packages.flatMap((p) => [...p.files.filter((f) => begins.has(f.path)), ...(p.starts ?? [])]).map((f) => posix.relative(out, f.to));
   const plan: Plan = { ...made, name, programs, parts: made.parts.map((p) => (p.name === "the project" ? { ...p, name: called } : p)), unread: [] };
   const before = new Map(open?.plan.packages.map((p) => [p.id, p]));
   for (const p of plan.packages) keepFunctions(p, before.get(p.id));
@@ -88,7 +88,7 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   const found: Found = large ? { units: [], uncalled: [], unread: [], modules: new Map() } : await findUnits(registry, root, to, added, { approved: args.approve === true, from: sharedFolder(added), whole: folders === undefined, among: plan.packages });
   plan.unread = [...(open?.plan.unread ?? []), ...found.unread.map(({ packages: _, ...u }) => u)];
   if (!large) assignUnits(plan, root, found, added.filter((p) => !found.unread.some((u) => u.packages.includes(p.id))));
-  const [tools, libraries] = await Promise.all([toolchains(registry, plan), notInstalled(root, added)]);
+  const [tools, libraries, tried] = await Promise.all([toolchains(registry, plan), notInstalled(root, added), notInstalled(root, added, true)]);
 
   // From here on something is written. The plan comes last: until it is there, no rewrite is open.
   mkdirSync(dir, { recursive: true });
@@ -103,7 +103,7 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   writeJson(join(dir, "map.json"), map);
   writeJson(join(dir, "plan.json"), plan);
   line.end();
-  return summary(ctx, r, project, { created, missing: tools.missing, libraries, declared, large, lines, added, map, ...(open === undefined || only === undefined ? {} : { joined: only === "" ? "the rest of the project" : only }) });
+  return summary(ctx, r, project, { created, missing: tools.missing, libraries, optional: tried.filter((n) => !libraries.includes(n)), declared, large, lines, added, map, ...(open === undefined || only === undefined ? {} : { joined: only === "" ? "the rest of the project" : only }) });
 }
 
 /** A package of the open plan keeps the functions that were found in it. */
@@ -210,6 +210,8 @@ interface Facts {
   missing: readonly ToolchainResult[];
   /** What the original loads and nobody has installed. */
   libraries: readonly string[];
+  /** The same for what it goes on without. */
+  optional: readonly string[];
   declared: readonly Declared[];
   large: boolean;
   lines: number;
@@ -247,7 +249,7 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
       `${plan.name} in ${title}${plan.folders === undefined ? "" : `, only ${few(plan.folders)}`}: ${count(plan.packages.length, "package")}${plan.packages.length === 1 ? "." : ` in ${count(plan.waves, "wave")}. The packages of one wave can be written at the same time.`}`,
       `  ${plan.languages.map((l) => `${languageName(l.id)} ${count(l.files, "file")}, ${count(l.lines, "line")}`).join("; ")}`,
       ...(f.large ? [] : [
-        ...(units === 0 ? [] : [`  REWA found ${count(units, "function")} and ${whichCompared(units, f.declared.length, compared)}.`]),
+        ...(units === 0 ? [] : [`  REWA found ${howMany(f.added)} and ${whichCompared(units, f.declared.length, compared)}.`]),
         ...(compiled === 0 ? [] : [`  ${count(compiled, "package has", "packages have")} no function to call: REWA compiles ${compiled === 1 ? "it" : "them"}, and the check of the finished program covers ${compiled === 1 ? "it" : "them"}.`]),
       ]),
     ],
@@ -255,6 +257,7 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
     [
       ...f.missing.map((m) => `Missing on this computer: ${m.toolchain}. ${m.installHint}`),
       ...(f.libraries.length === 0 ? [] : [`Not installed: ${few(f.libraries, 8)}. REWA runs the original to compare it, so install its libraries before the first brief: ${howToInstall(r.root, plan.packages)}`]),
+      ...(f.optional.length === 0 ? [] : [`Optional and not installed: ${few(f.optional, 8)}. The original behaves differently with ${f.optional.length === 1 ? "it" : "them"}. Install ${f.optional.length === 1 ? "it" : "them"} only when the port has to do the same as with ${f.optional.length === 1 ? "it" : "them"}.`]),
     ],
     copied.length === 0 ? [] : [`These stay as they are. Copy what the new program needs into ${out}/, unchanged:`, ...copied.slice(0, 8), ...(copied.length > 8 ? [`  and ${count(copied.length - 8, "more place")}: "leftOut", "stays" and "assets" in ${HOME}/plan.json`] : [])],
     [...new Set(plan.leftOut.map((l) => l.why))].map((why) => `Not rewritten: ${few(plan.leftOut.filter((l) => l.why === why).map((l) => l.path), 4)}. ${why[0]!.toUpperCase()}${why.slice(1)}.`),
@@ -272,7 +275,7 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
   );
   const json = {
     schema: "rewa.rewrite-start/1", name: plan.name, to: plan.to, out: plan.out, packages: plan.packages.length, waves: plan.waves, ...(plan.folders === undefined ? {} : { folders: plan.folders }), added: f.added.length, languages: plan.languages, functions: units,
-    unread: plan.unread, missing: f.missing.map((m) => ({ toolchain: m.toolchain, hint: m.installHint })), notInstalled: f.libraries, stays, assets: plan.assets, links: f.map.links.length, unknown: f.map.unknown,
+    unread: plan.unread, missing: f.missing.map((m) => ({ toolchain: m.toolchain, hint: m.installHint })), notInstalled: f.libraries, optional: f.optional, stays, assets: plan.assets, links: f.map.links.length, unknown: f.map.unknown,
     parts: checks.map(({ part, kind, file, exists }) => ({ name: part.name, kind: part.kind, check: kind ?? null, file: file ?? null, exists })), created: f.created, next: next.at(-1)!.replace(/^Next: /, ""),
   };
   return { exitCode: 0, text, json };

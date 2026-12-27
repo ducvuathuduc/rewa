@@ -12,12 +12,16 @@ import type { PlannedPackage, Rewrite } from "./state.js";
 
 const FIND = "import importlib.util, sys\nfor name in sys.argv[1:]:\n    if importlib.util.find_spec(name) is None:\n        print(name)";
 
-/** What these packages load and what is not installed. Known for JavaScript, TypeScript and Python: the others do not even compile or load then. */
-export async function notInstalled(root: string, packages: readonly WorkPackage[]): Promise<string[]> {
+/**
+ * What these packages load and what is not installed. Known for JavaScript, TypeScript and Python: the others do not even
+ * compile or load then. `optional`: only what the original goes on without; else only what it needs.
+ */
+export async function notInstalled(root: string, packages: readonly WorkPackage[], optional = false): Promise<string[]> {
   const out = new Set<string>();
+  const loads = (p: WorkPackage): string[] => p.packages.filter((n) => (p.optional?.includes(n) === true) === optional);
   const beside = (dir: string, name: string): boolean => existsSync(join(dir, "node_modules", name)) || (dirname(dir) !== dir && beside(dirname(dir), name));
-  for (const p of packages) if (/^(?:type|java)script$/.test(p.language)) for (const name of p.packages) if (!p.files.some((f) => beside(dirname(join(root, f.path)), name))) out.add(name);
-  const python = new Set(packages.filter((p) => p.language === "python").flatMap((p) => p.packages));
+  for (const p of packages) if (/^(?:type|java)script$/.test(p.language)) for (const name of loads(p)) if (!p.files.some((f) => beside(dirname(join(root, f.path)), name))) out.add(name);
+  const python = new Set(packages.filter((p) => p.language === "python").flatMap(loads));
   if (python.size > 0) {
     const r = await runChild({ command: pythonCommand(), args: [...PYTHON_FLAGS, "-c", FIND, ...python], cwd: root }, { stdin: "", env: childEnv({ toolchainVars: PYTHON_ENV_VARS, vars: PYTHON_FIXED_VARS }), timeoutMs: 30_000 });
     // Where Python itself is missing, that is said elsewhere.

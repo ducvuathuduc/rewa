@@ -1,7 +1,7 @@
 // How the finished program is compared with the original: each command, service
 // and set of pages by a file that says how both sides are started.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { EXAMPLE_CONFIG } from "../rewa/app/config.js";
 import { EXAMPLE_HTTP_CONFIG, EXAMPLE_REQUEST } from "../rewa/http/config.js";
@@ -25,6 +25,8 @@ const EXAMPLES: Readonly<Record<CheckKind, string>> = {
 function programOf(plan: Rewrite["plan"], part: Part | undefined): string | undefined {
   const within = (dir: string, path: string): boolean => dir === "" || path.startsWith(`${dir}/`);
   const { programs = [], parts } = plan;
+  const known = plan.packages.flatMap((p) => [...(p.starts ?? []).filter((s) => s.name === part?.name), ...p.files.filter((f) => f.path === part?.file)])[0];
+  if (known !== undefined && programs.includes(posix.relative(plan.out, known.to))) return posix.relative(plan.out, known.to);
   const files = plan.packages.flatMap((p) => p.files).map((f) => ({ path: f.path, to: posix.relative(plan.out, f.to) })).filter((f) => programs.includes(f.to));
   // A part in a folder below has programs of its own.
   const own = part === undefined ? [] : files.filter((f) => within(part.dir, f.path) && !parts.some((q) => q.dir.length > part.dir.length && within(part.dir, `${q.dir}/`) && within(q.dir, f.path)));
@@ -65,6 +67,30 @@ export function checkFiles(r: Pick<Rewrite, "root" | "plan">): { kind: CheckKind
     const kind = /^rewa\.(app|http|web)(?:\.[\w-]+)?\.json$/.exec(f)?.[1] as CheckKind | undefined;
     return kind === undefined ? [] : [{ kind, file: posix.join(d, f) }];
   }));
+}
+
+/** A folder in which REWA keeps the record of a run: `app-20261227-072834-6034a2`. */
+const RUN = /^\w+-\d{8}-\d{6}-[0-9a-f]{6}$/;
+
+/**
+ * What lies in the project only because REWA compares it: the files of its checks, what they name beside the program
+ * itself, and the records of its runs. `before`: an earlier plan. What it knows was there first and belongs to the project.
+ */
+export function filesOfRewa(root: string, before: Rewrite["plan"] | undefined): string[] {
+  const known = before === undefined ? undefined : [...before.packages.flatMap((p) => [...p.files.map((f) => f.path), ...p.tests]), ...[...before.stays, ...before.leftOut].map((s) => s.path), ...before.assets.map((a) => a.dir)];
+  const own = (path: string): boolean => /^rewa[.-]/.test(posix.basename(path)) || (known !== undefined && !known.some((k) => k === path || k.startsWith(`${path}/`) || path.startsWith(`${k}/`)));
+  const named = checkFiles({ root, plan: before ?? { out: "", parts: [] } as unknown as Rewrite["plan"] }).flatMap(({ file }) => {
+    const dir = posix.dirname(file);
+    const there = (words: readonly unknown[]): string[] => words.filter((w): w is string => typeof w === "string" && w !== "").map((w) => posix.join(dir, w.replaceAll("\\", "/"))).filter((p) => !p.startsWith("..") && p !== "." && existsSync(join(root, p)));
+    try {
+      const { source, fresh, cases, requests, flows } = JSON.parse(readFileSync(join(root, file), "utf8")) as { source?: { run?: unknown[] } } & Record<string, unknown>;
+      return [file, ...there([cases, requests, flows]), ...there([...(Array.isArray(fresh) ? fresh : []), ...(source?.run ?? [])]).filter(own)];
+    } catch {
+      return [file];
+    }
+  });
+  const runs = existsSync(join(root, "runs")) ? readdirSync(join(root, "runs")) : [];
+  return [...named, ...(runs.length > 0 && runs.every((r) => RUN.test(r)) ? ["runs"] : [])];
 }
 
 /** What the project ships besides functions, each with the file that compares it. */

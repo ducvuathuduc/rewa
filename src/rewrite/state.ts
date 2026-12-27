@@ -67,6 +67,8 @@ export interface PackageState {
   unchecked: Uncalled[];
   /** Why it is blocked, or what the last check found. */
   reason?: string;
+  /** What the last check of a blocked package found. */
+  found?: string;
   /** In which ways its answers were wrong in any check, also after the repair. */
   kinds?: Kind[];
   /** What its writer tells the writers of the packages that use it, one sentence each. */

@@ -23,7 +23,8 @@ import { type Stage, type Staged, fillStage, keepGood, leaveStage, linked, owner
 import { sameMistakes, standings } from "./progress.js";
 import { declareAll } from "./start.js";
 import { type PackageState, type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, packageOf, readState, replaceFile } from "./state.js";
-import { type Declared, declarations, findLater, plainReason } from "./units.js";
+import { withUsed } from "./unchanged.js";
+import { type Declared, declarations, findLater, plainReason, whatTheyAre } from "./units.js";
 
 /** From this failed check in a row on, repairing one thing after the other leads nowhere. */
 const WRITE_ANEW = 3;
@@ -103,8 +104,8 @@ export interface Built {
   result: BuildResult;
   /** The files that this check is about. */
   own: string[];
-  /** What was left out because it does not compile and nothing here uses it: packages and files. */
-  left: string[];
+  /** What was left out because it does not compile and nothing here uses it: packages and files, each with the first error in it. */
+  left: Map<string, string>;
   /** Packages in use whose finished version does not compile any more. */
   broken: string[];
 }
@@ -114,21 +115,37 @@ export interface Built {
  * they belong to stays out, unless it is used.
  */
 export async function buildStage(r: Rewrite, stage: Stage, files: (without: ReadonlySet<string>) => Staged, build: (own: readonly string[]) => Promise<BuildResult>, mine: (file: string, own: readonly string[]) => boolean, uses: ReadonlySet<string>): Promise<Built> {
+  const left = new Map<string, string>();
   const without = new Set<string>();
   const owner = ownership(r);
   for (;;) {
     let staged = files(without);
     while (!fillStage(r, stage, staged.files)) staged = files(without);
     const result = await build(staged.own);
-    const done: Built = { result, own: staged.own, left: [...without], broken: [] };
+    const done: Built = { result, own: staged.own, left, broken: [] };
     if (result.exitCode === 0) return done;
-    const named = filesNamed(r, plainPaths(result.output, stage.port, ""), staged.files);
+    const output = plainPaths(result.output, stage.port, "");
+    const named = filesNamed(r, output, staged.files);
     if (named.length === 0 || named.some((f) => mine(f, staged.own))) return done;
-    const bad = [...new Set(named.map((f) => owner(f)?.id ?? f))];
-    const broken = bad.filter((b) => uses.has(b));
-    if (broken.length > 0 || bad.every((b) => without.has(b))) return { ...done, broken };
-    for (const b of bad) without.add(b);
+    const bad = new Map(named.map((f) => [owner(f)?.id ?? f, f]));
+    const broken = [...bad.keys()].filter((b) => uses.has(b));
+    if (broken.length > 0 || [...bad.keys()].every((b) => without.has(b))) return { ...done, broken };
+    // Without a file that they use, the files of this check only have errors that come from this.
+    const used = await withUsed(r, stage, staged.own.filter((f) => mine(f, staged.own)));
+    if (named.some((f) => owner(f) === undefined && used.has(f))) return done;
+    for (const [b, file] of bad) {
+      without.add(b);
+      left.set(b, firstError(output, file));
+    }
   }
+}
+
+/** What a compiler says first about a file: the line that names it, with the message where that has a line of its own above. */
+function firstError(output: string, file: string): string {
+  const lines = output.split(/\r?\n/).map((l) => l.trim());
+  const at = lines.findIndex((l) => l.replaceAll("\\", "/").includes(file));
+  const [, place] = /^-+>\s*(.*)$/.exec(lines[at]!) ?? [];
+  return place === undefined ? lines[at]! : `${place}: ${lines.slice(0, at).reverse().find((l) => /^error/.test(l)) ?? "it does not compile"}`;
 }
 
 /** The source files of the copy that the output of a compiler names. */
@@ -179,7 +196,7 @@ export function judge(r: Rewrite, p: PlannedPackage, state: State, gate: Package
 interface Checked {
   stage: Stage;
   own: string[];
-  left: string[];
+  left: Built["left"];
   began: string;
   found: Found;
   call: readonly Declared[];
@@ -209,11 +226,11 @@ async function store(ctx: CommandContext, r: Rewrite, p: PlannedPackage, c: Chec
   const next = good ? `${p.id} is done, so its writer stops here. Whoever leads the rewrite goes on with ${command(ctx, r.root, done === now.length ? "check --all --approve" : "next")}` : nextRepair(ctx, r, p, found, failing, state[p.id]!, facts);
   const text = good
     ? paragraphs(
-        [...passed(p, found, facts), ...without(c.left, p)],
+        [...passed(p, found, facts), ...without(ctx, r, c.left, p)],
         [`${done} of ${count(now.length, "package")} done.${opened.length === 0 ? "" : ` ${opened.length === 1 ? "1 package can start" : `${opened.length} packages can start`} now: ${few(opened.map((x) => x.id), 8)}`}`, ...(older.length === 0 ? [] : [`${few(older)} ${older.length === 1 ? "was" : "were"} checked with an earlier version of ${p.id}. Check again: ${checkCommand(ctx, r, { id: older[0]! })}`]), ...(p.usedBy.length === 0 || p.part === "outline" || state[p.id]!.told !== undefined ? [] : [`What the writers of ${few(p.usedBy, 3)} cannot see in its declarations: ${command(ctx, r.root, `note --for ${p.id} "<one sentence>"`)}`])],
         [`Next: ${next}`],
       )
-    : failure(found, facts, report, next, [...without(c.left, p), ...sameMistakes(ctx, r, repeated(r, state).filter((m) => m.packages.includes(p.id)))]);
+    : failure(found, facts, report, next, [...without(ctx, r, c.left, p), ...sameMistakes(ctx, r, repeated(r, state).filter((m) => m.packages.includes(p.id)))]);
   return {
     exitCode: good ? 0 : 1,
     text,
@@ -232,17 +249,22 @@ export function settle(r: Rewrite, p: PlannedPackage, state: State, c: Pick<Chec
   const good = found.status !== "differs";
   const failing = found.gate.units.filter((u) => u.verdict !== "parity");
   const kept = good || (found.compiles && s.hash === undefined) ? keepGood(r, p, c.stage.port, c.own) : undefined;
-  const { reason, by, since, ...rest } = s;
+  const { reason, by, since, found: _, ...rest } = s;
   const kinds = [...new Set([...(s.kinds ?? []), ...kindsOf(failing.flatMap((u) => u.examples ?? []))])];
   const now: PackageState = { ...rest, ...(kinds.length === 0 ? {} : { kinds }), at: new Date().toISOString(), checked: c.began, functions: found.gate.units.length, cases: found.gate.units.reduce((n, u) => n + u.cases, 0), differs: failing.map((u) => u.api), unchecked: found.unchecked };
   if (good) state[p.id] = { ...now, status: found.status, tries: 0, ...kept };
   else {
     const status = s.status === "blocked" ? "blocked" : "differs";
-    state[p.id] = { ...now, status, tries: s.tries + (found.unwritten.length > 0 ? 0 : 1), ...(by === undefined ? {} : { by }), ...(since === undefined ? {} : { since }), reason: status === "blocked" ? reason : shortly(found, failing) };
+    state[p.id] = { ...now, status, tries: s.tries + (found.unwritten.length > 0 ? 0 : 1), ...(by === undefined ? {} : { by }), ...(since === undefined ? {} : { since }), ...(status === "blocked" ? { reason, found: shortly(found, failing) } : { reason: shortly(found, failing) }) };
   }
 }
 
-const without = (left: readonly string[], p: PlannedPackage): string[] => (left.length === 0 ? [] : [`Built without ${few(left)}: ${left.length === 1 ? "it does" : "they do"} not compile now, and ${p.id} does not use ${left.length === 1 ? "it" : "them"}.`]);
+function without(ctx: CommandContext, r: Rewrite, left: Built["left"], p: PlannedPackage): string[] {
+  if (left.size === 0) return [];
+  const one = left.size === 1;
+  const said = [...left.values()].slice(0, 5).map((l) => `  ${l.replace(/^[^\s:(]+/, (file) => here(ctx, r, posix.join(r.plan.out, file.replaceAll("\\", "/"))))}`.slice(0, 300));
+  return [`Built without ${few([...left.keys()])}: ${one ? "it does" : "they do"} not compile now, and ${p.id} does not use ${one ? "it" : "them"}.`, ...said];
+}
 
 /** What the last check found, in a few words. */
 function shortly(f: Found, failing: readonly GateRow[]): string {
@@ -265,7 +287,7 @@ function passed(p: PlannedPackage, f: Found, facts: GateFacts): string[] {
   const compiled = p.part === "outline" ? "The packages that write its bodies can start." : f.unchecked.length > 0 ? "Nothing of it was compared:" : "It has no function that REWA calls, so nothing was compared.";
   return [
     units.length > 0
-      ? `${paint("good", `✓ ${p.id} passed`)}: ${units.length === 1 ? `${units[0]!.api} matches` : `${units.length} of ${units.length} functions match`} the original in ${count(units.reduce((n, u) => n + u.cases, 0), "call")}, ${took}.`
+      ? `${paint("good", `✓ ${p.id} passed`)}: ${units.length === 1 ? `${units[0]!.api} matches` : `${units.length} of ${units.length} ${whatTheyAre([p])[1]} match`} the original in ${count(units.reduce((n, u) => n + u.cases, 0), "call")}, ${took}.`
       : `${paint("good", `✓ ${p.id} compiles`)}, ${took}. ${compiled}`,
     ...notCompared(f.unchecked),
     ...notes.slice(0, 5).map((note) => `${paint("warn", "!")} ${note}`),

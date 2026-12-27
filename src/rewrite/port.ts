@@ -33,7 +33,7 @@ export function portFiles(r: Pick<Rewrite, "port" | "plan">): string[] {
 }
 
 /** Planned files of a package, relative to the port. */
-export const planned = (r: Rewrite, p: PlannedPackage): string[] => [...new Set(p.files.map((f) => posix.relative(r.plan.out, f.to)))];
+export const planned = (r: Rewrite, p: PlannedPackage): string[] => [...new Set([...p.files, ...(p.starts ?? [])].map((f) => posix.relative(r.plan.out, f.to)))];
 
 /** A module list that nobody planned: REWA made it, or whoever wrote something into it did so for all. */
 const isList = (path: string): boolean => /(?:^|\/)(?:mod\.rs|lib\.rs|__init__\.py)$/.test(path);

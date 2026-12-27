@@ -7,7 +7,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix, relative } from "node:path";
 import { loadAppConfig, loadCases } from "../rewa/app/config.js";
 import { defaultRecordDir } from "../rewa/app/record.js";
-import { loadHttpConfig, loadRequests } from "../rewa/http/config.js";
+import { allStarts, loadHttpConfig, loadRequests } from "../rewa/http/config.js";
 import { defaultHttpRecordDir } from "../rewa/http/record.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { closest } from "../toolkit-cli/suggest.js";
@@ -63,7 +63,8 @@ export function offersOf(r: Rewrite): Offered[] {
     const mine = (path: string): boolean => (dirs(check).find((d) => d === "" || path.startsWith(`${d}/`)) ?? part.dir) === part.dir;
     const own = new Map([...sources].filter(([f]) => mine(f)));
     const configs = [...group.filter((c) => c.exists).map((c) => c.file!), ...free.filter((f) => f.kind === check).map((f) => f.file)].map((f) => join(r.root, f));
-    const found = check === "http" ? routes(r, own, part.dir, configs) : choices(r, own, group.map((c) => c.part.name), configs);
+    const servers = files.filter((f) => f.kind === "http").map((f) => join(r.root, f.file));
+    const found = check === "http" ? routes(r, own, part.dir, configs) : choices(r, own, group.map((c) => c.part.name), configs, servers);
     const offers = found.offers.map((o) => ((why) => (why === undefined ? o : { ...o, skipped: why }))(taken.find((s) => names(o, s.name))?.why));
     return { check, parts: group.map((c) => `${c.part.name} (${c.part.kind})`), inputs: found.inputs, offers };
   });
@@ -132,7 +133,11 @@ export function reachedBy(asked: readonly Asked[], found: readonly Route[]): Set
     if (q.status === 404 || q.status === 405 || q.status === 501) continue;
     const mine = rows.filter((x) => x.route.method === undefined || x.route.method === q.method);
     const exact = mine.filter((x) => x.place === undefined && x.exact.test(q.path));
-    const fits = exact.length > 0 ? exact : mine.filter((x) => (x.route.loose === true || shifted) && x.loose.test(q.path) && x.place?.test(q.path) !== false);
+    const loose = exact.length > 0 ? exact : mine.filter((x) => (x.route.loose === true || shifted) && x.loose.test(q.path) && x.place?.test(q.path) !== false);
+    // Some route answered it. When none is known by its address, it is one whose address the program puts together, such as `/${key}` in plural.js, or `/:resource/:id`.
+    const unnamed = loose.length > 0 ? [] : mine.filter((x) => x.exact.test(q.path) && (x.route.path.includes("${") || /^\/[^/]+\/[^/]/.test(x.route.path)));
+    const computed = unnamed.filter((x) => x.route.path.includes("${"));
+    const fits = loose.length > 0 ? loose : computed.length > 0 ? computed : unnamed;
     const best = Math.max(...fits.map((x) => x.weight));
     for (const x of fits) if (x.weight === best) out.add(x.route);
   }
@@ -142,7 +147,7 @@ export function reachedBy(asked: readonly Asked[], found: readonly Route[]): Set
 // ---------------------------------------------------------------------------
 // Commands and options
 
-function choices(r: Rewrite, sources: ReadonlyMap<string, string>, programs: readonly string[], configs: readonly string[]): { offers: Offer[]; inputs: string[] } {
+function choices(r: Rewrite, sources: ReadonlyMap<string, string>, programs: readonly string[], configs: readonly string[], servers: readonly string[]): { offers: Offer[]; inputs: string[] } {
   const own = new Set([...programs, r.plan.name, posix.basename(r.root.replaceAll("\\", "/"))]);
   const found = choicesIn(sources, own);
   const words: string[][] = [];
@@ -160,6 +165,14 @@ function choices(r: Rewrite, sources: ReadonlyMap<string, string>, programs: rea
       }
     } catch {
       // The check of this file says what is wrong with it.
+    }
+  }
+  // A server gets its options when the comparison of its requests starts it.
+  for (const file of servers) {
+    try {
+      words.push(...allStarts(loadHttpConfig(file), "source").map((s) => s.run));
+    } catch {
+      // As above.
     }
   }
   return { inputs, offers: joined(found).map((c) => ({ kind: c.kind, name: c.names.join(", "), at: c.at, reached: c.names.some((n) => words.some((args) => uses(args, n))) })) };

@@ -211,6 +211,10 @@ describe("the routes that requests reach", () => {
   it("does not take one list for another when nothing shows where a router is mounted", () => {
     const all = ["GET / routes/users.js:3 loose", "GET / routes/posts.js:3 loose"];
     expect(reachedBy([{ method: "GET", path: "/api/users" }], routes(...all)).size).toBe(1);
+    // A route without a word of its own in a file that is no address, next to one whose file is.
+    const open = ["GET /${key} src/plural.js:270 loose", "GET /${key}/:id src/plural.js:271 loose", "GET /:id src/users.js:3 loose"];
+    expect(reached(open, ["GET", "/posts"], ["GET", "/posts/1"])).toEqual(["GET /${key}", "GET /${key}/:id"]);
+    expect(reached(open, ["GET", "/users/1"])).toEqual(["GET /:id"]);
     expect([...reachedBy([{ method: "GET", path: "/api/users" }], routes(...all))][0]!.at).toBe("routes/users.js:3");
   });
 });

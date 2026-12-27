@@ -16,6 +16,25 @@ const json = (a: Answer): Json => a.json as Json;
 const ADD = "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
 const below = (at: Place, dir: string): string[] => (existsSync(join(at.root, dir)) ? readdirSync(join(at.root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(at.root.length + 1).replaceAll("\\", "/")).sort() : []);
 
+describe("a plan that is made again", () => {
+  it("leaves out what was written for REWA meanwhile, and keeps what the project had before", async () => {
+    const at = place({ "package.json": '{"name":"shop","bin":"cli.js"}', "cli.js": 'console.log(require("./add.js")(1, 2));\n', "add.js": "module.exports = (a, b) => a + b;\n", "data/db.json": "{}" });
+    await at.rewa("start", { to: "rust" }, QUICK);
+    const planned = (): string[] => (JSON.parse(at.read(`${HOME}/plan.json`)) as Json).packages.flatMap((p: Json) => p.files.map((f: Json) => f.path)).sort();
+    const first = planned();
+    at.write("rewa.app.json", JSON.stringify({ schema: "rewa.app/1", source: { run: ["node", "launch.js", "cli.js"] }, candidate: { run: ["rust/target/release/shop"] }, fresh: ["data", "cli-data"], cases: "tried/cases.js" }));
+    at.write("launch.js", "require('./cli.js');\n");
+    at.write("tried/cases.js", "// cases\n");
+    at.write("cli-data/static/a.csv", "1\n");
+    at.write("runs/app-20261227-072834-6034a2/old.js", "x;\n");
+    const again = await at.rewa("start", { to: "rust", again: true, continue: true }, QUICK);
+    expect(again.exitCode, again.text).toBe(0);
+    expect(planned()).toEqual(first);
+    expect(again.text).toContain("  data/   1 file");
+    expect(again.text).not.toMatch(/cli-data|launch|tried|runs/);
+  });
+});
+
 describe("start", () => {
   it("plans the project, makes the empty new one and says what comes next", async () => {
     const at = place("shop");
@@ -132,6 +151,9 @@ describe("start", () => {
     const at = place({ "package.json": '{"name":"x","main":"a.js"}', "a.js": 'const { double } = require("double-it");\nexports.twice = (n) => double(n);\n' });
     const a = await at.rewa("start", { to: "typescript" }, QUICK);
     expect(a.text).toContain("Not installed: double-it. REWA runs the original to compare it, so install its libraries before the first brief: `npm install`");
+    const tried = await place({ "a.js": 'let x;\ntry { x = require("maybe-there"); } catch {}\nexports.a = () => x;\n' }).rewa("start", { to: "typescript" }, QUICK);
+    expect(tried.text).toContain("Optional and not installed: maybe-there. The original behaves differently with it. Install it only when the port has to do the same as with it.");
+    expect(tried.text).not.toContain("Not installed:");
     // Each command is a process of its own: one process remembers for good what it found out about a function.
     const brief = () => at.apart("brief", { package: "a", by: "me", approve: true });
     expect((await brief()).text).toContain("  twice: the original does not run without double-it, which is not installed\nInstall the libraries with `npm install`, and this brief shows what REWA compares: rewa rewrite brief a --again --approve\n");

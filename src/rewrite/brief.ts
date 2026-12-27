@@ -19,7 +19,7 @@ import { planned, usable } from "./port.js";
 import { standingOf, worked } from "./progress.js";
 import { HOME, type PackageState, type PlannedPackage, type Rewrite, type State, changeState, packageOf, readNotes } from "./state.js";
 import { TARGETS } from "./targets.js";
-import { type Declared, declarations, findLater, readable } from "./units.js";
+import { type Declared, declarations, findLater, howMany, readable } from "./units.js";
 
 /** A brief that is longer is not read to its end. Declarations give way first: all of them are in a file. */
 const MOST_LINES = 150;
@@ -54,12 +54,14 @@ function take(ctx: CommandContext, r: Rewrite, p: PlannedPackage, args: BriefArg
     if (row.standing === "done" || row.standing === "changed") return state;
     if (row.standing === "working") {
       if (!mine) throw new CliStop(3, `somebody works on ${worked(row)}. ${other}. When it is yours, or its writer is gone, read its brief with --again.`);
+      // Whoever takes it over has failed no check yet.
+      if (args.again === true && (args.by === undefined || args.by !== s.by)) s.tries = 0;
       if (args.by !== undefined) s.by = args.by;
       return state;
     }
     if (row.waits.length > 0) throw new CliStop(3, `${p.id} uses ${few(row.waits)}, which ${row.waits.length === 1 ? "has" : "have"} no version that compiles yet. ${other}`);
     const now = new Date().toISOString();
-    const { by: _by, reason: _reason, ...rest } = s;
+    const { by: _by, reason: _reason, found: _found, ...rest } = s;
     state[p.id] = { ...rest, status: "taken", tries: 0, differs: [], at: now, since: now, ...(args.by === undefined ? {} : { by: args.by }) };
     return state;
   });
@@ -119,7 +121,7 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
       ...(long ? [`A file of this size is written in two steps. First all its types and signatures, each body \`${target.empty}\`. Then the bodies, function by function: the check says which ones match, and counts no failed try while some are missing.`] : []),
       ...(s.status === "passed" || s.status === "built" ? ["It is done. Check it again when you change a file of it."] : []),
     ],
-    ["Read and write:", ...pairs(p).map(([paths, path]) => `  ${paths} -> ${here(ctx, r, path)}${existsSync(join(r.root, path)) && outline === undefined ? " (there already: read it first)" : ""}`)],
+    ["Read and write:", ...pairs(p).map(([paths, path]) => `  ${paths} -> ${here(ctx, r, path)}${existsSync(join(r.root, path)) && outline === undefined ? " (there already: read it first)" : ""}`), ...(p.starts ?? []).map((s) => `  the command ${s.name} -> ${here(ctx, r, s.to)}: it only calls ${s.calls} of ${s.from}`)],
     [
       ...(p.uses.length === 0 ? (p.outside === undefined ? ["It uses no other package."] : []) : ["It uses these packages. Read what they declare and call it, never write it again:", ...p.uses.slice(0, 15).flatMap((u) => [`  ${u}${stands(state[u]!)}: ${few(planned(r, byId.get(u)!).map((x) => here(ctx, r, posix.join(plan.out, x))), 6)}`, ...(state[u]!.told ?? []).slice(-3).map((t) => `    Its writer says: ${t}`)]), ...(p.uses.length > 15 ? [`  and ${few(p.uses.slice(15), 20)}`] : [])]),
       ...notYet(ctx, r, [p]),
@@ -129,7 +131,7 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
   ];
   const below = [
     unread(ctx, r, p, f, call.length),
-    p.packages.length === 0 ? [] : [`Outside libraries of the original: ${few(p.packages, 20)}. When you choose one for ${to}, tell the others: ${command(ctx, r.root, 'note "<what for what>"')}`, ...libraries.map((l) => `  - ${l}`)],
+    p.packages.length === 0 ? [] : [`Outside libraries of the original: ${few(p.packages.map((n) => (p.optional?.includes(n) ? `${n} (optional: the original behaves differently without it)` : n)), 20)}. When you choose one for ${to}, tell the others: ${command(ctx, r.root, 'note "<what for what>"')}`, ...libraries.map((l) => `  - ${l}`)],
     notes.length === 0 ? [] : ["Decisions that hold for every package:", ...notes.slice(-40).map((n) => `  - ${n}`), ...(notes.length > 40 ? [`  and ${count(notes.length - 40, "older one")} in ${HOME}/notes.md`] : [])],
     ["Rules:", ...rules.map((x) => `  - ${x}`)],
     traps.length === 0 ? [] : [`Calls in this code that behave differently in ${to}:`, ...traps.slice(0, 15).map((t) => `  - ${t}`)],
@@ -168,6 +170,25 @@ function pairs(p: PlannedPackage): [string, string][] {
 /** What somebody has to know about a used package that is not simply done. */
 const stands = (s: PackageState): string => (s.status === "passed" || s.status === "built" ? "" : s.status === "blocked" ? ` (blocked: ${s.reason ?? "unknown reason"}. Its last version compiles)` : " (in work. Its last version compiles)");
 
+/** A method in the declaration of its class: `impl Cart { pub fn new() -> Cart; pub fn add(&mut self, x: f64) }`. */
+const IN_CLASS = /^(\w+ \w+) \{ (pub fn .*) \}$/;
+
+/** What stands together in a brief: a function with its types, or a class with all of its methods. */
+function pieces(call: readonly Declared[]): { of: Declared[]; lines: string[] }[] {
+  const out = new Map<string, { of: Declared[]; types: string[]; head?: string; members: string[] }>();
+  for (const d of call) {
+    const lines = (d.port ?? d.name).split("\n");
+    const [, head, members] = IN_CLASS.exec(lines.at(-1)!) ?? [];
+    const key = `${d.unit.file}#${head ?? d.unit.symbol}`;
+    const piece = out.get(key) ?? { of: [], types: [], members: [], ...(head === undefined ? {} : { head }) };
+    piece.of.push(d);
+    piece.types.push(...(head === undefined ? lines : lines.slice(0, -1)));
+    piece.members.push(...(members?.split("; ") ?? []).filter((m) => !piece.members.includes(m)));
+    out.set(key, piece);
+  }
+  return [...out.values()].map(({ of, types, head, members }) => ({ of, lines: [...types, ...(head === undefined ? [] : [`${head} {`, ...members.map((m) => `  ${m}`), "}"])] }));
+}
+
 /** The functions REWA calls, by the file they belong in. */
 function wanted(ctx: CommandContext, r: Rewrite, p: PlannedPackage, call: readonly Declared[], room: number, kept: string): string[] {
   if (call.length === 0) return [];
@@ -176,26 +197,32 @@ function wanted(ctx: CommandContext, r: Rewrite, p: PlannedPackage, call: readon
   let left = 0;
   let used = 3;
   const said = new Set<string>();
-  for (const d of call) {
-    const lines = (d.port ?? d.name).split("\n").filter((l) => {
-      // A type that two functions take is declared once.
-      const type = /^\s*(?:pub |public |export )?(?:struct|type|enum|interface|record|class|data class|typedef|@dataclass)\b/.test(l);
-      return !type || !said.has(l) && said.add(l);
-    });
+  for (const { of, lines } of pieces(call)) {
+    const [d] = of as [Declared];
     const own = d.unit.symbol.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-1)!;
-    const about = [...(own === d.name ? [] : [`${own === "default" ? "the default export" : d.unit.symbol} of ${d.unit.file}`]), ...(d.never === undefined ? [] : [`no call gives ${d.never.join(", ")}`])];
-    const text = [...lines, ...(about.length === 0 ? [] : [`  (${about.join("; ")})`])];
+    const never = [...new Set(of.flatMap((x) => x.never ?? []))];
+    const about = [
+      ...(own === d.name || d.unit.symbol === d.name ? [] : [`${own === "default" ? "the default export" : d.unit.symbol} of ${d.unit.file}`]),
+      ...(never.length === 0 ? [] : [`no call gives ${never.join(", ")}`]),
+      ...(d.makingThrows === true ? [`new ${d.name.split(".")[0]} throws for some values: return that error`] : []),
+    ];
+    // A type that two functions take is declared once.
+    const known = (l: string): boolean => /^\s*(?:pub |public |export )?(?:struct|type|enum|interface|record|class|data class|typedef|@dataclass)\b/.test(l) && said.has(l);
+    const text = [...lines.filter((l) => !known(l)), ...(about.length === 0 ? [] : [`  (${about.join("; ")})`])];
     if (used + text.length > room) {
-      left++;
+      left += of.length;
       continue;
     }
+    for (const l of lines) said.add(l);
     const file = here(ctx, r, to.get(d.unit.file) ?? d.unit.file);
     used += text.length + (groups.has(file) ? 0 : 1);
     groups.set(file, [...(groups.get(file) ?? []), ...text]);
   }
   const learned = call.filter((d) => d.found !== undefined);
+  const called = howMany([{ language: p.language, units: call.map((d) => d.unit) }]);
   return [
-    `REWA calls ${count(call.length, "function")}${p.part === "outline" ? " in these files" : ""} and compares ${call.length === 1 ? "it" : "each"} with the original. Keep the names, the order of the parameters and what the types hold; the names of types are free:`,
+    `REWA calls ${called}${p.part === "outline" ? " in these files" : ""} and compares ${call.length === 1 ? "it" : "each"} with the original. Keep the names, the order of the parameters and what the types hold; the names of types are free:`,
+    ...(called.includes("method") ? ["For a method REWA makes an object, calls other methods first, and compares the answer and what the object shows after it."] : []),
     ...[...groups].flatMap(([file, lines]) => [`  ${file}`, ...lines.map((l) => `    ${l}`)]),
     ...(left === 0 ? [] : [`  and ${count(left, "more", "more")}: "port" in ${kept}`]),
     ...(learned.length === 0 ? [] : [`Nothing declares the types of ${few(learned.map((d) => `${d.found!.join(", ")} in ${d.name}`), 10)}. They are what calls of the original show; its code may allow more.`]),

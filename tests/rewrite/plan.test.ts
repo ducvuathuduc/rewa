@@ -66,6 +66,14 @@ describe("packages of work and their order", () => {
     expect(packages({ "m/a.ts": "490", "m/b.ts": "30 m/a.ts" })).toEqual(["1 m: m/a.ts m/b.ts"]);
   });
 
+  it("never joins files of two modules, because each is read and compared where its manifest is", () => {
+    const files: Files = { "libs/shared/go/a/x.go": "60", "libs/shared/go/b/y.go": "60" };
+    expect(packages(files, { to: "rust" })).toEqual(["1 go: libs/shared/go/a/x.go libs/shared/go/b/y.go"]);
+    const apart = made(files);
+    for (const f of apart.files) f.home = f.path.slice(0, -5);
+    expect(planRewrite(apart, { to: "rust", out: "port" }).packages.map((p) => p.id)).toEqual(["x", "y"]);
+  });
+
   it("never joins two languages, and names each package once", () => {
     expect(packages({ "x/util.ts": "30", "x/util.py": "30", "y/util.ts": "200", "z/index.ts": "200" }, { to: "rust" })).toEqual(["1 x-util: x/util.py", "1 x-util-2: x/util.ts", "1 y-util: y/util.ts", "1 z-index: z/index.ts"]);
   });
@@ -93,14 +101,75 @@ describe("what is not rewritten", () => {
   it("leaves the pages of the browser, the language itself and everything outside the folder", () => {
     expect(stays({ "web/a.tsx": "9", "web/b.tsx": "9", "srv/c.ts": "9", "x.go": "9" })).toEqual(["web (2): draws pages in the browser", "x.go (1): already go"]);
     expect(stays({ "web/a.ts": "9", "srv/c.ts": "9" }, {}, { parts: [part({ kind: "web", name: "site", dir: "web" }), part({ kind: "service", dir: "srv" })] })).toEqual(["web/a.ts (1): part of the web app site"]);
-    expect(stays({ "a/x.ts": "9", "b/y.ts": "9", "ab/z.ts": "9" }, { only: "a" })).toEqual([". (2): outside the folder you chose"]);
+    expect(stays({ "a/x.ts": "9", "b/y.ts": "9", "ab/z.ts": "9" }, { only: ["a"] })).toEqual([". (2): outside the folder you chose"]);
     const parts = [part({ kind: "command", name: "all" }), part({ kind: "command", name: "one", dir: "k/one" }), part({ kind: "service", name: "api", dir: "k/api" })];
-    const kept = (only: string, begins = "!"): string[] => plan({ "k/one/src/main.ts": `9${begins}`, "k/api/src/x.ts": "9", "src/run.ts": `9${begins}` }, { only }, { parts }).parts.map((p) => p.name);
+    const kept = (folder: string, begins = "!", only = [folder]): string[] => plan({ "k/one/src/main.ts": `9${begins}`, "k/api/src/x.ts": "9", "src/run.ts": `9${begins}` }, { only }, { parts }).parts.map((p) => p.name);
     // The manifest beside the folder says what a program in it is.
     expect([kept("k/one"), kept("k/one/src"), kept("src"), kept("k"), kept("src", "")]).toEqual([["one"], ["one"], ["all"], ["one", "api"], []]);
     // A language that runs in the browser takes the pages too, and so does --pages.
     expect(stays({ "web/a.jsx": "9" }, { to: "typescript" })).toEqual([]);
     expect(stays({ "web/a.tsx": "9" }, { pages: true })).toEqual([]);
+  });
+});
+
+describe("a project that is rewritten folder by folder", () => {
+  const FILES: Files = { "core/money.ts": "200", "core/tax.ts": "200 core/money.ts", "api/cart.ts": "200 core/money.ts", "api/page.ts": "200 api/cart.ts", "jobs/night.ts": "200 api/cart.ts" };
+  const parts = [part({ name: "core", dir: "core" }), part({ name: "api", dir: "api" }), part({ name: "jobs", dir: "jobs" })];
+  const rows = (o: Partial<PlanOptions>, files = FILES) => plan(files, o, { parts }).packages.map((p) => [p.wave, p.id, p.files.map((f) => f.to).join(" "), p.uses.join(" "), (p.outside ?? []).map((x) => x.path).join(" ")]);
+
+  it("has the names and places of a plan for the whole project, and says what it uses beyond its folder", () => {
+    expect(rows({ only: ["api"] })).toEqual([[1, "cart", "port/api/cart.go", "", "core/money.ts"], [2, "page", "port/api/page.go", "cart", ""]]);
+    expect(plan(FILES, { only: ["api"] }, { parts }).languages).toEqual([{ id: "typescript", files: 2, lines: 400 }]);
+  });
+
+  it("links a folder with the finished ones when it is added, and changes nothing in them", () => {
+    const first = plan(FILES, { only: ["core"] }, { parts });
+    // Somebody has changed the original meanwhile: a new small file would join `money` in a new plan.
+    const now: Files = { ...FILES, "core/round.ts": "30 core/money.ts", "core/money.ts": "20" };
+    expect(rows({ only: ["core", "api"], keep: first.packages }, now)).toEqual([
+      [1, "money", "port/core/money.go", "", ""],
+      [2, "cart", "port/api/cart.go", "money", ""],
+      [2, "round", "port/core/round.go", "money", ""],
+      [2, "tax", "port/core/tax.go", "money", ""],
+      [3, "page", "port/api/page.go", "cart", ""],
+    ]);
+    // A file that is gone takes its package with it.
+    const { "core/tax.ts": _, ...without } = FILES;
+    expect(rows({ only: ["core"], keep: first.packages }, without).map((r) => r[1])).toEqual(["money"]);
+  });
+
+  it("takes a circle over the border whole, and keeps its outline when another folder comes", () => {
+    const ring: Files = { "a/x.ts": "900 b/y.ts", "b/y.ts": "900 a/x.ts", "b/z.ts": "200", "c/w.ts": "200 b/y.ts" };
+    const first = plan(ring, { only: ["a"] });
+    expect(first.packages.map((p) => `${p.wave} ${p.id} ${p.part}`)).toEqual(["1 outline outline", "2 x code", "2 y code"]);
+    const second = plan(ring, { only: ["a", "c"], keep: first.packages });
+    expect(second.packages.map((p) => `${p.wave} ${p.id} < ${p.uses.join(" ")}`)).toEqual(["1 outline < ", "2 x < outline", "2 y < outline", "3 w < x y"]);
+  });
+
+  it("plans packages anew that would wait for each other since the original has changed", () => {
+    const first = plan({ "a/x.ts": "300", "a/y.ts": "300 a/x.ts" }, { only: ["a"] });
+    expect(plan({ "a/x.ts": "300 a/y.ts", "a/y.ts": "300 a/x.ts" }, { only: ["a"], keep: first.packages }).packages.map((p) => p.files.length)).toEqual([2]);
+  });
+});
+
+describe("a system of several services", () => {
+  const FILES: Files = { "web/server.ts": "300! web/cart.ts", "web/cart.ts": "300 shared/text.ts", "price/app.py": "300! price/round.py", "price/round.py": "300", "stock/main.go": "100!", "shared/text.ts": "300" };
+  const parts = [part({ kind: "service", name: "web", dir: "web" }), part({ kind: "service", name: "price", dir: "price" }), part({ kind: "command", name: "stock", dir: "stock" })];
+
+  it("finishes one service after the other, the ones that others call first", () => {
+    // Without a link the smallest comes first. What a service shares with others comes before it.
+    expect(packages(FILES, { to: "rust" }, { parts })).toEqual(["1 stock-main: stock/main.go", "1 text: shared/text.ts", "1 round: price/round.py", "2 price-app: price/app.py < round", "2 cart: web/cart.ts < text", "3 server: web/server.ts < cart"]);
+    const links = [{ from: "stock/main.go:3", to: "web/server.ts:9" }];
+    expect(plan(FILES, { to: "rust", links }, { parts }).services?.map((s) => [s.name, s.language, s.packages.length])).toEqual([["web", "typescript", 2], ["stock", "go", 1], ["price", "python", 2]]);
+  });
+
+  it("names the program of a service after the service, and gives each one its own", () => {
+    const at = places("rust", FILES, {}, { parts });
+    expect([at["web/server.ts"], at["price/app.py"], at["stock/main.go"]]).toEqual(["src/bin/web.rs", "src/bin/price.rs", "src/bin/stock.rs"]);
+  });
+
+  it("is no matter of a project with one program", () => {
+    expect(plan({ "a/main.ts": "200!", "b/x.ts": "200" }, {}, { parts: [part({ kind: "command", dir: "a" })] }).services).toBeUndefined();
   });
 });
 

@@ -21,13 +21,30 @@ const EXAMPLES: Readonly<Record<CheckKind, string>> = {
   http: `${EXAMPLE_HTTP_CONFIG}, with one request per line in requests.jsonl: ${EXAMPLE_REQUEST}`,
   web: '{"schema":"rewa.web/1","source":{"serve":{"name":"original","run":["npm","start"],"ready":"http://localhost:3000/"}},"candidate":{"serve":{"name":"port","run":["npm","start","--prefix","port"],"ready":"http://localhost:3001/"}},"flows":"flows.json"}, with the flows in flows.json: {"schema":"rewa.web-flows/1","flows":[{"name":"start","steps":[{"goto":"/"},{"snapshot":"start"}]}]}',
 };
-/** How to make a missing file and use it. */
-export function howToWrite(ctx: CommandContext, r: Pick<Rewrite, "plan">, kind: CheckKind, file: string): string[] {
-  const [main] = r.plan.programs;
+/** The file of the port in which the program of a part begins. */
+function programOf(plan: Rewrite["plan"], part: Part | undefined): string | undefined {
+  const within = (dir: string, path: string): boolean => dir === "" || path.startsWith(`${dir}/`);
+  const { programs = [], parts } = plan;
+  const files = plan.packages.flatMap((p) => p.files).map((f) => ({ path: f.path, to: posix.relative(plan.out, f.to) })).filter((f) => programs.includes(f.to));
+  // A part in a folder below has programs of its own.
+  const own = part === undefined ? [] : files.filter((f) => within(part.dir, f.path) && !parts.some((q) => q.dir.length > part.dir.length && within(part.dir, `${q.dir}/`) && within(q.dir, f.path)));
+  const called = own.find((f) => f.to.split(/[/.]/).some((word) => slug(word) === slug(part!.name)));
+  return (called ?? own[0])?.to ?? programs[0];
+}
+
+/** The words that start the port of a part in the file of its check. */
+export function startOf(r: Pick<Rewrite, "plan">, check: { part: Part } | undefined): string | undefined {
+  const main = programOf(r.plan, check?.part);
   const port = main === undefined ? undefined : TARGETS[r.plan.to]!.starts?.({ out: r.plan.out, name: r.plan.name, main });
+  return port === undefined ? undefined : JSON.stringify(port).slice(1, -1);
+}
+
+/** How to make a missing file and use it. */
+export function howToWrite(ctx: CommandContext, r: Pick<Rewrite, "root" | "plan">, kind: CheckKind, file: string): string[] {
+  const port = startOf(r, partChecks(r).find((c) => c.kind === kind && c.file === file));
   return [
     `${file}, for example: ${EXAMPLES[kind]}`,
-    `"source" is the original, "candidate" the port${port === undefined ? "." : `: ${JSON.stringify(port).slice(1, -1)}.`}`,
+    `"source" is the original, "candidate" the port${port === undefined ? "." : `: ${port}.`}`,
     ...(kind === "app" ? ['"fresh" names folders that the program reads or changes: each run gets a copy. "normalize":["crlf"] makes both kinds of line ends equal.'] : []),
     `Record the original with it: ${ctx.product.cliName} ${kind} record --config ${file}`,
   ];

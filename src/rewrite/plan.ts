@@ -27,6 +27,10 @@ export interface WorkPackage {
   packages: string[];
   /** Tests of the original that load a file of this package. */
   tests: string[];
+  /** Folder of the original in which its functions are read and called, when that is not the project itself. */
+  module?: string;
+  /** Files it uses that are to be rewritten too and are outside the folders of this plan, each with the folder to add. */
+  outside?: { path: string; folder: string }[];
 }
 
 export interface RewritePlan {
@@ -35,6 +39,10 @@ export interface RewritePlan {
   to: string;
   /** Folder of the rewrite, relative to the project. */
   out: string;
+  /** The folders that are rewritten so far, when it is not the whole project. */
+  folders?: string[];
+  /** The programs of a system with several, in the order in which their packages come. */
+  services?: { name: string; dir: string; language: string; packages: string[] }[];
   languages: { id: string; files: number; lines: number }[];
   parts: Part[];
   packages: WorkPackage[];
@@ -66,16 +74,24 @@ export interface PlanOptions {
   name?: string;
   /** Also rewrite the web app when the new language cannot run in a browser. */
   pages?: boolean;
-  /** Only this folder of the project. */
-  only?: string;
+  /** Only these folders of the project. */
+  only?: readonly string[];
+  /** Packages of an earlier plan. They keep their files, their names and their places. */
+  keep?: readonly WorkPackage[];
+  /** Links that no import shows, each from the place that needs something to the one that gives it. */
+  links?: readonly { from: string; to: string }[];
 }
 
+/**
+ * Plans the whole project, also when only some folders are rewritten now. So a file has the same name and place whichever
+ * folder comes first, and a folder that is added later finds the finished ones.
+ */
 export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
+  const { keep = [] } = o;
   const stays: RewritePlan["stays"] = [];
   const apps = project.parts.filter((p) => (p.kind === "web" || p.kind === "desktop" || p.kind === "mobile") && !project.parts.some((q) => q !== p && q.dir === p.dir && q.kind === "service"));
   const keepsPages = o.pages !== true && !PAGES.has(o.to);
   const kept = (f: SourceFile): string | undefined => {
-    if (o.only !== undefined && f.path !== o.only && !f.path.startsWith(`${o.only}/`)) return "outside the folder you chose";
     if (f.language === o.to) return `already ${o.to}`;
     if (!keepsPages) return undefined;
     if (/\.(?:tsx|jsx|vue|svelte|astro)$/.test(f.path)) return "draws pages in the browser";
@@ -83,21 +99,23 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
     // A project folder of its own holds the pages; one below another server project may not.
     return app !== undefined && app.dir !== "" ? `part of the ${app.kind} app ${app.name}` : undefined;
   };
-  const reasons = new Map<string, { files: number; paths: string[] }>();
-  const files = mainLast(project.files.filter((f) => {
+  const reasons = new Map<string, string[]>();
+  const all = mainLast(project.files.filter((f) => {
     // An empty `__init__.py` has nothing that another language would need.
     if (f.lines === 0) return false;
     const why = kept(f);
-    if (why === undefined) return true;
-    const r = reasons.get(why) ?? { files: 0, paths: [] };
-    reasons.set(why, { files: r.files + 1, paths: [...r.paths, f.path] });
-    return false;
+    if (why !== undefined) push(reasons, why, f.path);
+    return why === undefined;
   }));
-  for (const [why, r] of reasons) stays.push({ path: commonDir(r.paths), files: r.files, why });
-
-  const groups = grouped(files);
-  const layout = createLayout(o, files, project.parts);
-  const ids = named(groups);
+  const whole = grouped(all, keep);
+  const layout = createLayout(o, all, project.parts, keep);
+  const ids = named(whole);
+  const { groups, services } = serviceByService(o.only === undefined ? whole : chosen(whole, o.only), project.parts, o.links ?? []);
+  const files = groups.filter((g) => !g.outline).flatMap((g) => g.files);
+  const inPlan = new Set(files.map((f) => f.path));
+  const outside = new Map(all.filter((f) => !inPlan.has(f.path)).map((f) => [f.path, { path: f.path, folder: f.home ?? f.path.split("/")[0]! }]));
+  if (outside.size > 0) reasons.set("outside the folder you chose", [...outside.keys()]);
+  for (const [why, paths] of reasons) stays.push({ path: commonDir(paths), files: paths.length, why });
   const order = new Map(groups.map((g, i) => [g, i]));
   const usedBy = new Map<Group, string[]>(groups.map((g) => [g, []]));
   for (const g of groups) for (const u of g.uses) usedBy.get(u)!.push(ids.get(g)!);
@@ -105,6 +123,7 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
   const testsOf = new Map<string, string[]>();
   for (const t of [...project.tests].sort((a, b) => a.uses.length - b.uses.length)) for (const u of t.uses) push(testsOf, u, t.path);
   const packages = groups.map((g, i): WorkPackage => {
+    const needs = [...new Set(g.files.flatMap((f) => f.uses.flatMap((u) => outside.get(u) ?? [])))];
     return {
       id: ids.get(g)!,
       order: i + 1,
@@ -117,6 +136,7 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
       usedBy: usedBy.get(g)!,
       packages: [...new Set(g.files.flatMap((f) => f.packages))].sort(),
       tests: [...new Set(g.files.flatMap((f) => testsOf.get(f.path) ?? []))],
+      ...(needs.length === 0 ? {} : { outside: needs }),
     };
   });
   const languages = new Map<string, { files: number; lines: number }>();
@@ -128,8 +148,10 @@ export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
     schema: "rewa.rewrite/1",
     to: o.to,
     out: o.out,
+    ...(o.only === undefined ? {} : { folders: [...o.only] }),
+    ...(services.length < 2 ? {} : { services: services.map((s) => ({ name: s.part.name, dir: s.part.dir, language: mostly(s.groups.flatMap((g) => g.files)), packages: s.groups.map((g) => ids.get(g)!) })) }),
     languages: [...languages].map(([id, l]) => ({ id, ...l })).sort((a, b) => b.lines - a.lines),
-    parts: o.only === undefined ? project.parts : partsOf(o.only, project.parts, files),
+    parts: o.only === undefined ? project.parts : project.parts.filter((p) => o.only!.some((dir) => partsOf(dir, project.parts, files.filter((f) => within(dir, f.path))).includes(p))),
     packages,
     waves: Math.max(0, ...groups.map((g) => g.wave)),
     assets: project.assets,
@@ -158,6 +180,42 @@ function mainLast(files: SourceFile[]): SourceFile[] {
   });
 }
 
+const within = (dir: string, path: string): boolean => path === dir || path.startsWith(`${dir}/`);
+
+/** The groups with a file in one of these folders and those of an earlier plan, in their order without the others. */
+function chosen(groups: readonly Group[], folders: readonly string[]): Group[] {
+  const out = new Set(groups.filter((g) => g.kept !== undefined || g.files.some((f) => folders.some((d) => within(d, f.path)))));
+  // The declarations of a circle are of no use without all of its bodies.
+  for (const g of out) for (const x of groups) if ((g.outline && x.uses.includes(g) && x.files.some((f) => g.files.includes(f))) || (x.outline && g.uses.includes(x))) out.add(x);
+  for (const g of out) g.uses = g.uses.filter((u) => out.has(u));
+  return ordered([...out]);
+}
+
+/**
+ * The groups of a system with several programs, one program after the other: so each one is complete early and can take
+ * the place of the old one. What another one calls comes first, and what several share comes before them.
+ */
+function serviceByService(groups: Group[], parts: readonly Part[], links: readonly { from: string; to: string }[]): { groups: Group[]; services: { part: Part; groups: Group[] }[] } {
+  const begins = groups.flatMap((g) => g.files.filter((f) => f.starts));
+  const owners = parts.filter((p) => (p.kind === "service" || p.kind === "command") && p.dir !== "").sort((a, b) => b.dir.length - a.dir.length);
+  const ownerOf = (path: string): Part | undefined => owners.find((p) => within(p.dir, path));
+  const dirs = new Set(begins.flatMap((f) => ownerOf(f.path)?.dir ?? []));
+  if (dirs.size < 2) return { groups, services: [] };
+  /** What belongs to no service, under a name that no folder has. */
+  const SHARED = ".";
+  const dirOf = (path: string): string => ((p) => (p !== undefined && dirs.has(p.dir) ? p.dir : SHARED))(ownerOf(path));
+  const at = new Map(groups.map((g) => [g, dirOf(g.files[0]!.path)]));
+  const needs = new Map<string, Set<string>>();
+  for (const g of groups) for (const u of g.uses) needs.set(at.get(g)!, (needs.get(at.get(g)!) ?? new Set()).add(at.get(u)!));
+  for (const l of links) if (dirOf(l.from) !== SHARED) needs.set(dirOf(l.from), (needs.get(dirOf(l.from)) ?? new Set()).add(dirOf(l.to)));
+  const lines = (dir: string): number => groups.filter((g) => at.get(g) === dir).reduce((n, g) => n + g.files.reduce((m, f) => m + f.lines, 0), 0);
+  const rings = circles([...new Set(at.values())].sort((a, b) => lines(a) - lines(b)), (d) => [...(needs.get(d) ?? [])].filter((x) => x !== d && [...at.values()].includes(x)));
+  const rank = new Map(rings.flatMap((r, i) => r.map((d) => [d, i] as const)));
+  const sorted = [...groups].sort((a, b) => rank.get(at.get(a)!)! - rank.get(at.get(b)!)! || a.wave - b.wave || (a.files[0]!.path < b.files[0]!.path ? -1 : 1));
+  const order = [...new Set(sorted.map((g) => at.get(g)!))].filter((d) => d !== SHARED);
+  return { groups: sorted, services: order.map((dir) => ({ part: owners.find((p) => p.dir === dir)!, groups: sorted.filter((g) => at.get(g) === dir) })) };
+}
+
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
   if (list === undefined) map.set(key, [value]);
@@ -169,12 +227,43 @@ interface Group {
   wave: number;
   uses: Group[];
   outline: boolean;
+  /** The packages of an earlier plan that it is made of: they stay as they are. */
+  kept?: readonly WorkPackage[];
+}
+
+/** Packages of an earlier plan that are one group: each alone, or the declarations of a circle with its bodies. */
+function families(keep: readonly WorkPackage[]): WorkPackage[][] {
+  const outlines = keep.filter((p) => p.part === "outline");
+  const out: WorkPackage[][] = [];
+  const seen = new Set<WorkPackage>();
+  for (const p of [...outlines, ...keep]) {
+    if (seen.has(p)) continue;
+    const bodies = p.part === "outline" ? keep.filter((q) => q.uses.includes(p.id)) : [];
+    const family = p.part === "outline" ? [...outlines.filter((o) => bodies.some((b) => b.uses.includes(o.id))), ...bodies] : [p];
+    for (const q of family) seen.add(q);
+    out.push(family);
+  }
+  return out;
 }
 
 /** Files that use each other together, small neighbours of one wave together, everything after what it uses. */
-function grouped(files: readonly SourceFile[]): Group[] {
+function grouped(files: readonly SourceFile[], keep: readonly WorkPackage[]): Group[] {
   const byPath = new Map(files.map((f) => [f.path, f]));
-  const rings = circles(files.map((f) => f.path), (p) => byPath.get(p)!.uses.filter((u) => byPath.has(u)));
+  let kept = families(keep).map((packages) => ({ packages, paths: [...new Set(packages.flatMap((p) => p.files.map((f) => f.path)))].filter((p) => byPath.has(p)) })).filter((k) => k.paths.length > 0);
+  let rings: string[][];
+  for (;;) {
+    // The files of a kept group stand for one, under the name of the first.
+    const first = new Map(kept.flatMap((k) => k.paths.map((p) => [p, k.paths[0]!] as const)));
+    const members = new Map<string, string[]>();
+    for (const f of files) push(members, first.get(f.path) ?? f.path, f.path);
+    const found = circles([...members.keys()], (n) => [...new Set(members.get(n)!.flatMap((p) => byPath.get(p)!.uses.filter((u) => byPath.has(u)).map((u) => first.get(u) ?? u)))].filter((u) => u !== n));
+    // When the original has changed, a kept group may have to wait for itself. Its files are planned anew then.
+    const broken = new Set(found.filter((r) => r.length > 1).flat());
+    rings = found.map((r) => r.flatMap((n) => members.get(n)!));
+    if (!kept.some((k) => broken.has(k.paths[0]!))) break;
+    kept = kept.filter((k) => !broken.has(k.paths[0]!));
+  }
+  const keptBy = new Map(kept.map((k) => [k.paths[0]!, k.packages]));
   const ringOf = new Map(rings.flatMap((r, i) => r.map((p) => [p, i] as const)));
   const waves: number[] = [];
   // `circles` lists a ring after all rings it uses.
@@ -187,6 +276,10 @@ function grouped(files: readonly SourceFile[]): Group[] {
   const out: { paths: string[]; wave: number }[] = [];
   const order = rings.map((ring, i) => ({ ring: [...ring].sort(), wave: waves[i]! })).sort((a, b) => a.wave - b.wave || (a.ring[0]! < b.ring[0]! ? -1 : 1));
   for (const { ring, wave } of order) {
+    if (ring.some((p) => keptBy.has(p))) {
+      out.push({ paths: ring, wave });
+      continue;
+    }
     // Only files of one folder and one language: they are read and written together anyway.
     const key = `${wave}|${posix.dirname(ring[0]!)}|${byPath.get(ring[0]!)!.language}`;
     const near = open.get(key)?.find((paths) => size(paths) + size(ring) <= FULL);
@@ -197,14 +290,15 @@ function grouped(files: readonly SourceFile[]): Group[] {
     open.set(key, [...(open.get(key) ?? []), ring]);
     out.push({ paths: ring, wave });
   }
-  return joined(out.map(({ paths }) => paths), byPath);
+  return joined(out.map(({ paths }) => paths), byPath, keptBy);
 }
 
 /**
  * Small packages joined with one they use or that uses them, then all of them in order. Two packages
  * may be joined when no third one lies between them: the order stays free of circles.
  */
-function joined(sets: string[][], byPath: ReadonlyMap<string, SourceFile>): Group[] {
+function joined(sets: string[][], byPath: ReadonlyMap<string, SourceFile>, keptBy: ReadonlyMap<string, readonly WorkPackage[]>): Group[] {
+  const keptAt = new Map(sets.flatMap((s, i) => s.flatMap((p) => (keptBy.has(p) ? [[i, keptBy.get(p)!] as const] : []))));
   const size = new Map(sets.map((s, i) => [i, s.reduce((n, p) => n + byPath.get(p)!.lines, 0)]));
   const lines = (i: number): number => size.get(i)!;
   const dirs = sets.map((s) => posix.dirname(s[0]!).split("/"));
@@ -253,21 +347,21 @@ function joined(sets: string[][], byPath: ReadonlyMap<string, SourceFile>): Grou
     }
   };
   const CLOSE = 0.6;
-  const small = [...parts.keys()].filter((i) => lines(i) < SMALL).sort((a, b) => lines(a) - lines(b));
+  const small = [...parts.keys()].filter((i) => lines(i) < SMALL && !keptAt.has(i)).sort((a, b) => lines(a) - lines(b));
   for (const i of small) {
     const mine = parts.get(i);
     if (mine === undefined || lines(i) >= SMALL) continue;
     const linked = new Set([...uses.get(i)!, ...usedBy.get(i)!]);
     const around60 = inside.get(dirs[i]!.slice(0, Math.max(1, Math.ceil(dirs[i]!.length * CLOSE))).join("/")) ?? [];
     const best = [...new Set([...linked, ...around60])]
-      .filter((j) => j !== i && parts.has(j) && byPath.get(parts.get(j)![0]!)!.language === byPath.get(mine[0]!)!.language && (lines(j) + lines(i) <= FULL || lines(i) < TINY))
+      .filter((j) => j !== i && parts.has(j) && !keptAt.has(j) && alike(byPath.get(parts.get(j)![0]!)!, byPath.get(mine[0]!)!) && (lines(j) + lines(i) <= FULL || lines(i) < TINY))
       .map((j) => ({ j, score: near(i, j) + (linked.has(j) ? 0.25 : 0) }))
       .filter((o) => o.score >= CLOSE)
       .sort((a, b) => b.score - a.score || lines(a.j) - lines(b.j))
       .find(({ j }) => !around(i, j) && !around(j, i));
     if (best !== undefined) merge(best.j, i);
   }
-  const groups = new Map([...parts].map(([i, paths]) => [i, { files: [...paths].sort().map((p) => byPath.get(p)!), wave: 0, uses: [], outline: false } as Group]));
+  const groups = new Map([...parts].map(([i, paths]) => [i, { files: [...paths].sort().map((p) => byPath.get(p)!), wave: 0, uses: [], outline: false, ...(keptAt.has(i) ? { kept: keptAt.get(i)! } : {}) } as Group]));
   for (const [i, g] of groups) g.uses = [...uses.get(i)!].map((u) => groups.get(u)!);
   const split = new Map([...groups.values()].map((g) => [g, outlined(g)]));
   const out = [...split.values()].flat();
@@ -276,9 +370,18 @@ function joined(sets: string[][], byPath: ReadonlyMap<string, SourceFile>): Grou
   return ordered(out);
 }
 
+/** One agent can write both, and one run can compare them: they have the same language and the same module. */
+const alike = (a: SourceFile, b: SourceFile): boolean => a.language === b.language && a.home === b.home;
+
 /** Files of a circle that is too large for one agent: their declarations first, then the bodies side by side. */
 function outlined(g: Group): Group[] {
   const lines = g.files.reduce((n, f) => n + f.lines, 0);
+  if (g.kept !== undefined) {
+    if (g.kept.length === 1) return [g];
+    const part = (p: WorkPackage, uses: Group[]): Group => ({ files: g.files.filter((f) => p.files.some((x) => x.path === f.path)), wave: 0, uses, outline: p.part === "outline", kept: [p] });
+    const outlines = g.kept.filter((p) => p.part === "outline").map((p) => part(p, g.uses));
+    return [...outlines, ...g.kept.filter((p) => p.part === "code").map((p) => part(p, outlines))].filter((x) => x.files.length > 0);
+  }
   if (g.files.length === 1 || lines <= RING) return [g];
   /** The files in their order, cut where the next one would be too much. */
   const cut = (most: number, fits: (a: SourceFile, b: SourceFile) => boolean): SourceFile[][] => {
@@ -391,8 +494,9 @@ function named(groups: readonly Group[]): Map<Group, string> {
     parts.forEach((_, i) => count.set(name(i, n), (count.get(name(i, n)) ?? 0) + 1));
     return count;
   });
-  const taken = new Set<string>();
+  const taken = new Set<string>(groups.flatMap((g) => g.kept?.map((p) => p.id) ?? []));
   groups.forEach((g, i) => {
+    if (g.kept !== undefined) return void out.set(g, g.kept[0]!.id);
     let n = g.outline || (g.files.length === 1 && ENTRY.test(parts[i]![0]!)) ? 2 : 1;
     while (n < parts[i]!.length && counts[n]!.get(name(i, n))! > 1) n++;
     let id = name(i, n);
@@ -411,7 +515,7 @@ function named(groups: readonly Group[]): Map<Group, string> {
 type Layout = (f: SourceFile) => string;
 
 /** The usual place of a file in a project of the new language, under the same names. */
-function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: readonly Part[]): Layout {
+function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: readonly Part[], keep: readonly WorkPackage[]): Layout {
   const { to } = o;
   const tops = [...new Set(parts.map((p) => p.dir))].sort((a, b) => b.length - a.length);
   const several = tops.filter((r) => r !== "").length > 1;
@@ -437,16 +541,20 @@ function createLayout(o: PlanOptions, files: readonly SourceFile[], parts: reado
   const code = new Map(files.filter((f) => /\.(?:c|cc|cpp|cxx|mm?)$/i.test(f.path)).map((f) => [f.path.replace(/\.\w+$/, ""), f]));
   const twin = (f: SourceFile): SourceFile | undefined => (to === "c" || to === "cpp" || !/\.h\w*$/i.test(f.path) ? undefined : code.get(f.path.replace(/\.\w+$/, "")));
   const seen = new Map<string, string>();
+  const key = (p: string): string => (to === "rust" ? p.replace(/\/mod\.rs$/, ".rs") : p).toLowerCase();
+  const made = new Map<string, string>();
+  for (const f of keep.flatMap((p) => p.files)) {
+    made.set(f.path, f.to);
+    seen.set(key(posix.relative(o.out, f.to)), f.path);
+  }
   /** The first of these paths that no other file has. Rust takes `router.rs` and `router/mod.rs` for the same module. */
   const once = (f: SourceFile, ...paths: string[]): string => {
-    const key = (p: string): string => (to === "rust" ? p.replace(/\/mod\.rs$/, ".rs") : p).toLowerCase();
     const [path = ""] = paths;
     const end = posix.extname(f.path).slice(1) || "2";
     const free = [...paths, path.replace(/(\.\w+)$/, `_${end}$1`), ...Array.from({ length: 50 }, (_, i) => path.replace(/(\.\w+)$/, `_${i + 2}$1`))].find((p) => (seen.get(key(p)) ?? f.path) === f.path) ?? path;
     seen.set(key(free), f.path);
     return free;
   };
-  const made = new Map<string, string>();
   const layout: Layout = (f) => {
     const known = made.get(f.path);
     if (known !== undefined) return known;
@@ -552,7 +660,10 @@ function programs(files: readonly SourceFile[], parts: readonly Part[]): Map<str
     const listed = parts.filter((p) => p.kind === "command" && inside(p.dir));
     const own = stem(f.path);
     const folder = posix.basename(posix.dirname(f.path));
-    const base = listed.length === 1 && starts.filter((x) => listed[0]!.dir === "" || x.path.startsWith(`${listed[0]!.dir}/`)).length === 1 ? listed[0]!.name : !ENTRY.test(own) ? own : folder !== "." && !PLAIN.test(folder) ? folder : "app";
+    // The one program of a service is called like the service.
+    const [near] = parts.filter((p) => (p.kind === "service" || p.kind === "command") && p.dir !== "" && inside(p.dir)).sort((a, b) => b.dir.length - a.dir.length);
+    const alone = near !== undefined && starts.filter((x) => within(near.dir, x.path)).length === 1 && parts.filter((p) => p.dir === near.dir && (p.kind === "service" || p.kind === "command")).length === 1;
+    const base = alone && starts.length > 1 ? near.name : listed.length === 1 && starts.filter((x) => listed[0]!.dir === "" || x.path.startsWith(`${listed[0]!.dir}/`)).length === 1 ? listed[0]!.name : !ENTRY.test(own) ? own : folder !== "." && !PLAIN.test(folder) ? folder : "app";
     let name = base;
     for (let n = 2; [...out.values()].includes(name); n++) name = `${base}-${n}`;
     out.set(f.path, name);

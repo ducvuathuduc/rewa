@@ -8,10 +8,14 @@ import type { CommandContext } from "../toolkit-cli/command.js";
 import { languageName } from "../toolkit-cli/languages.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { type Answer, briefCommand, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
+import { type Offer, isOpen, offersOf, share, skipOffer } from "./offers.js";
 import { partChecks } from "./parts.js";
+import { type Repeated, repeated, saysKind } from "./patterns.js";
 import { changed, usable } from "./port.js";
 import { HOME, type PackageState, type PlannedPackage, type Rewrite, type State, addNote, changeState, locked, packageOf, readJson, readNotes, readState } from "./state.js";
 
+/** `status` answers at once: in a larger project only the check of the whole port reads what the original offers. */
+const MOST_FILES = 3_000;
 /** Whoever took a package and did nothing with it for this long is gone. */
 const GONE_MS = 2 * 60 * 60_000;
 
@@ -66,6 +70,12 @@ export function columns(rows: readonly (readonly string[])[]): string[] {
   return rows.map((r) => `  ${r.map((c, i) => (i === r.length - 1 ? c : c.padEnd(wide[i]!))).join("  ")}`);
 }
 
+/** The routes, commands and options of a program that somebody recorded, and the first ones that nobody did. */
+function recorded(offers: readonly Offer[]): string[] {
+  const [open, out] = [offers.filter(isOpen), offers.filter((o) => o.skipped !== undefined).length];
+  return [`  ${share(offers, (o) => o.reached).join(", ")} recorded${out === 0 ? "" : `, ${out} taken out`}`, ...(open.length === 0 ? [] : [`  Not recorded: ${few(open.map((o) => (o.kind === "route" ? o.name : o.name.split(", ")[0]!)), 12)}`])];
+}
+
 /** What the last check of the whole port found, as long as nothing has changed since. */
 function lastReport(r: Rewrite, rows: readonly Row[]): { decision: string; next: string; at: string } | undefined {
   const [report, state] = ["report.json", "state.json"].map((f) => statSync(join(r.dir, f), { throwIfNoEntry: false })?.mtime);
@@ -100,8 +110,20 @@ function others(ctx: CommandContext, r: Rewrite, rows: readonly Row[], most: num
   ];
 }
 
+/** What several packages got wrong in the same way, with the rule that spares the next ones. */
+export function sameMistakes(ctx: CommandContext, r: Rewrite, found: readonly Repeated[]): string[] {
+  return found.flatMap((m) => [
+    `The same mistake in ${m.packages.length} packages (${few(m.packages, 6)}): ${saysKind(m.kind)}.`,
+    ...(m.trap === undefined ? [] : [`  ${m.trap}`]),
+    `  Write one rule, and every brief shows it: ${command(ctx, r.root, `note "${m.rule}"`)}`,
+    ...(m.finished.length === 0 ? [] : [`  ${few(m.finished, 8)} ${m.finished.length === 1 ? "is done and has the same call. Look at it" : "are done and have the same call. Look at them"} again.${m.cut === true ? " There may be more." : ""}`]),
+  ]);
+}
+
 export function next(ctx: CommandContext, r: Rewrite, args: { count?: number }): Answer {
-  const rows = standings(r, readState(r));
+  const state = readState(r);
+  const rows = standings(r, state);
+  const mistakes = repeated(r, state);
   const free = of(rows, "free");
   const most = args.count ?? 5;
   if (most < 1) throw new CliStop(2, "--count has to be 1 or more");
@@ -110,6 +132,7 @@ export function next(ctx: CommandContext, r: Rewrite, args: { count?: number }):
   const then = shown.length > 0 ? `give each line to one sub-agent, or do the first one yourself. When one of them is done: ${command(ctx, r.root, "next")}` : afterwards(ctx, r, rows);
   const can = shown.length === 0 ? (of(rows, "done").length === rows.length ? "" : " None can be started now.") : ` ${free.length} can be written now${free.length > shown.length ? `, ${shown.length === 1 ? "this is the first" : `these are the first ${shown.length}`}` : ""}:`;
   const text = paragraphs(
+    sameMistakes(ctx, r, mistakes),
     [`${standsNow(rows)}.${can}`, ...columns(shown.map(({ p, s }) => [briefCommand(ctx, r, p), `# ${count(p.files.length, "file")}, ${count(p.lines, "line")}, ${functions(p)}${s.status === "open" ? "" : s.since === undefined ? `, to repair: ${s.reason ?? "unknown reason"}` : `, begun ${since(s.since)} ago and left`}`]))],
     shown.length === 0 ? [] : ["A sub-agent gets its line and nothing else: it runs the command, does what it prints and stops when its check passes. Never give a line to two of them."],
     [...others(ctx, r, rows, 10), ...(waiting.length === 0 ? [] : [`Waiting for others: ${ids(waiting)}`])],
@@ -121,7 +144,7 @@ export function next(ctx: CommandContext, r: Rewrite, args: { count?: number }):
     json: {
       schema: "rewa.rewrite-next/1", done: of(rows, "done").length, total: rows.length,
       packages: shown.map(({ p }) => ({ package: p.id, files: p.files.map((f) => f.path), lines: p.lines, functions: p.units?.length ?? null, command: briefCommand(ctx, r, p) })),
-      free: free.length, working: of(rows, "working").map(row), changed: of(rows, "changed").map((x) => x.p.id), blocked: of(rows, "blocked").map((x) => ({ package: x.p.id, why: x.s.reason })), waiting: waiting.map((x) => x.p.id), next: then,
+      free: free.length, working: of(rows, "working").map(row), changed: of(rows, "changed").map((x) => x.p.id), blocked: of(rows, "blocked").map((x) => ({ package: x.p.id, why: x.s.reason })), waiting: waiting.map((x) => x.p.id), sameMistakes: mistakes, next: then,
     },
   };
 }
@@ -141,7 +164,11 @@ export function status(ctx: CommandContext, r: Rewrite): Answer {
   const compiled = done.filter(({ s }) => s.status === "built");
   const unchecked = done.flatMap(({ s }) => s.unchecked);
   const parts = partChecks(r);
-  const checks = parts.map(({ part, kind, file, exists }) => `${part.name} (${part.kind}): ${kind === undefined ? "REWA has no check for it" : exists ? `${file}, compared by ${command(ctx, r.root, "check --all --approve")}` : `not checked yet: ${file} is missing`}`);
+  const offered = r.plan.packages.reduce((n, p) => n + p.files.length, 0) > MOST_FILES ? [] : offersOf(r);
+  const checks = parts.flatMap(({ part, kind, file, exists }) => {
+    const name = `${part.name} (${part.kind})`;
+    return [`${name}: ${kind === undefined ? "REWA has no check for it" : exists ? `${file}, compared by ${command(ctx, r.root, "check --all --approve")}` : `not checked yet: ${file} is missing`}`, ...offered.filter((o) => o.parts[0] === name && o.offers.length > 0).flatMap((o) => recorded(o.offers))];
+  });
   const then = free.length > 0 ? command(ctx, r.root, "next") : afterwards(ctx, r, rows);
   const last = lastReport(r, rows);
   const text = paragraphs(
@@ -156,16 +183,19 @@ export function status(ctx: CommandContext, r: Rewrite): Answer {
       ].filter(([, n]) => n !== "0") as string[][]).map((l) => l.trimEnd()),
     ],
     others(ctx, r, rows, 20),
+    done.length === 0 || compared > 0 || last?.decision === "passed" ? [] : [`Nothing was compared yet: REWA only compiled ${done.length === 1 ? "this package, so nobody knows whether it answers" : `these ${done.length} packages, so nobody knows whether they answer`} like the original.`],
     unchecked.length === 0 ? [] : [`Not compared: ${few(unchecked.map((u) => u.name), 8)}. The check of the finished program has to cover them.`],
     checks.length === 0 ? [] : ["The finished program:", ...checks.map((c) => `  ${c}`)],
     last === undefined ? [] : [`The whole port was checked ${since(last.at)} ago: ${last.decision}. Report: ${here(ctx, r, `${HOME}/report.md`)}`],
     ((notes) => (notes.length === 0 ? [] : [`${count(notes.length, "decision")} for every writer: ${HOME}/notes.md`]))(readNotes(r)),
     [`Next: ${then}`],
   );
-  return { exitCode: 0, text, json: { schema: "rewa.rewrite-status/1", name: r.plan.name, to: r.plan.to, out: r.plan.out, done: done.length, total: rows.length, packages: rows.map(row), parts: parts.map(({ part, kind, file, exists }) => ({ name: part.name, kind: part.kind, check: kind ?? null, file: file ?? null, exists })), notes: readNotes(r), next: then } };
+  return { exitCode: 0, text, json: { schema: "rewa.rewrite-status/1", name: r.plan.name, to: r.plan.to, out: r.plan.out, done: done.length, total: rows.length, packages: rows.map(row), parts: parts.map(({ part, kind, file, exists }) => ({ name: part.name, kind: part.kind, check: kind ?? null, file: file ?? null, exists })), notRecorded: offered.flatMap((o) => o.offers.filter(isOpen).map((x) => x.name)), notes: readNotes(r), next: then } };
 }
 
-export async function note(ctx: CommandContext, r: Rewrite, args: { text?: string }): Promise<Answer> {
+export async function note(ctx: CommandContext, r: Rewrite, args: { text?: string; for?: string; skip?: string; why?: string }): Promise<Answer> {
+  if (args.for !== undefined) return handOver(ctx, r, args.for, (args.text ?? "").trim().replace(/\s+/g, " "));
+  if (args.skip !== undefined) return takeOut(ctx, r, args.skip.trim(), (args.why ?? args.text ?? "").trim().replace(/\s+/g, " "));
   const text = (args.text ?? "").trim();
   if (text === "") throw new CliStop(2, `there is no text to note. Write the decision in one sentence: ${command(ctx, r.root, 'note "<text>"')}`);
   await locked(r.dir, () => addNote(r, text));
@@ -179,6 +209,44 @@ export async function note(ctx: CommandContext, r: Rewrite, args: { text?: strin
       ...(done.length === 0 ? [] : [`${count(done.length, "package is", "packages are")} done already. Change the ones that do it another way, then check them again.`]),
     ]),
     json: { schema: "rewa.rewrite-note/1", notes: readNotes(r), working: working.map((w) => w.p.id), done: done.length },
+  };
+}
+
+/** A hand-over is read before every file of the next writer, so it stays short. */
+const MOST_TOLD = 300;
+
+/** Keeps what the writer of a package tells the writers of the packages that use it. */
+async function handOver(ctx: CommandContext, r: Rewrite, id: string, text: string): Promise<Answer> {
+  const p = packageOf(r, id);
+  const again = command(ctx, r.root, `note --for ${p.id} "<one sentence>"`);
+  if (text === "") throw new CliStop(2, `say what the writers of the packages that use ${p.id} have to know: ${again}`);
+  if (text.length > MOST_TOLD) throw new CliStop(2, `this text has ${text.length} characters. There is room for ${MOST_TOLD}: say only what the declarations of ${p.id} do not show`);
+  const state = await changeState(r, (state) => {
+    state[p.id]!.told = [...(state[p.id]!.told ?? []), text];
+    return state;
+  });
+  const users = standings(r, state).filter((x) => x.p.uses.includes(p.id));
+  const [working, done] = [of(users, "working"), of(users, "done")];
+  return {
+    exitCode: 0,
+    text: paragraphs([
+      users.length === 0 ? `Noted. No package uses ${p.id}, so no brief shows it. For a decision that all writers follow, leave out --for.` : `Noted for the writers of ${ids(users)}: their briefs show it from now on.`,
+      ...(working.length === 0 ? [] : [`${ids(working)} ${working.length === 1 ? "is in work and has not seen it. Tell its writer." : "are in work and have not seen it. Tell their writers."}`]),
+      ...(done.length === 0 ? [] : [`${ids(done)} ${done.length === 1 ? "is" : "are"} done already. Look whether it changes something there.`]),
+    ]),
+    json: { schema: "rewa.rewrite-note/1", package: p.id, told: state[p.id]!.told, for: users.map((x) => x.p.id), working: working.map((x) => x.p.id), done: done.map((x) => x.p.id) },
+  };
+}
+
+/** Takes a route, a command or an option out of the final check. */
+async function takeOut(ctx: CommandContext, r: Rewrite, name: string, why: string): Promise<Answer> {
+  if (why === "") throw new CliStop(2, `say why nobody compares it, because the report keeps the reason: ${command(ctx, r.root, `note --skip ${JSON.stringify(name)} --why "<reason>"`)}`);
+  const taken = await skipOffer(r, name, why);
+  const next = command(ctx, r.root, "check --all --approve");
+  return {
+    exitCode: 0,
+    text: paragraphs([`Taken out of the final check: ${few(taken.map((o) => o.name), 12)}. The report says so with your reason: ${why}`], [`Next: ${next}`]),
+    json: { schema: "rewa.rewrite-note/1", skipped: taken.map((o) => ({ name: o.name, kind: o.kind, at: o.at })), why, next },
   };
 }
 

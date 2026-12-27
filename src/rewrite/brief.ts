@@ -13,6 +13,7 @@ import { languageName } from "../toolkit-cli/languages.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { type Answer, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
 import { LACKS, howToInstall } from "./libraries.js";
+import { linkLines, notYet } from "./links.js";
 import { planned, usable } from "./port.js";
 import { standingOf, worked } from "./progress.js";
 import { HOME, type PackageState, type PlannedPackage, type Rewrite, type State, changeState, packageOf, readNotes } from "./state.js";
@@ -117,7 +118,9 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
     ],
     ["Read and write:", ...pairs(p).map(([paths, path]) => `  ${paths} -> ${here(ctx, r, path)}${existsSync(join(r.root, path)) && outline === undefined ? " (there already: read it first)" : ""}`)],
     [
-      ...(p.uses.length === 0 ? ["It uses no other package."] : ["It uses these packages. Read what they declare and call it, never write it again:", ...p.uses.slice(0, 15).map((u) => `  ${u}${stands(state[u]!)}: ${few(planned(r, byId.get(u)!).map((x) => here(ctx, r, posix.join(plan.out, x))), 6)}`), ...(p.uses.length > 15 ? [`  and ${few(p.uses.slice(15), 20)}`] : [])]),
+      ...(p.uses.length === 0 ? (p.outside === undefined ? ["It uses no other package."] : []) : ["It uses these packages. Read what they declare and call it, never write it again:", ...p.uses.slice(0, 15).flatMap((u) => [`  ${u}${stands(state[u]!)}: ${few(planned(r, byId.get(u)!).map((x) => here(ctx, r, posix.join(plan.out, x))), 6)}`, ...(state[u]!.told ?? []).slice(-3).map((t) => `    Its writer says: ${t}`)]), ...(p.uses.length > 15 ? [`  and ${few(p.uses.slice(15), 20)}`] : [])]),
+      ...notYet(ctx, r, [p]),
+      ...linkLines(r, p),
       ...(p.usedBy.length === 0 ? [] : [`These use it: ${few(p.usedBy, 8)}`]),
     ],
   ];
@@ -133,6 +136,7 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
       `  1. ${check}`,
       "  2. Repair what it shows and check again. When two repairs did not help, write the function anew from the original.",
       `  3. When six checks failed: ${command(ctx, r.root, `block ${p.id} --why "<what is in the way>"`)}`,
+      ...(p.usedBy.length === 0 ? [] : [`  4. When it has passed, tell the writers of ${few(p.usedBy, 3)} what your declarations do not show, such as a changed name or type: ${command(ctx, r.root, `note --for ${p.id} "<one sentence>"`)}`]),
       "  Stop when the check has passed or the package is blocked.",
     ],
   ];
@@ -143,7 +147,7 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
     text: paragraphs(...above, wanted(ctx, r, p, call, Math.max(room, 30), kept), ...below),
     json: {
       schema: "rewa.rewrite-brief/1", package: p.id, order: p.order, total: plan.packages.length, wave: p.wave, part: p.part, from: p.language, to: plan.to, status: s.status, files: p.files,
-      uses: p.uses.map((u) => ({ package: u, status: state[u]!.status, files: byId.get(u)!.files.map((x) => x.to) })), usedBy: p.usedBy,
+      uses: p.uses.map((u) => ({ package: u, status: state[u]!.status, files: byId.get(u)!.files.map((x) => x.to), ...(state[u]!.told === undefined ? {} : { told: state[u]!.told }) })), usedBy: p.usedBy,
       functions: call.map(({ unit, name, port, never, found }) => ({ ...unit, name, port, never, found })), notCalled: [...(p.uncalled ?? []), ...f.declared.filter((d) => d.error !== undefined).map((d) => ({ name: d.name, reason: d.error }))], ...(f.problem === undefined ? {} : { problem: f.problem }),
       libraries: p.packages, notes, rules, traps, tests: p.tests, check,
     },
@@ -201,7 +205,7 @@ function unread(ctx: CommandContext, r: Rewrite, p: PlannedPackage, f: Functions
   for (const { name, reason } of [...(p.uncalled ?? []), ...f.declared.filter((d) => d.error !== undefined).map((d) => ({ name: d.name, reason: d.error! }))]) why.set(reason, [...(why.get(reason) ?? []), name]);
   const groups = [...why].sort((a, b) => b[1].length - a[1].length);
   const all = [
-    ...(f.problem === undefined ? [] : [`REWA cannot read the ${languageName(p.language)} functions now: ${f.problem}. ${readable(p.language)}Give every public function the name and the parameters it has in the original, so that REWA can compare it later.`]),
+    ...(f.problem === undefined ? [] : [`REWA cannot read the ${languageName(p.language)} functions now: ${f.problem}. ${readable(p.language, f.problem, p.module)}Give every public function the name and the parameters it has in the original, so that REWA can compare it later.`]),
     ...(unknown.length === 0 ? [] : [`Nothing declares the types of these, and REWA finds them out by calling the original. Allow it, and this brief shows the declarations: ${command(ctx, r.root, `brief ${p.id} --again --approve`)}`, ...unknown.slice(0, 8).map((d) => `  ${d.name}: ${d.undeclared!.join(", ")}`), ...(unknown.length > 8 ? [`  and ${count(unknown.length - 8, "more", "more")}`] : [])]),
     ...(groups.length === 0 ? [] : [`REWA cannot call these, so nothing compares them before the finished program runs. Write them with special care:`, ...groups.slice(0, 8).map(([reason, names]) => `  ${few(names, 8)}: ${reason}`), ...(groups.length > 8 ? [`  and ${count(groups.slice(8).flatMap(([, n]) => n).length, "more", "more")} for other reasons`] : [])]),
     ...(groups.some(([reason]) => reason.startsWith(LACKS)) ? [`Install the libraries with ${howToInstall(r.root, r.plan.packages)}, and this brief shows what REWA compares: ${command(ctx, r.root, `brief ${p.id} --again --approve`)}`] : []),

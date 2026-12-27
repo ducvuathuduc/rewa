@@ -1,0 +1,223 @@
+// What the programs of the original offer to their users: routes, commands and
+// options. A check of the finished program compares only what somebody
+// recorded, so everything that no request and no case reaches is named. A
+// person can take one out with a reason, and the report keeps that reason.
+
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, posix, relative } from "node:path";
+import { loadAppConfig, loadCases } from "../rewa/app/config.js";
+import { defaultRecordDir } from "../rewa/app/record.js";
+import { loadHttpConfig, loadRequests } from "../rewa/http/config.js";
+import { defaultHttpRecordDir } from "../rewa/http/record.js";
+import { CliStop } from "../toolkit-cli/shared.js";
+import { closest } from "../toolkit-cli/suggest.js";
+import { count, few } from "./answer.js";
+import { type Choice, choicesIn, choicesOfHelp, isHelp } from "./options.js";
+import { type CheckKind, checkFiles, partChecks } from "./parts.js";
+import { type Route, matcher, plainPath, routesIn, routesOfOpenApi } from "./routes.js";
+import { type Rewrite, locked, readJson, steady, writeJson } from "./state.js";
+
+export interface Offer {
+  kind: "route" | "command" | "option";
+  /** `GET /posts/:id`, `add`, `--force, -f`. */
+  name: string;
+  /** Where the original says so. */
+  at: string;
+  /** Whether a recorded request or case uses it. */
+  reached: boolean;
+  /** Why a person took it out. */
+  skipped?: string;
+}
+
+/** The offers of the programs in one folder that one kind of check compares. */
+export interface Offered {
+  check: CheckKind;
+  /** The parts of the project they belong to, as a report names them. */
+  parts: string[];
+  /** The files with the requests or the cases, relative to the project. */
+  inputs: string[];
+  offers: Offer[];
+}
+
+/** A large file is data, or made by a tool. */
+const LARGEST = 2 ** 20;
+const read = (path: string): string => steady(() => readFileSync(path, "utf8"));
+
+/** Everything the original offers, with what the requests and cases of today reach. */
+export function offersOf(r: Rewrite): Offered[] {
+  const checks = partChecks(r).filter((c) => c.kind === "http" || c.kind === "app");
+  if (checks.length === 0) return [];
+  const taken = readSkipped(r);
+  const files = checkFiles(r);
+  const free = files.filter((f) => !checks.some((c) => c.exists && c.file === f.file));
+  const sources = new Map<string, string>();
+  for (const p of r.plan.packages) for (const f of p.files) if (!sources.has(f.path) && existsSync(join(r.root, f.path))) sources.set(f.path, read(join(r.root, f.path)));
+  for (const [f, body] of sources) if (body.length > LARGEST) sources.delete(f);
+  const groups = new Map<string, typeof checks>();
+  for (const c of checks) groups.set(`${c.kind} ${c.part.dir}`, [...(groups.get(`${c.kind} ${c.part.dir}`) ?? []), c]);
+  const dirs = (kind: CheckKind): string[] => [...new Set(checks.filter((c) => c.kind === kind).map((c) => c.part.dir))].sort((a, b) => b.length - a.length);
+  return [...groups.values()].map((group): Offered => {
+    const [{ kind, part }] = group as [(typeof checks)[number]];
+    const check = kind!;
+    // A folder of its own inside another one has its own program.
+    const mine = (path: string): boolean => (dirs(check).find((d) => d === "" || path.startsWith(`${d}/`)) ?? part.dir) === part.dir;
+    const own = new Map([...sources].filter(([f]) => mine(f)));
+    const configs = [...group.filter((c) => c.exists).map((c) => c.file!), ...free.filter((f) => f.kind === check).map((f) => f.file)].map((f) => join(r.root, f));
+    const found = check === "http" ? routes(r, own, part.dir, configs) : choices(r, own, group.map((c) => c.part.name), configs);
+    const offers = found.offers.map((o) => ((why) => (why === undefined ? o : { ...o, skipped: why }))(taken.find((s) => names(o, s.name))?.why));
+    return { check, parts: group.map((c) => `${c.part.name} (${c.part.kind})`), inputs: found.inputs, offers };
+  });
+}
+
+const below = (r: Rewrite, path: string): string => relative(r.root, path).replaceAll("\\", "/");
+
+// ---------------------------------------------------------------------------
+// Routes
+
+const OPEN_API = /^(?:open-?api|swagger)(?:[.-][\w.-]+)?\.(?:json|ya?ml)$/i;
+/** Descriptions of the API, in the folder of the service or one below it that holds documents. */
+const descriptions = (r: Rewrite, dir: string): string[] => ["", "docs", "doc", "api", "openapi", "spec", "public", "static", "src/main/resources", "src/main/resources/static"].map((d) => posix.join(dir, d)).filter((d) => existsSync(join(r.root, d))).flatMap((d) => readdirSync(join(r.root, d)).filter((f) => OPEN_API.test(f)).map((f) => posix.join(d, f)));
+
+function routes(r: Rewrite, sources: ReadonlyMap<string, string>, dir: string, configs: readonly string[]): { offers: Offer[]; inputs: string[] } {
+  const found = routesIn(sources);
+  const key = (x: Route): string => `${x.method ?? ""} ${plainPath(x.path)}`;
+  for (const file of descriptions(r, dir)) for (const x of routesOfOpenApi(file, read(join(r.root, file)))) if (!found.some((y) => (y.method === undefined || y.method === x.method) && (key(y) === key(x) || matcher(y.path, true).test(plainPath(x.path)) && plainPath(x.path).endsWith(plainPath(y.path))))) found.push(x);
+  const asked: Asked[] = [];
+  const inputs: string[] = [];
+  for (const file of configs) {
+    try {
+      const config = loadHttpConfig(file);
+      const statuses = answers(join(defaultHttpRecordDir(config), "record.json"));
+      const requests = loadRequests(config);
+      inputs.push(below(r, config.requestsFile));
+      for (const [i, q] of requests.entries()) asked.push({ method: q.method, path: q.path.split("?")[0]!, ...(statuses.length === requests.length && statuses[i] !== undefined ? { status: statuses[i] } : {}) });
+    } catch {
+      // The check of this file says what is wrong with it.
+    }
+  }
+  const reached = reachedBy(asked, found);
+  // The check itself asks for paths that nobody has.
+  const real = found.filter((x) => plainPath(x.path) !== "/**");
+  return { inputs, offers: real.map((x) => ({ kind: "route", name: `${x.method ?? "ANY"} ${x.path}`, at: x.at, reached: reached.has(x) })) };
+}
+
+/** The status of each recorded answer; none when there is no record that can be read. */
+function answers(record: string): (number | undefined)[] {
+  try {
+    return (readJson<{ runs: { answers: ({ status?: number } | null)[] }[] }>(record).runs[0]?.answers ?? []).map((a) => a?.status);
+  } catch {
+    return [];
+  }
+}
+
+interface Asked { method: string; path: string; status?: number }
+
+/** Names of files that say nothing about the address of their routes. */
+const PLAIN_NAME = /^(?:index|main|app|server|routes?|routers?|handlers?|controllers?|api|views|urls|src|lib|web|v\d+)$/i;
+
+/** The routes that these requests reach. Each request belongs to the one that fits best. */
+export function reachedBy(asked: readonly Asked[], found: readonly Route[]): Set<Route> {
+  const rows = found.map((route) => {
+    const words = plainPath(route.path).split("/").filter((s) => s !== "" && !s.includes("*"));
+    const near = route.at.replace(/:\d+$/, "").replace(/\.\w+$/, "").split("/").reverse().find((n) => !PLAIN_NAME.test(n));
+    // Without a word of its own such a route is known by the name of its file: `GET /` in routes/users.js.
+    const place = route.loose === true && words.length === 0 && near !== undefined ? new RegExp(`/${near.replace(/[^\w-]/g, ".").replace(/[._-]?(?:routes?|router|controller|handler)$/i, "")}s?(?:/|$)`, "i") : undefined;
+    return { route, place, exact: matcher(route.path, false), loose: matcher(route.path, true), weight: words.join("").length + (route.method === undefined ? 0 : 0.5) };
+  });
+  // When no request fits as it is, the whole server lies below an address that the source does not show.
+  const shifted = !asked.some((q) => rows.some((x) => x.exact.test(q.path)));
+  const out = new Set<Route>();
+  for (const q of asked) {
+    // The original has nothing there, so the request shows nothing of the route.
+    if (q.status === 404 || q.status === 405 || q.status === 501) continue;
+    const mine = rows.filter((x) => x.route.method === undefined || x.route.method === q.method);
+    const exact = mine.filter((x) => x.place === undefined && x.exact.test(q.path));
+    const fits = exact.length > 0 ? exact : mine.filter((x) => (x.route.loose === true || shifted) && x.loose.test(q.path) && x.place?.test(q.path) !== false);
+    const best = Math.max(...fits.map((x) => x.weight));
+    for (const x of fits) if (x.weight === best) out.add(x.route);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Commands and options
+
+function choices(r: Rewrite, sources: ReadonlyMap<string, string>, programs: readonly string[], configs: readonly string[]): { offers: Offer[]; inputs: string[] } {
+  const own = new Set([...programs, r.plan.name, posix.basename(r.root.replaceAll("\\", "/"))]);
+  const found = choicesIn(sources, own);
+  const words: string[][] = [];
+  const inputs: string[] = [];
+  for (const file of configs) {
+    try {
+      const config = loadAppConfig(file);
+      const cases = loadCases(config);
+      inputs.push(below(r, config.casesFile));
+      words.push(...cases.map((c) => c.args));
+      for (const c of cases) for (const end of ["stdout", "stderr"]) {
+        const path = join(defaultRecordDir(config), "cases", `${c.name}.${end}`);
+        const said = existsSync(path) ? read(path) : "";
+        if (isHelp(c.args, said)) found.push(...choicesOfHelp(said, `the output of the case ${c.name}`));
+      }
+    } catch {
+      // The check of this file says what is wrong with it.
+    }
+  }
+  return { inputs, offers: joined(found).map((c) => ({ kind: c.kind, name: c.names.join(", "), at: c.at, reached: c.names.some((n) => words.some((args) => uses(args, n))) })) };
+}
+
+const isLong = (name: string): boolean => name.startsWith("--");
+/** Help and source name the same choice; -v of two commands may be two choices. */
+function joined(found: readonly Choice[]): Choice[] {
+  const out: Choice[] = [];
+  for (const c of found) {
+    const same = out.find((x) => x.kind === c.kind && x.names.some((n) => c.names.includes(n)) && (!x.names.some(isLong) || !c.names.some(isLong) || x.names.some((n) => isLong(n) && c.names.includes(n))));
+    if (same === undefined) out.push({ ...c });
+    else same.names = [...new Set([...same.names, ...c.names])].sort((a, b) => Number(isLong(b)) - Number(isLong(a)));
+  }
+  return out;
+}
+
+/** Whether a command line has this command or option in one of the forms that programs accept. */
+function uses(args: readonly string[], name: string): boolean {
+  if (!name.startsWith("-")) return args.includes(name);
+  const word = name.replace(/^-+/, "");
+  return args.some((a) => (word.length === 1 ? new RegExp(`^-[A-Za-z]*${word.replace("?", "\\?")}`).test(a) : a.startsWith("-") && a.replace(/^-+/, "").split(/[=:]/)[0] === word));
+}
+
+// ---------------------------------------------------------------------------
+// What a person took out
+
+interface Skipped { name: string; why: string }
+const skippedFile = (r: Rewrite): string => join(r.dir, "skipped.json");
+const readSkipped = (r: Rewrite): Skipped[] => (existsSync(skippedFile(r)) ? readJson<Skipped[]>(skippedFile(r)) : []);
+
+/** Whether somebody means this offer: by its name, by one of its names, or by the file that declares it. */
+function names(o: Offer, said: string): boolean {
+  if (said === o.name || said === o.at.replace(/:\d+$/, "")) return true;
+  if (o.kind !== "route") return o.name.split(", ").includes(said);
+  const [method = "", path = ""] = said.trim().split(/\s+/);
+  return `${method.toUpperCase()} ${plainPath(path)}` === `${o.name.split(" ")[0]} ${plainPath(o.name.split(" ")[1]!)}`;
+}
+
+/** Takes an offer out of the comparison and keeps the reason. */
+export async function skipOffer(r: Rewrite, name: string, why: string): Promise<Offer[]> {
+  const known = offersOf(r).flatMap((o) => o.offers);
+  const meant = known.filter((o) => names(o, name));
+  if (meant.length === 0) {
+    const near = closest(name, known.flatMap((o) => (o.kind === "route" ? [o.name] : o.name.split(", "))));
+    throw new CliStop(2, `the original has no route, command or option ${JSON.stringify(name)}.${near === undefined ? known.length === 0 ? "" : ` REWA knows ${few(known.map((o) => o.name), 12)}.` : ` Did you mean ${near}?`}`);
+  }
+  await locked(r.dir, () => writeJson(skippedFile(r), [...readSkipped(r).filter((s) => s.name !== name), { name, why }]));
+  return meant;
+}
+
+// ---------------------------------------------------------------------------
+// What is said about them
+
+export const isOpen = (o: Offer): boolean => !o.reached && o.skipped === undefined;
+const KINDS = ["route", "command", "option"] as const;
+
+/** "2 of 3 routes, 1 of 4 options": how many of each kind `counts`. */
+export const share = (offers: readonly Offer[], counts: (o: Offer) => boolean): string[] => KINDS.flatMap((kind) => ((all) => (all.length === 0 ? [] : [`${all.filter(counts).length} of ${count(all.length, kind)}`]))(offers.filter((o) => o.kind === kind)));
+/** The same for the kinds in which something is open. */
+export const openShare = (offers: readonly Offer[]): string => KINDS.flatMap((kind) => ((all) => (all.some(isOpen) ? share(all, isOpen) : []))(offers.filter((o) => o.kind === kind))).join(" and ");

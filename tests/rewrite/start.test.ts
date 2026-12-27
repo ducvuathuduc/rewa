@@ -8,6 +8,7 @@ import type { Answer } from "../../src/rewrite/answer.js";
 import { HOME } from "../../src/rewrite/state.js";
 import { pythonAvailable } from "../helpers/toolchains.js";
 import { lines } from "./project.js";
+import { FIVE } from "./five.js";
 import { type Place, QUICK, answering, context, opened, place } from "./run.js";
 
 type Json = Record<string, any>;
@@ -144,20 +145,109 @@ describe("start", () => {
     expect((await at.rewa("start", { to: "go" }, QUICK)).text).toContain("Not installed: no_such_library. REWA runs the original to compare it, so install its libraries before the first brief: `python -m pip install <name>`");
   });
 
-  it("recommends one part of a project that is many days of work", async () => {
+  it("recommends a small part with tests that needs no other one, when the project is large", async () => {
     const at = place({
       "package.json": '{"name":"big","workspaces":["packages/*"]}',
       "packages/core/package.json": '{"name":"@big/core"}',
       "packages/core/src/a.ts": lines(25_000, ADD),
       "packages/app/package.json": '{"name":"@big/app"}',
       "packages/app/src/b.ts": lines(40_000, 'import { add } from "../../core/src/a";\nexport const sum = (a: number): number => add(a, a);'),
+      "packages/text/package.json": '{"name":"@big/text"}',
+      "packages/text/src/c.ts": lines(2_000),
+      "packages/dates/package.json": '{"name":"@big/dates"}',
+      "packages/dates/src/d.ts": lines(3_000),
+      "packages/dates/tests/d.test.ts": 'import "../src/d";\n',
+      "packages/tiny/package.json": '{"name":"@big/tiny"}',
+      "packages/tiny/src/e.ts": lines(20),
+      "packages/tiny/tests/e.test.ts": 'import "../src/e";\n',
     });
     const a = await at.rewa("start", { to: "go" }, QUICK);
-    expect(a.text).toContain("many days of work for coding agents");
-    expect(a.text).toMatch(/ {2}packages\/app {3}[\d,]+ lines, uses 1 other part\n {2}packages\/core {3}[\d,]+ lines, uses no other part/);
-    expect(a.text.trimEnd().split("\n").at(-1)).toBe("Next: rewa rewrite start --to go --only packages/core --again");
-    const part = await at.rewa("start", { to: "go", only: "packages/core", again: true }, QUICK);
-    expect(part.text).toContain("core-app in Go: 1 package.");
-    expect(json(part)).toMatchObject({ functions: 1, next: "rewa rewrite next" });
+    expect(a.text).toContain("This is a large project. Begin with one small part: it shows how long the work takes and which rules the others need.");
+    expect(a.text).toMatch(/ {2}packages\/app {3}[\d,]+ lines, no tests, uses 1 other part\n {2}packages\/core {3}[\d,]+ lines, no tests, uses no other part\n {2}packages\/dates {3}3,000 lines, 1 test file, uses no other part/);
+    expect(a.text).toContain("packages/dates is a good first one: it uses no other part, has 3,000 lines and 1 test file. To rewrite everything at once nevertheless: rewa rewrite next");
+    expect(a.text.trimEnd().split("\n").at(-1)).toBe("Next: rewa rewrite start --to go --only packages/dates");
+    // Nobody has begun with the plan for everything, so it gives way without --again.
+    const part = await at.rewa("start", { to: "go", only: "packages/core" }, QUICK);
+    expect(part.text).toContain("big in Go, only packages/core: 1 package.");
+    expect(json(part)).toMatchObject({ functions: 1, folders: ["packages/core"], next: "rewa rewrite next" });
+  });
+});
+
+describe("a system of several services in several languages", () => {
+  it("gives each service its own program and check, puts what others call first, and says what no import shows", async () => {
+    const at = place(FIVE);
+    const a = await at.rewa("start", { to: "rust" }, QUICK);
+    expect(a.exitCode, a.text).toBe(0);
+    expect(a.text).toMatch(/3 programs, one after the other: stock \(Go, 1 package\), pricing \(Python, 1 package\), gateway \(TypeScript, 1 package\)\./);
+    expect(a.text).toContain("When the packages of one are done, start its new program in place of the old one. The others stay as they are.");
+    expect(a.text).toContain("  gateway (service): rewa.http.gateway.json is missing");
+    expect(a.text).toMatch(/gateway: .*release\/gateway[."]/);
+    expect(a.text).toMatch(/pricing: .*release\/pricing[."]/);
+    expect(a.text).toMatch(/links? between the parts that no import shows, such as gateway\/src\/server\.ts:6 -> pricing\/app\.py:5 \(GET \/quote\)/);
+    expect(a.text).toContain("Not rewritten, because REWA does not know their language: batch/CLOSE.jcl, batch/nightly.sh.");
+    const brief = await at.rewa("brief", { package: "server" });
+    expect(brief.text).toContain("  gateway/src/server.ts:6 sends GET /quote to pricing/app.py:5\n");
+    expect(brief.text).toContain("  gateway/src/server.ts:7 writes orders.jsonl, read by stock/main.go:6\n");
+    const map = JSON.parse(at.read(`${HOME}/map.json`)) as Json;
+    expect(map.links).toHaveLength(8);
+  });
+});
+
+describe("a project that is rewritten folder by folder", () => {
+  const TWO = {
+    "package.json": '{"name":"two"}',
+    "core/money.ts": "export function cents(value: number): number {\n  return Math.round(value * 100) / 100;\n}\n",
+    "api/cart.ts": 'import { cents } from "../core/money";\nexport function total(prices: number[]): number {\n  return cents(prices.reduce((a, b) => a + b, 0));\n}\n',
+    "jobs/night.ts": 'import { total } from "../api/cart";\nexport const night = (prices: number[]): number => total(prices) * 2;\n',
+  };
+  const add = (at: Place, only: string, more = {}) => at.rewa("start", { to: "go", only, ...more }, QUICK);
+
+  it("keeps the finished folder, and the brief of the next one names its code", async () => {
+    const at = place(TWO);
+    const first = await add(at, "core");
+    expect(first.text).toContain("two in Go, only core: 1 package.");
+    at.write("go/core/money.go", "package core\n");
+    at.write(`${HOME}/good/money/core/money.go`, "package core\n");
+    at.state((s) => Object.assign(s.money!, { status: "passed", functions: 1, cases: 326 }));
+    await at.rewa("note", { text: "Prices are float64" });
+    const second = await add(at, "api");
+    expect(second.exitCode, second.text).toBe(0);
+    expect(second.text).toContain("Added api: 1 package. What was written and checked before stays, 1 of 2 packages done.\ntwo in Go, only core, api: 2 packages in 2 waves.");
+    expect(second.text).toContain("REWA found 1 function and compares it with the port.");
+    expect(json(second)).toMatchObject({ folders: ["core", "api"], added: 1, packages: 2 });
+    expect(at.state()).toMatchObject({ money: { status: "passed", cases: 326 }, cart: { status: "open" } });
+    expect(at.read(`${HOME}/good/money/core/money.go`)).toBe("package core\n");
+    const brief = await at.rewa("brief", { package: "cart" });
+    expect(brief.text).toContain("It uses these packages. Read what they declare and call it, never write it again:\n  money: go/core/money.go\n");
+    expect(brief.text).toContain("  - Prices are float64\n");
+    expect((await at.rewa("status")).text).toContain("two in Go, folder go: 1 of 2 packages done");
+    // Everything that is left.
+    const rest = await add(at, ".");
+    expect(rest.text).toContain("Added the rest of the project: 1 package.");
+    expect(rest.text).toContain("two in Go: 3 packages in 3 waves.");
+    expect(at.state()).toMatchObject({ money: { status: "passed" }, cart: { status: "taken" }, night: { status: "open" } });
+  });
+
+  it("says what a folder needs from one that is not planned yet, and links both when that is added", async () => {
+    const at = place(TWO);
+    const words = "code that is not part of this rewrite yet: core/money.ts\n  Add its folder first, so that the new code can call it: rewa rewrite start --to go --only core\n";
+    expect((await add(at, "api")).text).toContain(`It uses ${words}`);
+    const alone = await at.rewa("brief", { package: "cart" });
+    expect(alone.text).toContain(`It uses ${words}`);
+    expect(alone.text).not.toContain("It uses no other package.");
+    await add(at, "core");
+    expect((await at.rewa("brief", { package: "cart", again: true })).text).toContain("  money: go/core/money.go\n".replace(": ", " (in work. Its last version compiles): "));
+    expect((await at.rewa("next")).text).toContain("rewa rewrite brief money");
+  });
+
+  it("refuses what would be another rewrite", async () => {
+    const at = place(TWO);
+    await add(at, "core");
+    const no = async (args: Json): Promise<string> => ((a) => (expect(a.exitCode).toBe(2), a.text))(await at.rewa("start", args as { to: string }, QUICK));
+    expect(await no({ to: "go", only: "core" })).toContain("core is part of this rewrite already");
+    expect(await no({ to: "go" })).toMatch(/a rewrite in Go is open here already, 0 of 1 package done\..* It has one folder so far: core\. To add another one: rewa rewrite start --to go --only <folder>\./);
+    expect(await no({ to: "rust", only: "api" })).toContain("a rewrite in Go is open here already");
+    expect(await no({ to: "go", only: "api", out: "other" })).toContain("a rewrite in Go is open here already");
+    expect(await no({ to: "go", only: "../x" })).toContain("--only has to be a folder of the project: ../x");
   });
 });

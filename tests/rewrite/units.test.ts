@@ -117,7 +117,7 @@ describe("the functions of a package", () => {
     const list = (root: string) => [unit("a.ts", "one"), unit("b.ts", "two"), unit("c.test.ts", "three"), unit("../all.ts", "four")].filter(() => root.endsWith("src"));
     const reads = { discoverUnits: async (root: string) => list(root), leftOut: async () => [{ ...unit("b.ts", "handle"), reason: "x is a function" }] };
     expect(await findUnits(registry(reads), r.root, "go", r.plan.packages, { approved: false, from: "src" })).toEqual({
-      units: [unit("src/a.ts", "one"), unit("src/b.ts", "two")], uncalled: [{ ...unit("src/b.ts", "handle"), reason: "x is a function" }], unread: [],
+      units: [unit("src/a.ts", "one"), unit("src/b.ts", "two")], uncalled: [{ ...unit("src/b.ts", "handle"), reason: "x is a function" }], unread: [], modules: new Map(),
     });
     const why = async (source: Partial<SourceAdapter>, approved = false, pairs?: string[]) => (await findUnits(registry(source, pairs), r.root, "go", r.plan.packages, { approved })).unread.map((u) => u.why);
     expect(await why(reads, false, [])).toEqual(["REWA cannot call TypeScript functions yet"]);

@@ -3,6 +3,7 @@
 
 import { type RewriteArgs, rewriteTool } from "../../rewrite/tool.js";
 import type { CommandContext, CommandSpec, FlagSpec, FlagValues } from "../command.js";
+import { REWRITE_MAP } from "./rewrite-map.js";
 
 const REPO: FlagSpec = { name: "repo", kind: "dir", value: "<dir>", description: "The project. Default: this folder, or the nearest one above it with an open rewrite.", example: "--repo ." };
 const JSON_FLAG: FlagSpec = { name: "json", kind: "boolean", description: "Print one JSON document and no progress.", example: "--json" };
@@ -35,7 +36,7 @@ export const REWRITE_COMMANDS: readonly CommandSpec[] = [
     [
       { name: "to", kind: "string", value: "<language>", description: "The new language, for example rust, go, typescript or python.", required: true, example: "--to rust" },
       { name: "out", kind: "path", value: "<dir>", description: "Folder of the new project. Default: a folder in the project with the name of the language.", example: "--out rust" },
-      { name: "only", kind: "path", value: "<dir>", description: "Rewrite one folder of the project, for example one part of a large one.", example: "--only packages/core" },
+      { name: "only", kind: "path", value: "<dir>", description: "Rewrite one folder of the project, for example one part of a large one. When a rewrite of other folders is open, this one is added to it. A dot adds everything that is left.", example: "--only packages/core" },
       { name: "pages", kind: "boolean", description: "Rewrite web pages too. Without it they stay, because they work with a server in any language." },
       { name: "continue", kind: "boolean", description: "Accept files in the output folder that are not part of the plan." },
       { name: "again", kind: "boolean", description: "Start over when a rewrite is open here. The files written so far stay." },
@@ -59,12 +60,23 @@ export const REWRITE_COMMANDS: readonly CommandSpec[] = [
   spec(
     "check",
     "build a package of the port and compare its functions with the original; exit 0 passed, 1 a difference or a build error, 3 not compared",
-    [PACKAGE, { name: "all", kind: "boolean", description: "Check the whole port and the finished program, and write the report." }, approve("the check runs the original and the port with the same values.")],
+    [PACKAGE, { name: "all", kind: "boolean", description: "Check the whole port and the finished program, and write the report." }, { name: "fresh", kind: "boolean", description: "With --all: also compare the packages that have not changed since their last check." }, approve("the check runs the original and the port with the same values.")],
     ["cart --approve", "--all --approve"],
     "package",
   ),
   spec("status", "show how far the rewrite is, who works on what and what comes next", [], ["", "--json"]),
-  spec("note", "write down a decision that every writer has to follow", [{ name: "text", kind: "string", value: "<text>", description: "The decision in one sentence. It can stand without the flag.", example: '--text "Use tokio for async code"' }], ['"Use tokio for async code"'], "text"),
+  spec(
+    "note",
+    "write down a decision that every writer has to follow, tell the writers who use one package, or take something out of the final check",
+    [
+      { name: "text", kind: "string", value: "<text>", description: "The decision in one sentence. It can stand without the flag.", example: '--text "Use tokio for async code"' },
+      { name: "for", kind: "string", value: "<package>", description: "Tell this only the writers of the packages that use this one: what its declarations do not show.", example: '--for cart "total returns cents, not euros"' },
+      { name: "skip", kind: "string", value: "<name>", description: "A route, command or option of the original that nobody has to compare, as the check names it. The name of a file takes out everything it declares.", example: '--skip "POST /orders"' },
+      { name: "why", kind: "string", value: "<reason>", description: "With --skip: the reason. It stays in the report.", example: '--why "the shop takes no orders any more"' },
+    ],
+    ['"Use tokio for async code"', '--for cart "total returns cents, not euros"', '--skip "POST /orders" --why "the shop takes no orders any more"'],
+    "text",
+  ),
   spec(
     "block",
     "give a package up for now, so that the others go on; it stays open in the final report",
@@ -72,4 +84,5 @@ export const REWRITE_COMMANDS: readonly CommandSpec[] = [
     ['cart --why "needs a Rust library for PDF files"'],
     "package",
   ),
+  REWRITE_MAP,
 ];

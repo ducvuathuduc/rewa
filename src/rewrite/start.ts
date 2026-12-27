@@ -14,18 +14,20 @@ import { CliStop } from "../toolkit-cli/shared.js";
 import { closest } from "../toolkit-cli/suggest.js";
 import { type Answer, command, count, few, here, paragraphs } from "./answer.js";
 import { howToInstall, notInstalled } from "./libraries.js";
-import { howToWrite, partChecks } from "./parts.js";
+import { howToWrite, partChecks, startOf } from "./parts.js";
 import { planRewrite } from "./plan.js";
+import { type LinkMap, aboutMap, findLinks, notYet } from "./links.js";
 import { ownership } from "./port.js";
-import { type Project, scanProject } from "./scan.js";
-import { HOME, type Plan, type Rewrite, newState, openRewrite, readJson, readState, writeJson } from "./state.js";
+import { MAX_FILES, type Project, scanProject } from "./scan.js";
+import { HOME, type Plan, type PlannedPackage, type Rewrite, changeState, newState, openRewrite, readState, writeJson } from "./state.js";
 import { TARGETS, projectName } from "./targets.js";
-import { type Declared, type Found, assignUnits, declarations, findUnits, readable } from "./units.js";
+import { type Declared, type Found, type Unread, assignUnits, declarations, findUnits, readable } from "./units.js";
 
 export interface StartArgs {
   to: string;
   repo?: string;
   out?: string;
+  /** One folder of the project. In an open rewrite of some folders it is added to them. */
   only?: string;
   pages?: boolean;
   /** Accepts files in the output folder that are not part of the plan. */
@@ -35,7 +37,7 @@ export interface StartArgs {
   approve?: boolean;
 }
 
-/** Above this size a rewrite takes agents many days, so one part comes first. */
+/** Above this size one part comes first: it shows what the others will need. */
 const LARGE = 60_000;
 /** Time `start` gives to the declarations; the ones that are left are read for the first brief of their package. */
 const DECLARE_MS = 20_000;
@@ -46,47 +48,77 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   if (!existsSync(root) || !statSync(root).isDirectory()) throw new CliStop(2, `there is no folder ${root}`);
   const to = languageOf(registry, args.to);
   const dir = join(root, HOME);
-  if (existsSync(join(dir, "plan.json")) && args.again !== true) throw openAlready(ctx, root);
-  const out = fromRoot(root, args.out ?? to);
-  if (out === "" || isAbsolute(out)) throw new CliStop(2, "the rewrite needs a folder of its own beside or below the original: choose another --out");
+  const old = existsSync(join(dir, "plan.json")) ? openRewrite(root, root, ctx.product.cliName) : undefined;
   const only = args.only === undefined ? undefined : fromRoot(root, args.only);
-  if (only !== undefined && (only === "" || only.startsWith("..") || !existsSync(join(root, only)))) throw new CliStop(2, `--only has to be a folder of the project: ${args.only}`);
+  if (only !== undefined && (only.startsWith("..") || isAbsolute(only) || !existsSync(join(root, only)))) throw new CliStop(2, `--only has to be a folder of the project: ${args.only}`);
+  // A plan for the whole project that nobody has begun with gives way to one for a folder.
+  const unused = old !== undefined && only !== undefined && old.plan.to === to && old.plan.folders === undefined && Object.values(readState(old)).every((s) => s.status === "open");
+  const open = args.again === true || unused ? undefined : old;
+  const out = args.out === undefined && old?.plan.to === to ? old.plan.out : fromRoot(root, args.out ?? to);
+  if (out === "" || isAbsolute(out)) throw new CliStop(2, "the rewrite needs a folder of its own beside or below the original: choose another --out");
+  // Another folder joins the open rewrite. Anything else would be a second one.
+  if (open !== undefined && (only === undefined || open.plan.folders === undefined || open.plan.to !== to || open.plan.out !== out)) throw openAlready(ctx, open);
+  // `--only .` is everything.
+  const folders = only === undefined || only === "" ? undefined : [...new Set([...(open?.plan.folders ?? []), only])];
 
   line.say("Reading the project ...");
   // The folder of a rewrite that was open before holds no original either.
-  const project = scanProject(root, [out, ...(existsSync(join(dir, "plan.json")) ? [readJson<Plan>(join(dir, "plan.json")).out] : [])]);
-  const called = project.parts.find((p) => p.dir === (only ?? "") && p.name !== "the project")?.name ?? basename(only ?? root);
-  const name = projectName(to, called);
-  const made = planRewrite(project, { to, out, name, ...(args.pages === true ? { pages: true } : {}), ...(only === undefined ? {} : { only }) });
+  const project = await scanProject(root, [out, ...(old === undefined ? [] : [old.plan.out])], folders === undefined ? MAX_FILES : Infinity);
+  const called = project.name ?? basename(root);
+  const name = open?.plan.name ?? projectName(to, called);
+  const map: LinkMap = { schema: "rewa.rewrite-map/1", links: findLinks(project), unknown: project.unknown ?? [] };
+  const made = planRewrite(project, { to, out, name, links: map.links, ...(args.pages === true ? { pages: true } : {}), ...(folders === undefined ? {} : { only: folders }), ...(open === undefined ? {} : { keep: open.plan.packages }) });
   const begins = new Set(project.files.filter((f) => f.starts).map((f) => f.path));
   const programs = made.packages.flatMap((p) => p.files).filter((f) => begins.has(f.path)).map((f) => posix.relative(out, f.to));
-  const plan: Plan = { ...made, name, programs, parts: made.parts.map((p) => (p.name === "the project" ? { ...p, name: called } : p)), unread: [], ...(only === undefined ? {} : { only }) };
-  if (plan.packages.length === 0) throw new CliStop(2, nothingToDo(plan, only ?? root, to));
+  const plan: Plan = { ...made, name, programs, parts: made.parts.map((p) => (p.name === "the project" ? { ...p, name: called } : p)), unread: [] };
+  const before = new Map(open?.plan.packages.map((p) => [p.id, p]));
+  for (const p of plan.packages) keepFunctions(p, before.get(p.id));
+  const added = plan.packages.filter((p) => !before.has(p.id));
+  if (added.length === 0) throw new CliStop(2, open === undefined ? nothingToDo(plan, only ?? root, to) : `${only === "" ? "everything" : only} is part of this rewrite already, or there is nothing to rewrite in it. Go on with it: ${command(ctx, root, "status")}`);
   const port = join(root, out);
   const r: Rewrite = { root, dir, port, plan };
   const skeleton = Object.keys(TARGETS[to]!.files?.({ name, root, version: "", program: false, programs, service: false }) ?? {});
-  const foreign = args.continue === true || args.again === true ? [] : foreignFiles(r, skeleton);
+  const foreign = args.continue === true || old !== undefined ? [] : foreignFiles(r, skeleton);
   if (foreign.length > 0) throw new CliStop(2, `${here(ctx, r, out)} holds files that are not part of this rewrite: ${few(foreign)}. Choose another folder with --out, or keep them there with --continue.`);
 
   const lines = plan.languages.reduce((n, l) => n + l.lines, 0);
-  const large = lines > LARGE && only === undefined;
+  const large = lines > LARGE && folders === undefined;
   // One part of a large project comes first, so its functions are read then, and those of the others never.
-  if (!large) line.say(`Finding the functions of ${count(plan.packages.length, "package")} ...`);
-  const found: Found = large ? { units: [], uncalled: [], unread: [] } : await findUnits(registry, root, to, plan.packages, { approved: args.approve === true, ...(only === undefined ? {} : { from: only }) });
-  plan.unread = found.unread;
-  if (!large) assignUnits(plan, root, found, plan.packages.filter((p) => !found.unread.some((u) => u.language === p.language)));
-  const [tools, libraries] = await Promise.all([toolchains(registry, plan), notInstalled(root, plan.packages)]);
+  if (!large) line.say(`Finding the functions of ${count(added.length, "package")} ...`);
+  const found: Found = large ? { units: [], uncalled: [], unread: [], modules: new Map() } : await findUnits(registry, root, to, added, { approved: args.approve === true, from: sharedFolder(added), whole: folders === undefined, among: plan.packages });
+  plan.unread = [...(open?.plan.unread ?? []), ...found.unread.map(({ packages: _, ...u }) => u)];
+  if (!large) assignUnits(plan, root, found, added.filter((p) => !found.unread.some((u) => u.packages.includes(p.id))));
+  const [tools, libraries] = await Promise.all([toolchains(registry, plan), notInstalled(root, added)]);
 
   // From here on something is written. The plan comes last: until it is there, no rewrite is open.
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(root, ".rewa", ".gitignore"))) writeFileSync(join(root, ".rewa", ".gitignore"), "*\n");
-  for (const old of ["plan.json", "state.json", "units.json", "briefs", "good", "checks"]) rmSync(join(dir, old), { recursive: true, force: true, maxRetries: 10 });
+  if (open === undefined) for (const old of ["plan.json", "state.json", "units.json", "briefs", "good", "checks"]) rmSync(join(dir, old), { recursive: true, force: true, maxRetries: 10 });
   const created = createProject(r, tools.version);
-  writeJson(join(dir, "state.json"), Object.fromEntries(plan.packages.map((p) => [p.id, newState()])));
-  const declared = large ? [] : await declareAll(registry, r, line, args.approve === true);
+  const fresh = Object.fromEntries(added.map((p) => [p.id, newState()]));
+  // Others may be at work in the folders that are open: what they store meanwhile stays.
+  if (open !== undefined) await changeState(r, (state) => void Object.assign(state, fresh));
+  else writeJson(join(dir, "state.json"), fresh);
+  const declared = large ? [] : await declareAll(registry, r, line, args.approve === true, added);
+  writeJson(join(dir, "map.json"), map);
   writeJson(join(dir, "plan.json"), plan);
   line.end();
-  return summary(ctx, r, project, { created, missing: tools.missing, libraries, declared, large, lines });
+  return summary(ctx, r, project, { created, missing: tools.missing, libraries, declared, large, lines, added, map, ...(open === undefined || only === undefined ? {} : { joined: only === "" ? "the rest of the project" : only }) });
+}
+
+/** A package of the open plan keeps the functions that were found in it. */
+function keepFunctions(p: PlannedPackage, before: PlannedPackage | undefined): void {
+  if (before?.units !== undefined) p.units = before.units;
+  if (before?.uncalled !== undefined) p.uncalled = before.uncalled;
+  if (before?.module !== undefined) p.module = before.module;
+}
+
+/** The folder that holds every file of these packages, "" for the project. */
+function sharedFolder(packages: readonly PlannedPackage[]): string {
+  const [first = [], ...rest] = packages.flatMap((p) => p.files.map((f) => f.path.split("/").slice(0, -1)));
+  let n = 0;
+  while (n < first.length && rest.every((d) => d[n] === first[n])) n++;
+  return first.slice(0, n).join("/");
 }
 
 /** The id of a language that REWA can write a whole project in, from any way to name it. */
@@ -101,10 +133,12 @@ function languageOf(registry: DefaultRegistry, text: string): string {
 
 const fromRoot = (root: string, path: string): string => relative(root, resolve(root, path)).replaceAll("\\", "/");
 
-function openAlready(ctx: CommandContext, root: string): CliStop {
-  const r = openRewrite(root, root);
-  const done = Object.values(readState(r)).filter((s) => s.status === "passed" || s.status === "built").length;
-  return new CliStop(2, `a rewrite in ${languageName(r.plan.to)} is open here already, ${done} of ${count(r.plan.packages.length, "package")} done. Go on with it: ${command(ctx, root, "status")}. To plan it anew, add --again: the files written so far stay.`);
+const doneIn = (r: Rewrite): number => ((state) => r.plan.packages.filter((p) => /^(?:passed|built)$/.test(state[p.id]?.status ?? "")).length)(readState(r));
+
+function openAlready(ctx: CommandContext, r: Rewrite): CliStop {
+  const { to, folders, packages } = r.plan;
+  const add = folders === undefined ? "" : ` It has ${folders.length === 1 ? "one folder" : "these folders"} so far: ${few(folders)}. To add another one: ${command(ctx, r.root, `start --to ${to} --only <folder>`)}.`;
+  return new CliStop(2, `a rewrite in ${languageName(to)} is open here already, ${doneIn(r)} of ${count(packages.length, "package")} done. Go on with it: ${command(ctx, r.root, "status")}.${add} To plan it anew, add --again: the files written so far stay.`);
 }
 
 function nothingToDo(plan: Plan, where: string, to: string): string {
@@ -179,6 +213,11 @@ interface Facts {
   declared: readonly Declared[];
   large: boolean;
   lines: number;
+  /** The packages that this command planned. */
+  added: readonly PlannedPackage[];
+  /** What it added to an open rewrite. */
+  joined?: string;
+  map: LinkMap;
 }
 
 /** What REWA does with the functions it found. It has not read the declarations of all of them when there are many. */
@@ -193,9 +232,9 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
   const { plan } = r;
   const out = here(ctx, r, plan.out);
   const title = languageName(plan.to);
-  const units = plan.packages.reduce((n, p) => n + (p.units?.length ?? 0), 0);
+  const units = f.added.reduce((n, p) => n + (p.units?.length ?? 0), 0);
   const compared = f.declared.filter((d) => d.error === undefined).length;
-  const compiled = compared === 0 ? 0 : plan.packages.filter((p) => p.units?.length === 0 && p.part === "code").length;
+  const compiled = compared === 0 ? 0 : f.added.filter((p) => p.units?.length === 0 && p.part === "code").length;
   const checks = partChecks(r);
   const missing = checks.filter((c) => c.kind !== undefined && !c.exists);
   const stays = plan.stays.filter((s) => s.why !== "outside the folder you chose");
@@ -204,14 +243,15 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
   const next = f.large ? largeProject(ctx, r, project) : [`Next: ${command(ctx, r.root, "next")}`];
   const text = paragraphs(
     [
-      `${plan.name} in ${title}: ${count(plan.packages.length, "package")}${plan.packages.length === 1 ? "." : ` in ${count(plan.waves, "wave")}. The packages of one wave can be written at the same time.`}`,
+      ...(f.joined === undefined ? [] : [`Added ${f.joined}: ${count(f.added.length, "package")}. What was written and checked before stays, ${doneIn(r)} of ${count(plan.packages.length, "package")} done.`]),
+      `${plan.name} in ${title}${plan.folders === undefined ? "" : `, only ${few(plan.folders)}`}: ${count(plan.packages.length, "package")}${plan.packages.length === 1 ? "." : ` in ${count(plan.waves, "wave")}. The packages of one wave can be written at the same time.`}`,
       `  ${plan.languages.map((l) => `${languageName(l.id)} ${count(l.files, "file")}, ${count(l.lines, "line")}`).join("; ")}`,
       ...(f.large ? [] : [
         ...(units === 0 ? [] : [`  REWA found ${count(units, "function")} and ${whichCompared(units, f.declared.length, compared)}.`]),
         ...(compiled === 0 ? [] : [`  ${count(compiled, "package has", "packages have")} no function to call: REWA compiles ${compiled === 1 ? "it" : "them"}, and the check of the finished program covers ${compiled === 1 ? "it" : "them"}.`]),
       ]),
     ],
-    plan.unread.flatMap((u) => [`REWA cannot read the ${languageName(u.language)} functions now: ${u.why}`, `  ${readable(u.language)}The next brief or check looks again. Until then REWA only compiles these packages.`]),
+    (plan.unread as Unread[]).flatMap((u) => [`REWA cannot read the ${languageName(u.language)} functions${u.dir === undefined ? "" : ` in ${u.dir}`} now: ${u.why}`, `  ${readable(u.language, u.why, u.dir)}The next brief or check looks again. Until then REWA only compiles these packages.`]),
     [
       ...f.missing.map((m) => `Missing on this computer: ${m.toolchain}. ${m.installHint}`),
       ...(f.libraries.length === 0 ? [] : [`Not installed: ${few(f.libraries, 8)}. REWA runs the original to compare it, so install its libraries before the first brief: ${howToInstall(r.root, plan.packages)}`]),
@@ -222,13 +262,17 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
       `At the end REWA compares the finished program with the original.${missing.length === 0 ? "" : " Write the missing files and record the original now, before anybody changes it:"}`,
       ...checks.map(({ part, kind, file, exists }) => `  ${part.name} (${part.kind}): ${kind === undefined ? "REWA has no check for it, so try it by hand" : `${file} is ${exists ? "there" : "missing"}`}`),
       ...missing.filter((c, i) => missing.findIndex((x) => x.kind === c.kind) === i).flatMap((c) => howToWrite(ctx, r, c.kind!, c.file!).map((l) => `  ${l}`)),
+      ...((plan.services ?? []).length < 2 ? [] : ["  Each file starts the port of its own program:", ...missing.flatMap((c) => ((port) => (port === undefined ? [] : [`    ${c.part.name}: ${port}`]))(startOf(r, c)))]),
     ],
+    servicesOf(r),
+    aboutMap(ctx, r, f.map),
+    notYet(ctx, r, f.added),
     [...(f.created.length === 0 ? [] : [`Created: ${f.created.map((c) => here(ctx, r, c)).join(", ")}`]), ...(first === undefined ? [] : [first])],
     next,
   );
   const json = {
-    schema: "rewa.rewrite-start/1", name: plan.name, to: plan.to, out: plan.out, packages: plan.packages.length, waves: plan.waves, languages: plan.languages, functions: units,
-    unread: plan.unread, missing: f.missing.map((m) => ({ toolchain: m.toolchain, hint: m.installHint })), notInstalled: f.libraries, stays, assets: plan.assets,
+    schema: "rewa.rewrite-start/1", name: plan.name, to: plan.to, out: plan.out, packages: plan.packages.length, waves: plan.waves, ...(plan.folders === undefined ? {} : { folders: plan.folders }), added: f.added.length, languages: plan.languages, functions: units,
+    unread: plan.unread, missing: f.missing.map((m) => ({ toolchain: m.toolchain, hint: m.installHint })), notInstalled: f.libraries, stays, assets: plan.assets, links: f.map.links.length, unknown: f.map.unknown,
     parts: checks.map(({ part, kind, file, exists }) => ({ name: part.name, kind: part.kind, check: kind ?? null, file: file ?? null, exists })), created: f.created, next: next.at(-1)!.replace(/^Next: /, ""),
   };
   return { exitCode: 0, text, json };
@@ -244,31 +288,70 @@ function folderOf(project: Project): (path: string) => string | undefined {
   return (path) => own(path) ?? ((d) => (d.length > same + 1 ? d.slice(0, same + 1).join("/") : undefined))(path.split("/"));
 }
 
-/** What a project of many days gets instead of a list of packages: its parts, and the one to begin with. */
-function largeProject(ctx: CommandContext, r: Rewrite, project: Project): string[] {
-  const { plan } = r;
+/** How a system of several programs is replaced: one after the other. */
+function servicesOf(r: Rewrite): string[] {
+  const { services = [] } = r.plan;
+  if (services.length === 0) return [];
+  return [
+    `${services.length} programs, one after the other: ${few(services.map((s) => `${s.name} (${languageName(s.language)}, ${count(s.packages.length, "package")})`), 12)}.`,
+    "  When the packages of one are done, start its new program in place of the old one. The others stay as they are.",
+  ];
+}
+
+interface Region {
+  dir: string;
+  lines: number;
+  tests: number;
+  /** Other parts whose code it uses. */
+  uses: number;
+}
+
+/** The parts of a large project, the largest first. */
+function regions(project: Project, to: string): Region[] {
   const partOf = folderOf(project);
   const lines = new Map<string, number>();
   const used = new Map<string, Set<string>>();
   for (const f of project.files) {
     const own = partOf(f.path);
-    if (own === undefined || f.language === plan.to) continue;
+    if (own === undefined || f.language === to) continue;
     lines.set(own, (lines.get(own) ?? 0) + f.lines);
     const others = used.get(own) ?? new Set();
     for (const u of f.uses) if (partOf(u) !== own) others.add(partOf(u) ?? "the rest");
     used.set(own, others);
   }
-  const parts = [...lines].map(([part, n]) => ({ part, lines: n, uses: used.get(part)!.size })).sort((a, b) => b.lines - a.lines);
-  // The first part should not wait for another one, and should be worth the work.
-  const fits = parts.filter((p) => p.lines <= LARGE);
-  const best = fits.find((p) => p.uses === 0) ?? fits[0];
-  const again = (folder: string): string => command(ctx, r.root, `start --to ${plan.to} --only ${folder} --again`);
-  if (best === undefined) return ["This is a large project: a rewrite of all of it is many days of work for coding agents, also for several at once. Begin with one folder of it.", `Next: ${again("<folder>")}`];
+  const tests = new Map<string, number>();
+  for (const t of project.tests) {
+    const of = t.uses.map(partOf).find((p) => p !== undefined) ?? partOf(t.path);
+    if (of !== undefined) tests.set(of, (tests.get(of) ?? 0) + 1);
+  }
+  return [...lines].map(([dir, n]) => ({ dir, lines: n, tests: tests.get(dir) ?? 0, uses: used.get(dir)!.size })).sort((a, b) => b.lines - a.lines);
+}
+
+/** Lines of a first part: enough to learn from, and done soon. */
+const PILOT = { least: 500, most: 5_000 };
+
+/** The part to begin with: it waits for no other one, is small and has many tests. */
+function firstRegion(all: readonly Region[]): Region | undefined {
+  const fits = all.filter((p) => p.lines >= PILOT.least && p.lines <= LARGE);
+  const small = fits.filter((p) => p.uses === 0 && p.lines <= PILOT.most);
+  if (small.length > 0) return small.sort((a, b) => b.tests / b.lines - a.tests / a.lines || a.lines - b.lines)[0];
+  return fits.sort((a, b) => a.uses - b.uses || a.lines - b.lines)[0];
+}
+
+/** What a large project gets instead of a list of packages: its parts, and the one to begin with. */
+function largeProject(ctx: CommandContext, r: Rewrite, project: Project): string[] {
+  const all = regions(project, r.plan.to);
+  const best = firstRegion(all);
+  const begin = (folder: string): string => command(ctx, r.root, `start --to ${r.plan.to} --only ${folder}`);
+  const intro = "This is a large project. Begin with one small part: it shows how long the work takes and which rules the others need.";
+  if (best === undefined) return [intro, `Next: ${begin("<folder>")}`];
+  const tests = (p: Region): string => (p.tests === 0 ? "no tests" : count(p.tests, "test file"));
+  const uses = (p: Region): string => `uses ${p.uses === 0 ? "no other part" : count(p.uses, "other part")}`;
   return [
-    "This is a large project: a rewrite of all of it is many days of work for coding agents, also for several at once. Begin with one part:",
-    ...parts.slice(0, 12).map((p) => `  ${p.part}   ${count(p.lines, "line")}, uses ${p.uses === 0 ? "no other part" : count(p.uses, "other part")}`),
-    ...(parts.length > 12 ? [`  and ${count(parts.length - 12, "smaller part")}`] : []),
-    `${best.part} is a good first one: ${best.uses === 0 ? "it needs no other part" : "it is small enough"}. To rewrite everything nevertheless: ${command(ctx, r.root, "next")}`,
-    `Next: ${again(best.part)}`,
+    intro,
+    ...all.slice(0, 12).map((p) => `  ${p.dir}   ${count(p.lines, "line")}, ${tests(p)}, ${uses(p)}`),
+    ...(all.length > 12 ? [`  and ${count(all.length - 12, "smaller part")}`] : []),
+    `${best.dir} is a good first one: it ${uses(best)}, has ${count(best.lines, "line")} and ${tests(best)}. To rewrite everything at once nevertheless: ${command(ctx, r.root, "next")}`,
+    `Next: ${begin(best.dir)}`,
   ];
 }

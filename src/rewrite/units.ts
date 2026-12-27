@@ -4,7 +4,7 @@
 // stores the names in the plan and the declarations beside it.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join, posix, resolve, sep } from "node:path";
+import { basename, join, posix, resolve, sep } from "node:path";
 import type { DefaultRegistry } from "../adapters/index.js";
 import { KitBuildError, inCase, nameOfFile } from "../adapters/lang/kit.js";
 import { isOpen } from "../adapters/lang/learn.js";
@@ -16,6 +16,7 @@ import { inParallel } from "../engine/parallel.js";
 import type { UnitRef } from "../engine/types.js";
 import { languageName } from "../toolkit-cli/languages.js";
 import { lacks } from "./libraries.js";
+import { eachModule, inModules, modulesOf } from "./modules.js";
 import { type Plan, type PlannedPackage, type PlannedUnit, type Rewrite, type Uncalled, locked, readJson, writeJson } from "./state.js";
 
 /** Languages that REWA reads file by file, so a folder of the project can be read without the rest. */
@@ -23,44 +24,65 @@ const BY_FILE = new Set(["typescript", "javascript", "python"]);
 /** Languages in which only a run of the original may tell which functions there are, or what they take. */
 const RUNS = new Set(["javascript", "python", "php", "ruby", "csharp"]);
 
+/** What a reader says about a module that is only a program: no code from outside can call its functions. */
+const NOTHING_TO_CALL = /has no package with an exported function outside main|^expected src\/lib\.rs in a Cargo package|^no public function in /;
+
+/** Functions that could not be listed, with the reason. `dir`: the folder of their module, when that is not the project itself. */
+export interface Unread {
+  language: string;
+  dir?: string;
+  why: string;
+}
+
 export interface Found {
   units: UnitRef[];
   uncalled: (UnitRef & { reason: string })[];
-  /** Languages whose functions could not be listed, with the reason. */
-  unread: { language: string; why: string }[];
+  unread: (Unread & { packages: string[] })[];
+  /** The folder in which the functions of a package were found, by its id, when that is not the project itself. */
+  modules: Map<string, string>;
 }
 
 /**
  * The functions of these packages, as far as REWA can read their languages here. `from`: the folder that holds
- * their files, for languages that need not be read as a whole.
+ * their files, for languages that are read file by file. `whole`: read a language of one program from the project first.
+ * `among`: every package of the plan, when these are only some.
  */
-export async function findUnits(registry: DefaultRegistry, root: string, to: string, packages: readonly PlannedPackage[], o: { approved: boolean; from?: string }): Promise<Found> {
-  const out: Found = { units: [], uncalled: [], unread: [] };
+export async function findUnits(registry: DefaultRegistry, root: string, to: string, packages: readonly PlannedPackage[], o: { approved: boolean; from?: string; whole?: boolean; among?: readonly PlannedPackage[] }): Promise<Found> {
+  const out: Found = { units: [], uncalled: [], unread: [], modules: new Map() };
   /** TypeScript and JavaScript have one reader, which reads both. */
   const read = new Map<string, Pick<Found, "units" | "uncalled">>();
   for (const language of new Set(packages.map((p) => p.language))) {
     const pair = `${language}->${to}`;
+    const own = packages.filter((p) => p.language === language && p.part !== "outline");
+    const unread = (why: string, of = own, dir = ""): void => void out.unread.push({ language, ...(dir === "" ? {} : { dir }), why, packages: of.map((p) => p.id) });
     if (!registry.has(pair)) {
-      out.unread.push({ language, why: `REWA cannot call ${languageName(language)} functions yet` });
+      unread(`REWA cannot call ${languageName(language)} functions yet`);
       continue;
     }
     const source = registry.get(pair).source();
     if (source.listingRuns && !o.approved) {
-      out.unread.push({ language, why: "listing them loads the files, which runs code in them. Allow it with --approve" });
+      unread("listing them loads the files, which runs code in them. Allow it with --approve");
       continue;
     }
-    const files = new Set(packages.filter((p) => p.language === language && p.part !== "outline").flatMap((p) => p.files.map((f) => f.path)));
-    const base = BY_FILE.has(language) ? (o.from ?? "") : "";
     const reader = language === "javascript" ? "typescript" : language;
+    const list = async (dir: string): Promise<Pick<Found, "units" | "uncalled">> => {
+      const key = `${reader}|${dir}`;
+      const all = read.get(key) ?? { units: await source.discoverUnits(join(root, dir)), uncalled: (await source.leftOut?.(join(root, dir))) ?? [] };
+      read.set(key, all);
+      return all;
+    };
+    const byFile = BY_FILE.has(language);
+    const modules = byFile ? [{ dirs: [o.from ?? ""], packages: own }] : modulesOf(root, language, own, o.among ?? packages, o.whole !== false);
     try {
-      const all = read.get(reader) ?? { units: await source.discoverUnits(join(root, base)), uncalled: (await source.leftOut?.(join(root, base))) ?? [] };
-      read.set(reader, all);
-      const own = <U extends UnitRef>(units: readonly U[]): U[] => units.map((u) => ({ ...u, file: posix.join(base, u.file) })).filter((u) => files.has(u.file));
-      const [units, uncalled] = [own(all.units), own(all.uncalled)];
-      out.units.push(...units);
-      out.uncalled.push(...uncalled);
-    } catch (error) {
-      out.unread.push({ language, why: firstProblem((error as Error).message, root) });
+      const failed = await eachModule(modules, async (dir, of) => {
+        const { units, uncalled } = await list(dir);
+        const files = new Set(of.flatMap((p) => p.files.map((f) => f.path)));
+        const inside = <U extends UnitRef>(all: readonly U[]): U[] => all.map((u) => ({ ...u, file: posix.join(dir, u.file) })).filter((u) => files.has(u.file));
+        out.units.push(...inside(units));
+        out.uncalled.push(...inside(uncalled));
+        if (dir !== "" && !byFile) for (const p of of) out.modules.set(p.id, dir);
+      });
+      for (const f of failed) if (!NOTHING_TO_CALL.test(f.error.message.trim())) unread(firstProblem(f.error.message, root), f.packages, byFile ? "" : f.dir);
     } finally {
       source.dispose?.();
     }
@@ -74,39 +96,57 @@ export async function findUnits(registry: DefaultRegistry, root: string, to: str
  */
 export async function findLater(registry: DefaultRegistry, r: Rewrite, p: PlannedPackage, approved: boolean): Promise<string | undefined> {
   if (p.units !== undefined || p.part === "outline") return undefined;
-  const byFile = BY_FILE.has(p.language);
-  const of = byFile ? [p] : r.plan.packages.filter((x) => x.language === p.language && x.part !== "outline");
-  const folders = p.files.map((f) => posix.dirname(f.path));
-  const from = byFile && folders.every((d) => d === folders[0]) && folders[0] !== "." ? folders[0] : undefined;
-  const found = await findUnits(registry, r.root, r.plan.to, of, { approved, ...(from === undefined ? {} : { from }) });
-  if (found.unread.length > 0) return found.unread[0]!.why;
+  const { of, ...way } = readTogether(r, p);
+  const found = await findUnits(registry, r.root, r.plan.to, of, { approved, among: r.plan.packages, ...way });
+  const why = found.unread.find((u) => u.packages.includes(p.id))?.why;
+  if (why !== undefined) return why;
   const path = join(r.dir, "units.json");
   await locked(r.dir, () => {
     // Another agent may have done the same meanwhile: the first names stay.
-    const known = existsSync(path) ? readJson<Record<string, Pick<PlannedPackage, "units" | "uncalled">>>(path) : {};
+    const known = existsSync(path) ? readJson<Record<string, Pick<PlannedPackage, "units" | "uncalled" | "module">>>(path) : {};
     for (const x of r.plan.packages) Object.assign(x, known[x.id]);
-    assignUnits(r.plan, r.root, found, of);
-    for (const x of of) known[x.id] = { units: x.units, uncalled: x.uncalled };
+    const read = of.filter((x) => !found.unread.some((u) => u.packages.includes(x.id)));
+    assignUnits(r.plan, r.root, found, read);
+    for (const x of read) known[x.id] = { units: x.units, uncalled: x.uncalled, module: x.module };
     writeJson(path, known);
   });
   return undefined;
 }
 
+/** The packages whose functions are found together with those of `p`, and from where. */
+function readTogether(r: Rewrite, p: PlannedPackage): { of: PlannedPackage[]; from?: string; whole?: boolean } {
+  if (BY_FILE.has(p.language)) {
+    const folders = p.files.map((f) => posix.dirname(f.path));
+    return { of: [p], ...(folders.every((d) => d === folders[0]) && folders[0] !== "." ? { from: folders[0]! } : {}) };
+  }
+  const unknown = r.plan.packages.filter((x) => x.language === p.language && x.part !== "outline" && x.units === undefined);
+  // `start` tried all of them as one program. In a very large project it left them out: then only the module of this one is read.
+  if (r.plan.unread.some((u) => u.language === p.language)) return { of: unknown };
+  const [own] = modulesOf(r.root, p.language, unknown, r.plan.packages, false).filter((m) => m.packages.includes(p));
+  return { of: own!.packages, whole: false };
+}
+
 /** The line of a compiler's or runtime's output that says what is wrong, with paths from the project on. */
 function firstProblem(output: string, root: string): string {
   const lines = output.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
-  return (lines.find((l) => /\berror\b/i.test(l)) ?? lines[0] ?? "it does not load here").replaceAll(resolve(root) + sep, "").replaceAll("\\", "/").slice(0, 300);
+  // Some tools name a file from the folder beside the project: `../project/src/a.go`.
+  const beside = new RegExp(`(?<![\\w/])\\.\\./${basename(resolve(root)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`, "g");
+  return (lines.find((l) => /\berror\b/i.test(l)) ?? lines[0] ?? "it does not load here").replaceAll(resolve(root) + sep, "").replaceAll("\\", "/").replace(beside, "").replace(/; to add it:$/, "").slice(0, 300);
 }
 
-/** What lets REWA read an original that needs libraries. */
-const LIBRARIES: Readonly<Record<string, string>> = {
-  java: "Most often its libraries are missing: put their jars into target/dependency (`mvn dependency:copy-dependencies`) or name them in REWA_CLASSPATH. ",
-  kotlin: "Most often its libraries are missing: put their jars into target/dependency or name them in REWA_CLASSPATH. ",
-  go: "Most often its modules are missing: run `go mod download`. ",
-  php: "Most often its libraries are missing: run `composer install`. ",
-  ruby: "Most often its libraries are missing: run `bundle install`. ",
+/** What lets REWA read an original whose libraries are missing, and how its compiler or runtime says that they are. */
+const LIBRARIES: Readonly<Record<string, { missing: RegExp; help: (where: string) => string }>> = {
+  java: { missing: /package \S+ does not exist|cannot (?:find symbol|access)/, help: (where) => `Its libraries are missing: put their jars into target/dependency${where} (\`mvn dependency:copy-dependencies\`) or name them in REWA_CLASSPATH. ` },
+  kotlin: { missing: /unresolved reference|cannot access/i, help: (where) => `Its libraries are missing: put their jars into target/dependency${where} or name them in REWA_CLASSPATH. ` },
+  go: { missing: /no required module provides|missing go\.sum entry|cannot find module|module lookup disabled/, help: (where) => `Its modules are missing: run \`go mod download\`${where}. ` },
+  php: { missing: /(?:class|interface|trait|function)\b.*\bnot found|undefined function/i, help: (where) => `Its libraries are missing: run \`composer install\`${where}. ` },
+  ruby: { missing: /cannot load such file|uninitialized constant/, help: (where) => `Its libraries are missing: run \`bundle install\`${where}. ` },
 };
-export const readable = (language: string): string => LIBRARIES[language] ?? "";
+/** What helps when the functions of a language could not be read for this reason. `dir`: the folder of the module. */
+export function readable(language: string, why: string, dir?: string): string {
+  const libraries = LIBRARIES[language];
+  return libraries?.missing.test(why) === true ? libraries.help(dir === undefined ? "" : ` in ${dir}`) : "";
+}
 
 const lastName = (symbol: string): string => symbol.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-1)!;
 const plain = (name: string): string => name.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
@@ -115,7 +155,7 @@ const plain = (name: string): string => name.replace(/[^\p{L}\p{N}]/gu, "").toLo
  * Gives these packages their functions, each with its name in the port where that is not its own: a default export
  * needs one, and so does the second function of the same name in a file. Go counts all files of a folder as one.
  */
-export function assignUnits(plan: Plan, root: string, found: Pick<Found, "units" | "uncalled">, packages: readonly PlannedPackage[]): void {
+export function assignUnits(plan: Plan, root: string, found: Pick<Found, "units" | "uncalled"> & Partial<Found>, packages: readonly PlannedPackage[]): void {
   const scope = (p: PlannedPackage, unit: UnitRef): string => {
     const to = p.files.find((f) => f.path === unit.file)!.to;
     return plan.to === "go" ? posix.dirname(to) : plan.to === "c" ? "" : to;
@@ -130,6 +170,8 @@ export function assignUnits(plan: Plan, root: string, found: Pick<Found, "units"
   for (const p of packages) {
     // The bodies come with the packages after an outline.
     if (p.units !== undefined || p.part === "outline") continue;
+    const module = found.modules?.get(p.id);
+    if (module !== undefined) p.module = module;
     p.units = p.files.flatMap((f) => units.get(f.path) ?? []).map((u): PlannedUnit => {
       const own = lastName(u.symbol === "default" ? defaultName(readFileSync(join(root, u.file), "utf8"), u.file) : u.symbol);
       const owner = u.symbol.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-2) ?? nameOfFile(u.file);
@@ -198,7 +240,7 @@ export async function declarations(pair: AdapterPair, r: Rewrite, p: PlannedPack
   const kept = new Map((existsSync(path) ? readJson<Declared[]>(path) : []).filter((d) => !run || d.undeclared === undefined).map((d) => [`${d.unit.file}#${d.unit.symbol}`, d]));
   const units = p.units ?? [];
   if (units.every((u) => kept.has(`${u.file}#${u.symbol}`))) return [...kept.values()];
-  const source = pair.source();
+  const source = inModules(pair.source(), r.plan, p.language);
   let near: Source[] | undefined;
   const others = (): Source[] => (near ??= around(r, p));
   let rows: Declared[];

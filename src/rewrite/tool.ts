@@ -20,11 +20,17 @@ export interface RewriteArgs extends Partial<StartArgs>, BriefArgs {
   action: "start" | "next" | "brief" | "check" | "status" | "note" | "block";
   /** `check`: the whole port and the finished program. */
   all?: boolean;
+  /** `check` with `all`: also what has not changed since an earlier check. */
+  fresh?: boolean;
   /** `next`: how many packages it names. */
   count?: number;
   /** `note`. */
   text?: string;
-  /** `block`. */
+  /** `note`: the package whose writer tells this to the writers of the packages that use it. */
+  for?: string;
+  /** `note`: a route, a command or an option that nobody has to compare. */
+  skip?: string;
+  /** `block`, and `note` with `skip`. */
   why?: string;
 }
 

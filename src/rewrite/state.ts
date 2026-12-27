@@ -12,6 +12,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import type { UnitRef } from "../engine/types.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { closest } from "../toolkit-cli/suggest.js";
+import type { Kind } from "./patterns.js";
 import type { RewritePlan, WorkPackage } from "./plan.js";
 
 export const HOME = ".rewa/rewrite";
@@ -66,6 +67,10 @@ export interface PackageState {
   unchecked: Uncalled[];
   /** Why it is blocked, or what the last check found. */
   reason?: string;
+  /** In which ways its answers were wrong in any check, also after the repair. */
+  kinds?: Kind[];
+  /** What its writer tells the writers of the packages that use it, one sentence each. */
+  told?: string[];
   /** When the check began whose result this is. */
   checked?: string;
   /** Digest of its files at the last good check, and the size and time each one had then: files that still have these need no reading. */

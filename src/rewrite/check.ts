@@ -18,8 +18,9 @@ import { paint } from "../ui.js";
 import { type Answer, briefCommand, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
 import { buildPort, compareFunctions, unwritten } from "./compare.js";
 import { howToInstall, lacks } from "./libraries.js";
+import { kindsOf, repeated } from "./patterns.js";
 import { type Stage, type Staged, fillStage, keepGood, leaveStage, linked, ownership, planned, stageFiles, takeStage, usable, writeModuleLists } from "./port.js";
-import { standings } from "./progress.js";
+import { sameMistakes, standings } from "./progress.js";
 import { declareAll } from "./start.js";
 import { type PackageState, type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, packageOf, readState, replaceFile } from "./state.js";
 import { type Declared, declarations, findLater, plainReason } from "./units.js";
@@ -209,10 +210,10 @@ async function store(ctx: CommandContext, r: Rewrite, p: PlannedPackage, c: Chec
   const text = good
     ? paragraphs(
         [...passed(p, found, facts), ...without(c.left, p)],
-        [`${done} of ${count(now.length, "package")} done.${opened.length === 0 ? "" : ` ${opened.length === 1 ? "1 package can start" : `${opened.length} packages can start`} now: ${few(opened.map((x) => x.id), 8)}`}`, ...(older.length === 0 ? [] : [`${few(older)} ${older.length === 1 ? "was" : "were"} checked with an earlier version of ${p.id}. Check again: ${checkCommand(ctx, r, { id: older[0]! })}`])],
+        [`${done} of ${count(now.length, "package")} done.${opened.length === 0 ? "" : ` ${opened.length === 1 ? "1 package can start" : `${opened.length} packages can start`} now: ${few(opened.map((x) => x.id), 8)}`}`, ...(older.length === 0 ? [] : [`${few(older)} ${older.length === 1 ? "was" : "were"} checked with an earlier version of ${p.id}. Check again: ${checkCommand(ctx, r, { id: older[0]! })}`]), ...(p.usedBy.length === 0 || p.part === "outline" || state[p.id]!.told !== undefined ? [] : [`What the writers of ${few(p.usedBy, 3)} cannot see in its declarations: ${command(ctx, r.root, `note --for ${p.id} "<one sentence>"`)}`])],
         [`Next: ${next}`],
       )
-    : failure(found, facts, report, next, without(c.left, p));
+    : failure(found, facts, report, next, [...without(c.left, p), ...sameMistakes(ctx, r, repeated(r, state).filter((m) => m.packages.includes(p.id)))]);
   return {
     exitCode: good ? 0 : 1,
     text,
@@ -232,7 +233,8 @@ export function settle(r: Rewrite, p: PlannedPackage, state: State, c: Pick<Chec
   const failing = found.gate.units.filter((u) => u.verdict !== "parity");
   const kept = good || (found.compiles && s.hash === undefined) ? keepGood(r, p, c.stage.port, c.own) : undefined;
   const { reason, by, since, ...rest } = s;
-  const now: PackageState = { ...rest, at: new Date().toISOString(), checked: c.began, functions: found.gate.units.length, cases: found.gate.units.reduce((n, u) => n + u.cases, 0), differs: failing.map((u) => u.api), unchecked: found.unchecked };
+  const kinds = [...new Set([...(s.kinds ?? []), ...kindsOf(failing.flatMap((u) => u.examples ?? []))])];
+  const now: PackageState = { ...rest, ...(kinds.length === 0 ? {} : { kinds }), at: new Date().toISOString(), checked: c.began, functions: found.gate.units.length, cases: found.gate.units.reduce((n, u) => n + u.cases, 0), differs: failing.map((u) => u.api), unchecked: found.unchecked };
   if (good) state[p.id] = { ...now, status: found.status, tries: 0, ...kept };
   else {
     const status = s.status === "blocked" ? "blocked" : "differs";

@@ -117,7 +117,7 @@ describe("the check of a package", () => {
     expect(a.text).toContain(`Every differing call: ${HOME}/checks/round/report.md`);
     expect(at.read(`${HOME}/checks/round/report.md`)).toContain("round(-");
     expect(existsSync(join(at.root, HOME, "checks/round/build.txt"))).toBe(false);
-    expect(at.state().round).toMatchObject({ status: "differs", tries: 1, functions: 1, differs: ["round"], reason: "1 of 1 function differs" });
+    expect(at.state().round).toMatchObject({ status: "differs", tries: 1, functions: 1, differs: ["round"], reason: "1 of 1 function differs", kinds: ["rounding"] });
     expect(json(a)).toMatchObject({ schema: "rewa.rewrite-check/1", package: "round", decision: "failed", tries: 1 });
     // It compiles, so whoever needs it can go on.
     expect(json(await at.rewa("next")).packages.map((p: Json) => p.package)).toEqual(["sum"]);
@@ -129,6 +129,7 @@ describe("the check of a package", () => {
     expect(a.exitCode, a.text).toBe(0);
     expect(a.text).toMatch(/✓ round passed: round matches the original in \d+ calls, [\d.]+ s\./);
     expect(a.text).toContain("1 of 3 packages done. 1 package can start now: sum");
+    expect(a.text).toContain('What the writers of sum cannot see in its declarations: rewa rewrite note --for round "<one sentence>"');
     expect(a.text.trimEnd().split("\n").at(-1)).toBe("Next: round is done, so its writer stops here. Whoever leads the rewrite goes on with rewa rewrite next");
     expect(at.state().round).toMatchObject({ status: "passed", tries: 0, functions: 1, differs: [] });
     expect(at.state().round!.by).toBeUndefined();

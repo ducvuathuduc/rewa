@@ -14,6 +14,7 @@ import type { CommandContext } from "../toolkit-cli/command.js";
 import type { ProgressLine } from "../toolkit-cli/gate-progress.js";
 import { checkToolchains, loadRunConfigFile, openRunSandbox, reportFiles, requireWrites, sourceCommit } from "../toolkit-cli/shared.js";
 import { lacks } from "./libraries.js";
+import { inModules } from "./modules.js";
 import type { PlannedPackage, Rewrite } from "./state.js";
 import { TARGETS, plainBuild } from "./targets.js";
 import { type Declared, NO_ANSWER } from "./units.js";
@@ -66,7 +67,7 @@ export async function compareFunctions(ctx: CommandContext, r: Rewrite, pair: Ad
     {
       repoRoot: r.root,
       portDir: dir,
-      pair: { ...pair, target: () => port(pair.target(), inPort, whole) },
+      pair: { ...pair, source: () => inModules(pair.source(), r.plan, pair.sourceLang), target: () => port(pair.target(), inPort, whole) },
       commit: sourceCommit(r.root),
       toolchain,
       keyValues,

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ducvuathuduc/twinport/schemas/rewa.contract-1.json",
+  "$id": "https://github.com/ducvuathuduc/rewa/schemas/rewa.contract-1.json",
   "title": "REWA behavior Contract (rewa.contract/1)",
   "description": "Every required behavior of a rewrite, with an ID and an Oracle. The REWA CLI validates the same shape with zod (src/rewa/contract.ts) and reports each violation as a JSON pointer with exit code 2.",
   "type": "object",

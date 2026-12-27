@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0-beta.3 (unreleased)
+
+### Changed
+
+- The repository is now `https://github.com/ducvuathuduc/rewa`. Old links lead there.
+
+### Fixed
+
+- A right port could be refused when a page of the original holds a random id behind a slash, and the first ids had neither `-` nor `_`.
+
 ## 0.3.0-beta.2
 
 [How to upgrade](docs/upgrade.md)

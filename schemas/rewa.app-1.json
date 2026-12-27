@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ducvuathuduc/twinport/schemas/rewa.app-1.json",
+  "$id": "https://github.com/ducvuathuduc/rewa/schemas/rewa.app-1.json",
   "title": "REWA app configuration (rewa.app/1)",
   "description": "Read by `rewa app record` and `rewa app replay` (src/rewa/app/config.ts). Every path is relative to the folder of this file and must stay inside it.",
   "type": "object",

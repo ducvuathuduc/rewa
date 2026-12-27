@@ -109,10 +109,10 @@ The repository also holds plugins with the skills `rewa-port` and `rewa-gate` an
 
 | Client | Install |
 | --- | --- |
-| Claude Code | `/plugin marketplace add ducvuathuduc/twinport`, then install `rewa` |
+| Claude Code | `/plugin marketplace add ducvuathuduc/rewa`, then install `rewa` |
 | Codex | the folder `plugins/codex` |
 | Cursor | the folder `plugins/cursor` |
-| Gemini CLI | `gemini extensions install https://github.com/ducvuathuduc/twinport` (not run) |
+| Gemini CLI | `gemini extensions install https://github.com/ducvuathuduc/rewa` (not run) |
 
 ## Check a Go port after each edit
 

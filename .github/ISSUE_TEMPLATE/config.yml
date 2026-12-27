@@ -4,5 +4,5 @@ contact_links:
     url: https://rewriteanything.tech/docs/getting-started/
     about: How to start, every command and the limits
   - name: Report a vulnerability in private
-    url: https://github.com/ducvuathuduc/twinport/security/advisories/new
+    url: https://github.com/ducvuathuduc/rewa/security/advisories/new
     about: Never in a public issue

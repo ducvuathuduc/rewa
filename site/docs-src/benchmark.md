@@ -5,7 +5,7 @@ summary: How often the check stops a wrong port and accepts a right one, how it 
 
 # Benchmarks
 
-The numbers on this page come from result files in the [repository](https://github.com/ducvuathuduc/twinport/tree/HEAD/bench). Each part names its folder and its limits.
+The numbers on this page come from result files in the [repository](https://github.com/ducvuathuduc/rewa/tree/HEAD/bench). Each part names its folder and its limits.
 
 ## Ten real projects, rewritten in Rust
 

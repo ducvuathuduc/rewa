@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Report it in private: [open a security report](https://github.com/ducvuathuduc/twinport/security/advisories/new). Do not open a public issue for it.
+Report it in private: [open a security report](https://github.com/ducvuathuduc/rewa/security/advisories/new). Do not open a public issue for it.
 
 Say which version you use, which command you ran, what happened and what you expected. When a key is part of the problem, say where it appeared. Never paste the key itself.
 

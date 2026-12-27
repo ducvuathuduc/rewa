@@ -23,7 +23,7 @@ describe("MCP Registry server.json", () => {
     expect(server.version).toBe(pkg.version);
     expect(server.description.length).toBeGreaterThan(0);
     expect(server.description.length).toBeLessThanOrEqual(100);
-    expect(server.repository).toEqual({ url: "https://github.com/ducvuathuduc/twinport", source: "github" });
+    expect(server.repository).toEqual({ url: "https://github.com/ducvuathuduc/rewa", source: "github" });
   });
 
   it("launches the npm package over stdio with the mcp argument", () => {

@@ -8,7 +8,7 @@
 
 REWA splits the project, and your agent gives each part to a sub-agent. Each part runs on the same inputs as the original. REWA shows the exact call that differs, the original answer and the port answer.
 
-[![GitHub stars](https://img.shields.io/github/stars/ducvuathuduc/twinport?style=flat-square&logo=github)](https://github.com/ducvuathuduc/twinport)
+[![GitHub stars](https://img.shields.io/github/stars/ducvuathuduc/rewa?style=flat-square&logo=github)](https://github.com/ducvuathuduc/rewa)
 [![Node.js runtime](https://img.shields.io/badge/node-22%2B-333333?style=flat-square)](#install)
 [![MIT license](https://img.shields.io/badge/license-MIT-414141?style=flat-square)](LICENSE)
 [![Follow on X](https://img.shields.io/badge/X-%40vtech_studio-202020?style=flat-square)](https://x.com/vtech_studio)

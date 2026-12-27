@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions are welcome. The most useful one is an example where REWA is wrong: a port that passed and is not right, or a right port that was refused. [Open an issue](https://github.com/ducvuathuduc/twinport/issues/new/choose) with the two files, and it becomes a test.
+Contributions are welcome. The most useful one is an example where REWA is wrong: a port that passed and is not right, or a right port that was refused. [Open an issue](https://github.com/ducvuathuduc/rewa/issues/new/choose) with the two files, and it becomes a test.
 
 Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Report a vulnerability in private, as the [security policy](SECURITY.md) says.
 

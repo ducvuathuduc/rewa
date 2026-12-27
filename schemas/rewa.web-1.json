@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ducvuathuduc/twinport/schemas/rewa.web-1.json",
+  "$id": "https://github.com/ducvuathuduc/rewa/schemas/rewa.web-1.json",
   "title": "REWA web configuration (rewa.web/1)",
   "description": "Read by `rewa web record`, `rewa web check` and `rewa web verify` (src/rewa/web/config.ts). Every path is relative to the folder of this file and must stay inside it.",
   "type": "object",

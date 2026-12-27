@@ -143,7 +143,7 @@ export function renderResults(md: string, entries: EvidenceEntry[]): string {
   if (rows.length === 0) throw new Error("ab-table.md has no AB table rows");
   const out: string[] = [
     `    <p class="ab-caption">${escHtml(abCaption(rows))}</p>`,
-    `    <p class="ab-source">Source: <a href="https://github.com/ducvuathuduc/twinport/blob/master/docs/evidence/ab-table.md">docs/evidence/ab-table.md</a>. Each run directory is under <a href="https://github.com/ducvuathuduc/twinport/tree/master/docs/evidence">docs/evidence</a>.</p>`,
+    `    <p class="ab-source">Source: <a href="https://github.com/ducvuathuduc/rewa/blob/master/docs/evidence/ab-table.md">docs/evidence/ab-table.md</a>. Each run directory is under <a href="https://github.com/ducvuathuduc/rewa/tree/master/docs/evidence">docs/evidence</a>.</p>`,
   ];
   let header: string[] | null = null;
   const close = (): void => {

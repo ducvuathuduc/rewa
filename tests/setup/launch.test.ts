@@ -23,6 +23,10 @@ test("npm cache setup records a release tarball instead of a temporary binary pa
     expect(launch).toEqual({
       command: process.execPath, args: [cli, "exec", "--yes", "--ignore-scripts", "--package=" + original, "--", "rewa-mcp"],
     });
+    // The repository has a new name, and packages from before still name the old one.
+    const renamed = original.replace("twinport", "rewa");
+    write(renamed);
+    expect(mcpLaunch({ npm_execpath: cli }, installed).args).toContain("--package=" + renamed);
     write("file:../a folder/rewa.tgz");
     expect(mcpLaunch({ npm_execpath: cli }, installed).args).toContain("--package=" + join(root, "_npx", "a folder", "rewa.tgz"));
     write("https://example.com/rewa.tgz?token=private");

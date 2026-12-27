@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/ducvuathuduc/twinport/schemas/rewa.web-flows-1.json",
+  "$id": "https://github.com/ducvuathuduc/rewa/schemas/rewa.web-flows-1.json",
   "title": "REWA web flows (rewa.web-flows/1)",
   "description": "Declarative browser flows read by `rewa web` (src/rewa/web/config.ts). A flow whose last step is not a snapshot gets a final checkpoint named end.",
   "type": "object",

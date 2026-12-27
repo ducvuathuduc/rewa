@@ -9,7 +9,7 @@
     "twinport-mcp": "dist/mcp/main.js"
   },
   "bugs": {
-    "url": "https://github.com/ducvuathuduc/twinport/issues"
+    "url": "https://github.com/ducvuathuduc/rewa/issues"
   },
   "dependencies": {
     "@lezer/cpp": "1.1.6",
@@ -125,7 +125,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ducvuathuduc/twinport.git"
+    "url": "git+https://github.com/ducvuathuduc/rewa.git"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

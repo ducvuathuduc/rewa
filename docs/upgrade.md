@@ -93,7 +93,7 @@ Some right ports that beta.2 reported as different pass now. This applies when a
 
 ### 8. Change old addresses
 
-The repository moved to `https://github.com/ducvuathuduc/twinport`. Update plugin sources, submodules and links that use the old address.
+The repository moved to `https://github.com/ducvuathuduc/rewa`. Update plugin sources, submodules and links that use the old address.
 
 ## Go back
 

@@ -32,7 +32,7 @@ export function mcpLaunch(
       typeof version === "string" && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version) &&
       locked === "https://registry.npmjs.org/" + name + "/-/" + name + "-" + version + ".tgz") {
     spec = name + "@" + version;
-  } else if (typeof locked === "string" && /^https:\/\/github\.com\/ducvuathuduc\/twinport\/releases\/download\/[^/?#]+\/[^/?#]+\.tgz$/i.test(locked)) {
+  } else if (typeof locked === "string" && /^https:\/\/github\.com\/ducvuathuduc\/(?:rewa|twinport)\/releases\/download\/[^/?#]+\/[^/?#]+\.tgz$/i.test(locked)) {
     spec = locked;
   } else {
     throw new Error("cannot identify the cached REWA tarball. Run setup from a persistent install.");

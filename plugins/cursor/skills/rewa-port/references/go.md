@@ -14,6 +14,7 @@ rewa gate --repo <original> --port-dir <port> --approve
 - For an error name other than Error, declare var ErrRange = errors.New("...") at top level and panic(ErrRange) for RangeError, ErrType for TypeError. An error class of the program is a type of the same name with an Error method.
 - Pass a missing or null argument as a nil pointer, slice, map or interface.
 - If the original reads the clock or randomness, declare var Now = time.Now or var Rand *rand.Rand and use them.
+- Write float64(x * y) around a product that you add to or subtract from. On ARM processors, such as those of a Mac, Go joins both steps, and the last digit can differ.
 
 ## Types
 

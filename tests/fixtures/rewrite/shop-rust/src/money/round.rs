@@ -23,5 +23,7 @@ fn two_digits(value: f64) -> String {
         let text = format!("{value:e}");
         return text.replacen('e', "e+", 1);
     }
-    format!("{value:.2}")
+    // `format!` takes the even neighbour of an exact half, so such a value goes one step up first.
+    let half = value * 8.0 % 2.0 == 1.0;
+    format!("{:.2}", if half { value.next_up() } else { value })
 }

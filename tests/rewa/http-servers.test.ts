@@ -2,7 +2,7 @@
 // endless answers. The original is always the same small server; the port is
 // the same program in another mode, so it must pass.
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,7 +28,8 @@ const inMode = (MODE: string): { candidate: object } => ({ candidate: { env: { P
 const told = (r: HttpCheckResult): string[] => r.differences.map((d) => `${d.requests[0]}: ${d.part} ${d.place}`.trimEnd());
 
 beforeAll(() => {
-  work = mkdtempSync(join(tmpdir(), "rewa-http-servers-"));
+  // Windows may give the folder its short name, and a command names the real one.
+  work = realpathSync.native(mkdtempSync(join(tmpdir(), "rewa-http-servers-")));
 });
 afterAll(() => removeTemp(work));
 

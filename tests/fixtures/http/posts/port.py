@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import socketserver
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -177,5 +178,11 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = answer
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer asks the network for the name of the computer here, which takes half a minute on some Macs.
+        socketserver.TCPServer.server_bind(self)
+
+
 print("listening", flush=True)
-ThreadingHTTPServer(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()
+Server(("127.0.0.1", int(os.environ["PORT"])), Handler).serve_forever()

@@ -31,5 +31,17 @@
       "mutants": 20,
       "stopped": 19
     }
+  },
+  "rewrittenProjects": {
+    "from": "bench/rewritten-projects/results/2026-12-28.json",
+    "projects": 10,
+    "setups": 45,
+    "setupsThatMatch": 39,
+    "wholeChecksPassed": 2,
+    "commandsTimed": 10,
+    "fasterFrom": "3",
+    "fasterTo": "26",
+    "smallerFrom": "4",
+    "smallerTo": "55"
   }
 }

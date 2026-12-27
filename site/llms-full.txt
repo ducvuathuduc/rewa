@@ -1801,7 +1801,7 @@ A coding agent rewrote ten open-source programs in JavaScript and Python with RE
 | pyfiglet | 6 of 7 | differs | 5.8x faster | 4.0x less |
 | http-server | 16 of 20 | differs | 6.5x faster | 6.0x less |
 
-A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. It differs where the port has another result, or a shape that REWA cannot call yet.
+A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. It passes for 2 of the 10 projects. It differs where the port has another result, or a shape that REWA cannot call yet.
 
 After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and the check now tries many of them by itself.
 

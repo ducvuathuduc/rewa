@@ -4,6 +4,17 @@
  "rewa": "0.3.0-beta.2",
  "target": "rust",
  "computer": "12th Gen Intel(R) Core(TM) i7-12700H, 20 threads, 16 GB memory, Windows 11",
+ "summary": {
+  "projects": 10,
+  "setups": 45,
+  "setupsThatMatch": 39,
+  "wholeChecksPassed": 2,
+  "commandsTimed": 10,
+  "fasterFrom": "3",
+  "fasterTo": "26",
+  "smallerFrom": "4",
+  "smallerTo": "55"
+ },
  "projects": [
   {
    "name": "json-server",

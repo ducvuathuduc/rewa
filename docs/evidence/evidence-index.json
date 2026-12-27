@@ -3475,6 +3475,62 @@
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "rustMutants.summary.stopped"
+    },
+    {
+      "id": "rewa.projects.count",
+      "number": "10",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.projects"
+    },
+    {
+      "id": "rewa.projects.setups",
+      "number": "45",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.setups"
+    },
+    {
+      "id": "rewa.projects.setups-that-match",
+      "number": "39",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.setupsThatMatch"
+    },
+    {
+      "id": "rewa.projects.whole-checks-passed",
+      "number": "2",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.wholeChecksPassed"
+    },
+    {
+      "id": "rewa.projects.faster-from",
+      "number": "3",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.fasterFrom"
+    },
+    {
+      "id": "rewa.projects.faster-to",
+      "number": "26",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.fasterTo"
+    },
+    {
+      "id": "rewa.projects.smaller-from",
+      "number": "4",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.smallerFrom"
+    },
+    {
+      "id": "rewa.projects.smaller-to",
+      "number": "55",
+      "runId": "rewa-0.3.0",
+      "file": "rewa/measurements-0.3.0.json",
+      "field": "rewrittenProjects.smallerTo"
     }
   ]
 }

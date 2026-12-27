@@ -125,7 +125,15 @@
         <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg><div><h3>Stays on your computer</h3><p>No account, no upload, no tracking. Your code is compared where it already is.</p></div></li>
       </ul>
       <h2 id="results">Results</h2>
-      <p>We gave REWA right and wrong rewrites in every language pair it supports. It knows which are which.</p>
+      <p>A coding agent rewrote ten open-source programs in Rust with REWA, among them json-server, semver and httpbin.</p>
+      <dl class="facts">
+        <div><dt>programs rewritten and compared with the original</dt><dd>10<!--@rewa.projects.count--></dd></div>
+        <div><dt>times faster than the original, on the command line</dt><dd>3<!--@rewa.projects.faster-from-->–26<!--@rewa.projects.faster-to--></dd></div>
+        <div><dt>times smaller to ship</dt><dd>4<!--@rewa.projects.smaller-from-->–55<!--@rewa.projects.smaller-to--></dd></div>
+        <div><dt>ways to start or call them that match in every compared case, of 45<!--@rewa.projects.setups--></dt><dd>39<!--@rewa.projects.setups-that-match--></dd></div>
+      </dl>
+      <p><a href="docs/benchmark/">See each project, with what still differs</a></p>
+      <p>We also gave REWA right and wrong rewrites in every language pair it supports. It knows which are which.</p>
       <dl class="facts">
         <div><dt>language pairs, each tested with a right and a wrong rewrite</dt><dd>110<!--@rewa.matrix.pairs--></dd></div>
         <div><dt>right rewrites accepted, of 110<!--@rewa.matrix.pairs--></dt><dd>110<!--@rewa.matrix.right-passed--></dd></div>

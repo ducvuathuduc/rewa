@@ -12,7 +12,7 @@ rewa measure --config rewa.http.json
 
 ## Measure a server
 
-It checks the port first and refuses one that does not pass. Then it runs both servers in turn, ten times each:
+It checks the port first. Then it runs both servers in turn, ten times each:
 
 ```text
 ✓ Measured: 2.1x more requests per second, starts 3.9x faster, 2.6x less memory, 8.5x smaller to ship   67 s
@@ -42,7 +42,10 @@ For a pull request: .rewa/last/measure.md   Everything: .rewa/last/measure.json
 - Each number is the median of the runs. The brackets hold their spread.
 - REWA names a difference only when the two spreads do not touch.
 - "At least" and "not clear" stand where the server can do more than the load client asked for.
-- "Size to ship" counts the program, its packages and its runtime.
+- "Size to ship" counts the files that npm packs or pip installs, the packages they need, and the runtime. Tests, development tools and the port are not in it. The result names the folders.
+- "Mostly waiting" stands where the original waits for most of a request, such as for a timer or a disk. Such a number says nothing about speed.
+
+When a few requests differ, REWA measures the others, says so and exits with `1`. When more than half differ, it measures nothing.
 
 ## Get clear numbers
 

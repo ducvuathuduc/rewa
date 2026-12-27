@@ -110,11 +110,38 @@ Everything: .rewa/last/http.json   Receipt: .rewa/runs/http-20261227-040331-d9c6
 
 REWA sends each request to the original twice. A value that changes between the two runs, such as an id or a date, is compared only by its kind. The result lists these places.
 
-The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. `--extra 1000` sets another number, and `--extra 0` makes none.
+The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. REWA also tries forms that few people send, such as a broken `%` in the path or a doubled slash. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. `--extra 1000` sets another number, and `--extra 0` makes none.
 
 The answer shows up to five differences. Find all of them in `.rewa/last/http.json`.
 
 The check is incomplete, with exit code `3`, when every request ended with an error. Then no right answer was compared.
+
+A stack trace belongs to the language of a server. REWA leaves it out on both sides, compares the error with its message, and says so. A port that sends stack frames of the original's runtime gets a warning.
+
+## Start the server in several ways
+
+The options of a server change its answers. Name each way to start it under `variants` in `rewa.http.json`:
+
+```json
+"variants": [{ "name": "read-only", "args": ["--read-only"] }]
+```
+
+REWA starts both servers once more with these arguments. It sends the same requests, with fresh data. This port forgets the option:
+
+```text
+✗ 1 of 6 requests and 1 file differ   6.1 s
+
+✗ read-only: add   POST /
+    status   original 403 {"error":"read only"}, port 201 {"count":1}
+✗ the files
+    file data/count (session read-only) line 1   original 0, port 1
+
+Both servers were also started in these ways:
+    read-only   --read-only   2 of 3 requests match
+```
+
+- `args` stands behind the command of both servers. `env` adds variables.
+- `requests` names a file with the requests of this variant. Without it, the variant gets the requests of the configuration.
 
 ## Let REWA write the requests
 
@@ -194,6 +221,7 @@ REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Serv
 | --- | --- |
 | `headers` | Headers that go with every request. A request can name its own value. |
 | `outgoing` | Other services that both servers ask, each with its real address. |
+| `variants` | Other ways to start both servers, each with a name and with `args`, `env` or both. |
 | `passEnv` | Names variables of your shell that both servers get. Without it, they get `PATH` and a few others only. |
 | `ready` | The path that REWA asks until a server answers. Default: `/`. |
 | `port`, for one side | The port of a server that cannot take another one. |

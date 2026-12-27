@@ -86,6 +86,27 @@ A writer that is stuck names the reason, and the others go on:
 rewa rewrite block round --why "needs the exchange rates of the bank"
 ```
 
+## Classes
+
+For a TypeScript or Python project that goes to Rust, REWA compares the methods of classes too. It makes an object, calls other methods first, and compares the answer and what the object shows after it.
+
+The brief shows each class once:
+
+```text
+REWA calls 4 methods and compares each with the original.
+  rust/src/lru.rs
+    impl LruCache {
+      pub fn new(max: f64) -> LruCache
+      pub fn size(&self) -> f64
+      pub fn get(&mut self, key: &str) -> Option<f64>
+      pub fn set(&mut self, key: &str, value: f64)
+      pub fn delete(&mut self, key: &str) -> bool
+      pub fn keys(&mut self) -> Vec<String>
+    }
+```
+
+REWA leaves out a class when any of its code changes files, starts programs or uses the network. The brief and the check name each one with the reason.
+
 ## Record everything the original offers
 
 The final check compares what you recorded. REWA reads which routes, commands and options the original has, and names the ones without a record.
@@ -128,6 +149,9 @@ The finished program:
 ```
 
 The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not.
+
+- A blocked package takes part too, when it compiles. The report repeats what its last check found.
+- A function can match while the new program never calls it. The final check names such functions, because their match says nothing about the program.
 
 A second check takes over the results of packages that have not changed. In this project it takes 0.9 s instead of 9.4 s. End your work with one check of everything:
 
@@ -174,7 +198,13 @@ Then compare its answers with [`rewa http`](../http/), and open the same pages w
 
 ## Stop and go on
 
-Close the computer when you like. `rewa rewrite status` shows the progress, and `rewa rewrite next` goes on. A part whose writer is gone is free again after two hours. Progress is stored in `.rewa/rewrite/` inside the project.
+Close the computer when you like. `rewa rewrite status` shows the progress, and `rewa rewrite next` goes on. Progress is stored in `.rewa/rewrite/` inside the project.
+
+A part whose writer is gone is free again after two hours. To hand it over at once, run its brief again:
+
+```bash
+rewa rewrite brief round --again
+```
 
 [Large and mixed systems](../systems/) shows how to rewrite one folder or one service at a time.
 

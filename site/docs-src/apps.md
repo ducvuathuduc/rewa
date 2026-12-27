@@ -44,7 +44,7 @@ Put one case on each line of `cases.jsonl`. Cover every option and every error m
 {"name": "no-file", "args": [], "stdin": ""}
 ```
 
-A name holds letters, digits, dots, dashes and underscores.
+A name holds letters, digits, dots, dashes and underscores. REWA names all wrong lines of the file at once.
 
 ## Read the answer
 
@@ -79,4 +79,4 @@ REWA runs the original twice for each case. When the two runs give different ans
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. For speed and memory, use [`rewa measure`](../measure/). Files outside those folders are not compared.
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Stack traces are left out on both sides, because each language writes its own. The error and its message are compared. For speed and memory, use [`rewa measure`](../measure/). Files outside those folders are not compared.

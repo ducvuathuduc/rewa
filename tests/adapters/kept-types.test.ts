@@ -64,6 +64,16 @@ for (const l of LANGUAGES) {
       expect(starts()).toBeGreaterThan(ran);
     });
 
+    it.runIf(l.title === "JavaScript")("are learned again when a library was installed", async () => {
+      put(l.file, l.code);
+      put(...l.test);
+      await command();
+      const ran = starts();
+      put("js/node_modules/any/package.json", "{}");
+      await command();
+      expect(starts()).toBeGreaterThan(ran);
+    });
+
     it("are kept as missing too, with the reason", async () => {
       put(l.file, l.unknown);
       put(l.test[0], "");

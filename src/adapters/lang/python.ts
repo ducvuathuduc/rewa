@@ -37,7 +37,7 @@ import type { Case, CanonicalType, ParamSignature, UnitRef, UnitSignature } from
 import type { CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, ToolchainReq } from "../types.js";
 import { marked } from "./kit.js";
 import { caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
-import { OPEN, digestOf, fitted, kept, learned, needsLearning } from "./learn.js";
+import { OPEN, digestOf, fitted, kept, learned, needsLearning, pythonLibraries } from "./learn.js";
 import { NearReader } from "./near.js";
 
 /** Directory of the Python harness programs (`<package root>/harness/python`). */
@@ -336,7 +336,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       const { cases, partial } = await harvestDetail(repoRoot, signature);
       const digest = digests.get(repoRoot) ?? digestOf(repoRoot, /\.(?:pyi?|json)$/i);
       digests.set(repoRoot, digest);
-      return kept(digest, [python, signature, evidence], () => learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...[...evidence, ...cases].map((c) => c.args), ...partial], declareIn: `${d.unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env) }));
+      return kept(digest, [python, pythonLibraries(python), signature, evidence], () => learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...[...evidence, ...cases].map((c) => c.args), ...partial], declareIn: `${d.unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env) }));
     },
 
     harvestDetail,

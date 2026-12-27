@@ -5,12 +5,20 @@
 ### Added
 
 - **Methods of classes are compared.** For TypeScript and Python originals with a Rust port, REWA makes an object, calls other methods first, and compares the answer and what the object shows. A difference comes with the shortest calls that lead to it.
+- **A JavaScript or Python function without types is called with the values of its tests**: from calls, tables, loops, `test.each`, `parametrize`, variables and files beside the test. For semver REWA finds the types of 41 functions instead of 18.
+- Declared types beside the original are used: a `.d.ts` file, the `types` file of `package.json`, or a `.pyi` file. The original stays as it is.
 - **`rewa rewrite` names what nobody recorded.** The final check reads the routes, commands and options of the original. It is incomplete until each one is recorded or taken out with a reason: `rewa rewrite note --skip "POST /orders" --why "<reason>"`.
 - **Large projects folder by folder.** `rewa rewrite start --only <folder>` on an open rewrite adds the folder and keeps what is written and checked. A system of several services gets one program for each service, so one can take the place of the old one while the others stay.
 - **`rewa rewrite map` shows how the parts of a system work together.** It finds requests to routes, started programs, shared files, C functions, database tables and services of a Compose file. Each brief names the links of its files.
 - **`rewa http shadow` compares both versions on live requests.** The original answers your users, and the port gets a copy afterwards. The report holds no data of your users.
 - **`rewa http` compares what a server asks of other services.** Name them under `outgoing` in `rewa.http.json`. After the first recording, both versions get the stored answers.
 - `headers` in `rewa.http.json` goes with every request, for example the key of an API.
+- **One `rewa.http.json` starts a server in several ways.** Name each way under `variants` with its arguments or variables. REWA records and checks all of them.
+- `rewa http check` makes more unusual requests: a nested key and a pattern in the query, a broken percent sign, special letters in a path, a doubled slash, a parent folder, and a reference that is null.
+- When a few cases differ, `rewa measure` measures the others and says how many it left out.
+- A port that prints stack frames of the original's runtime gets a warning.
+- The final check of a rewrite names functions that match the original while nothing in the port uses them.
+- `rewa rewrite start` names libraries that the original only tries to load as optional.
 - A second `rewa rewrite check --all` takes over the results of packages that have not changed. `--fresh` compares everything again.
 - `rewa rewrite note --for <package> "<sentence>"` tells the writers of the packages that use this one what its declarations do not show.
 - When several packages have the same mistake, `rewa rewrite next` proposes one rule for all writers.
@@ -26,8 +34,23 @@
 - **Four wrong ports in our comparison with other tools passed**: three with a mistake in dates, one that counts bytes instead of characters. All four are stopped now.
 - **`rewa http check` said `PASSED` when every request ended with an error.** It is now incomplete and says what to change.
 - **`rewa rewrite check --all` said that nothing is left to repair** for a library whose functions REWA cannot call. It now says that nothing was compared, and how to compare it with a small program.
+- **A port could pass although a type was only a guess.** When every call gives null or an error, or no value changes the answer, the function is now named as not checked.
+- **`rewa rewrite check --all` said that nothing differs after a package was blocked.** It now compares a blocked package that compiles, and repeats what its last check found.
+- **`rewa measure` counted the build folder of the port as part of the original.** It now counts what npm packs or pip installs, with the packages that are needed to run.
+- **`rewa measure` called a port faster when the original only waits**, for example for a timer. Such numbers now say "mostly waiting".
 - **A right port of a Python or Ruby function was refused** because whole numbers there have no limit. A port that stops with an error at 64 bits is right.
-- **`rewa app` refused right ports because of stack traces.** It leaves the traces of eight languages out on both sides and says so.
+- **`rewa app` and `rewa http` refused right ports because of stack traces.** They leave the traces of eight languages out on both sides and say so.
+- `rewa http check` finds a port that ends with an error up to half a second after its last answer.
+- A check of one package hid the real compiler error when it was in an extra file that the package uses.
+- `rewa rewrite start --only <folder>` lost the commands that begin in the folder.
+- The command of a package gets the main file of the new project, and a script beside it gets a file and a name of its own.
+- A plan that is made again no longer takes launchers, cases and run records of REWA for a part of the project.
+- `rewa rewrite brief <package> --again` begins the count of failed checks again for whoever takes the package over.
+- `rewa plan` ended with an internal error when a `.d.ts` file stood beside a JavaScript file that an `index.js` loads.
+- A property that only a test passes, and that the function never reads, was a required field of the port.
+- Functions of an exported object are compared: `export default { ... }`, an object that gets its functions later, and UMD wrappers.
+- `rewa app record` names all wrong cases at once, and its example fits the language of the project.
+- On Linux and macOS, a second Ctrl+C in `rewa http shadow` or `rewa http capture` could leave the started servers running.
 - Right Go ports of Python functions were refused for the form of an error. A returned or thrown `ErrValue`, a type `ValueError` and a plain error with the same text all pass.
 - A right Rust port was refused when an `Option` field was `None` and the original had no such property.
 - A whole float reached an enum with `Int` and `Number` as `Int`. Now `2.0` is a `Number`.

@@ -79,7 +79,7 @@ describe("the check of the whole port", () => {
   it("names a compared function that the port does not use, although the original does", async () => {
     const right = at.read("typescript/src/cart/sum.ts");
     expect(right).toMatch(/\bround\(/);
-    at.write("typescript/src/cart/sum.ts", right.replace(/^import .*round.*\n/m, "const own = (x: number): number => (x < 0 ? -Math.round(-x) : Math.round(x));\n").replace(/(?<![\w.])round\b/g, "own"));
+    at.write("typescript/src/cart/sum.ts", right.replace(/^import .*round.*\r?\n/m, "const own = (x: number): number => (x < 0 ? -Math.round(-x) : Math.round(x));\n").replace(/(?<![\w.])round\b/g, "own"));
     const a = await all(at);
     expect(a.exitCode, a.text).toBe(0);
     expect(a.text).toContain("Compared, but nothing in the port uses it: round. When the program does this work in another place, no call compared that code.");

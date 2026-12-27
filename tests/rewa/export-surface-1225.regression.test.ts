@@ -181,8 +181,9 @@ describe("integers past 2^53 (retag must not round)", () => {
     try {
       const gate = await mcp.handleCall("gate", { pair, unit, tracePath: trace, portDir: join(root, "ts-big-plus-one"), repoRoot: repo });
       expect(gate.structuredContent, JSON.stringify(gate.structuredContent)).toMatchObject({ accepted: false });
+      // The function gives one answer to every input, so a match alone does not accept the port.
       const good = await mcp.handleCall("gate", { pair, unit, tracePath: trace, portDir: join(root, "ts-big-exact"), repoRoot: repo });
-      expect(good.structuredContent).toMatchObject({ verdict: "parity", accepted: true });
+      expect(good.structuredContent).toMatchObject({ verdict: "parity", accepted: false, decision: "incomplete" });
     } finally {
       await mcp.close();
     }

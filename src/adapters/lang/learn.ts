@@ -7,9 +7,9 @@
 // would look right.
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join as pathOf, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join as pathOf, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Canonical, bool, canonicalEquals, entriesOf, float, int, list, map, nul, object, str, undef } from "../../engine/canonical.js";
 import { planCases } from "../../engine/fuzzer.js";
@@ -338,13 +338,42 @@ const TRIES = 420;
 /** Folders that hold no file of the program itself. */
 const NOT_THE_PROGRAM = /^(?:\..*|node_modules|__pycache__|venv|env|site-packages|dist|build|out|coverage|runs)$/;
 
-/** The content of all files of a program whose names fit, as one digest. */
+/** Names of what is in a folder of installed libraries, and when one came or went; empty without the folder. */
+function installedIn(dir: string): string {
+  try {
+    return `${dir} ${statSync(dir).mtimeMs} ${readdirSync(dir).join()}`;
+  } catch {
+    return "";
+  }
+}
+
+/** The folders in which this Python finds its libraries, as far as their place is usual. */
+export function pythonLibraries(python: string): string {
+  const names = process.platform === "win32" ? [`${python}.exe`, python] : [python];
+  const program = isAbsolute(python) ? python : (process.env.PATH ?? "").split(delimiter).flatMap((dir) => names.map((n) => pathOf(dir, n))).find((p) => existsSync(p));
+  const homes = program === undefined ? [] : [dirname(program), dirname(dirname(program))];
+  const below = (dir: string): string[] => {
+    try {
+      return readdirSync(pathOf(dir, "lib")).filter((d) => d.startsWith("python")).map((d) => pathOf(dir, "lib", d, "site-packages"));
+    } catch {
+      return [];
+    }
+  };
+  return homes.flatMap((h) => [pathOf(h, "Lib", "site-packages"), ...below(h)]).map(installedIn).join();
+}
+
+/** The content of all files of a program whose names fit, and the libraries installed for it, as one digest. */
 export function digestOf(root: string, file: RegExp): string {
   const hash = createHash("sha256");
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    hash.update(installedIn(pathOf(dir, "node_modules")));
+    if (dirname(dir) === dir) break;
+  }
   const visit = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const path = pathOf(dir, e.name);
-      if (e.isDirectory() && !NOT_THE_PROGRAM.test(e.name)) visit(path);
+      if (e.isDirectory() && e.name === "node_modules") hash.update(installedIn(path));
+      else if (e.isDirectory() && !NOT_THE_PROGRAM.test(e.name)) visit(path);
       else if (e.isFile() && file.test(e.name)) hash.update(`\0${path}\0`).update(readFileSync(path));
     }
   };
@@ -386,6 +415,8 @@ export async function kept(digest: string, question: unknown, learn: () => Promi
       // Without it the next command learns again.
     }
   };
+  // What this process remembers may come from before the change that made the question a new one.
+  found.clear();
   try {
     const signature = await learn();
     keep({ signature });

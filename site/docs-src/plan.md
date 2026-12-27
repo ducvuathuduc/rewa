@@ -38,13 +38,31 @@ The plan has three parts:
 - **Conventions.** How to return an error, an optional value or an object in the new language.
 - **Traps in this source.** Calls that give another answer in the new language, with both values and a replacement.
 
-## Code without types
+## Code without declared types
 
-Python, Ruby, PHP and JavaScript often do not say which values a function takes. With `--approve`, REWA calls the original with simple values and keeps the types that work. The plan marks each of them, so that you can correct one.
+Python, JavaScript, Ruby and PHP functions seldom say what they take. With `--approve`, REWA finds it out in this order:
+
+1. **Declared types.** REWA reads a `.d.ts` file beside the JavaScript file, the `types` file of `package.json`, or a `.pyi` file beside the Python file.
+2. **Tests.** REWA takes the values that the tests pass, in a call, a table, a loop, `test.each`, `parametrize` or a file that the test loads.
+3. **Code.** For the rest, REWA calls the original with several kinds of values and keeps the kind that works.
 
 ```bash
-rewa plan --pair "python->go" --repo . --approve
+rewa plan --pair "javascript->rust" --repo . --approve
 ```
+
+The plan marks each type that nobody declared. When nothing shows what a parameter is, REWA names the function and what to do:
+
+```text
+! not checked: mustache.js#render: nothing declares what view, partials and config are, and no value REWA tried changes what render gives. Declare the types in mustache.d.ts, or call render with real values in a test. Then run the same command again
+```
+
+Put the types into `mustache.d.ts`, beside `mustache.js`. The original stays as it is.
+
+```ts
+export function render(template: string, view: Record<string, string>): string;
+```
+
+REWA keeps what it learned until a file of the program changes. For the 42 functions of semver, the first plan took 43 seconds and the second one 3 seconds.
 
 ## When it asks for approval
 

@@ -230,7 +230,7 @@ Without a global installation, write `npx -y rewa-agents` in place of `rewa`. `-
 ## What REWA does not check
 
 - Inputs that did not run. A pass is a check by tests, not a proof.
-- Methods of a class whose constructor needs arguments. REWA lists them as not checked and exits with 3.
+- Methods of a class, unless the original is TypeScript, JavaScript or Python and the port is Rust. REWA lists them as not checked and exits with 3.
 - The order of map entries, the stderr of a function, the files it writes and its speed.
 
 REWA is not a sandbox. Both programs run with your permissions.

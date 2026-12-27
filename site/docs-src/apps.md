@@ -46,24 +46,103 @@ Put one case on each line of `cases.jsonl`. Cover every option and every error m
 
 A name holds letters, digits, dots, dashes and underscores. REWA names all wrong lines of the file at once.
 
-## Read the answer
+For bytes that are no text, write `stdinBase64` in place of `stdin`:
 
-The first run also records the original. This is real output for a rewrite with a wrong exit code:
-
-```text
-REWA app replay   FAILED   1/2 cases matched in 362 ms
-no-file   exit: 2 (source) vs 1 (candidate)
-Detail    runs/app-20261226-154955-f68e62/replay.json
-Receipt   runs/app-20261226-154955-f68e62/receipt.json
+```json
+{"name": "latin-1", "args": [], "stdinBase64": "Y2Fm6SAxCg=="}
 ```
 
-After the fix:
+## Read the answer
+
+The first run also records the original. This port matches in every recorded case, and still differs:
 
 ```text
-REWA app replay   PASSED   2/2 cases matched in 106 ms
+REWA app replay   FAILED   2/2 cases and 20/22 extra cases matched in 1771 ms
+2 of 22 extra cases differ, although all recorded ones match
+note+12   with data/note.txt without a last line end: stdout line 1: "1 3 data/note.txt" (source) vs "2 3 data/note.txt" (candidate)
+note+17   with data/note.txt with the byte E9, which is not UTF-8: exit: 0 (source) vs 1 (candidate)
+Look at one: rewa app replay --case note+12
+When no user does this, a person can leave it out: "ignore": {"extra": ["input without a last line end","input that is not UTF-8"]} in rewa.app.json
+Not compared in 13 extra cases: the words of an error. They count when a recorded case has that error.
+Detail    runs/app-20261227-123318-c34e20/replay.json
+Receipt   runs/app-20261227-123318-c34e20/receipt.json
+```
+
+After the repair:
+
+```text
+REWA app replay   PASSED   2/2 cases and 22/22 extra cases matched in 1374 ms
+Not compared in 13 extra cases: the words of an error. They count when a recorded case has that error.
 ```
 
 Exit code `0` means every case matched. `1` means a case differs. `3` means something could not be compared, and the output says why.
+
+## Extra cases
+
+REWA makes more cases from yours and runs both programs on them. Each run gets a fresh folder.
+
+```bash
+rewa app replay --extra 1000
+```
+
+`--extra` sets the number, and `--extra 0` makes none. Without it, REWA runs up to 300, as many as the original answers in a few seconds. The same record always gives the same cases.
+
+| What changes | Kinds |
+| --- | --- |
+| The value of an option or an argument | `an empty value`, `a blank value`, `a long value`, `special letters in a value`, `a number in another form` |
+| An option | `an option without its value`, `an option twice`, `an option in another form`, `an unknown option`, `two options together` |
+| Standard input, or a file that an argument names | `empty input`, `input without a last line end`, `input with other line ends`, `input with a byte order mark`, `input with a zero byte`, `input that is not UTF-8`, `a long line in the input` |
+| Files | `a missing file`, `a folder in place of a file`, `special letters in a file name`, `an output file that exists` |
+
+Exit code, standard output and files must be the same. Three things belong to a language and not to your program:
+
+- The words of an error count only when a recorded case has the same error. Record one case for each message that your users need.
+- When the original ends with an error that it does not catch, any failure of the port is enough.
+- Each language shows a byte that is no text in its own way. REWA does not compare that sign.
+
+A case does not count when the original does not end, prints too much or changes its answer. The result says how many there were. No extra cases run while more than half of your own cases differ.
+
+### Repeat one case
+
+```bash
+rewa app replay --case note+12
+```
+
+```text
+REWA app replay   FAILED   note+12 differs in 442 ms
+Case        note with data/note.txt without a last line end
+Arguments   ["data/note.txt"]
+File        data/note.txt has the bytes of runs/app-20261227-123322-e22a08/cases/note+12.files/data/note.txt
+Exit code   original 0, port 0
+stdout of the original:
+  1 3 data/note.txt
+stdout of the port:
+  2 3 data/note.txt
+Differs:
+  stdout line 1: "1 3 data/note.txt" (source) vs "2 3 data/note.txt" (candidate)
+```
+
+### Leave a kind out
+
+A person can leave out kinds that no user needs. Every result names them.
+
+```json
+"ignore": { "extra": ["an unknown option"] }
+```
+
+```text
+Not tried, as rewa.app.json says: an unknown option
+```
+
+### What REWA never tries
+
+- It changes no case that names an absolute path, a parent folder or an address.
+- It changes no case with a command such as `delete` or `deploy` when that case changed no file in its folder.
+- It never removes an option, because `--dry-run` may hold a program back.
+- It leaves options such as `--port`, `--url` and `--token` as they are.
+- It gives no empty name to a folder or to a file that the program writes.
+
+These rules read names and recorded effects. For a program that can do harm in other ways, use `--extra 0`.
 
 ## After the original changes
 

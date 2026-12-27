@@ -4,7 +4,21 @@
 
 ### Added
 
-- **Methods of classes are compared.** For TypeScript and Python originals with a Rust port, REWA makes an object, calls other methods first, and compares the answer and what the object shows. A difference comes with the shortest calls that lead to it.
+- **Methods of classes are compared.** For TypeScript, JavaScript and Python originals with a Rust port, REWA makes an object, calls other methods first, and compares the answer and what the object shows. A difference comes with the shortest calls that lead to it.
+- Classes without declared types are compared too, also constructor functions with methods on their prototype. REWA learns what makes an object from `.d.ts` and `.pyi` files, from tests, and by calling the original.
+- **`rewa app replay` makes up to 300 more cases from the recorded ones** and runs both programs on them. It tries an empty value, an option twice, input without a last line end, a missing file and 17 more kinds. The final check of a rewrite, `rewa measure` and the MCP server use them too.
+- `rewa app replay --case <name>` repeats one case and prints both answers. `--extra <n>` sets the number of extra cases, and `ignore.extra` in `rewa.app.json` leaves out kinds.
+- **A port that hangs on long input fails.** When everything else matches, REWA tries texts and lists of up to 100,000 characters or items. A port that crashes there or gives another answer fails too. Speed itself is not compared.
+- **`rewa http check` finds a port that stops to serve.** It asks the port again after the last request and repeats errors 40 times. The result names the request that took the last thread or left a lock closed.
+- **`rewa http check` sends 40 requests at once.** It finds a port that mixes up answers, and one that lets requests wait for each other where the original does not.
+- **`rewa http check` sends raw requests that no HTTP client makes.** A port fails when it answers a request that hides in the body of another one.
+- `rewa http check` tries data that breaks programs: a number beyond the range of a double, half of an emoji, 200 nested lists, and fields named `length`, `constructor`, `__proto__` and `toString`.
+- `rewa http check` adds 80 items with values of several types to a list and then repeats the requests that read and sort it.
+- `rewa http check` tries headers outside ASCII, a header that comes twice, a broken content type, and edge values of `Range`, `Accept-Encoding`, `If-None-Match` and `If-Modified-Since`.
+- **`rewa http check` shows differences that it saw and does not count**, such as another ETag or another error page of the framework, with both values. Before, it listed them as values that the original changes.
+- `rewa rewrite note --skip "<function>"` takes out a function that the new program does not need. `--skip "the library"` does the same for a library that nobody calls any more.
+- A case of `rewa app` can give bytes that are no text on standard input, with `stdinBase64`.
+- **A benchmark of realistic mistakes that anybody can run**: 72 ports of 12 functions, 54 of them wrong, with `npm run benchmark:mistakes`.
 - **A JavaScript or Python function without types is called with the values of its tests**: from calls, tables, loops, `test.each`, `parametrize`, variables and files beside the test. For semver REWA finds the types of 41 functions instead of 18.
 - Declared types beside the original are used: a `.d.ts` file, the `types` file of `package.json`, or a `.pyi` file. The original stays as it is.
 - **`rewa rewrite` names what nobody recorded.** The final check reads the routes, commands and options of the original. It is incomplete until each one is recorded or taken out with a reason: `rewa rewrite note --skip "POST /orders" --why "<reason>"`.
@@ -28,6 +42,19 @@
 
 ### Fixed
 
+- **A library passed although none of its functions was compared**, when the program around it matched. The final check is now incomplete until a function was compared or the library is taken out with a reason.
+- **`rewa rewrite` could plan to call a function that starts a program** through a terminal library such as `node-pty`. REWA calls no such function.
+- **`rewa rewrite check` did not name functions that it left out** when another function of the package differed.
+- The check of a JavaScript function ended with an internal error when its file reads a property of a JSON file.
+- Functions in the `__init__.py` of a Python package were left out without a word.
+- A request to a route with a computed or generic address, such as `/:resource/:id`, counts for that route.
+- A package with a `[[bin]]` or `default-run` for a file that is not written yet did not build in the check.
+- A function that takes long in the original too, such as one that counts up to its argument, no longer holds up the check.
+- For Ruby and C++ originals, REWA no longer makes calls that leave out one parameter and give a later one.
+- `rewa plan` prints a `Result` for a function that only throws inside a constructor it calls.
+- A function with several forms in a `.d.ts` file was refused. REWA now uses the form that fits the tests, else the last one.
+- Properties of an error, hints of Node.js and chained errors of Python are left out like the rest of a stack trace.
+- A function with a type of its own that REWA cannot fill from outside is named with the reason, instead of failing the port.
 - **A wrong port could pass because REWA never left out an argument.** Now it calls each function of a Python, PHP, Ruby, C# or Kotlin original with and without its default values. `rewa plan` prints them as optional parameters.
 - **A port that ignores its input could pass** when the original gave the same answer to every input. Such a function is now named as not checked.
 - **A wrong port of a Rust original could pass** when only one variant of an enum was wrong and that variant has named fields.

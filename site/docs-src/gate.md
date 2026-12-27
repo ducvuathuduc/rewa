@@ -86,14 +86,35 @@ Exit code `3`. Nothing differs, but REWA could not compare everything. Each miss
 
 ## Methods of a class
 
-REWA compares classes of TypeScript and Python originals with Rust ports. It makes an object, calls other methods first, and then compares the method:
+REWA compares classes of TypeScript, JavaScript and Python originals with Rust ports. It makes an object, calls other methods first, and then compares the method:
 
 ```text
-✗ LruCache.keys   9 of 659 cases differ
-    new LruCache().put("", 0.0).put("a", 1.0).get("").keys()   original returns ["a", ""], port returns ["", "a"]
+✗ Basket.drop   77 of 761 cases differ
+    new Basket(0).add("", 1).add("a").drop()   original returns "a", port returns ""
 ```
 
 The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.
+
+The class needs no declared types. REWA uses the first of these that says enough:
+
+1. A `.d.ts` or `.pyi` file beside the original.
+2. The objects and calls in the tests, such as `new Basket(2).add("pear", 2)`.
+3. The original itself, called with several kinds of values.
+
+`rewa plan --approve` prints what it found and what the port has to offer:
+
+```text
+basket.js#Basket.add
+  original  Basket.add(name: string, count?: number): null   (new limit, name, count: no declared type, found by calling the original)
+  port      impl Basket { pub fn new(limit: f64) -> Basket; pub fn limit(&self) -> f64; pub fn add(&mut self, name: &str, count: Option<f64>) -> Result<(), (&'static str, String)> }
+```
+
+After each call REWA also compares what the object shows: its getters and the properties that the constructor sets. In classes without declared types, it leaves out names that begin with `_`, functions, and objects of other classes.
+
+The port needs every public method that REWA can call, because each one can come before the call that counts.
+
+> [!TIP]
+> When REWA cannot make an object, add one test to the original that makes it with real values. Then run the same command again.
 
 ## Numbers beyond 64 bits
 
@@ -110,8 +131,46 @@ Whole numbers of Python and Ruby have no limit, those of most other languages do
 
 A function usually gets 250 to 350 inputs. 200 of them are random by default.
 
+An input that a port failed once is kept in `.rewa/failed` and tried again in every later check.
+
 > [!TIP]
 > Some functions reject almost every generated input, such as a parser. Add one test to the original that calls the function with a valid value. REWA reads that call.
+
+## Long input
+
+A port can answer every short input correctly and still hang on a long text. Whoever can send such a text can stop the program.
+
+When everything else matches, REWA calls the function with texts and lists of up to 100,000 characters or items. It makes them from an input that the original answered.
+
+```text
+✗ validRange differs   typescript -> rust   421 cases   24.7 s
+
+✗ validRange   1 of 421 cases differ
+    validRange("0" repeated 100,000 times)   original answers in 0.31 s, port did not answer in 13 s
+```
+
+This port looked for the end of the text again from every character.
+
+- The original runs first and has one second for each call. The port gets only what the original answered in time.
+- The port has 40 times as long as the original, and at least ten seconds.
+- REWA repeats a slow call alone on both sides. Only that second run counts, so a busy computer does not fail a port.
+- A port also fails when it crashes, fills its stack or gives another answer.
+
+Speed itself is not compared. A port that is slower and still answers in this time passes.
+
+REWA does not compare errors that come from the original's language or library at this size.
+
+## Functions that take long themselves
+
+Some functions need minutes for a large number, such as one that counts up to its argument. The original has one second for each input that REWA made up. Calls from your tests get more time.
+
+When more than half of the inputs are left out, the result says so:
+
+```text
+✓ PASSED   2 of 2 functions match   typescript -> rust   277 cases   18.0 s
+
+! countDown: 472 of 539 inputs are left out, because the original itself took too long for them or ran out of stack or memory. Add calls that it answers quickly to its tests
+```
 
 ## Useful options
 

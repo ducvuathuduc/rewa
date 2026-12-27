@@ -118,6 +118,55 @@ The check is incomplete, with exit code `3`, when every request ended with an er
 
 A stack trace belongs to the language of a server. REWA leaves it out on both sides, compares the error with its message, and says so. A port that sends stack frames of the original's runtime gets a warning.
 
+## What one request alone does not show
+
+After the extra requests, REWA starts both servers once more and asks what only many or unusual requests show.
+
+- **Still there:** REWA repeats requests that end with an error 40 times. Then it asks whether the port still answers.
+- **At once:** 40 requests go out at the same moment. Each answer must be the one that the server gives to the same request alone.
+- **Waiting:** When the original waits during a request, REWA sends it 40 times at once and compares the total time.
+- **Raw:** REWA writes requests to a socket that no HTTP client sends, such as one with two different lengths.
+
+This port has eight threads, and each request waits for half a second:
+
+```text
+✗ slow 40 times at once   GET /slow
+    time   original all answers after 511 ms, port all answers after 2505 ms   (the port lets requests wait for each other)
+```
+
+This port reads the body by the wrong header, so another request can hide in it:
+
+```text
+✗ create with Content-Length and chunks, and another request inside   POST /notes {"title":"plum","stars":5}
+    answer   original 400, port 400 and 200   (the port answers a request that hides in the body of another one)
+```
+
+REWA also adds 80 items to a list when a recorded request adds to it and another one reads it. Some values have another type. This port cannot sort them:
+
+```text
+✗ by title with 80 more items as sort=stars   GET /notes?sort=stars
+    status
+      original 200 [{"id":17,"title":"plum","stars":-1},{"id":81,"title":"","stars":-1},{"id":89,"title":"","stars":-1},{"id":97,"title":"","stars":-1},{"id":5,"title":"plum",...
+      port     500 {"error": "internal error"}
+```
+
+`--extra 0` leaves all of this out.
+
+## Seen and not compared
+
+A library or the language decides some answers. A right port may give another one there, so REWA shows both values and does not refuse the port. This is a part of the output for a right port in Go:
+
+```text
+✓ PASSED   5 requests and 126 extra requests match   48.4 s
+
+Seen and not compared, because a library or the language decides it:
+    all with /%zz at the end and 3 more: status   original 404 {"error":"not found"}, port 400 400 Bad Request   (neither side takes it, each library in its own way)
+    create with stars as 1e999: status   original 201 {"id":19,"title":"plum","stars":null}, port 400 {"error":"invalid JSON"}   (the port refuses data that not every JSON reader takes)
+    create with title as half of an emoji: body /title   original "a\ud83d", port "a�"   (half of an emoji, which many languages replace)
+```
+
+Read these lines once. When one of them matters to your users, repair it in the port. The output shows up to five of them, and `.rewa/last/http.json` has all.
+
 ## Start the server in several ways
 
 The options of a server change its answers. Name each way to start it under `variants` in `rewa.http.json`:
@@ -211,7 +260,7 @@ Write this object under `ignore` in `rewa.http.json`:
 - `headers` also takes `set-cookie` for all cookies and `status text` for the words behind the status.
 - In a `json` path, `*` stands for one key or index and `**` for any number of them.
 - `bodies` holds names of requests. REWA still compares their status and headers.
-- `extra` holds kinds of extra requests.
+- `extra` holds kinds of extra requests, by the words that the result uses: `a number out of range`, `half of an emoji`, `200 nested lists`, `a field with a special name`, `a header outside ASCII`, `a broken content type`, `the same header twice`, `a standard header with an edge value`, `a long list of mixed values`, `an error many times`, `several requests at once`, `a raw request`.
 
 REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Server` and `X-Powered-By`. It compares `Content-Length` only for `HEAD`. It names server-sent events and the messages of a WebSocket as not compared.
 

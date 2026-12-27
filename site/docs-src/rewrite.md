@@ -88,7 +88,7 @@ rewa rewrite block round --why "needs the exchange rates of the bank"
 
 ## Classes
 
-For a TypeScript or Python project that goes to Rust, REWA compares the methods of classes too. It makes an object, calls other methods first, and compares the answer and what the object shows after it.
+For a TypeScript, JavaScript or Python project that goes to Rust, REWA compares the methods of classes too. It makes an object, calls other methods first, and compares the answer and what the object shows after it.
 
 The brief shows each class once:
 
@@ -129,6 +129,14 @@ Take out what nobody needs any more. The report keeps your reason:
 ```bash
 rewa rewrite note --skip "POST /orders" --why "the shop takes no orders any more"
 ```
+
+The same command takes out a function that the new program does not need, because a library of the new language does its work:
+
+```bash
+rewa rewrite note --skip "padLeft" --why "the formatting of the standard library does it"
+```
+
+When the original is also a library, the final check is incomplete until at least one of its functions was compared. When nobody calls the library any more, take it out with `--skip "the library"`.
 
 REWA finds routes in the source of common web frameworks for JavaScript, TypeScript, Python, Go, Java, Kotlin, Ruby, PHP and C#. It also reads OpenAPI files. A route that the program puts together while it runs is not in the list.
 

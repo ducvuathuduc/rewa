@@ -12,14 +12,14 @@ REWA checks by running tests. A pass means that no difference was found on the i
 - The order of entries in a map.
 - What a function prints to stderr.
 - Files that a function writes. Use [`rewa app`](../apps/) for a program that writes files.
-- Speed and memory use.
+- Speed and memory use. Only a port that stops answering long input fails.
 - Canvas, video, frames, WebSockets, colors and layout in `rewa web`.
 
 ## Listed as not checked
 
 REWA names these in the result, and the exit code is `3`.
 
-- Methods of a class, unless the original is TypeScript or Python and the port is Rust.
+- Methods of a class, unless the original is TypeScript, JavaScript or Python and the port is Rust.
 - Functions that gave the same answer to every input. A port that ignores its input would match too.
 - Exports that are not functions.
 - Commands of the package. Check them with [`rewa app`](../apps/).
@@ -30,7 +30,7 @@ Cover them with tests in the port, and tell your reviewer about them.
 ## Can still be missed
 
 - A difference that shows only on an input REWA did not try.
-- A port that is right and becomes very slow for long input.
+- A port that becomes slow for long input and still answers in time.
 - A difference that appears only after thousands of calls.
 - Behavior that depends on the time, the network or another service.
 

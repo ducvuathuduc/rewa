@@ -125,6 +125,9 @@ rewa app replay --config rewa.app.json
 | `rewa app verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |
 | `rewa app drift --config <file>` | Lists the recorded answers that the original no longer gives. |
 
+- `rewa app replay --extra <n>` sets the number of cases that REWA makes from yours. `--extra 0` makes none.
+- `rewa app replay --case <name>` runs one case and prints both answers. It writes no receipt.
+
 `rewa app replay` also writes JUnit XML with `--junit <file>` and SARIF with `--sarif <file>`.
 
 ## Web servers
@@ -395,7 +398,7 @@ rewa rewrite start --to go
 | `rewa rewrite check --all --approve` | Compares every function and the finished program, and writes `.rewa/rewrite/report.md`. It takes over the results of packages that have not changed. `--fresh` compares everything again. |
 | `rewa rewrite status` | Shows what is done, in work, waiting and blocked, and which routes, commands and options have no record. |
 | `rewa rewrite note "<decision>"` | Adds a decision to every later brief. `--for <package>` tells only the writers of the packages that use this one. |
-| `rewa rewrite note --skip "<route or option>" --why "<reason>"` | Takes a route, a command or an option out of the final check. The report keeps the reason. |
+| `rewa rewrite note --skip "<name>" --why "<reason>"` | Takes a route, a command, an option, a function or `"the library"` out of the final check. The report keeps the reason. |
 | `rewa rewrite block <package> --why "<reason>"` | Sets a package aside. |
 
 Each command prints the next one to run. `--json` prints data for a script, and `--repo` names a project in another folder. The progress is stored in `.rewa/rewrite/`.

@@ -44,6 +44,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/types.js";
+import { untriedForms } from "./untried.js";
 import { currentKeyValues } from "../config.js";
 import { type CostEntry, SIE_CAPABILITIES, type SieCapability, formatUsd6, parseUsd6, readCostEntries } from "../cost.js";
 import { renderParityPatchArtifact } from "../patch.js";
@@ -379,6 +380,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       seed: opts.config.fuzzSeed,
       ...(facts.plan === undefined ? {} : { fuzz: facts.plan.summary }),
       ...(signature.params.length > 0 && sameEveryTime(final?.entries ?? []) ? { oneAnswer: true } : {}),
+      ...((untried) => (untried.length === 0 ? {} : { untried }))(untriedForms(signature.params.map((p) => p.name), final?.entries ?? [])),
       traceDigest: final?.digest ?? "",
       entries: final?.entries ?? [],
       combos,

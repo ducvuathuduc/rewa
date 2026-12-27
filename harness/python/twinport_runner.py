@@ -501,18 +501,24 @@ def thrown(e: BaseException) -> dict:
     return {"kind": cls.__name__, "message": str(e), "bases": bases, **({} if library else {"own": True})}
 
 
-def annotations(fn) -> list:
-    """The annotation of each parameter a Case line gives a value for."""
+def parameters(fn) -> list:
+    """Each parameter a Case line gives a value for, with its annotation."""
     hints = hints_of(fn)
     try:
-        return [hints.get(p, _t.Any) for p in _inspect.signature(fn).parameters]
+        return [(p, hints.get(p.name, _t.Any)) for p in _inspect.signature(fn).parameters.values()]
     except (TypeError, ValueError):
         return []
 
 
-def run(c: dict, fn, hints: list) -> dict:
+def given(a: dict, p, hint):
+    """The value of an argument; one that the caller leaves out is the default itself."""
+    return p.default if a.get("t") == "undefined" and p is not None and p.default is not p.empty else build(a, hint)
+
+
+def run(c: dict, fn, params: list) -> dict:
+    listed = [params[i] if i < len(params) else (None, _t.Any) for i in range(len(c["args"]))]
     try:
-        args = [build(a, hints[i] if i < len(hints) else _t.Any) for i, a in enumerate(c["args"])]
+        args = [given(a, p, hint) for a, (p, hint) in zip(c["args"], listed)]
     except Unbuildable as e:
         return {"v": PROTOCOL_VERSION, "kind": "unbuildable", "reason": str(e)}
 
@@ -523,7 +529,8 @@ def run(c: dict, fn, hints: list) -> dict:
     sys.stdout = cap
     outcome: dict
     try:
-        result = fn(*args)
+        by_name = [p is not None and p.kind is p.KEYWORD_ONLY for p, _ in listed]
+        result = fn(*[x for x, named in zip(args, by_name) if not named], **{p.name: x for x, named, (p, _) in zip(args, by_name, listed) if named})
         if hasattr(result, "__await__") and hasattr(result, "send"):
             import asyncio
 
@@ -551,7 +558,7 @@ def run(c: dict, fn, hints: list) -> dict:
 def main() -> None:
     root = sys.argv[1] if len(sys.argv) > 1 else _os.getcwd()
     fn = None
-    hints: list = []
+    params: list = []
     try:
         # One line is one Case. Several Cases of one Unit share this process and the imported module.
         lines = sys.stdin.buffer.read().split(b"\n")
@@ -563,8 +570,8 @@ def main() -> None:
             _pre.apply_pinned(c["env"])
             if fn is None:
                 fn = load_unit(root, c["unit"])
-                hints = annotations(fn)
-            _emit(run(c, fn, hints))
+                params = parameters(fn)
+            _emit(run(c, fn, params))
     except (HarnessError, ValueError) as e:
         _STDERR.write(f"twinport runner: {e}\n")
         _STDERR.flush()

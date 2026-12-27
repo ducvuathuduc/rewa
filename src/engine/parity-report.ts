@@ -17,6 +17,7 @@ import { currentKeyValues } from "../config.js";
 import { redact, redactValue } from "../redact.js";
 import type { Canonical } from "./canonical.js";
 import { encodeCanonical } from "./trace-codec.js";
+import type { Untried } from "./untried.js";
 import type {
   CaseOrigin,
   Divergence,
@@ -50,6 +51,7 @@ export interface ReportInput {
   seed: number;
   fuzz?: FuzzSummary;
   oneAnswer?: true;
+  untried?: Untried[];
   /** "" when no Trace_File was written. */
   traceDigest: string;
   /** Entries of the final Trace_File (after any shrunk Case was appended); none when no Trace_File. */
@@ -116,6 +118,7 @@ export function buildParityReport(input: ReportInput): ParityReport {
     seed: input.seed,
     ...(input.fuzz === undefined ? {} : { fuzz: { ...input.fuzz } }),
     ...(input.oneAnswer === undefined ? {} : { oneAnswer: input.oneAnswer }),
+    ...(input.untried === undefined ? {} : { untried: input.untried }),
     traceDigest: input.traceDigest,
     skippedRealInputs: input.skippedRealInputs,
     duplicateRealInputs: input.duplicateRealInputs,

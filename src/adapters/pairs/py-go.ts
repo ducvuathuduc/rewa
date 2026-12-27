@@ -11,6 +11,7 @@
 import { createGoTargetAdapter, goToolchain } from "../lang/go.js";
 import { createPythonSource, pythonToolchain } from "../lang/python.js";
 import type { AdapterPair, ErrorMapRow, TypeMapRow } from "../types.js";
+import { withOtherErrors } from "./kits.js";
 import { GO_INT64_RANGE, pythonScanner, watchArguments } from "./shared.js";
 import { goStyle } from "./style.js";
 
@@ -19,7 +20,7 @@ export const PY_GO_PAIR = "python->go";
 /** One row per Canonical_Value type, in CANONICAL_TAGS order. */
 export const PY_GO_TYPE_MAP: readonly TypeMapRow[] = [
   { canonical: "null", source: "None", target: "nil" },
-  { canonical: "undefined", source: "unsupported", target: "unsupported" },
+  { canonical: "undefined", source: "left out", target: "nil" },
   { canonical: "bool", source: "bool", target: "bool" },
   { canonical: "int", source: "int", target: "int64", targetIntRange: GO_INT64_RANGE },
   { canonical: "float", source: "float", target: "float64" },
@@ -42,7 +43,7 @@ export const PY_GO_ERROR_MAP: readonly ErrorMapRow[] = [
 
 /** A fresh Python -> Go Adapter_Pair; toolchain paths are read now (TWINPORT_PYTHON, GO_BIN). */
 export function pyGoPair(): AdapterPair {
-  const errorMap = PY_GO_ERROR_MAP.map((r) => ({ ...r }));
+  const errorMap = withOtherErrors(PY_GO_PAIR, PY_GO_ERROR_MAP);
   return {
     pair: PY_GO_PAIR,
     sourceLang: "python",

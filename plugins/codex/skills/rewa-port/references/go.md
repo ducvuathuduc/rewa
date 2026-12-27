@@ -22,7 +22,7 @@ Text `string`. Whole number `int64`. Number `float64`. True or false `bool`. Dec
 
 ## Errors
 
-`panic ErrRange` for RangeError. `panic ErrType` for TypeError. `error` for Error, RuntimeException, Exception. `ErrValue` for ValueError, RangeError, IllegalArgumentException. `ErrType` for TypeError, ClassCastException, NullPointerException. `ErrKey` for KeyError, NoSuchElementException, KeyNotFoundException. `panic ErrDivByZero` for ZeroDivisionError. `ErrSyntax` for SyntaxError, DateTimeParseException, ParseException. `ErrRange` for IndexOutOfBoundsException, ArithmeticException, ArgumentOutOfRangeException. `ErrIndex` for ArrayIndexOutOfBoundsException, StringIndexOutOfBoundsException, IndexOutOfRangeException. `ErrUnsupported` for UnsupportedOperationException, NotSupportedException, NotImplementedException. `ErrDivByZero` for DivideByZeroException, DivisionByZeroError, ArithmeticError.
+`panic ErrRange` for RangeError. `panic ErrType` for TypeError. `error` for Error, RuntimeError, Exception. `ErrValue` for ValueError, RangeError, IllegalArgumentException. `ErrType` for TypeError, AttributeError, ClassCastException. `ErrKey` for KeyError, NoSuchElementException, KeyNotFoundException. `panic ErrDivByZero` for ZeroDivisionError. `ErrRange` for OverflowError, IndexOutOfBoundsException, ArithmeticException. `ErrIndex` for IndexError, ArrayIndexOutOfBoundsException, StringIndexOutOfBoundsException. `ErrSyntax` for SyntaxError, DateTimeParseException, ParseException. `ErrUnsupported` for NotImplementedError, UnsupportedOperationException, NotSupportedException. `ErrDivByZero` for DivideByZeroException, DivisionByZeroError, ArithmeticError.
 
 ## Measured differences
 

@@ -81,10 +81,17 @@ function tsParam(p: { name: string; type: CanonicalType }, name = p.name): strin
   return `${name}${optional ? "?" : ""}: ${rest.map(tsType).join(" | ")}`;
 }
 
+/** `name: T = ...` for a parameter a call may leave out. */
+function pythonParam(p: { name: string; type: CanonicalType }): string {
+  const rest = p.type.t === "union" ? p.type.of.filter((m) => m.t !== "undefined") : [p.type];
+  const optional = p.type.t === "union" && rest.length < p.type.of.length;
+  return `${p.name}: ${pythonType({ t: "union", of: rest })}${optional ? " = ..." : ""}`;
+}
+
 /** The Unit as its own language writes it. */
 export function originalSignature(sourceLang: string, sig: UnitSignature): string {
   const type = sourceLang === "python" ? pythonType : tsType;
-  const list = sig.params.map((p) => (sourceLang === "python" ? `${p.name}: ${type(p.type)}` : tsParam(p))).join(", ");
+  const list = sig.params.map((p) => (sourceLang === "python" ? pythonParam(p) : tsParam(p))).join(", ");
   return `${last(sig.unit.symbol)}(${list})${sourceLang === "python" ? " ->" : ":"} ${type(sig.returns)}`;
 }
 

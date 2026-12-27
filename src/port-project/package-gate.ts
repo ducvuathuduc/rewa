@@ -547,6 +547,12 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     const run = runs.get(api)?.run;
     return run?.status === "verdict" && which(run.report) ? [api] : [];
   });
+  // A form of input that never ran is a gap like a function that never ran.
+  for (const { api } of units) {
+    const run = runs.get(api)?.run;
+    if (run?.status !== "verdict" || (run.verdict !== "parity" && run.report.divergenceCount === 0)) continue;
+    for (const u of run.report.untried ?? []) notChecked.push({ api: `${api} with ${u.place} as ${u.form}`, reason: `none of the ${u.inputs} inputs of this form could be used: ${u.reason}` });
+  }
   notes.push(...oneAnswerNote(named((r) => r.oneAnswer === true)), ...lastDigitsNote(named((r) => r.numericPolicy.kind === "digits")));
   return { ...gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked), ...(notes.length === 0 ? {} : { notes }) };
 }

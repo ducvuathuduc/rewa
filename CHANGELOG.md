@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0-beta.2 (unreleased)
+
+### Fixed
+
+- **A wrong port of a Python function could pass.** REWA never used a default value or a keyword-only parameter, and did not say so. Now it calls each function with and without them. `rewa plan` prints them as optional parameters.
+- **A wrong port of a Rust original could pass** when only one variant of an enum was wrong and that variant has named fields. REWA could not make such a value. Now it tries every variant.
+- Methods of a Rust type that REWA cannot create are named as not checked.
+- When no input of one form could be used, such as one kind of object, the result names that form and is incomplete instead of passed.
+- Calls with keyword arguments in the tests of a Python original are used as inputs.
+- A port of a Python original in TypeScript or Go can use the usual error names of its language for ten more kinds of errors.
+
 ## 0.3.0-beta.1
 
 [How to upgrade from 0.2.0-beta.2](docs/upgrade.md)

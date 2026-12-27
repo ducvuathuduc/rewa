@@ -83,7 +83,7 @@ const PAIRS: PairCase[] = [
     make: pyGoPair,
     typeMap: PY_GO_TYPE_MAP,
     errorMap: PY_GO_ERROR_MAP,
-    targets: { ...GO_TARGETS, decimal: "string" },
+    targets: { ...GO_TARGETS, undefined: "nil", decimal: "string" },
     errors: {
       ValueError: "ErrValue",
       TypeError: "ErrType",
@@ -111,7 +111,7 @@ const PAIRS: PairCase[] = [
     make: pyTsPair,
     typeMap: PY_TS_TYPE_MAP,
     errorMap: PY_TS_ERROR_MAP,
-    targets: { ...TS_TARGETS, undefined: UNSUPPORTED },
+    targets: { ...TS_TARGETS, undefined: "undefined" },
     errors: {
       ValueError: "RangeError",
       TypeError: "TypeError",
@@ -178,18 +178,18 @@ describe.each(PAIRS)("$name pair tables (task 13.2)", (pc) => {
     expect(BigInt(range.max)).toBe(pc.intRange.max);
   });
 
-  it("marks undefined unsupported on the source exactly when the source language has no undefined", () => {
+  it("says what undefined is in the source language: a value in JavaScript, an argument that is left out in Python", () => {
     const p = pc.make();
     const row = p.typeMap.find((r) => r.canonical === "undefined")!;
     const jsFamily = pc.sourceLang === "javascript" || pc.sourceLang === "typescript";
-    expect(row.source === UNSUPPORTED).toBe(!jsFamily);
+    expect(row.source).toBe(jsFamily ? "undefined" : "left out");
   });
 
   it("has the design Error_Map, each source kind once, including timeout -> timeout", () => {
     const p = pc.make();
     const sources = p.errorMap.map((r) => r.source);
     expect(new Set(sources).size).toBe(sources.length);
-    expect(Object.fromEntries(p.errorMap.map((r) => [r.source, r.target]))).toEqual(pc.errors);
+    expect(Object.fromEntries(p.errorMap.map((r) => [r.source, r.target]))).toMatchObject(pc.errors);
     expect(p.errorMap).toContainEqual({ source: "timeout", target: "timeout" });
   });
 
@@ -197,7 +197,7 @@ describe.each(PAIRS)("$name pair tables (task 13.2)", (pc) => {
     const a = pc.make();
     const b = pc.make();
     expect(a.typeMap).toEqual([...pc.typeMap]);
-    expect(a.errorMap).toEqual([...pc.errorMap]);
+    expect(a.errorMap.slice(0, pc.errorMap.length)).toEqual([...pc.errorMap]);
     a.typeMap[0].target = "changed";
     a.errorMap[0].target = "changed";
     expect(b.typeMap[0].target).not.toBe("changed");

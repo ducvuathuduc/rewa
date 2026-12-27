@@ -478,17 +478,20 @@ class Names {
       if (inside.includes(d)) throw new Cannot(`${d.name} contains itself`);
       const own = new Map(d.generics.types.map((g, i) => [g.name, t.args[i] ?? STRING]));
       const member = (x: Type): CanonicalType => this.canonical(replaced(x, own), d.module, env, [...inside, d]);
-      const object = (fields: readonly Field[]): CanonicalType => {
-        const listed = fields.map((f): ObjectField => ({ name: f.label, type: member(f.type) }));
+      const object = (fields: readonly Field[], more: readonly ObjectField[] = []): CanonicalType => {
+        const listed = [...more, ...fields.map((f): ObjectField => ({ name: f.label, type: member(f.type) }))];
         return { t: "map", key: { t: "str" }, value: union(listed.length === 0 ? [{ t: "null" }] : listed.map((f) => f.type)), object: true, fields: listed };
       };
       if (d.fields !== undefined) return object(d.fields);
       if (d.tuple !== undefined) return d.tuple.length === 1 ? member(d.tuple[0]!) : this.canonical({ k: "tuple", of: d.tuple.map((x) => replaced(x, own)) }, d.module, env, [...inside, d]);
+      const shapes = d.variants!.filter((v) => v.fields !== undefined).map((v) => ({ v, keys: v.fields!.map((f) => f.label).sort().join() }));
+      // Two variants with the same properties are told apart by one more that holds the name.
+      const tag = (label: string): ObjectField => ({ name: "type", type: { t: "str", values: [label] } });
       const names = d.variants!.filter((v) => v.fields === undefined && v.tuple === undefined);
       const texts = names.filter((v) => !NULLS.test(v.name)).map((v) => v.label);
       return union([
         ...d.variants!.filter((v) => v.tuple !== undefined).map((v) => (v.tuple!.length === 1 ? member(v.tuple![0]!) : member({ k: "tuple", of: v.tuple! }))),
-        ...d.variants!.filter((v) => v.fields !== undefined).map((v) => object(v.fields!)),
+        ...shapes.map(({ v, keys }) => object(v.fields!, shapes.filter((x) => x.keys === keys).length > 1 ? [tag(v.label)] : [])),
         ...(texts.length === 0 ? [] : [{ t: "str" as const, values: texts }]),
         ...(names.length === texts.length ? [] : [{ t: "null" as const }]),
       ]);
@@ -600,6 +603,8 @@ interface Wrapper {
 class Added {
   readonly chunks: Chunk[] = [];
   readonly wrappers: Wrapper[] = [];
+  /** Public methods of a type that REWA cannot make, by type. */
+  private readonly alone = new Map<string, { module: Module; owner: string; methods: string[] }>();
   private readonly names: Names;
 
   constructor(private readonly program: Program) {
@@ -611,7 +616,13 @@ class Added {
     for (const fn of program.functions) {
       const symbol = [...fn.module.path, ...(fn.owner === undefined ? [] : [fn.owner]), fn.name].join("::");
       const receiver = fn.method ? this.receiver(fn) : "";
-      if (!fn.public || symbols.has(symbol) || receiver === undefined) continue;
+      if (!fn.public || symbols.has(symbol)) continue;
+      if (receiver === undefined) {
+        const of = [...fn.module.path, fn.owner!].join("::");
+        const alone = this.alone.get(of) ?? { module: fn.module, owner: fn.owner!, methods: [] };
+        this.alone.set(of, { ...alone, methods: [...new Set([...alone.methods, bare(fn.name)])] });
+        continue;
+      }
       symbols.add(symbol);
       const w: Wrapper = { fn, symbol, chunks: [], env: new Map() };
       this.wrappers.push(w);
@@ -804,7 +815,10 @@ class Added {
         returns: type(fn.returns),
         ...(error === undefined ? {} : { error }),
       })}\n`;
-    }).join("");
+    }).join("") + [...this.alone].map(([symbol, { module, owner, methods }]) => `${JSON.stringify({
+      owner: symbol, name: owner, symbol, file: module.file, params: [], returns: null, whole: true,
+      error: `REWA cannot create an object of this type, so its methods are not compared: ${methods.join(", ")}`,
+    })}\n`).join("");
   }
 
   /** The compiler's words for "this type has no conversion", said plainly. */

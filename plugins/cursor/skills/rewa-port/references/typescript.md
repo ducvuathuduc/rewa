@@ -19,7 +19,7 @@ Text `string`. Whole number `number/bigint`. Number `number`. True or false `boo
 
 ## Errors
 
-`RangeError` for ValueError, ZeroDivisionError, IllegalArgumentException. `Error` for RuntimeException, Exception, IllegalStateException. `TypeError` for ClassCastException, NullPointerException, ArgumentNullException. `SyntaxError` for DateTimeParseException, ParseException, JsonException.
+`RangeError` for ValueError, ZeroDivisionError, OverflowError. `Error` for RuntimeError, Exception, NotImplementedError. `TypeError` for AttributeError, ClassCastException, NullPointerException. `SyntaxError` for DateTimeParseException, ParseException, JsonException.
 
 ## Measured differences
 

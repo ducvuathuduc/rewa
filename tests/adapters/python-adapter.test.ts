@@ -73,7 +73,7 @@ describe("Python Source_Adapter", () => {
 
   it("gives an un-annotated parameter the ANY type and lists it as untyped", async () => {
     const d = await py.readSignatureDetail(root, { file: OPS, symbol: "greet" });
-    expect(d.params.map((p) => p.type)).toEqual([PYTHON_ANY, { t: "union", of: [{ t: "str" }, { t: "null" }] }]);
+    expect(d.params.map((p) => p.type)).toEqual([PYTHON_ANY, { t: "union", of: [{ t: "str" }, { t: "null" }, { t: "undefined" }] }]);
     expect(d.untyped).toEqual(["name"]);
   });
 
@@ -99,14 +99,16 @@ describe("Python Source_Adapter", () => {
     expect(h.cases).toEqual([
       { origin: "real", args: [int(1), int(2)] },
       { origin: "real", args: [int(-5), int(10)] },
+      // add(a=1, b=2)
+      { origin: "real", args: [int(1), int(2)] },
       { origin: "real", args: [int(0), int(0)] },
     ]);
-    // add(x, 1), add(a=1, b=2) and ops.add(2**3, 1).
-    expect(h.skipped).toBe(3);
+    // add(x, 1) and ops.add(2**3, 1).
+    expect(h.skipped).toBe(2);
     expect(h.files).toEqual(["tests/test_ops.py", "tests/test_unit.py"]);
 
     const greet = await py.readSignature(root, { file: OPS, symbol: "greet" });
-    expect(await py.harvestRealInputs(root, greet)).toEqual({ cases: [{ origin: "real", args: [str("Lan"), { t: "null" }] }], skipped: 0 });
+    expect(await py.harvestRealInputs(root, greet)).toEqual({ cases: [{ origin: "real", args: [str("Lan"), { t: "undefined" }] }], skipped: 0 });
   });
 
   it("runs a Case and captures the return value and stdout", async () => {

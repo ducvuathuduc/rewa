@@ -376,7 +376,8 @@ impl<'a> Fields<'a> {
         let mut f = Fields::of(v, name)?;
         match f.left.iter().position(|e| if let J::Str(ref s) = *e.1 { plain(s) == plain(variant) } else { false }) {
             Some(i) => { f.left.remove(i); Ok(f) }
-            None => Err(format!("no property names {}::{}", name, variant)),
+            // Without a property for the name, the variant is the one that has just these properties: `end` refuses any other.
+            None => Ok(f),
         }
     }
     pub fn take<T: Read>(&mut self, field: &str) -> Result<T, String> {

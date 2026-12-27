@@ -707,6 +707,12 @@ def mutated_names(fn) -> set:
     return out
 
 
+def optional_type(t: dict) -> dict:
+    """The type of a parameter that a caller may leave out."""
+    missing = {"t": "undefined"}
+    return {**t, "of": [*t["of"], missing]} if t["t"] == "union" else {"t": "union", "of": [t, missing]}
+
+
 def signature(root: str, rel: str, symbol: str) -> dict:
     path = resolve_file(root, rel)
     if module_parts(rel.replace("\\", "/")) is None:
@@ -729,14 +735,17 @@ def signature(root: str, rel: str, symbol: str) -> dict:
     a = fn.args
     positional = list(getattr(a, "posonlyargs", [])) + list(a.args)
     changed = mutated_names(fn)
-    for p in positional:
+    required = len(positional) - len(a.defaults)
+    listed = [(p, i >= required) for i, p in enumerate(positional)]
+    listed += [(p, default is not None) for p, default in zip(a.kwonlyargs, a.kw_defaults)]
+    for p, optional in listed:
         hint = ast.unparse(p.annotation) if p.annotation is not None else None
         try:
             t = convert(p.annotation, untyped, p.arg, at)
         except Unsupported as e:
             unsupported.append({"name": p.arg, "annotation": hint, "reason": str(e)})
             continue
-        entry = {"name": p.arg, "type": t, "annotation": hint}
+        entry = {"name": p.arg, "type": optional_type(t) if optional else t, "annotation": hint}
         if is_container(t) and p.arg in changed:
             entry["mutable"] = True
         params.append(entry)
@@ -744,12 +753,6 @@ def signature(root: str, rel: str, symbol: str) -> dict:
         unsupported.append({"name": a.vararg.arg, "annotation": None, "reason": "*args parameters are not supported"})
     if a.kwarg is not None:
         unsupported.append({"name": a.kwarg.arg, "annotation": None, "reason": "**kwargs parameters are not supported"})
-    for p, default in zip(a.kwonlyargs, a.kw_defaults):
-        if default is None:
-            unsupported.append({
-                "name": p.arg, "annotation": None,
-                "reason": "a keyword-only parameter without a default cannot be passed positionally",
-            })
     try:
         returns = convert(fn.returns, untyped, "<return>", at._replace(returned=True))
     except Unsupported as e:

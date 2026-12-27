@@ -2,6 +2,7 @@
 // Types only. The wire format of these shapes is owned by the Trace_Codec (task 5.1).
 
 import type { Canonical, CanonicalTag } from "./canonical.js";
+import type { Untried } from "./untried.js";
 
 /** One function or method selected for porting: source file and symbol name. */
 export interface UnitRef {
@@ -297,6 +298,8 @@ export interface ParityReport {
   fuzz?: FuzzSummary;
   /** Set when every generated input gave the same answer in the original, which says little about a port. */
   oneAnswer?: true;
+  /** Forms of input that were made and that the original could not take, so a port that is wrong for one of them is not noticed. */
+  untried?: Untried[];
   /** Digest of the final Trace_File; "" when none was written. */
   traceDigest: string;
   /** Non-literal test calls skipped while harvesting Real_Inputs. */

@@ -22,9 +22,11 @@ Canonical_Value type. One JSON line goes to stdout:
   ``float("inf")``/``float("-inf")``; a call of a record class of the project
   (dataclass, NamedTuple, TypedDict ...) with literals, as an object with its
   defaults filled in; a member of an Enum of the project (``Color.RED``).
-- A call to the Unit with any other argument, a keyword or ``*``/``**`` argument, or
-  more than ``max_args`` arguments is skipped and counted in "skipped". Duplicate
-  calls are kept (the Recorder drops them).
+- A keyword argument goes to its parameter; a parameter that the call leaves out is
+  ``{"t": "undefined"}``.
+- A call to the Unit with any other argument, a ``*``/``**`` argument, or without a
+  required one is skipped and counted in "skipped". Duplicate calls are kept (the
+  Recorder drops them).
 """
 
 from __future__ import annotations
@@ -252,35 +254,40 @@ def is_unit_call(node: ast.Call, symbol: str, names: set, prefixes: set) -> bool
     return name[: -len(symbol) - 1] in prefixes
 
 
-def defaults_of(root: str, own: str, symbol: str) -> list:
-    """The default of each positional parameter of a function of the module; None where there is none."""
+def parameters_of(root: str, own: str, symbol: str) -> tuple:
+    """The parameters of a function of the module: how many go by position, and for each one its name and whether a caller may leave it out."""
     try:
         with open(os.path.join(root, *own.split("/")), "rb") as fh:
             body = ast.parse(fh.read()).body
     except (SyntaxError, ValueError, OSError):
-        return []
+        return 0, []
     for fn in body:
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == symbol:
-            count = len(fn.args.posonlyargs) + len(fn.args.args)
-            return [None] * (count - len(fn.args.defaults)) + fn.args.defaults
-    return []
+            a = fn.args
+            positional = [*a.posonlyargs, *a.args]
+            required = len(positional) - len(a.defaults)
+            return len(positional), [*((p.arg, i >= required) for i, p in enumerate(positional)), *((p.arg, d is not None) for p, d in zip(a.kwonlyargs, a.kw_defaults))]
+    return 0, []
 
 
-def filled(args: list, defaults: list, scope) -> list:
-    """The arguments with the defaults the call relies on: a port may have no defaults of its own."""
-    rest = defaults[len(args):]
-    if any(d is None for d in rest):
-        return args
-    try:
-        return args + [encode(literal(d, scope=scope)) for d in rest]
-    except NotLiteral:
-        return args
+def arguments(call: ast.Call, count: int, params: list, scope) -> list:
+    """The value of each parameter in the order of the signature; one that the call leaves out is undefined."""
+    if len(call.args) > count or any(isinstance(a, ast.Starred) for a in call.args):
+        raise NotLiteral
+    values = {name: encode(literal(a, scope=scope)) for (name, _), a in zip(params, call.args)}
+    for k in call.keywords:
+        if k.arg in values or not any(k.arg == name for name, _ in params):
+            raise NotLiteral
+        values[k.arg] = encode(literal(k.value, scope=scope))
+    if any(name not in values and not optional for name, optional in params):
+        raise NotLiteral
+    return [values.get(name, {"t": "undefined"}) for name, _ in params]
 
 
 def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
     unit_module = module_name(rel)
     own = rel.replace("\\", "/")
-    defaults = defaults_of(root, own, symbol)[:max_args]
+    count, params = parameters_of(root, own, symbol)
     cases, skipped, files = [], 0, []
     for test in test_files(root, own):
         path = os.path.join(root, *test.split("/"))
@@ -300,11 +307,11 @@ def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
         calls.sort(key=lambda n: (n.lineno, n.col_offset))
         scope = _sig.Scope(root, test, tree)
         for call in calls:
-            if call.keywords or len(call.args) > max_args or any(isinstance(a, ast.Starred) for a in call.args):
-                skipped += 1
-                continue
             try:
-                cases.append(filled([encode(literal(a, scope=scope)) for a in call.args], defaults, _sig.Scope.of(root, own)))
+                args = arguments(call, count, params, scope)
+                if len(args) > max_args:
+                    raise NotLiteral
+                cases.append(args)
             except NotLiteral:
                 skipped += 1
     return {"cases": cases, "skipped": skipped, "files": files}

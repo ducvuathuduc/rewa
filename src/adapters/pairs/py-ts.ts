@@ -11,7 +11,7 @@
 import { NodeTargetAdapter, nodeToolchain, tscToolchain } from "../lang/node.js";
 import { createPythonSource, pythonToolchain } from "../lang/python.js";
 import type { AdapterPair, ErrorMapRow, TypeMapRow } from "../types.js";
-import { TYPESCRIPT_STYLE, byExportName } from "./kits.js";
+import { TYPESCRIPT_STYLE, byExportName, withOtherErrors } from "./kits.js";
 import { pythonScanner, watchArguments } from "./shared.js";
 
 export const PY_TS_PAIR = "python->typescript";
@@ -19,7 +19,7 @@ export const PY_TS_PAIR = "python->typescript";
 /** One row per Canonical_Value type, in CANONICAL_TAGS order. */
 export const PY_TS_TYPE_MAP: readonly TypeMapRow[] = [
   { canonical: "null", source: "None", target: "null" },
-  { canonical: "undefined", source: "unsupported", target: "unsupported" },
+  { canonical: "undefined", source: "left out", target: "undefined" },
   { canonical: "bool", source: "bool", target: "boolean" },
   { canonical: "int", source: "int", target: "number/bigint", targetIntRange: "unbounded" },
   { canonical: "float", source: "float", target: "number" },
@@ -50,7 +50,7 @@ export function pyTsPair(): AdapterPair {
     // parse_range in pkg/ranges.py is parseRange in whatever file the port keeps it.
     target: () => byExportName(new NodeTargetAdapter()),
     typeMap: PY_TS_TYPE_MAP.map((r) => ({ ...r })),
-    errorMap: PY_TS_ERROR_MAP.map((r) => ({ ...r })),
+    errorMap: withOtherErrors(PY_TS_PAIR, PY_TS_ERROR_MAP),
     toolchains: [pythonToolchain(), nodeToolchain("target"), tscToolchain("target")],
     style: TYPESCRIPT_STYLE,
     scanner: pythonScanner,

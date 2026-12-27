@@ -17,8 +17,9 @@
 // with no type hint, or `Any`, gets PYTHON_ANY (null | bool | int | float | str) and
 // is listed in `untyped`; a dataclass, NamedTuple, TypedDict or class with an
 // annotated `__init__` is an object with `fields`, an Enum or Literal a text or
-// integer with `values`; a hint with no Canonical_Value form, `*args`, `**kwargs`
-// or a keyword-only parameter without a default makes readSignature throw
+// integer with `values`; a parameter with a default also takes `undefined`, which
+// leaves it out of the call; keyword-only ones follow the others; a hint with no
+// Canonical_Value form, `*args` or `**kwargs` makes readSignature throw
 // PythonSignatureError naming each one.
 //
 // Child environment (Requirement 6.9): only PYTHON_ENV_VARS from the parent, plus

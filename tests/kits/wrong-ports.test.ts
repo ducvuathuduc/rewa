@@ -15,7 +15,7 @@ import { createPythonSource } from "../../src/adapters/lang/python.js";
 import { int, list, map, str } from "../../src/engine/canonical.js";
 import type { CanonicalType } from "../../src/engine/types.js";
 import { requireListing } from "../../src/toolkit-cli/shared.js";
-import { findPython, pythonAvailable } from "../helpers/toolchains.js";
+import { findPython, pythonAvailable, rustLinks } from "../helpers/toolchains.js";
 
 const ROOT = join(__dirname, "..", "..");
 const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
@@ -50,17 +50,17 @@ it("names the public classes it leaves out", async () => {
   expect((await new NodeSourceAdapter().leftOut!(js)).map((u) => u.symbol)).toEqual(["Calc"]);
 });
 
-it.runIf(pythonAvailable())("names the public classes of a Python original, and calls it with the defaults a test relies on", async () => {
+it.runIf(pythonAvailable())("names the public classes of a Python original, and leaves out the arguments that a test leaves out", async () => {
   const py = put("py", {
     "calc.py": "def slug(title: str, sep: str = '-', most: int | None = None) -> str:\n    return title\n\n\nclass Calc:\n    def add(self, a: int, b: int) -> int:\n        return a + b\n",
-    "tests/test_calc.py": "from calc import slug\n\n\ndef test_slug():\n    assert slug('a b') == 'a b'\n    assert slug('a b', '_') == 'a b'\n",
+    "tests/test_calc.py": "from calc import slug\n\n\ndef test_slug():\n    assert slug('a b') == 'a b'\n    assert slug('a b', most=2, sep='_') == 'a b'\n",
   });
   const source = createPythonSource({ python: findPython() });
   expect((await source.leftOut!(py)).map((u) => u.symbol)).toEqual(["Calc"]);
   const signature = await source.readSignature(py, { file: "calc.py", symbol: "slug" });
   expect((await source.harvestRealInputs(py, signature)).cases.map((c) => c.args)).toEqual([
-    [str("a b"), str("-"), { t: "null" }],
-    [str("a b"), str("_"), { t: "null" }],
+    [str("a b"), { t: "undefined" }, { t: "undefined" }],
+    [str("a b"), str("_"), int(2)],
   ]);
 });
 
@@ -152,3 +152,69 @@ def fee(total: float) -> float:
   expect(result.units.map((u) => u.api).sort()).toEqual(["fee", "first", "letters", "lines", "raw", "tags"]);
   expect(r.status).toBe(1);
 }, 120_000);
+
+interface Gated {
+  units: { api: string; verdict: string; examples?: { call: string; original: string; port: string }[] }[];
+  notChecked: { api: string; reason: string }[];
+}
+const gated = (pair: string, repo: string, port: string): [number | null, Gated] => {
+  const r = spawnSync(process.execPath, ["--import", TSX, join(ROOT, "src", "rewa-cli.ts"), "gate", "--pair", pair, "--repo", repo, "--port-dir", port, "--approve", "--json"], { cwd: put("cwd", { "empty.txt": "" }), encoding: "utf8" });
+  return [r.status, JSON.parse(r.stdout) as Gated];
+};
+
+it.runIf(pythonAvailable())("stops a port that lost a default or a keyword of a Python original, and passes one that has both", () => {
+  const orig = put("defaults", { "shop.py": `def price(amount: float, *, tax: float = 0.25, whole: bool = False) -> float:
+    total = amount * (1 + tax)
+    return (1.0 if total > 1 else 0.0) if whole else total
+
+
+def greet(name: str, greeting: str = "Hi") -> str:
+    return f"{greeting} {name}"
+
+
+def tags(name, extra=("a",), *, upper=False):
+    return [x.upper() if upper else x for x in (name, *extra)]
+` });
+  const wrong = put("defaults-wrong", { "shop.ts": `export function price(amount: number): number { return amount * 1.25; }
+export function greet(name: string, greeting: string): string { return \`\${greeting} \${name}\`; }
+export function tags(name: string, extra: string[] = ["a"]): string[] { return [name, ...extra]; }
+` });
+  const [status, r] = gated("python->typescript", orig, wrong);
+  expect([status, r.units.map((u) => [u.api, u.verdict])]).toEqual([1, [["price", "failed"], ["greet", "failed"], ["tags", "failed"]]]);
+  expect(r.units[1]!.examples).toContainEqual(expect.objectContaining({ call: 'greet("", undefined)', original: 'returns "Hi "', port: 'returns "undefined "' }));
+  const right = put("defaults-right", { "shop.ts": `export function price(amount: number, tax = 0.25, whole = false): number {
+  const total = amount * (1 + tax);
+  return whole ? (total > 1 ? 1 : 0) : total;
+}
+export function greet(name: string, greeting = "Hi"): string { return \`\${greeting} \${name}\`; }
+` });
+  const [, good] = gated("python->typescript", orig, right);
+  expect(good.units.slice(0, 2).map((u) => [u.api, u.verdict, u.examples?.[0]])).toEqual([["price", "parity", undefined], ["greet", "parity", undefined]]);
+}, 180_000);
+
+it.runIf(rustLinks())("tries every variant of a Rust enum, and names the methods of a type that it cannot make", () => {
+  const orig = put("shapes", {
+    "Cargo.toml": '[package]\nname = "shapes"\nversion = "0.1.0"\nedition = "2021"\n',
+    "src/lib.rs": `pub enum Shape { Circle { r: f64 }, Square(f64), Wide { w: f64, h: f64 }, Tall { w: f64, h: f64 }, Point }
+pub fn area(s: Shape) -> f64 { match s { Shape::Circle { r } => 3.0 * r * r, Shape::Square(a) => a * a, Shape::Wide { w, h } => w * h, Shape::Tall { w, h } => w * h * 2.0, Shape::Point => 0.0 } }
+pub struct Counter { pub n: i32 }
+impl Counter { pub fn twice(&self) -> i32 { self.n * 2 } pub fn next(&mut self) -> i32 { self.n += 1; self.n } }
+`,
+  });
+  const port = (circle: number, tall: number): string => `type Box = { type: "Wide" | "Tall"; w: number; h: number };
+export function area(s: number | { r: number } | Box | "Point"): number {
+  if (s === "Point") return 0;
+  if (typeof s === "number") return s * s;
+  if ("r" in s) return ${circle} * s.r * s.r;
+  return s.type === "Tall" ? s.w * s.h * ${tall} : s.w * s.h;
+}
+`;
+  const verdict = (name: string, circle: number, tall: number): [number | null, string, string[]] => {
+    const [status, r] = gated("rust->typescript", orig, put(name, { "src/lib.ts": port(circle, tall) }));
+    return [status, r.units[0]!.verdict, r.notChecked.map((n) => `${n.api}: ${n.reason}`)];
+  };
+  const alone = ["Counter: REWA cannot create an object of this type, so its methods are not compared: twice, next"];
+  expect(verdict("shapes-right", 3, 2)).toEqual([3, "parity", alone]);
+  expect(verdict("shapes-circle", 2, 2)).toEqual([1, "failed", alone]);
+  expect(verdict("shapes-tall", 3, 1)).toEqual([1, "failed", alone]);
+}, 180_000);

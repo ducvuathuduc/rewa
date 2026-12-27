@@ -45,7 +45,7 @@ interface Target {
 
 const JS_TYPES: Types = { null: "null", undefined: "undefined", bool: "boolean", int: "bigint", float: "number", str: "string", bytes: "Uint8Array", datetime: "Date", list: "T[]", set: "Set<T>", map: "Map<K, V>" };
 const JS_ERRORS: Errors = { general: ["Error"], value: ["RangeError", "Error"], range: ["RangeError"], type: ["TypeError"], index: ["RangeError"], key: ["Error", "RangeError"], zero: ["RangeError"], syntax: ["SyntaxError", "Error"], unsupported: ["Error"] };
-const PY_TYPES: Types = { null: "None", bool: "bool", int: "int", float: "float", decimal: "Decimal", str: "str", bytes: "bytes", datetime: "datetime", list: "list[T]", set: "set[T]", map: "dict[K, V]" };
+const PY_TYPES: Types = { null: "None", undefined: "left out", bool: "bool", int: "int", float: "float", decimal: "Decimal", str: "str", bytes: "bytes", datetime: "datetime", list: "list[T]", set: "set[T]", map: "dict[K, V]" };
 const PY_ERRORS: Errors = { general: ["RuntimeError", "Exception"], value: ["ValueError"], range: ["ValueError", "OverflowError"], type: ["TypeError", "AttributeError"], index: ["IndexError"], key: ["KeyError"], zero: ["ZeroDivisionError"], syntax: ["ValueError", "SyntaxError"], unsupported: ["NotImplementedError"] };
 /** Names of a returned error and, after "panic ", of one the port panics with. A plain error is what Go code returns for a wrong value. */
 const GO_ERRORS: Errors = Object.fromEntries(
@@ -270,6 +270,13 @@ function pairOf(source: Source, target: Target): AdapterPair {
 
 export function kitPair(source: string, target: string): AdapterPair {
   return pairOf(SOURCES.find((s) => s.id === source)!, TARGETS.find((t) => t.id === target)!);
+}
+
+/** The rows of a pair, and behind them those that every pair of these two languages has. */
+export function withOtherErrors(pair: string, own: readonly ErrorMapRow[]): ErrorMapRow[] {
+  const [source, target] = pair.split("->") as [string, string];
+  const other = errorRows(SOURCES.find((s) => s.id === source)!, TARGETS.find((t) => t.id === target)!);
+  return [...own, ...other.filter((r) => !own.some((o) => o.source === r.source))].map((r) => ({ ...r }));
 }
 
 /** Pairs with a language kit on either side; `known` pairs are defined elsewhere. */

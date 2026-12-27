@@ -130,7 +130,7 @@ export const appReplayCommand: CommandSpec = {
     ctx.io.out(boundedSummary(
       [`REWA app replay   ${r.decision.toUpperCase()}   ${r.passed}/${r.total} cases matched in ${r.ms} ms`, ...(r.reason ? [r.reason] : [])],
       items,
-      [`Detail    ${display(ctx, r.reportFile)}`, ...(r.receiptFile ? [`Receipt   ${display(ctx, r.receiptFile)}`] : [])],
+      [...(r.traced === undefined ? [] : [`Stack traces were left out in ${r.traced.length} ${r.traced.length === 1 ? "case" : "cases"}: there REWA compares the error and its message`]), `Detail    ${display(ctx, r.reportFile)}`, ...(r.receiptFile ? [`Receipt   ${display(ctx, r.receiptFile)}`] : [])],
     ));
     return r.exitCode;
   },

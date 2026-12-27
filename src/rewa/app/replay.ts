@@ -39,6 +39,8 @@ export interface ReplayOutcome {
   runDir: string;
   reportFile: string;
   receiptFile?: string;
+  /** Cases whose stack traces were left out: only the error with its message is compared there. */
+  traced?: string[];
   ms: number;
 }
 
@@ -127,12 +129,14 @@ export async function replayApp(o: ReplayOptions): Promise<ReplayOutcome> {
       return finish({ decision: "incomplete", reason: e.message, cases: [], ...(build ? { build } : {}) });
     }
   }
+  const traced = new Set<string>();
   const check = async ({ entry, expected }: (typeof stored)[number], argv: readonly string[]): Promise<CaseResult> => {
     const c = cases.find((x) => x.name === entry.name) ?? { name: entry.name, args: expected.stored.args, ...(expected.stored.stdin === undefined ? {} : { stdin: expected.stored.stdin }) };
     const t0 = Date.now();
     let differences: Difference[];
     try {
       const actual = observe(await runCase(config, argv, c, config.source.cwd), config.normalize);
+      if (actual.traced || expected.stored.traced) traced.add(c.name);
       differences = compareObservations(expected.expected, actual, ["source", "candidate"]);
       if (differences.length > 0) {
         writeFileSync(join(runDir, "cases", c.name + ".candidate.stdout"), actual.stdout);
@@ -152,7 +156,7 @@ export async function replayApp(o: ReplayOptions): Promise<ReplayOutcome> {
   });
   for (const r of results) log(`${r.name}: ${r.status === "passed" ? "passed" : `failed (${r.differences[0].witness})`}`);
   const decision = results.every((r) => r.status === "passed") ? "passed" : "failed";
-  const out = finish({ decision, cases: results, ...(build ? { build } : {}) });
+  const out = finish({ decision, cases: results, ...(traced.size === 0 ? {} : { traced: [...traced] }), ...(build ? { build } : {}) });
   return withReceipt(out, o, config, record, recorded, source, candidate);
 }
 

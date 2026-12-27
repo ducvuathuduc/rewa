@@ -1,0 +1,24 @@
+// What a runtime adds to an error is left out of the comparison, and the error itself never is.
+
+import { describe, expect, it } from "vitest";
+import { withoutTraces } from "../../src/rewa/app/traces.js";
+
+describe("a stack trace", () => {
+  it.each<[string, string, string]>([
+    ["of a printed error in Node.js", "Loading x\nError: Unsupported source x\n    at C:\\shop\\load.js:66:13\n    at new Promise (<anonymous>)\n    at module.exports (C:\\shop\\run.js:28:10)\n    at Module._compile (node:internal/modules/cjs/loader:1781:14)\ndone\n", "Loading x\nError: Unsupported source x\ndone\n"],
+    ["with the properties of the error", "Error: Cannot find module './a'\nRequire stack:\n- /shop/a.js\n- /shop/b.js\n    at Function._load (node:internal/modules/cjs/loader:1216:25)\n    at require (/shop/a.js:1:1) {\n  code: 'MODULE_NOT_FOUND',\n  requireStack: [\n    '/shop/a.js'\n  ]\n}\nbye\n", "Error: Cannot find module './a'\nbye\n"],
+    ["of an error that nobody catches", "[CWD]/main.mjs:3\n  throw new RangeError('too many');\n        ^\n\nRangeError: too many\n    at file:///shop/main.mjs:3:9\n    at async run (node:internal/x:1:1)\n\nNode.js v22.23.5\n", "RangeError: too many\n"],
+    ["of Python", 'start\nTraceback (most recent call last):\n  File "/shop/main.py", line 3, in <module>\n    run()\n    ~~~^^\n  File "/shop/main.py", line 2, in run\n    raise ValueError("bad")\nValueError: bad\n', "start\nValueError: bad\n"],
+    ["of Java", 'Exception in thread "main" java.lang.IllegalArgumentException: bad\n\tat Shop.run(Shop.java:4)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)\nCaused by: java.io.IOException: no\n\tat Shop.read(Shop.java:9)\n\t... 2 more\n', 'Exception in thread "main" java.lang.IllegalArgumentException: bad\nCaused by: java.io.IOException: no\n'],
+    ["of .NET", "Unhandled exception. System.ArgumentException: bad\n   at Shop.Run(String[] args) in C:\\shop\\Shop.cs:line 4\n   at Shop.Main(String[] args)\n", "Unhandled exception. System.ArgumentException: bad\n"],
+    ["of Go", "panic: bad\n\ngoroutine 1 [running]:\nmain.run(...)\n\t/shop/main.go:4\nmain.main()\n\t/shop/main.go:8 +0x1d\n", "panic: bad\n"],
+    ["of Ruby", "shop.rb:2:in 'run': bad (ArgumentError)\n\tfrom shop.rb:5:in '<main>'\n", "shop.rb:2:in 'run': bad (ArgumentError)\n"],
+  ])("%s goes, the error stays", (_, text, left) => {
+    expect(withoutTraces(text)).toBe(left);
+    expect(withoutTraces(text.replaceAll("\n", "\r\n"))).toBe(left.replaceAll("\n", "\r\n"));
+  });
+
+  it.each(["", "one\n\n\ntwo\n", "    at 5:30 pm\n", "Meet me\n  at the station (platform 3)\n", "- a\n- b\n", "/usr/bin:3\nnext\n", "  from here to there\n", "#1 best seller\n"])("is not seen in %j", (text) => {
+    expect(withoutTraces(text)).toBe(text);
+  });
+});

@@ -54,6 +54,8 @@ export const originalDigest = (config: AppConfig, source: ResolvedCommand): stri
  */
 export function inputsDigest(config: AppConfig, source: ResolvedCommand): string {
   return canonicalDigest({
+    // The way outputs are read: a record from before stack traces were left out is made again.
+    reading: 2,
     ...original(config, source),
     cases: sha256Hex(readFileSync(config.casesFile)),
     normalize: config.normalize,
@@ -78,6 +80,8 @@ export interface StoredCase {
   written: Record<string, StoredFile>;
   modified: Record<string, StoredFile>;
   removed: string[];
+  /** The output held a stack trace, which is not stored. */
+  traced?: true;
 }
 
 export interface Unstable {
@@ -142,6 +146,7 @@ function storeCase(dir: string, c: AppCase, o: Observation): StoredCase {
     written: files(o.effects.written),
     modified: files(o.effects.modified),
     removed: o.effects.removed,
+    ...(o.traced ? { traced: true } : {}),
   };
   writeFileSync(base + ".json", JSON.stringify(stored, null, 2) + "\n");
   return stored;

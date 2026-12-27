@@ -1,6 +1,7 @@
 // One run of a program in a sandbox: argv without a shell, a pinned
 // environment, a wall limit, and the captured exit, output and file effects.
 
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +12,7 @@ import { removeTemp } from "../../temp.js";
 import type { AppCase, AppConfig, Normalizer } from "./config.js";
 import { AppUsageError } from "./config.js";
 import { type Redaction, normalizeBytes, pathForms } from "./normalize.js";
+import { withoutTraces } from "./traces.js";
 import { AppRefusal, type FileEffects, type FileState, type Sandbox, diffTrees, makeSandbox, walkTree } from "./snapshot.js";
 
 /** Most stdout bytes one run may print; more is refused. */
@@ -21,7 +23,7 @@ const RUN_ENV_VARS = ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec",
 /** Parent variables a build sees: toolchain caches and homes as well. */
 export const BUILD_ENV_VARS = [
   ...RUN_ENV_VARS, "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramData", "ProgramFiles",
-  "GOCACHE", "GOPATH", "GOROOT", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "CGO_ENABLED", "CARGO_HOME", "RUSTUP_HOME", "LANG",
+  "GOCACHE", "GOPATH", "GOROOT", "GOMODCACHE", "GOFLAGS", "GOPROXY", "GOTOOLCHAIN", "CGO_ENABLED", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_TARGET_DIR", "CARGO_BUILD_JOBS", "RUSTFLAGS", "LANG",
 ];
 
 function isFile(path: string): boolean {
@@ -128,6 +130,8 @@ export const programEnv = (box: Sandbox): Record<string, string> =>
 
 /** What one run produced, after redaction and the configured normalizers. */
 export interface Observation {
+  /** Its output held a stack trace of a runtime, which is no part of the comparison. */
+  traced?: true;
   /** "0", "1", ... or "signal SIGKILL" or "timeout". */
   exit: string;
   stdout: Buffer;
@@ -153,10 +157,13 @@ const hash = (b: Buffer): string => createHash("sha256").update(b).digest("hex")
 /** The observation the comparison sees, with `normalizers` applied to output and file text. */
 export function observe(raw: RawRun, normalizers: readonly Normalizer[]): Observation {
   const map = (m: Map<string, FileState>) => new Map([...m].map(([p, s]) => [p, normalizeState(s, raw.redaction, normalizers)] as const));
+  const [stdout, stderr] = [raw.stdout, raw.stderr].map((b) => normalizeBytes(b, raw.redaction, normalizers)) as [Buffer, Buffer];
+  const [out, err] = [stdout, stderr].map((b) => (isUtf8(b) ? Buffer.from(withoutTraces(b.toString("utf8")), "utf8") : b)) as [Buffer, Buffer];
   return {
+    ...(out.equals(stdout) && err.equals(stderr) ? {} : { traced: true as const }),
     exit: raw.exit,
-    stdout: normalizeBytes(raw.stdout, raw.redaction, normalizers),
-    stderr: normalizeBytes(raw.stderr, raw.redaction, normalizers),
+    stdout: out,
+    stderr: err,
     effects: { written: map(raw.effects.written), modified: map(raw.effects.modified), removed: raw.effects.removed },
     ms: raw.ms,
   };

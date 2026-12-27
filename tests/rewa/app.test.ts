@@ -161,6 +161,17 @@ if (what === "byte") process.stderr.write(Buffer.from([${byte}, 65]));
     expect(await replay(second)).toMatchObject({ decision: "passed", total: 2, passed: 2 });
   });
 
+  it("compares an error and its message without the stack trace of the runtime", async () => {
+    const config = project({ source: { run: ["node", "fails.mjs"] }, candidate: { run: ["node", "plain.mjs"] }, fresh: [], cases: "fails.jsonl" });
+    const dir = join(config, "..");
+    writeFileSync(join(dir, "fails.mjs"), "console.log(new Error('Unsupported source ' + process.argv[2]));\nprocess.exitCode = 1;\n");
+    writeFileSync(join(dir, "plain.mjs"), "console.log('Error: Unsupported source ' + process.argv[2]);\nprocess.exitCode = 1;\n");
+    writeFileSync(join(dir, "fails.jsonl"), '{"name":"bad","args":["a.txt"]}\n');
+    expect(await replay(config)).toMatchObject({ decision: "passed", traced: ["bad"] });
+    writeFileSync(join(dir, "plain.mjs"), "console.log('Error: unsupported source ' + process.argv[2]);\nprocess.exitCode = 1;\n");
+    expect((await replay(config)).decision).toBe("failed");
+  });
+
   it("rejects fresh folders and cases outside the configuration folder", () => {
     const config = project({ candidate: { run: ["node", "good-move.mjs"] }, fresh: ["../p1/data"] });
     expect(() => loadAppConfig(config)).toThrow(AppUsageError);

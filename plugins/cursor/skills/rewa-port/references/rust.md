@@ -14,7 +14,7 @@ rewa gate --repo <original> --port-dir <port> --approve
 - Borrowed parameters (&str, &[T], Option<&T>), narrower integers and impl AsRef<str> are accepted. An argument the original changes in place is &mut.
 - Objects are structs with the original names in snake_case, and Option for what may be missing. A value of several types is an enum with one variant per type.
 - A field that can be missing and also null is an Option. Take Option<Option<T>> when the original tells the two apart: None is missing, Some(None) is null.
-- A class is a struct with private fields and `pub fn new`. Each getter and each public field of the original is a method with `&self`. A `new` that can fail returns a Result.
+- A class is a struct with `pub fn new`. Each getter and each public field of the original is a method with `&self`, or a public field of the struct. A `new` that can fail returns a Result.
 
 ## Types
 

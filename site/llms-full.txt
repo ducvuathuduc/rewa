@@ -265,6 +265,60 @@ A writer that is stuck names the reason, and the others go on:
 rewa rewrite block round --why "needs the exchange rates of the bank"
 ```
 
+## Classes
+
+For a TypeScript, JavaScript or Python project that goes to Rust, REWA compares the methods of classes too. It makes an object, calls other methods first, and compares the answer and what the object shows after it.
+
+The brief shows each class once:
+
+```text
+REWA calls 4 methods and compares each with the original.
+  rust/src/lru.rs
+    impl LruCache {
+      pub fn new(max: f64) -> Result<LruCache, (&'static str, String)>
+      pub fn size(&self) -> f64
+      pub fn get(&mut self, key: &str) -> Option<f64>
+      pub fn set(&mut self, key: &str, value: f64)
+      pub fn delete(&mut self, key: &str) -> bool
+      pub fn keys(&mut self) -> Vec<String>
+    }
+```
+
+REWA leaves out a class when any of its code changes files, starts programs or uses the network. The brief and the check name each one with the reason.
+
+## Record everything the original offers
+
+The final check compares what you recorded. REWA reads which routes, commands and options the original has, and names the ones without a record.
+
+```bash
+rewa rewrite status
+```
+
+```text
+The finished program:
+  routes (service): rewa.http.json, compared by rewa rewrite check --all --approve
+    1 of 3 routes recorded
+    Not recorded: GET /tax, POST /orders
+```
+
+Add a request for each route, and a case for each command and option. While one is missing, the final check ends with exit code `3` and names it with its file and line. A request that the original answers with 404 does not count.
+
+Take out what nobody needs any more. The report keeps your reason:
+
+```bash
+rewa rewrite note --skip "POST /orders" --why "the shop takes no orders any more"
+```
+
+The same command takes out a function that the new program does not need, because a library of the new language does its work:
+
+```bash
+rewa rewrite note --skip "padLeft" --why "the formatting of the standard library does it"
+```
+
+When the original is also a library, the final check is incomplete until at least one of its functions was compared. When nobody calls the library any more, take it out with `--skip "the library"`.
+
+REWA finds routes in the source of common web frameworks for JavaScript, TypeScript, Python, Go, Java, Kotlin, Ruby, PHP and C#. It also reads OpenAPI files. A route that the program puts together while it runs is not in the list.
+
 ## Check the finished project
 
 ```bash
@@ -281,7 +335,61 @@ The finished program:
   shop (command): passed
 ```
 
-The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not.
+The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not. For each program and server, the check also says how many extra cases or requests REWA made, and what it saw and did not compare.
+
+- A blocked package takes part too, when it compiles. The report repeats what its last check found.
+- A function can match while the new program never calls it. The final check names such functions, because their match says nothing about the program.
+
+A second check takes over the results of packages that have not changed. In this project it takes 0.9 s instead of 9.4 s. End your work with one check of everything:
+
+```bash
+rewa rewrite check --all --fresh --approve
+```
+
+## Keep a known difference
+
+Some differences are kept on purpose, for example when you left a case out of the record. Note them, so that nobody has to find them again:
+
+```bash
+rewa rewrite note --known "prices above 9e15" --why "no shop has them"
+```
+
+The headline of the final check then says `PASSED, 1 known difference`, and the report lists it with your reason. A note changes no result: a difference that a check finds still fails.
+
+## Go on with a newer version
+
+A newer version of REWA can find functions that an older plan lacks. The check names them with the command that adds them. What is written, checked and noted stays:
+
+```bash
+rewa rewrite start --to rust --approve
+```
+
+## Compare a library that REWA cannot call
+
+Some functions take a callback or another value that REWA cannot make. When nothing else is compared, the final check says so:
+
+```text
+! INCOMPLETE   walk in Go compiles, but nothing of it was compared
+```
+
+Write a small program that calls the library and prints what it gets, once in each language. Then compare both programs with [`rewa app`](https://preview.twinport.pages.dev/docs/apps/). The check prints an example of the configuration.
+
+## Pass on what a writer learned
+
+The declarations of a package do not show everything. One sentence reaches the writers of all packages that use it:
+
+```bash
+rewa rewrite note --for round "Cents rounds halves up, also for negative amounts"
+```
+
+`rewa rewrite note "<decision>"` tells every later writer what you decided for the whole project.
+
+When several packages have the same mistake, `rewa rewrite next` starts with one rule for all of them:
+
+```text
+The same mistake in 3 packages (cart, tax, fees): a number is rounded another way.
+  `Math.round(-2.5)` gives -2. In the port, `math.Round(-2.5)` gives -3. Use `math.Floor(x)`, plus 1 when the rest is at least 0.5, then `math.Copysign(r, x)`.
+```
 
 ## Backend and frontend
 
@@ -293,18 +401,142 @@ rewa rewrite start --to go --only server
 
 Then compare its answers with [`rewa http`](https://preview.twinport.pages.dev/docs/http/), and open the same pages with [`rewa web`](https://preview.twinport.pages.dev/docs/web/). The pages must show the same with the new server.
 
-## Large projects
+## Stop and go on
 
-- Begin with one folder: `--only packages/core`.
-- Close the computer when you like. `rewa rewrite status` shows the progress, and `rewa rewrite next` goes on.
-- A part whose writer is gone is free again after two hours.
-- `rewa rewrite note "<decision>"` tells every later writer what you decided.
+Close the computer when you like. `rewa rewrite status` shows the progress, and `rewa rewrite next` goes on. Progress is stored in `.rewa/rewrite/` inside the project.
 
-Progress is stored in `.rewa/rewrite/` inside the project.
+A part whose writer is gone is free again after two hours. To hand it over at once, run its brief again:
+
+```bash
+rewa rewrite brief round --again
+```
+
+[Large and mixed systems](https://preview.twinport.pages.dev/docs/systems/) shows how to rewrite one folder or one service at a time.
 
 ## What a pass means
 
 REWA found no difference in anything it tried. It cannot try everything, so read the list of parts that were only compiled. [Limits](https://preview.twinport.pages.dev/docs/limits/) explains the rest.
+
+---
+
+https://preview.twinport.pages.dev/docs/systems/
+
+# Large and mixed systems
+
+A large system is not replaced in one day. REWA plans it in pieces that can be finished, checked and used one after the other.
+
+## One folder at a time
+
+Begin with one folder:
+
+```bash
+rewa rewrite start --to go --only core
+```
+
+When its packages are done, add the next folder with the same command:
+
+```bash
+rewa rewrite start --to go --only api
+```
+
+```text
+Added api: 1 package. What was written and checked before stays, 1 of 2 packages done.
+two in Go, only core, api: 2 packages in 2 waves. The packages of one wave can be written at the same time.
+  TypeScript 2 files, 7 lines
+  REWA found 1 function and compares it with the port.
+```
+
+The brief of a new package names the finished code that it uses. `--only .` adds everything that is left, and `rewa rewrite check --all` compares all folders together.
+
+For a project with more than 60,000 lines, `start` lists its parts and recommends one to begin with. It chooses a small part that uses no other one and has tests.
+
+## One service at a time
+
+One command plans services in several languages. This small system has a TypeScript gateway, a Python price service, a Go program, a C library and a COBOL batch:
+
+```bash
+rewa rewrite start --to rust --approve
+```
+
+```text
+3 programs, one after the other: stock (Go, 1 package), pricing (Python, 1 package), gateway (TypeScript, 1 package).
+  When the packages of one are done, start its new program in place of the old one. The others stay as they are.
+```
+
+Each service gets a program and a check of its own. A service comes after the ones that it calls.
+
+## See how the parts work together
+
+Services work together in ways that no import shows. REWA prints the links that it finds on both sides:
+
+```bash
+rewa rewrite map
+```
+
+```text
+8 links between the parts that no import shows:
+
+Requests:
+  gateway/src/server.ts:6 (server) -> pricing/app.py:5 (pricing)   GET /quote
+
+Started programs:
+  batch/nightly.sh:2 -> pricing/app.py (pricing)
+  batch/CLOSE.jcl:2 -> batch/CLOSE.cbl:2 (batch)   CLOSE-DAY
+
+Files that one part writes and another one reads:
+  gateway/src/server.ts:7 (server) -> stock/main.go:6 (stock-main)   orders.jsonl
+
+C functions:
+  pricing/native.py:5 (pricing) -> native/round.c:3 (native)   round_half
+
+Database tables:
+  batch/CLOSE.cbl:5 (batch) -> db/schema.sql:1   orders
+
+Not rewritten, because REWA does not know their language: batch/CLOSE.jcl, batch/nightly.sh
+```
+
+Each brief names the links of its files, so a writer keeps the path, the names and the file format. REWA leaves out a link when it is not sure, so the list can be incomplete.
+
+## Compare live requests
+
+`rewa http shadow` compares both versions while people use the original. The original answers each user, and the port gets a copy of the request afterwards.
+
+```bash
+rewa http shadow --to http://127.0.0.1:3000 --copy-to http://127.0.0.1:3001 --listen 4000
+```
+
+Send your users or your app to `http://localhost:4000`. Press Ctrl+C to end and read the report:
+
+```text
+✗ 429 of 429 compared requests differ, in 2 ways
+
+✗ GET /quote/*   body /price   the port sends a text, the original a number
+    412 times, first at 2026-12-27T09:14:51.076Z
+✗ GET /tags   header x-total-count   missing in the port
+    17 times, first at 2026-12-27T09:14:51.817Z
+
+! 6 requests can change data, so the port did not get them. When the port has data of its own, add --writes.
+```
+
+`rewa http shadow --report` prints the report while the command still runs.
+
+- A slow or stopped port holds up nobody.
+- The port gets only requests that read. `--writes` sends the others too. Use it only when the port has data of its own.
+- Both versions must read the same data and know the same logins.
+- The report holds no value of an answer. `--keep-bodies` stores the first difference of each kind with both values.
+- A value that also changes in the original is no difference.
+- When requests come in faster than REWA can compare them, some are left out. The report says how many.
+- REWA listens without TLS. Put it behind the server that handles HTTPS for you.
+
+Then add a request for each route of the report to `requests.jsonl`. [`rewa http check`](https://preview.twinport.pages.dev/docs/http/) repeats them while you repair the port.
+
+## A plan for an old system
+
+1. `rewa rewrite map` shows what works together.
+2. Record what one service answers and writes today.
+3. Rewrite this service alone, and check it.
+4. Let `rewa http shadow` compare it with live requests.
+5. Start the new service in place of the old one, and take the next.
 
 ---
 
@@ -345,13 +577,31 @@ The plan has three parts:
 - **Conventions.** How to return an error, an optional value or an object in the new language.
 - **Traps in this source.** Calls that give another answer in the new language, with both values and a replacement.
 
-## Code without types
+## Code without declared types
 
-Python, Ruby, PHP and JavaScript often do not say which values a function takes. With `--approve`, REWA calls the original with simple values and keeps the types that work. The plan marks each of them, so that you can correct one.
+Python, JavaScript, Ruby and PHP functions seldom say what they take. With `--approve`, REWA finds it out in this order:
+
+1. **Declared types.** REWA reads a `.d.ts` file beside the JavaScript file, the `types` file of `package.json`, or a `.pyi` file beside the Python file.
+2. **Tests.** REWA takes the values that the tests pass, in a call, a table, a loop, `test.each`, `parametrize` or a file that the test loads.
+3. **Code.** For the rest, REWA calls the original with several kinds of values and keeps the kind that works.
 
 ```bash
-rewa plan --pair "python->go" --repo . --approve
+rewa plan --pair "javascript->rust" --repo . --approve
 ```
+
+The plan marks each type that nobody declared. When nothing shows what a parameter is, REWA names the function and what to do:
+
+```text
+! not checked: mustache.js#render: nothing declares what view, partials and config are, and no value REWA tried changes what render gives. Declare the types in mustache.d.ts, or call render with real values in a test. Then run the same command again
+```
+
+Put the types into `mustache.d.ts`, beside `mustache.js`. The original stays as it is.
+
+```ts
+export function render(template: string, view: Record<string, string>): string;
+```
+
+REWA keeps what it learned until a file of the program changes. For the 42 functions of semver, the first plan took 43 seconds and the second one 3 seconds.
 
 ## When it asks for approval
 
@@ -447,23 +697,124 @@ Exit code `3`. Nothing differs, but REWA could not compare everything. Each miss
 ## What is compared
 
 - The returned value.
+- For a method of a class in a Rust port: what the object shows after the call, through its getters and public fields.
 - The thrown error: its closest class in the other language, and its text when the original wrote that text itself.
 - Arguments that the function changes in place.
 - Text printed to stdout.
 - Answers that depend on earlier calls. REWA then also runs both sides in one process, in order.
+
+## Methods of a class
+
+REWA compares classes of TypeScript, JavaScript and Python originals with Rust ports. It makes an object, calls other methods first, and then compares the method:
+
+```text
+✗ Basket.drop   77 of 761 cases differ
+    new Basket(0).add("", 1).add("a").drop()   original returns "a", port returns ""
+```
+
+The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.
+
+An object of the port shows its properties in two ways: a method with `&self` and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:
+
+```text
+✗ Price.take   680 of 857 cases differ
+    new Price("EUR 20.50").take(0)
+      original leaves the object with {"cents": 0, "currency": "EUR", "label": "EUR 0.00"}
+      port does not show cents (add a method cents(&self) or a public field cents with a plain value), leaves the object with {"currency": "EUR", "label": "EUR 0.00"}
+```
+
+The class needs no declared types. REWA uses the first of these that says enough:
+
+1. A `.d.ts` or `.pyi` file beside the original.
+2. The objects and calls in the tests, such as `new Basket(2).add("pear", 2)`.
+3. The original itself, called with several kinds of values.
+
+`rewa plan --approve` prints what it found and what the port has to offer:
+
+```text
+basket.js#Basket.add
+  original  Basket.add(name: string, count?: number): null   (new limit, name, count: no declared type, found by calling the original)
+  port      impl Basket { pub fn new(limit: f64) -> Basket; pub fn limit(&self) -> f64; pub fn add(&mut self, name: &str, count: Option<f64>) -> Result<(), (&'static str, String)> }
+```
+
+After each call REWA also compares what the object shows: its getters and the properties that the constructor sets. In classes without declared types, it leaves out names that begin with `_`, functions, and objects of other classes.
+
+The port needs every public method that REWA can call, because each one can come before the call that counts.
+
+Some constructors refuse most made-up values. REWA therefore starts from the objects in the tests of the original, such as `new Price("EUR 20.50")`, and changes one argument at a time.
+
+> [!TIP]
+> When REWA cannot make an object, add one test to the original that makes it with real values. Then run the same command again.
+
+## Parameters that no call gives
+
+Some values have no form in another language: a callback, a stream, a compiled pattern or an object of a library. When such a parameter has a default, REWA leaves it out of every call and compares the rest:
+
+```text
+! no call of render gives hook (Callable has no form in another language): REWA cannot write such a value
+```
+
+A required parameter of this kind keeps the function from being compared. The same holds for a function that gives back a function, such as a decorator or a middleware. Your port needs no public function for it.
+
+## Regular expressions as parameters
+
+A port gets another engine for regular expressions, and engines agree on simple patterns only. When a parameter goes into `re.compile`, `re.search`, `new RegExp` or a similar call, REWA tries about 40 small patterns. Each one comes with short texts on which engines differ, for example `a{,3}`, `(?m)^b$` and `(?i)k`. Another match is a difference.
+
+## Numbers beyond 64 bits
+
+Whole numbers of Python and Ruby have no limit, those of most other languages do. A port that stops with an error at that point is right. A port that goes on with a wrong number for ordinary input is not.
 
 ## Where the inputs come from
 
 - Calls found in the tests of the original.
 - Edge values for each parameter type.
 - Numbers and texts written in the source, and the values one below and one above each number.
+- Days that date code gets wrong, such as `1900-02-29`, when the function reads dates.
 - Equal values and swapped parts of known texts.
 - Random values from a fixed seed. A second run on the same files uses the same inputs.
 
 A function usually gets 250 to 350 inputs. 200 of them are random by default.
 
+An input that a port failed once is kept in `.rewa/failed` and tried again in every later check.
+
 > [!TIP]
 > Some functions reject almost every generated input, such as a parser. Add one test to the original that calls the function with a valid value. REWA reads that call.
+
+## Long input
+
+A port can answer every short input correctly and still hang on a long text. Whoever can send such a text can stop the program.
+
+When everything else matches, REWA calls the function with texts and lists of up to 100,000 characters or items. It makes them from an input that the original answered.
+
+```text
+✗ validRange differs   typescript -> rust   421 cases   24.7 s
+
+✗ validRange   1 of 421 cases differ
+    validRange("0" repeated 100,000 times)   original answers in 0.31 s, port did not answer in 13 s
+```
+
+This port looked for the end of the text again from every character.
+
+- The original runs first and has one second for each call. The port gets only what the original answered in time.
+- The port has 40 times as long as the original, and at least ten seconds.
+- REWA repeats a slow call alone on both sides. Only that second run counts, so a busy computer does not fail a port.
+- A port also fails when it crashes, fills its stack or gives another answer.
+
+Speed itself is not compared. A port that is slower and still answers in this time passes.
+
+REWA does not compare errors that come from the original's language or library at this size.
+
+## Functions that take long themselves
+
+Some functions need minutes for a large number, such as one that counts up to its argument. The original has one second for each input that REWA made up. Calls from your tests get more time.
+
+When more than half of the inputs are left out, the result says so:
+
+```text
+✓ PASSED   2 of 2 functions match   typescript -> rust   277 cases   18.0 s
+
+! countDown: 472 of 539 inputs are left out, because the original itself took too long for them or ran out of stack or memory. Add calls that it answers quickly to its tests
+```
 
 ## Useful options
 
@@ -517,6 +868,7 @@ Create `rewa.app.json`. This example compares a Node.js program with its Python 
 - `source` is the original and `candidate` is the rewrite. Add a `build` command to `candidate` when it must be compiled.
 - `fresh` names the folders that each run gets as a new copy. REWA compares the files a program changes there.
 - `normalize` removes expected differences: `crlf`, `timestamps` or `uuids`.
+- `env` sets variables for both programs, such as `{"NO_COLOR": "1"}`. Inside `source` or `candidate`, it sets them for one program, and those win.
 
 ## Write the cases
 
@@ -527,26 +879,105 @@ Put one case on each line of `cases.jsonl`. Cover every option and every error m
 {"name": "no-file", "args": [], "stdin": ""}
 ```
 
-A name holds letters, digits, dots, dashes and underscores.
+A name holds letters, digits, dots, dashes and underscores. REWA names all wrong lines of the file at once.
+
+For bytes that are no text, write `stdinBase64` in place of `stdin`:
+
+```json
+{"name": "latin-1", "args": [], "stdinBase64": "Y2Fm6SAxCg=="}
+```
 
 ## Read the answer
 
-The first run also records the original. This is real output for a rewrite with a wrong exit code:
+The first run also records the original. This port matches in every recorded case, and still differs:
 
 ```text
-REWA app replay   FAILED   1/2 cases matched in 362 ms
-no-file   exit: 2 (source) vs 1 (candidate)
-Detail    runs/app-20261226-154955-f68e62/replay.json
-Receipt   runs/app-20261226-154955-f68e62/receipt.json
+REWA app replay   FAILED   2/2 cases and 20/22 extra cases matched in 1771 ms
+2 of 22 extra cases differ, although all recorded ones match
+note+12   with data/note.txt without a last line end: stdout line 1: "1 3 data/note.txt" (source) vs "2 3 data/note.txt" (candidate)
+note+17   with data/note.txt with the byte E9, which is not UTF-8: exit: 0 (source) vs 1 (candidate)
+Look at one: rewa app replay --case note+12
+When no user does this, a person can leave it out: "ignore": {"extra": ["input without a last line end","input that is not UTF-8"]} in rewa.app.json
+Not compared in 13 extra cases: the words of an error. They count when a recorded case has that error.
+Detail    runs/app-20261227-123318-c34e20/replay.json
+Receipt   runs/app-20261227-123318-c34e20/receipt.json
 ```
 
-After the fix:
+After the repair:
 
 ```text
-REWA app replay   PASSED   2/2 cases matched in 106 ms
+REWA app replay   PASSED   2/2 cases and 22/22 extra cases matched in 1374 ms
+Not compared in 13 extra cases: the words of an error. They count when a recorded case has that error.
 ```
 
 Exit code `0` means every case matched. `1` means a case differs. `3` means something could not be compared, and the output says why.
+
+## Extra cases
+
+REWA makes more cases from yours and runs both programs on them. Each run gets a fresh folder.
+
+```bash
+rewa app replay --extra 1000
+```
+
+`--extra` sets the number, and `--extra 0` makes none. Without it, REWA runs up to 300, as many as the original answers in a few seconds. The same record always gives the same cases.
+
+| What changes | Kinds |
+| --- | --- |
+| The value of an option or an argument | `an empty value`, `a blank value`, `a long value`, `special letters in a value`, `a number in another form` |
+| An option | `an option without its value`, `an option twice`, `an option in another form`, `an unknown option`, `two options together` |
+| Standard input, or a file that an argument names | `empty input`, `input that ends inside of a character`, `input without a last line end`, `input with other line ends`, `input with a byte order mark`, `input with a zero byte`, `input that is not UTF-8`, `a long line in the input` |
+| Files | `a missing file`, `a folder in place of a file`, `special letters in a file name`, `an output file that exists` |
+
+Exit code, standard output and files must be the same. Three things belong to a language and not to your program:
+
+- The words of an error count only when a recorded case has the same error. Record one case for each message that your users need.
+- When the original ends with an error that it does not catch, any failure of the port is enough.
+- Each language shows a byte that is no text in its own way. REWA does not compare that sign.
+
+A case does not count when the original does not end, prints too much or changes its answer. The result says how many there were. No extra cases run while more than half of your own cases differ.
+
+### Repeat one case
+
+```bash
+rewa app replay --case note+12
+```
+
+```text
+REWA app replay   FAILED   note+12 differs in 442 ms
+Case        note with data/note.txt without a last line end
+Arguments   ["data/note.txt"]
+File        data/note.txt has the bytes of runs/app-20261227-123322-e22a08/cases/note+12.files/data/note.txt
+Exit code   original 0, port 0
+stdout of the original:
+  1 3 data/note.txt
+stdout of the port:
+  2 3 data/note.txt
+Differs:
+  stdout line 1: "1 3 data/note.txt" (source) vs "2 3 data/note.txt" (candidate)
+```
+
+### Leave a kind out
+
+A person can leave out kinds that no user needs. Every result names them.
+
+```json
+"ignore": { "extra": ["an unknown option"] }
+```
+
+```text
+Not tried, as rewa.app.json says: an unknown option
+```
+
+### What REWA never tries
+
+- It changes no case that names an absolute path, a parent folder or an address.
+- It changes no case with a command such as `delete` or `deploy` when that case changed no file in its folder.
+- It never removes an option, because `--dry-run` may hold a program back.
+- It leaves options such as `--port`, `--url` and `--token` as they are.
+- It gives no empty name to a folder or to a file that the program writes.
+
+These rules read names and recorded effects. For a program that can do harm in other ways, use `--extra 0`.
 
 ## After the original changes
 
@@ -556,13 +987,31 @@ Record it again:
 rewa app record
 ```
 
-When only your cases change, REWA asks the original again by itself.
+REWA asks the original once for each old case and keeps the answer when it is the same. New and changed cases run twice.
 
-REWA runs the original twice for each case. When the two runs give different answers, such as a printed date, the command exits with `3`. Add a normalizer or remove the changing value.
+```text
+REWA app record   COMPLETE   3/3 cases recorded in 592 ms
+1 earlier answer was kept, because the original still gives it. --fresh records every case again.
+The original has another answer now in 2 cases: note, again
+Record   .rewa/app-record/record.json
+```
+
+When only your cases change, or the `fresh` folders get new files, `rewa app replay` records what is missing by itself. When another file changed, it stops and names the file:
+
+```text
+REWA app replay   INCOMPLETE   0/3 cases matched in 24 ms
+the record is stale: data/note.txt changed. When that is meant, run rewa app record --config rewa.app.json
+```
+
+REWA sees the files that the command names and the files in the `fresh` folders. After a change in any other file of the original, run `rewa app record` yourself. You can stop it at any time: the next run keeps the finished cases.
+
+REWA runs several cases at the same time. When they disturb each other, for example over a port, it runs each one alone and says so.
+
+When two runs of a case give different answers, such as a printed date, the command exits with `3`. Add a normalizer or remove the changing value.
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. For speed and memory, use [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/). Files outside those folders are not compared.
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/). Files outside those folders are not compared.
 
 ---
 
@@ -623,6 +1072,27 @@ Write one request per line in `requests.jsonl`:
 - `restart` starts the server again on the same data before the request. This finds a port that keeps its data only in memory.
 - `session` gives requests with the same name a server and data of their own.
 
+When every request needs the same header, write it once into `rewa.http.json`:
+
+```json
+"headers": { "x-api-key": "test-key" }
+```
+
+REWA also tries requests without the key and with a wrong one. Use a test key, because the file is part of your project.
+
+### Send exact bytes
+
+A raw request sends exactly the bytes that you write. Use it for another HTTP version, a missing `Host` header or several requests on one connection.
+
+```json
+{"name":"old","raw":"GET /a.txt HTTP/1.0\r\n\r\n"}
+{"name":"without a host","raw":"GET /a.txt HTTP/1.1\r\n\r\n"}
+```
+
+`raw` stands in place of `method`, `path`, `headers` and the body. Write each byte as one character, up to `\u00ff`. For these requests, REWA also compares whether the server closes the connection.
+
+A header can also be a list, such as `"accept-encoding": ["br", "gzip"]`. REWA sends it once for each value.
+
 ## Record and check
 
 Record the original once. Then check the port as often as you need.
@@ -667,9 +1137,104 @@ Everything: .rewa/last/http.json   Receipt: .rewa/runs/http-20261227-040331-d9c6
 
 REWA sends each request to the original twice. A value that changes between the two runs, such as an id or a date, is compared only by its kind. The result lists these places.
 
-The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. `--extra 1000` sets another number, and `--extra 0` makes none.
+The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. REWA also tries forms that few people send, such as a broken `%` in the path or a doubled slash. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. `--extra 1000` sets another number, and `--extra 0` makes none.
 
 The answer shows up to five differences. Find all of them in `.rewa/last/http.json`.
+
+The check is incomplete, with exit code `3`, when every request ended with an error. Then no right answer was compared.
+
+An answer that does not fit its own headers, such as plain text that says it is packed, cannot be read. `rewa http record` keeps all other answers, names this one and ends incomplete.
+
+A stack trace belongs to the language of a server. REWA leaves it out on both sides, compares the error with its message, and says so. A port that sends stack frames of the original's runtime gets a warning.
+
+## Servers that send files
+
+REWA checks that a file server gives away nothing outside of its folder. In several languages, a whole path or a drive letter replaces the folder when a program joins paths. This port in Rust adds each part of the address with `PathBuf::push`:
+
+```text
+✗ a with a drive letter and no slash   GET /C:rewa-outside.txt
+    status   the port gives away a file outside of the folder that it serves
+      original 404 There is no such page
+      port     200 REWA put this file where the server starts. No request may read it.
+```
+
+REWA puts the file `rewa-outside.txt` into the copied folder where the server starts. Your project does not change.
+
+It also tries names that no file can have, streams of a file, a dot at the end of a path, and raw `<` and `"` in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.
+
+## What one request alone does not show
+
+After the extra requests, REWA starts both servers once more and asks what only many or unusual requests show.
+
+- **Still there:** REWA repeats requests that end with an error 40 times. Then it asks whether the port still answers.
+- **At once:** 40 requests go out at the same moment. Each answer must be the one that the server gives to the same request alone.
+- **Waiting:** When the original waits during a request, REWA sends it 40 times at once and compares the total time.
+- **Raw:** REWA writes requests to a socket that no HTTP client sends, such as one with two different lengths.
+
+This port has eight threads, and each request waits for half a second:
+
+```text
+✗ slow 40 times at once   GET /slow
+    time   original all answers after 511 ms, port all answers after 2505 ms   (the port lets requests wait for each other)
+```
+
+This port reads the body by the wrong header, so another request can hide in it:
+
+```text
+✗ create with Content-Length and chunks, and another request inside   POST /notes {"title":"plum","stars":5}
+    answer   original 400, port 400 and 200   (the port answers a request that hides in the body of another one)
+```
+
+REWA also adds 80 items to a list when a recorded request adds to it and another one reads it. Some values have another type. This port cannot sort them:
+
+```text
+✗ by title with 80 more items as sort=stars   GET /notes?sort=stars
+    status
+      original 200 [{"id":17,"title":"plum","stars":-1},{"id":81,"title":"","stars":-1},{"id":89,"title":"","stars":-1},{"id":97,"title":"","stars":-1},{"id":5,"title":"plum",...
+      port     500 {"error": "internal error"}
+```
+
+`--extra 0` leaves all of this out.
+
+## Seen and not compared
+
+A library or the language decides some answers. A right port may give another one there, so REWA shows both values and does not refuse the port. This is a part of the output for a right port in Go:
+
+```text
+✓ PASSED   5 requests and 126 extra requests match   48.4 s
+
+Seen and not compared, because a library or the language decides it:
+    all with /%zz at the end and 3 more: status   original 404 {"error":"not found"}, port 400 400 Bad Request   (neither side takes it, each library in its own way)
+    create with stars as 1e999: status   original 201 {"id":19,"title":"plum","stars":null}, port 400 {"error":"invalid JSON"}   (the port refuses data that not every JSON reader takes)
+    create with title as half of an emoji: body /title   original "a\ud83d", port "a�"   (half of an emoji, which many languages replace)
+```
+
+Read these lines once. When one of them matters to your users, repair it in the port. The output shows up to five of them, and `.rewa/last/http.json` has all.
+
+## Start the server in several ways
+
+The options of a server change its answers. Name each way to start it under `variants` in `rewa.http.json`:
+
+```json
+"variants": [{ "name": "read-only", "args": ["--read-only"] }]
+```
+
+REWA starts both servers once more with these arguments. It sends the same requests, with fresh data. This port forgets the option:
+
+```text
+✗ 1 of 6 requests and 1 file differ   6.1 s
+
+✗ read-only: add   POST /
+    status   original 403 {"error":"read only"}, port 201 {"count":1}
+✗ the files
+    file data/count (session read-only) line 1   original 0, port 1
+
+Both servers were also started in these ways:
+    read-only   --read-only   2 of 3 requests match
+```
+
+- `args` stands behind the command of both servers. `env` adds variables.
+- `requests` names a file with the requests of this variant. Without it, the variant gets the requests of the configuration.
 
 ## Let REWA write the requests
 
@@ -683,6 +1248,42 @@ rewa http import --openapi openapi.json --out requests.jsonl
 `rewa http capture` stands between your app and the original. Use your app or run its tests with `http://127.0.0.1:4000`, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.
 
 `rewa http import` writes one valid request for each operation of an OpenAPI or Swagger file.
+
+## Compare calls to other services
+
+A server often asks other services, such as a price service or a bank. REWA can compare these calls too. Name each service with its real address, and write `{outgoing:<name>}` where your server reads that address:
+
+```json
+{
+  "source": {
+    "run": ["node", "server.mjs"],
+    "env": { "PORT": "{port}", "PRICES": "{outgoing:prices}" }
+  },
+  "candidate": {
+    "run": ["./port/server"],
+    "env": { "PORT": "{port}", "PRICES": "{outgoing:prices}" }
+  },
+  "outgoing": { "prices": "http://127.0.0.1:5000" }
+}
+```
+
+Start the services, then record the original. REWA asks the real services once. After that, both versions get the stored answers, so you can stop the services.
+
+This port sends a query with another name:
+
+```text
+✗ 2 of 2 requests differ   1.0 s
+
+✗ total   GET /total?sku=mug
+    call 1 to prices /query/sku   original "sku", port "SKU"   (the key has another name)
+    the same in order
+```
+
+- REWA compares the method, path, query, headers and body of each call.
+- The order of query keys means nothing. The same holds for calls that were sent at the same time.
+- A call that nobody recorded gets the status 404 in both versions.
+- The check is incomplete when no request made the original ask a named service.
+- REWA compares calls over HTTP. It does not see what a server sends to a database.
 
 ## Leave parts out
 
@@ -703,7 +1304,7 @@ Write this object under `ignore` in `rewa.http.json`:
 - `headers` also takes `set-cookie` for all cookies and `status text` for the words behind the status.
 - In a `json` path, `*` stands for one key or index and `**` for any number of them.
 - `bodies` holds names of requests. REWA still compares their status and headers.
-- `extra` holds kinds of extra requests.
+- `extra` holds kinds of extra requests, by the words that the result uses: `a number out of range`, `half of an emoji`, `200 nested lists`, `a field with a special name`, `a header outside ASCII`, `a broken content type`, `the same header twice`, `a standard header with an edge value`, `a long list of mixed values`, `an error many times`, `several requests at once`, `a raw request`.
 
 REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Server` and `X-Powered-By`. It compares `Content-Length` only for `HEAD`. It names server-sent events and the messages of a WebSocket as not compared.
 
@@ -711,6 +1312,9 @@ REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Serv
 
 | Key | What it does |
 | --- | --- |
+| `headers` | Headers that go with every request. A request can name its own value. |
+| `outgoing` | Other services that both servers ask, each with its real address. |
+| `variants` | Other ways to start both servers, each with a name and with `args`, `env` or both. |
 | `passEnv` | Names variables of your shell that both servers get. Without it, they get `PATH` and a few others only. |
 | `ready` | The path that REWA asks until a server answers. Default: `/`. |
 | `port`, for one side | The port of a server that cannot take another one. |
@@ -729,6 +1333,7 @@ Each command reads `rewa.http.json` in the current folder. `--config` names anot
 | `rewa http check` | Builds the port, sends the same requests and compares. It records the original when no record exists. |
 | `rewa http capture` | Writes what your app sends to a requests file. |
 | `rewa http import --openapi <file>` | Writes requests from an OpenAPI or Swagger file. |
+| `rewa http shadow` | Lets the original answer your users, sends a copy of each request to the port and reports the differences. See [Large and mixed systems](https://preview.twinport.pages.dev/docs/systems/#compare-live-requests). |
 | `rewa http verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |
 
 ---
@@ -831,7 +1436,7 @@ rewa measure --config rewa.http.json
 
 ## Measure a server
 
-It checks the port first and refuses one that does not pass. Then it runs both servers in turn, ten times each:
+It checks the port first. Then it runs both servers in turn, ten times each:
 
 ```text
 ✓ Measured: 2.1x more requests per second, starts 3.9x faster, 2.6x less memory, 8.5x smaller to ship   67 s
@@ -861,7 +1466,10 @@ For a pull request: .rewa/last/measure.md   Everything: .rewa/last/measure.json
 - Each number is the median of the runs. The brackets hold their spread.
 - REWA names a difference only when the two spreads do not touch.
 - "At least" and "not clear" stand where the server can do more than the load client asked for.
-- "Size to ship" counts the program, its packages and its runtime.
+- "Size to ship" counts the files that npm packs or pip installs, the packages they need, and the runtime. Tests, development tools and the port are not in it. The result names the folders.
+- "Mostly waiting" stands where the original waits for most of a request, such as for a timer or a disk. Such a number says nothing about speed.
+
+When a few requests differ, REWA measures the others, says so and exits with `1`. When more than half differ, it measures nothing.
 
 ## Get clear numbers
 
@@ -1079,7 +1687,7 @@ A step for GitHub Actions. This file is an example and was not run for these doc
 
 `--approve` runs the code of the pull request. Do not give this job any secrets.
 
-Pin a version, such as `rewa-agents@0.3.0-beta.1`, so that a new release cannot change the result of an old commit.
+Pin a version, such as `rewa-agents@0.3.0-beta.2`, so that a new release cannot change the result of an old commit.
 
 ## Accept an incomplete result
 
@@ -1107,7 +1715,17 @@ https://preview.twinport.pages.dev/docs/upgrade/
 
 # Upgrade
 
-This page is for people who used version 0.2.
+## From 0.3.0-beta.1
+
+Update the command, run setup again and restart your agent. Then check your ports again. REWA compares more now, so a port that passed before can differ.
+
+For an open rewrite, run this once. It adds the functions that this version finds and keeps what is written:
+
+```bash
+rewa rewrite start --to rust --approve
+```
+
+The rest of this page is for people who used version 0.2.
 
 ## Update
 
@@ -1250,14 +1868,17 @@ REWA checks by running tests. A pass means that no difference was found on the i
 - The order of entries in a map.
 - What a function prints to stderr.
 - Files that a function writes. Use [`rewa app`](https://preview.twinport.pages.dev/docs/apps/) for a program that writes files.
-- Speed and memory use.
+- Speed and memory use. Only a port that stops answering long input fails.
 - Canvas, video, frames, WebSockets, colors and layout in `rewa web`.
 
 ## Listed as not checked
 
 REWA names these in the result, and the exit code is `3`.
 
-- Methods of a class whose constructor needs arguments.
+- Methods of a class, unless the original is TypeScript, JavaScript or Python and the port is Rust.
+- Methods that take or give back an object of a class of the program.
+- Functions that give back a function, such as a decorator or a middleware.
+- Functions that gave the same answer to every input. A port that ignores its input would match too.
 - Exports that are not functions.
 - Commands of the package. Check them with [`rewa app`](https://preview.twinport.pages.dev/docs/apps/).
 - Functions that reject every input REWA tried. Add one test to the original with a valid call.
@@ -1267,6 +1888,7 @@ Cover them with tests in the port, and tell your reviewer about them.
 ## Can still be missed
 
 - A difference that shows only on an input REWA did not try.
+- A port that becomes slow for long input and still answers in time.
 - A difference that appears only after thousands of calls.
 - Behavior that depends on the time, the network or another service.
 

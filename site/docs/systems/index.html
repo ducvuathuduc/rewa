@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Large and mixed systems · REWA docs</title>
+<meta name="description" content="Rewrite a system that is too large for one go, or that has several languages and services: one part at a time, while the rest keeps running.">
+<link rel="canonical" href="https://preview.twinport.pages.dev/docs/systems/">
+<link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
+<link rel="stylesheet" href="../../styles.css">
+<script src="../../theme.js"></script>
+<script src="../../copy.js" defer></script>
+<script src="../../search.js" defer></script>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../" aria-label="REWA, overview">
+      <img class="brand-logo" src="../../assets/rewa.png" width="36" height="36" alt="">
+      <svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg>
+      <span class="brand-tag">Docs</span>
+    </a>
+    <div class="top-actions">
+      <a class="top-link" href="https://github.com/ducvuathuduc/twinport">GitHub</a>
+      <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#search"></use></svg>
+      </button>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle hidden aria-label="Switch theme">
+        <svg class="icon icon-sun" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#sun"></use></svg>
+        <svg class="icon icon-moon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#moon"></use></svg>
+      </button>
+    </div>
+  </div>
+</header>
+<details class="toc-mobile">
+<summary>On this page</summary>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#one-folder-at-a-time">One folder at a time</a></li>
+<li class="toc-h2"><a href="#one-service-at-a-time">One service at a time</a></li>
+<li class="toc-h2"><a href="#see-how-the-parts-work-together">See how the parts work together</a></li>
+<li class="toc-h2"><a href="#compare-live-requests">Compare live requests</a></li>
+<li class="toc-h2"><a href="#a-plan-for-an-old-system">A plan for an old system</a></li>
+</ul>
+</details>
+<div class="page">
+  <main id="main" class="main">
+    <h1>Large and mixed systems</h1>
+    <p class="lede">Rewrite a system that is too large for one go, or that has several languages and services: one part at a time, while the rest keeps running.</p>
+    <div class="prose">
+<p>A large system is not replaced in one day. REWA plans it in pieces that can be finished, checked and used one after the other.</p>
+<h2 id="one-folder-at-a-time">One folder at a time</h2>
+<p>Begin with one folder:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">rewa rewrite start --to go --only core</code></pre></div>
+<p>When its packages are done, add the next folder with the same command:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-bash">rewa rewrite start --to go --only api</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3">Added api: 1 package. What was written and checked before stays, 1 of 2 packages done.
+two in Go, only core, api: 2 packages in 2 waves. The packages of one wave can be written at the same time.
+  TypeScript 2 files, 7 lines
+  REWA found 1 function and compares it with the port.</code></pre></div>
+<p>The brief of a new package names the finished code that it uses. <code>--only .</code> adds everything that is left, and <code>rewa rewrite check --all</code> compares all folders together.</p>
+<p>For a project with more than 60,000 lines, <code>start</code> lists its parts and recommends one to begin with. It chooses a small part that uses no other one and has tests.</p>
+<h2 id="one-service-at-a-time">One service at a time</h2>
+<p>One command plans services in several languages. This small system has a TypeScript gateway, a Python price service, a Go program, a C library and a COBOL batch:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">3 programs, one after the other: stock (Go, 1 package), pricing (Python, 1 package), gateway (TypeScript, 1 package).
+  When the packages of one are done, start its new program in place of the old one. The others stay as they are.</code></pre></div>
+<p>Each service gets a program and a check of its own. A service comes after the ones that it calls.</p>
+<h2 id="see-how-the-parts-work-together">See how the parts work together</h2>
+<p>Services work together in ways that no import shows. REWA prints the links that it finds on both sides:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa rewrite map</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7">8 links between the parts that no import shows:
+
+Requests:
+  gateway/src/server.ts:6 (server) -&gt; pricing/app.py:5 (pricing)   GET /quote
+
+Started programs:
+  batch/nightly.sh:2 -&gt; pricing/app.py (pricing)
+  batch/CLOSE.jcl:2 -&gt; batch/CLOSE.cbl:2 (batch)   CLOSE-DAY
+
+Files that one part writes and another one reads:
+  gateway/src/server.ts:7 (server) -&gt; stock/main.go:6 (stock-main)   orders.jsonl
+
+C functions:
+  pricing/native.py:5 (pricing) -&gt; native/round.c:3 (native)   round_half
+
+Database tables:
+  batch/CLOSE.cbl:5 (batch) -&gt; db/schema.sql:1   orders
+
+Not rewritten, because REWA does not know their language: batch/CLOSE.jcl, batch/nightly.sh</code></pre></div>
+<p>Each brief names the links of its files, so a writer keeps the path, the names and the file format. REWA leaves out a link when it is not sure, so the list can be incomplete.</p>
+<h2 id="compare-live-requests">Compare live requests</h2>
+<p><code>rewa http shadow</code> compares both versions while people use the original. The original answers each user, and the port gets a copy of the request afterwards.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8" class="language-bash">rewa http shadow --to http://127.0.0.1:3000 --copy-to http://127.0.0.1:3001 --listen 4000</code></pre></div>
+<p>Send your users or your app to <code>http://localhost:4000</code>. Press Ctrl+C to end and read the report:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9">✗ 429 of 429 compared requests differ, in 2 ways
+
+✗ GET /quote/*   body /price   the port sends a text, the original a number
+    412 times, first at 2026-12-27T09:14:51.076Z
+✗ GET /tags   header x-total-count   missing in the port
+    17 times, first at 2026-12-27T09:14:51.817Z
+
+! 6 requests can change data, so the port did not get them. When the port has data of its own, add --writes.</code></pre></div>
+<p><code>rewa http shadow --report</code> prints the report while the command still runs.</p>
+<ul>
+<li>A slow or stopped port holds up nobody.</li>
+<li>The port gets only requests that read. <code>--writes</code> sends the others too. Use it only when the port has data of its own.</li>
+<li>Both versions must read the same data and know the same logins.</li>
+<li>The report holds no value of an answer. <code>--keep-bodies</code> stores the first difference of each kind with both values.</li>
+<li>A value that also changes in the original is no difference.</li>
+<li>When requests come in faster than REWA can compare them, some are left out. The report says how many.</li>
+<li>REWA listens without TLS. Put it behind the server that handles HTTPS for you.</li>
+</ul>
+<p>Then add a request for each route of the report to <code>requests.jsonl</code>. <a href="../http/"><code>rewa http check</code></a> repeats them while you repair the port.</p>
+<h2 id="a-plan-for-an-old-system">A plan for an old system</h2>
+<ol>
+<li><code>rewa rewrite map</code> shows what works together.</li>
+<li>Record what one service answers and writes today.</li>
+<li>Rewrite this service alone, and check it.</li>
+<li>Let <code>rewa http shadow</code> compare it with live requests.</li>
+<li>Start the new service in place of the old one, and take the next.</li>
+</ol>
+    </div>
+    <nav class="pager" aria-label="Previous and next page">
+<a href="../rewrite/"><span class="pager-label">Previous</span><span class="pager-title">Rewrite a whole project</span><span class="pager-desc">Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.</span></a>
+<a class="pager-next" href="../plan/"><span class="pager-label">Next</span><span class="pager-title">Plan a port</span><span class="pager-desc">See what the port must declare and which calls behave differently in the new language, before anyone writes it.</span></a>
+    </nav>
+  </main>
+
+  <aside class="side" aria-label="Site navigation">
+    <nav class="docs-nav" aria-label="Docs pages">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/" aria-current="page">Large and mixed systems</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#one-folder-at-a-time">One folder at a time</a></li>
+                <li class="toc-h2"><a href="#one-service-at-a-time">One service at a time</a></li>
+                <li class="toc-h2"><a href="#see-how-the-parts-work-together">See how the parts work together</a></li>
+                <li class="toc-h2"><a href="#compare-live-requests">Compare live requests</a></li>
+                <li class="toc-h2"><a href="#a-plan-for-an-old-system">A plan for an old system</a></li>
+              </ul>
+            </li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </aside>
+</div>
+
+<details class="menu">
+  <summary aria-label="Menu">
+    <svg class="icon icon-menu" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#menu"></use></svg>
+    <svg class="icon icon-close" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#close"></use></svg>
+    <span aria-hidden="true">Menu</span>
+  </summary>
+  <div class="menu-panel">
+    <nav class="menu-nav" aria-label="Docs pages (menu)">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/" aria-current="page">Large and mixed systems</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#one-folder-at-a-time">One folder at a time</a></li>
+                <li class="toc-h2"><a href="#one-service-at-a-time">One service at a time</a></li>
+                <li class="toc-h2"><a href="#see-how-the-parts-work-together">See how the parts work together</a></li>
+                <li class="toc-h2"><a href="#compare-live-requests">Compare live requests</a></li>
+                <li class="toc-h2"><a href="#a-plan-for-an-old-system">A plan for an old system</a></li>
+              </ul>
+            </li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </div>
+</details>
+
+<div id="search" class="search" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Find a page">
+    <label for="search-input">Find a page or a section</label>
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false">
+    <ul class="search-results"></ul>
+    <p class="search-empty" hidden>No page or section matches. Try a shorter word.</p>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="../../" aria-label="REWA, overview"><img class="brand-logo" src="../../assets/rewa.png" alt="REWA" width="36" height="36"><svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg></a>
+      <p>Rewrite Anything. Your agent writes the new code, REWA checks that it behaves like the old one.</p>
+    </div>
+    <div class="footer-col">
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="../../docs/getting-started/">Getting started</a></li>
+        <li><a href="../../docs/install/">Install</a></li>
+        <li><a href="../../docs/gate/">Check a port</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="../../docs/language-pairs/">Languages</a></li>
+        <li><a href="../../docs/benchmark/">Benchmarks</a></li>
+        <li><a href="../../docs/limits/">Limits</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Project</h2>
+      <ul>
+        <li><a href="https://github.com/ducvuathuduc/twinport">GitHub</a></li>
+        <li><a href="https://github.com/ducvuathuduc/twinport/blob/HEAD/LICENSE">MIT license</a></li>
+        <li><a href="https://www.npmjs.com/package/rewa-agents">npm</a></li>
+        <li><a href="../../llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="site-footer-bar">
+    <p>Free and open source under the MIT license.</p>
+    <a href="#top">Back to top</a>
+  </div>
+</footer>
+<p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

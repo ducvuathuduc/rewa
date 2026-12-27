@@ -66,6 +66,19 @@ When every request needs the same header, write it once into `rewa.http.json`:
 
 REWA also tries requests without the key and with a wrong one. Use a test key, because the file is part of your project.
 
+### Send exact bytes
+
+A raw request sends exactly the bytes that you write. Use it for another HTTP version, a missing `Host` header or several requests on one connection.
+
+```json
+{"name":"old","raw":"GET /a.txt HTTP/1.0\r\n\r\n"}
+{"name":"without a host","raw":"GET /a.txt HTTP/1.1\r\n\r\n"}
+```
+
+`raw` stands in place of `method`, `path`, `headers` and the body. Write each byte as one character, up to `\u00ff`. For these requests, REWA also compares whether the server closes the connection.
+
+A header can also be a list, such as `"accept-encoding": ["br", "gzip"]`. REWA sends it once for each value.
+
 ## Record and check
 
 Record the original once. Then check the port as often as you need.
@@ -116,7 +129,24 @@ The answer shows up to five differences. Find all of them in `.rewa/last/http.js
 
 The check is incomplete, with exit code `3`, when every request ended with an error. Then no right answer was compared.
 
+An answer that does not fit its own headers, such as plain text that says it is packed, cannot be read. `rewa http record` keeps all other answers, names this one and ends incomplete.
+
 A stack trace belongs to the language of a server. REWA leaves it out on both sides, compares the error with its message, and says so. A port that sends stack frames of the original's runtime gets a warning.
+
+## Servers that send files
+
+REWA checks that a file server gives away nothing outside of its folder. In several languages, a whole path or a drive letter replaces the folder when a program joins paths. This port in Rust adds each part of the address with `PathBuf::push`:
+
+```text
+✗ a with a drive letter and no slash   GET /C:rewa-outside.txt
+    status   the port gives away a file outside of the folder that it serves
+      original 404 There is no such page
+      port     200 REWA put this file where the server starts. No request may read it.
+```
+
+REWA puts the file `rewa-outside.txt` into the copied folder where the server starts. Your project does not change.
+
+It also tries names that no file can have, streams of a file, a dot at the end of a path, and raw `<` and `"` in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.
 
 ## What one request alone does not show
 

@@ -398,6 +398,7 @@ rewa rewrite start --to go
 | `rewa rewrite check --all --approve` | Compares every function and the finished program, and writes `.rewa/rewrite/report.md`. It takes over the results of packages that have not changed. `--fresh` compares everything again. |
 | `rewa rewrite status` | Shows what is done, in work, waiting and blocked, and which routes, commands and options have no record. |
 | `rewa rewrite note "<decision>"` | Adds a decision to every later brief. `--for <package>` tells only the writers of the packages that use this one. |
+| `rewa rewrite note --known "<what differs>" --why "<reason>"` | Keeps a difference that you accept. The final check counts and lists it. It changes no result. |
 | `rewa rewrite note --skip "<name>" --why "<reason>"` | Takes a route, a command, an option, a function or `"the library"` out of the final check. The report keeps the reason. |
 | `rewa rewrite block <package> --why "<reason>"` | Sets a package aside. |
 

@@ -56,13 +56,16 @@
 <li>The order of entries in a map.</li>
 <li>What a function prints to stderr.</li>
 <li>Files that a function writes. Use <a href="../apps/"><code>rewa app</code></a> for a program that writes files.</li>
-<li>Speed and memory use.</li>
+<li>Speed and memory use. Only a port that stops answering long input fails.</li>
 <li>Canvas, video, frames, WebSockets, colors and layout in <code>rewa web</code>.</li>
 </ul>
 <h2 id="listed-as-not-checked">Listed as not checked</h2>
 <p>REWA names these in the result, and the exit code is <code>3</code>.</p>
 <ul>
-<li>Methods of a class whose constructor needs arguments.</li>
+<li>Methods of a class, unless the original is TypeScript, JavaScript or Python and the port is Rust.</li>
+<li>Methods that take or give back an object of a class of the program.</li>
+<li>Functions that give back a function, such as a decorator or a middleware.</li>
+<li>Functions that gave the same answer to every input. A port that ignores its input would match too.</li>
 <li>Exports that are not functions.</li>
 <li>Commands of the package. Check them with <a href="../apps/"><code>rewa app</code></a>.</li>
 <li>Functions that reject every input REWA tried. Add one test to the original with a valid call.</li>
@@ -71,6 +74,7 @@
 <h2 id="can-still-be-missed">Can still be missed</h2>
 <ul>
 <li>A difference that shows only on an input REWA did not try.</li>
+<li>A port that becomes slow for long input and still answers in time.</li>
 <li>A difference that appears only after thousands of calls.</li>
 <li>Behavior that depends on the time, the network or another service.</li>
 </ul>
@@ -101,6 +105,7 @@
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>
@@ -165,6 +170,7 @@
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>

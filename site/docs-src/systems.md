@@ -1,6 +1,6 @@
 ---
 title: Large and mixed systems
-summary: Rewrite a large project folder by folder and a system service by service, see how its parts work together, and compare the new version while people use the old one.
+summary: Rewrite a system that is too large for one go, or that has several languages and services: one part at a time, while the rest keeps running.
 ---
 
 # Large and mixed systems

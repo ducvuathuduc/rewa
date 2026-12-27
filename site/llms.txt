@@ -51,6 +51,7 @@ Order of map entries, stderr of a function, files a function writes, speed, and 
 - [Getting started](https://preview.twinport.pages.dev/docs/getting-started/): Connect your coding agent, ask for a rewrite and read the first answer. Or do the same steps yourself.
 - [Install](https://preview.twinport.pages.dev/docs/install/): One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.
 - [Rewrite a whole project](https://preview.twinport.pages.dev/docs/rewrite/): Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.
+- [Large and mixed systems](https://preview.twinport.pages.dev/docs/systems/): Rewrite a system that is too large for one go, or that has several languages and services: one part at a time, while the rest keeps running.
 - [Plan a port](https://preview.twinport.pages.dev/docs/plan/): See what the port must declare and which calls behave differently in the new language, before anyone writes it.
 - [Check a port](https://preview.twinport.pages.dev/docs/gate/): Run one command to compare every public function of a port with the original, and learn what each answer means.
 - [Programs in any language](https://preview.twinport.pages.dev/docs/apps/): Compare two command-line programs by arguments, input, files, exit code and output. No language support is needed.
@@ -61,6 +62,6 @@ Order of map entries, stderr of a function, files a function writes, speed, and 
 - [MCP server](https://preview.twinport.pages.dev/docs/mcp/): Five tools for a coding agent, how to allow them to run code, and how to add the server by hand.
 - [Languages and pairs](https://preview.twinport.pages.dev/docs/language-pairs/): Twelve languages to port from, eleven to port to, and what each one needs on your computer.
 - [Exit codes and CI](https://preview.twinport.pages.dev/docs/exit-codes/): What each exit code means and how to stop a build when a port no longer matches the original.
-- [Upgrade](https://preview.twinport.pages.dev/docs/upgrade/): Move from version 0.2 to 0.3. Run setup again and check three things in your scripts.
+- [Upgrade](https://preview.twinport.pages.dev/docs/upgrade/): Move from version 0.2 or 0.3.0-beta.1 to the newest one. Run setup again and check your ports.
 - [Benchmarks](https://preview.twinport.pages.dev/docs/benchmark/): How often the check stops a wrong port and accepts a right one, how it was measured and what the numbers do not show.
 - [Limits](https://preview.twinport.pages.dev/docs/limits/): What a pass means, what is never compared and what to know before you let REWA run code.

@@ -1,8 +1,17 @@
-# Upgrade from 0.2.0-beta.2 to 0.3.0-beta.1
+# Upgrade to 0.3.0-beta.2
+
+## From 0.3.0-beta.1
+
+1. Install it with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
+2. Check your ports again. REWA compares more now, so a port that passed before can fail: with methods of classes, long input, extra cases for programs and many requests at once.
+3. Records of `rewa app` are made again once, by the next check. Receipts of older versions are reported as stale.
+4. For an open rewrite, run `rewa rewrite start --to <language> --approve` once. It adds the functions that this version finds and keeps what is written.
+
+## From 0.2.0-beta.2
 
 Do these steps in order. Most people need only steps 1 to 3.
 
-## 1. Run setup again
+### 1. Run setup again
 
 ```bash
 npx -y rewa-agents setup
@@ -16,7 +25,7 @@ To see the changes without writing anything, preview one agent:
 npx -y rewa-agents setup --agent claude-code --dry-run
 ```
 
-## 2. Remove the old skills
+### 2. Remove the old skills
 
 The skills `rewa-review`, `rewa-go` and the other old ones are gone. These are the skills now:
 
@@ -26,7 +35,7 @@ The skills `rewa-review`, `rewa-go` and the other old ones are gone. These are t
 
 `rewa setup` replaces the skills that it installed. Delete copies that you added by hand. When your own instructions name an old skill, write `rewa-port`.
 
-## 3. Check a port with one command
+### 3. Check a port with one command
 
 Replace the loop of recording and checking one function at a time with this command:
 
@@ -42,7 +51,7 @@ rewa plan --pair "typescript->go" --repo <original>
 
 `rewa plan` now needs `--approve` for originals in C#, PHP and Ruby, because listing their functions runs code in them.
 
-## 4. Change scripts that read exit codes
+### 4. Change scripts that read exit codes
 
 In beta.2, exit code 2 meant several things. Now each code has one meaning:
 
@@ -56,13 +65,13 @@ In beta.2, exit code 2 meant several things. Now each code has one meaning:
 
 A CI job that accepted code 2 as "not decided" must now look for 3. A job that fails on every code other than 0 needs no change.
 
-## 5. Change scripts that read the output
+### 5. Change scripts that read the output
 
 `rewa gate` prints a short summary. It writes every differing call to `.rewa/last/report.md` and `.rewa/last/report.json`. Read the JSON file, or add `--json`. Do not parse the summary.
 
 Add `.rewa/` to `.gitignore` when you do not want these files in your repository.
 
-## 6. Change your MCP configuration
+### 6. Change your MCP configuration
 
 The server now offers five tools: `rewrite`, `plan`, `gate`, `compare` and `doctor`. When your instructions call another tool, choose one of these:
 
@@ -71,7 +80,7 @@ The server now offers five tools: `rewrite`, `plan`, `gate`, `compare` and `doct
 
 The tools that run your code need `--approve` in the start command of the server. See [agents](agents.md#let-the-mcp-server-run-code).
 
-## 7. Expect new results for the same port
+### 7. Expect new results for the same port
 
 A port that passed in beta.2 can fail or be incomplete now. These are the usual reasons:
 
@@ -82,7 +91,7 @@ A port that passed in beta.2 can fail or be incomplete now. These are the usual 
 
 Some right ports that beta.2 reported as different pass now. This applies when an optional argument was left out, when a list held NaN and when a parameter was a list of `bigint`.
 
-## 8. Change old addresses
+### 8. Change old addresses
 
 The repository moved to `https://github.com/ducvuathuduc/twinport`. Update plugin sources, submodules and links that use the old address.
 

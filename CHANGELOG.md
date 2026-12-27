@@ -1,12 +1,26 @@
 # Changelog
 
-## 0.3.0-beta.2 (unreleased)
+## 0.3.0-beta.2
+
+[How to upgrade](docs/upgrade.md)
 
 ### Added
 
 - **Methods of classes are compared.** For TypeScript, JavaScript and Python originals with a Rust port, REWA makes an object, calls other methods first, and compares the answer and what the object shows. A difference comes with the shortest calls that lead to it.
 - Classes without declared types are compared too, also constructor functions with methods on their prototype. REWA learns what makes an object from `.d.ts` and `.pyi` files, from tests, and by calling the original.
-- **`rewa app replay` makes up to 300 more cases from the recorded ones** and runs both programs on them. It tries an empty value, an option twice, input without a last line end, a missing file and 17 more kinds. The final check of a rewrite, `rewa measure` and the MCP server use them too.
+- **Methods are called on objects that the tests of the original make.** A constructor that checks its text refuses most made-up values, so REWA starts from the ones in the tests and changes one argument at a time.
+- **A function or class is compared although one optional parameter has no form in another language**, such as a callback, a stream or a compiled pattern. No call gives it, and the result names it.
+- About 40 small patterns are inputs where a parameter is read as a regular expression, with texts on which engines differ.
+- **A Rust port may keep JSON values in `serde_json::Value`, in an `IndexMap` or in a list of pairs.** REWA builds and reads all three.
+- **`rewa http check` finds a file server that gives away files outside of its folder.** It asks for whole paths and drive letters, which replace the folder when a program joins paths.
+- `rewa http check` tries names that no file can have, streams of a file, a dot at the end of a path, and raw `<` and `"` in a query.
+- **A request can be its exact bytes**, such as `"raw": "GET /a.txt HTTP/1.0\r\n\r\n"`. For these requests, REWA also compares whether the server closes the connection. A header can be a list of values.
+- **`rewa rewrite note --known` keeps a difference that you accept.** The final check counts it in its headline and lists it with your reason. It changes no result.
+- The final check of a rewrite says for each program and server how many extra cases it made, and what it saw and did not compare.
+- `rewa rewrite start` on an open rewrite adds functions that a newer version of REWA finds. What is written, checked and noted stays.
+- **`rewa app record` keeps earlier answers.** A new case no longer makes REWA record all others again. `--fresh` records everything.
+- `env` in `rewa.app.json` sets variables for both programs, and inside `source` or `candidate` for one.
+- **`rewa app replay` makes up to 300 more cases from the recorded ones** and runs both programs on them. It tries an empty value, an option twice, input without a last line end, a missing file and 18 more kinds. The final check of a rewrite, `rewa measure` and the MCP server use them too.
 - `rewa app replay --case <name>` repeats one case and prints both answers. `--extra <n>` sets the number of extra cases, and `ignore.extra` in `rewa.app.json` leaves out kinds.
 - **A port that hangs on long input fails.** When everything else matches, REWA tries texts and lists of up to 100,000 characters or items. A port that crashes there or gives another answer fails too. Speed itself is not compared.
 - **`rewa http check` finds a port that stops to serve.** It asks the port again after the last request and repeats errors 40 times. The result names the request that took the last thread or left a lock closed.
@@ -42,10 +56,24 @@
 
 ### Fixed
 
+- **On Linux and macOS, the virtual environment of a Python program was not used** by `rewa app`, `rewa http` and `rewa measure`. The program now finds its packages.
+- **The final check ended with an internal error as soon as one exported JavaScript function called another one**, or read a property of a JSON file.
+- **A page with a broken script could pass.** Inside of `<script>` and `<style>`, REWA now compares the exact text and no longer reads HTML escapes as signs.
+- **A right Rust port was refused when an enum of values had its list before its map.** `{}` is an object and `[]` a list, in whatever order the variants stand.
+- A right port was refused when a type contains itself, because deeper numbers counted as `bigint`.
+- Both sides get the properties of an object in the same order, also when names such as `10` come first in JavaScript.
+- A public field of a Rust struct counts like a method with `&self`. A type that REWA cannot read hides only itself, and not the whole class.
+- `rewa app record` no longer copies an unchanged `fresh` folder for every run. 183 cases with 156 files took 206 seconds, and take about 26 now.
+- Warnings that Python, Node.js or a Python library write about themselves are left out of the comparison, like stack traces.
+- `rewa http record` dropped every answer when one could not be read. It now keeps the others, names the request with the reason, and ends incomplete.
+- A random token in a page was taken for a difference when two of them shared a letter by chance.
+- A package of a rewrite was built with an older version of a package it uses, when only the visibility of a module had changed.
+- Every build of a rewrite uses an installed Rust toolchain that links. When there is none, the check says so instead of blaming the port.
+- `rewa rewrite` and `rewa gate` name a decorator factory or a middleware as not compared, and no longer ask the port for it.
+- `rewa gate` says in words why it can call no public function, instead of printing JSON.
 - **A library passed although none of its functions was compared**, when the program around it matched. The final check is now incomplete until a function was compared or the library is taken out with a reason.
 - **`rewa rewrite` could plan to call a function that starts a program** through a terminal library such as `node-pty`. REWA calls no such function.
 - **`rewa rewrite check` did not name functions that it left out** when another function of the package differed.
-- The check of a JavaScript function ended with an internal error when its file reads a property of a JSON file.
 - Functions in the `__init__.py` of a Python package were left out without a word.
 - A request to a route with a computed or generic address, such as `/:resource/:id`, counts for that route.
 - A package with a `[[bin]]` or `default-run` for a file that is not written yet did not build in the check.

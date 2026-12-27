@@ -95,6 +95,15 @@ REWA compares classes of TypeScript, JavaScript and Python originals with Rust p
 
 The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.
 
+An object of the port shows its properties in two ways: a method with `&self` and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:
+
+```text
+✗ Price.take   680 of 857 cases differ
+    new Price("EUR 20.50").take(0)
+      original leaves the object with {"cents": 0, "currency": "EUR", "label": "EUR 0.00"}
+      port does not show cents (add a method cents(&self) or a public field cents with a plain value), leaves the object with {"currency": "EUR", "label": "EUR 0.00"}
+```
+
 The class needs no declared types. REWA uses the first of these that says enough:
 
 1. A `.d.ts` or `.pyi` file beside the original.
@@ -113,8 +122,24 @@ After each call REWA also compares what the object shows: its getters and the pr
 
 The port needs every public method that REWA can call, because each one can come before the call that counts.
 
+Some constructors refuse most made-up values. REWA therefore starts from the objects in the tests of the original, such as `new Price("EUR 20.50")`, and changes one argument at a time.
+
 > [!TIP]
 > When REWA cannot make an object, add one test to the original that makes it with real values. Then run the same command again.
+
+## Parameters that no call gives
+
+Some values have no form in another language: a callback, a stream, a compiled pattern or an object of a library. When such a parameter has a default, REWA leaves it out of every call and compares the rest:
+
+```text
+! no call of render gives hook (Callable has no form in another language): REWA cannot write such a value
+```
+
+A required parameter of this kind keeps the function from being compared. The same holds for a function that gives back a function, such as a decorator or a middleware. Your port needs no public function for it.
+
+## Regular expressions as parameters
+
+A port gets another engine for regular expressions, and engines agree on simple patterns only. When a parameter goes into `re.compile`, `re.search`, `new RegExp` or a similar call, REWA tries about 40 small patterns. Each one comes with short texts on which engines differ, for example `a{,3}`, `(?m)^b$` and `(?i)k`. Another match is a difference.
 
 ## Numbers beyond 64 bits
 

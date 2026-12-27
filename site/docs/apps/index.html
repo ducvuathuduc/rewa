@@ -41,6 +41,10 @@
 <li class="toc-h2"><a href="#describe-the-two-programs">Describe the two programs</a></li>
 <li class="toc-h2"><a href="#write-the-cases">Write the cases</a></li>
 <li class="toc-h2"><a href="#read-the-answer">Read the answer</a></li>
+<li class="toc-h2"><a href="#extra-cases">Extra cases</a></li>
+<li class="toc-h3"><a href="#repeat-one-case">Repeat one case</a></li>
+<li class="toc-h3"><a href="#leave-a-kind-out">Leave a kind out</a></li>
+<li class="toc-h3"><a href="#what-rewa-never-tries">What REWA never tries</a></li>
 <li class="toc-h2"><a href="#after-the-original-changes">After the original changes</a></li>
 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
 </ul>
@@ -71,28 +75,94 @@
 <li><code>source</code> is the original and <code>candidate</code> is the rewrite. Add a <code>build</code> command to <code>candidate</code> when it must be compiled.</li>
 <li><code>fresh</code> names the folders that each run gets as a new copy. REWA compares the files a program changes there.</li>
 <li><code>normalize</code> removes expected differences: <code>crlf</code>, <code>timestamps</code> or <code>uuids</code>.</li>
+<li><code>env</code> sets variables for both programs, such as <code>{&quot;NO_COLOR&quot;: &quot;1&quot;}</code>. Inside <code>source</code> or <code>candidate</code>, it sets them for one program, and those win.</li>
 </ul>
 <h2 id="write-the-cases">Write the cases</h2>
 <p>Put one case on each line of <code>cases.jsonl</code>. Cover every option and every error message.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-json">{&quot;name&quot;: &quot;note&quot;, &quot;args&quot;: [&quot;data/note.txt&quot;], &quot;stdin&quot;: &quot;&quot;}
 {&quot;name&quot;: &quot;no-file&quot;, &quot;args&quot;: [], &quot;stdin&quot;: &quot;&quot;}</code></pre></div>
-<p>A name holds letters, digits, dots, dashes and underscores.</p>
+<p>A name holds letters, digits, dots, dashes and underscores. REWA names all wrong lines of the file at once.</p>
+<p>For bytes that are no text, write <code>stdinBase64</code> in place of <code>stdin</code>:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-json">{&quot;name&quot;: &quot;latin-1&quot;, &quot;args&quot;: [], &quot;stdinBase64&quot;: &quot;Y2Fm6SAxCg==&quot;}</code></pre></div>
 <h2 id="read-the-answer">Read the answer</h2>
-<p>The first run also records the original. This is real output for a rewrite with a wrong exit code:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4">REWA app replay   FAILED   1/2 cases matched in 362 ms
-no-file   exit: 2 (source) vs 1 (candidate)
-Detail    runs/app-20261226-154955-f68e62/replay.json
-Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
-<p>After the fix:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">REWA app replay   PASSED   2/2 cases matched in 106 ms</code></pre></div>
+<p>The first run also records the original. This port matches in every recorded case, and still differs:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">REWA app replay   FAILED   2/2 cases and 20/22 extra cases matched in 1771 ms
+2 of 22 extra cases differ, although all recorded ones match
+note+12   with data/note.txt without a last line end: stdout line 1: &quot;1 3 data/note.txt&quot; (source) vs &quot;2 3 data/note.txt&quot; (candidate)
+note+17   with data/note.txt with the byte E9, which is not UTF-8: exit: 0 (source) vs 1 (candidate)
+Look at one: rewa app replay --case note+12
+When no user does this, a person can leave it out: &quot;ignore&quot;: {&quot;extra&quot;: [&quot;input without a last line end&quot;,&quot;input that is not UTF-8&quot;]} in rewa.app.json
+Not compared in 13 extra cases: the words of an error. They count when a recorded case has that error.
+Detail    runs/app-20261227-123318-c34e20/replay.json
+Receipt   runs/app-20261227-123318-c34e20/receipt.json</code></pre></div>
+<p>After the repair:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6">REWA app replay   PASSED   2/2 cases and 22/22 extra cases matched in 1374 ms
+Not compared in 13 extra cases: the words of an error. They count when a recorded case has that error.</code></pre></div>
 <p>Exit code <code>0</code> means every case matched. <code>1</code> means a case differs. <code>3</code> means something could not be compared, and the output says why.</p>
+<h2 id="extra-cases">Extra cases</h2>
+<p>REWA makes more cases from yours and runs both programs on them. Each run gets a fresh folder.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-bash">rewa app replay --extra 1000</code></pre></div>
+<p><code>--extra</code> sets the number, and <code>--extra 0</code> makes none. Without it, REWA runs up to 300, as many as the original answers in a few seconds. The same record always gives the same cases.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">What changes</th><th scope="col">Kinds</th></tr></thead>
+<tbody>
+<tr><td>The value of an option or an argument</td><td><code>an empty value</code>, <code>a blank value</code>, <code>a long value</code>, <code>special letters in a value</code>, <code>a number in another form</code></td></tr>
+<tr><td>An option</td><td><code>an option without its value</code>, <code>an option twice</code>, <code>an option in another form</code>, <code>an unknown option</code>, <code>two options together</code></td></tr>
+<tr><td>Standard input, or a file that an argument names</td><td><code>empty input</code>, <code>input that ends inside of a character</code>, <code>input without a last line end</code>, <code>input with other line ends</code>, <code>input with a byte order mark</code>, <code>input with a zero byte</code>, <code>input that is not UTF-8</code>, <code>a long line in the input</code></td></tr>
+<tr><td>Files</td><td><code>a missing file</code>, <code>a folder in place of a file</code>, <code>special letters in a file name</code>, <code>an output file that exists</code></td></tr>
+</tbody>
+</table>
+</div>
+<p>Exit code, standard output and files must be the same. Three things belong to a language and not to your program:</p>
+<ul>
+<li>The words of an error count only when a recorded case has the same error. Record one case for each message that your users need.</li>
+<li>When the original ends with an error that it does not catch, any failure of the port is enough.</li>
+<li>Each language shows a byte that is no text in its own way. REWA does not compare that sign.</li>
+</ul>
+<p>A case does not count when the original does not end, prints too much or changes its answer. The result says how many there were. No extra cases run while more than half of your own cases differ.</p>
+<h3 id="repeat-one-case">Repeat one case</h3>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8" class="language-bash">rewa app replay --case note+12</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9">REWA app replay   FAILED   note+12 differs in 442 ms
+Case        note with data/note.txt without a last line end
+Arguments   [&quot;data/note.txt&quot;]
+File        data/note.txt has the bytes of runs/app-20261227-123322-e22a08/cases/note+12.files/data/note.txt
+Exit code   original 0, port 0
+stdout of the original:
+  1 3 data/note.txt
+stdout of the port:
+  2 3 data/note.txt
+Differs:
+  stdout line 1: &quot;1 3 data/note.txt&quot; (source) vs &quot;2 3 data/note.txt&quot; (candidate)</code></pre></div>
+<h3 id="leave-a-kind-out">Leave a kind out</h3>
+<p>A person can leave out kinds that no user needs. Every result names them.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10" class="language-json">&quot;ignore&quot;: { &quot;extra&quot;: [&quot;an unknown option&quot;] }</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11">Not tried, as rewa.app.json says: an unknown option</code></pre></div>
+<h3 id="what-rewa-never-tries">What REWA never tries</h3>
+<ul>
+<li>It changes no case that names an absolute path, a parent folder or an address.</li>
+<li>It changes no case with a command such as <code>delete</code> or <code>deploy</code> when that case changed no file in its folder.</li>
+<li>It never removes an option, because <code>--dry-run</code> may hold a program back.</li>
+<li>It leaves options such as <code>--port</code>, <code>--url</code> and <code>--token</code> as they are.</li>
+<li>It gives no empty name to a folder or to a file that the program writes.</li>
+</ul>
+<p>These rules read names and recorded effects. For a program that can do harm in other ways, use <code>--extra 0</code>.</p>
 <h2 id="after-the-original-changes">After the original changes</h2>
 <p>Record it again:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa app record</code></pre></div>
-<p>When only your cases change, REWA asks the original again by itself.</p>
-<p>REWA runs the original twice for each case. When the two runs give different answers, such as a printed date, the command exits with <code>3</code>. Add a normalizer or remove the changing value.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-12" hidden>Copy</button></div><pre><code id="docs-code-12" class="language-bash">rewa app record</code></pre></div>
+<p>REWA asks the original once for each old case and keeps the answer when it is the same. New and changed cases run twice.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-13" hidden>Copy</button></div><pre><code id="docs-code-13">REWA app record   COMPLETE   3/3 cases recorded in 592 ms
+1 earlier answer was kept, because the original still gives it. --fresh records every case again.
+The original has another answer now in 2 cases: note, again
+Record   .rewa/app-record/record.json</code></pre></div>
+<p>When only your cases change, or the <code>fresh</code> folders get new files, <code>rewa app replay</code> records what is missing by itself. When another file changed, it stops and names the file:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-14" hidden>Copy</button></div><pre><code id="docs-code-14">REWA app replay   INCOMPLETE   0/3 cases matched in 24 ms
+the record is stale: data/note.txt changed. When that is meant, run rewa app record --config rewa.app.json</code></pre></div>
+<p>REWA sees the files that the command names and the files in the <code>fresh</code> folders. After a change in any other file of the original, run <code>rewa app record</code> yourself. You can stop it at any time: the next run keeps the finished cases.</p>
+<p>REWA runs several cases at the same time. When they disturb each other, for example over a port, it runs each one alone and says so.</p>
+<p>When two runs of a case give different answers, such as a printed date, the command exits with <code>3</code>. Add a normalizer or remove the changing value.</p>
 <h2 id="what-is-compared">What is compared</h2>
-<p>Exit code, stdout, stderr, and the files the program creates, changes or removes in the <code>fresh</code> folders. For speed and memory, use <a href="../measure/"><code>rewa measure</code></a>. Files outside those folders are not compared.</p>
+<p>Exit code, stdout, stderr, and the files the program creates, changes or removes in the <code>fresh</code> folders. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use <a href="../measure/"><code>rewa measure</code></a>. Files outside those folders are not compared.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../gate/"><span class="pager-label">Previous</span><span class="pager-title">Check a port</span><span class="pager-desc">Run one command to compare every public function of a port with the original, and learn what each answer means.</span></a>
@@ -111,6 +181,7 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>
@@ -123,6 +194,10 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
                 <li class="toc-h2"><a href="#describe-the-two-programs">Describe the two programs</a></li>
                 <li class="toc-h2"><a href="#write-the-cases">Write the cases</a></li>
                 <li class="toc-h2"><a href="#read-the-answer">Read the answer</a></li>
+                <li class="toc-h2"><a href="#extra-cases">Extra cases</a></li>
+                <li class="toc-h3"><a href="#repeat-one-case">Repeat one case</a></li>
+                <li class="toc-h3"><a href="#leave-a-kind-out">Leave a kind out</a></li>
+                <li class="toc-h3"><a href="#what-rewa-never-tries">What REWA never tries</a></li>
                 <li class="toc-h2"><a href="#after-the-original-changes">After the original changes</a></li>
                 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
               </ul>
@@ -175,6 +250,7 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>
@@ -187,6 +263,10 @@ Receipt   runs/app-20261226-154955-f68e62/receipt.json</code></pre></div>
                 <li class="toc-h2"><a href="#describe-the-two-programs">Describe the two programs</a></li>
                 <li class="toc-h2"><a href="#write-the-cases">Write the cases</a></li>
                 <li class="toc-h2"><a href="#read-the-answer">Read the answer</a></li>
+                <li class="toc-h2"><a href="#extra-cases">Extra cases</a></li>
+                <li class="toc-h3"><a href="#repeat-one-case">Repeat one case</a></li>
+                <li class="toc-h3"><a href="#leave-a-kind-out">Leave a kind out</a></li>
+                <li class="toc-h3"><a href="#what-rewa-never-tries">What REWA never tries</a></li>
                 <li class="toc-h2"><a href="#after-the-original-changes">After the original changes</a></li>
                 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
               </ul>

@@ -74,7 +74,7 @@
     go-version: stable
 - run: npx -y rewa-agents gate --repo . --port-dir go-port --approve</code></pre></div>
 <p><code>--approve</code> runs the code of the pull request. Do not give this job any secrets.</p>
-<p>Pin a version, such as <code>rewa-agents@0.3.0-beta.1</code>, so that a new release cannot change the result of an old commit.</p>
+<p>Pin a version, such as <code>rewa-agents@0.3.0-beta.2</code>, so that a new release cannot change the result of an old commit.</p>
 <h2 id="accept-an-incomplete-result">Accept an incomplete result</h2>
 <p>Some packages have parts that REWA cannot call. Accept code <code>3</code> only when you test those parts another way.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]</code></pre></div>
@@ -86,7 +86,7 @@
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../language-pairs/"><span class="pager-label">Previous</span><span class="pager-title">Languages and pairs</span><span class="pager-desc">Twelve languages to port from, eleven to port to, and what each one needs on your computer.</span></a>
-<a class="pager-next" href="../upgrade/"><span class="pager-label">Next</span><span class="pager-title">Upgrade</span><span class="pager-desc">Move from version 0.2 to 0.3. Run setup again and check three things in your scripts.</span></a>
+<a class="pager-next" href="../upgrade/"><span class="pager-label">Next</span><span class="pager-title">Upgrade</span><span class="pager-desc">Move from version 0.2 or 0.3.0-beta.1 to the newest one. Run setup again and check your ports.</span></a>
     </nav>
   </main>
 
@@ -101,6 +101,7 @@
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>
@@ -163,6 +164,7 @@
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>

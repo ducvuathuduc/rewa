@@ -1,11 +1,21 @@
 ---
 title: Upgrade
-summary: Move from version 0.2 to 0.3. Run setup again and check three things in your scripts.
+summary: Move from version 0.2 or 0.3.0-beta.1 to the newest one. Run setup again and check your ports.
 ---
 
 # Upgrade
 
-This page is for people who used version 0.2.
+## From 0.3.0-beta.1
+
+Update the command, run setup again and restart your agent. Then check your ports again. REWA compares more now, so a port that passed before can differ.
+
+For an open rewrite, run this once. It adds the functions that this version finds and keeps what is written:
+
+```bash
+rewa rewrite start --to rust --approve
+```
+
+The rest of this page is for people who used version 0.2.
 
 ## Update
 

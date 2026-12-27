@@ -39,7 +39,7 @@
 <summary>On this page</summary>
 <ul class="toc-list">
 <li class="toc-h2"><a href="#read-the-plan">Read the plan</a></li>
-<li class="toc-h2"><a href="#code-without-types">Code without types</a></li>
+<li class="toc-h2"><a href="#code-without-declared-types">Code without declared types</a></li>
 <li class="toc-h2"><a href="#when-it-asks-for-approval">When it asks for approval</a></li>
 <li class="toc-h2"><a href="#options">Options</a></li>
 </ul>
@@ -72,9 +72,19 @@ src/index.ts#joinTags
 <li><strong>Conventions.</strong> How to return an error, an optional value or an object in the new language.</li>
 <li><strong>Traps in this source.</strong> Calls that give another answer in the new language, with both values and a replacement.</li>
 </ul>
-<h2 id="code-without-types">Code without types</h2>
-<p>Python, Ruby, PHP and JavaScript often do not say which values a function takes. With <code>--approve</code>, REWA calls the original with simple values and keeps the types that work. The plan marks each of them, so that you can correct one.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa plan --pair &quot;python-&gt;go&quot; --repo . --approve</code></pre></div>
+<h2 id="code-without-declared-types">Code without declared types</h2>
+<p>Python, JavaScript, Ruby and PHP functions seldom say what they take. With <code>--approve</code>, REWA finds it out in this order:</p>
+<ol>
+<li><strong>Declared types.</strong> REWA reads a <code>.d.ts</code> file beside the JavaScript file, the <code>types</code> file of <code>package.json</code>, or a <code>.pyi</code> file beside the Python file.</li>
+<li><strong>Tests.</strong> REWA takes the values that the tests pass, in a call, a table, a loop, <code>test.each</code>, <code>parametrize</code> or a file that the test loads.</li>
+<li><strong>Code.</strong> For the rest, REWA calls the original with several kinds of values and keeps the kind that works.</li>
+</ol>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa plan --pair &quot;javascript-&gt;rust&quot; --repo . --approve</code></pre></div>
+<p>The plan marks each type that nobody declared. When nothing shows what a parameter is, REWA names the function and what to do:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4">! not checked: mustache.js#render: nothing declares what view, partials and config are, and no value REWA tried changes what render gives. Declare the types in mustache.d.ts, or call render with real values in a test. Then run the same command again</code></pre></div>
+<p>Put the types into <code>mustache.d.ts</code>, beside <code>mustache.js</code>. The original stays as it is.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">ts</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-ts">export function render(template: string, view: Record&lt;string, string&gt;): string;</code></pre></div>
+<p>REWA keeps what it learned until a file of the program changes. For the 42 functions of semver, the first plan took 43 seconds and the second one 3 seconds.</p>
 <h2 id="when-it-asks-for-approval">When it asks for approval</h2>
 <p>For most originals the plan only reads files. For C#, PHP and Ruby, REWA must load the files to list the functions, and that runs code in them. Allow it with <code>--approve</code>.</p>
 <h2 id="options">Options</h2>
@@ -92,7 +102,7 @@ src/index.ts#joinTags
 <p>Next, write the whole port and <a href="../gate/">check it</a>.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
-<a href="../rewrite/"><span class="pager-label">Previous</span><span class="pager-title">Rewrite a whole project</span><span class="pager-desc">Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.</span></a>
+<a href="../systems/"><span class="pager-label">Previous</span><span class="pager-title">Large and mixed systems</span><span class="pager-desc">Rewrite a system that is too large for one go, or that has several languages and services: one part at a time, while the rest keeps running.</span></a>
 <a class="pager-next" href="../gate/"><span class="pager-label">Next</span><span class="pager-title">Check a port</span><span class="pager-desc">Run one command to compare every public function of a port with the original, and learn what each answer means.</span></a>
     </nav>
   </main>
@@ -108,10 +118,11 @@ src/index.ts#joinTags
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/" aria-current="page">Plan a port</a>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#read-the-plan">Read the plan</a></li>
-                <li class="toc-h2"><a href="#code-without-types">Code without types</a></li>
+                <li class="toc-h2"><a href="#code-without-declared-types">Code without declared types</a></li>
                 <li class="toc-h2"><a href="#when-it-asks-for-approval">When it asks for approval</a></li>
                 <li class="toc-h2"><a href="#options">Options</a></li>
               </ul>
@@ -171,10 +182,11 @@ src/index.ts#joinTags
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/" aria-current="page">Plan a port</a>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#read-the-plan">Read the plan</a></li>
-                <li class="toc-h2"><a href="#code-without-types">Code without types</a></li>
+                <li class="toc-h2"><a href="#code-without-declared-types">Code without declared types</a></li>
                 <li class="toc-h2"><a href="#when-it-asks-for-approval">When it asks for approval</a></li>
                 <li class="toc-h2"><a href="#options">Options</a></li>
               </ul>

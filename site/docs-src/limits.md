@@ -20,6 +20,8 @@ REWA checks by running tests. A pass means that no difference was found on the i
 REWA names these in the result, and the exit code is `3`.
 
 - Methods of a class, unless the original is TypeScript, JavaScript or Python and the port is Rust.
+- Methods that take or give back an object of a class of the program.
+- Functions that give back a function, such as a decorator or a middleware.
 - Functions that gave the same answer to every input. A port that ignores its input would match too.
 - Exports that are not functions.
 - Commands of the package. Check them with [`rewa app`](../apps/).

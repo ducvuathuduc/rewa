@@ -34,6 +34,7 @@ Create `rewa.app.json`. This example compares a Node.js program with its Python 
 - `source` is the original and `candidate` is the rewrite. Add a `build` command to `candidate` when it must be compiled.
 - `fresh` names the folders that each run gets as a new copy. REWA compares the files a program changes there.
 - `normalize` removes expected differences: `crlf`, `timestamps` or `uuids`.
+- `env` sets variables for both programs, such as `{"NO_COLOR": "1"}`. Inside `source` or `candidate`, it sets them for one program, and those win.
 
 ## Write the cases
 
@@ -91,7 +92,7 @@ rewa app replay --extra 1000
 | --- | --- |
 | The value of an option or an argument | `an empty value`, `a blank value`, `a long value`, `special letters in a value`, `a number in another form` |
 | An option | `an option without its value`, `an option twice`, `an option in another form`, `an unknown option`, `two options together` |
-| Standard input, or a file that an argument names | `empty input`, `input without a last line end`, `input with other line ends`, `input with a byte order mark`, `input with a zero byte`, `input that is not UTF-8`, `a long line in the input` |
+| Standard input, or a file that an argument names | `empty input`, `input that ends inside of a character`, `input without a last line end`, `input with other line ends`, `input with a byte order mark`, `input with a zero byte`, `input that is not UTF-8`, `a long line in the input` |
 | Files | `a missing file`, `a folder in place of a file`, `special letters in a file name`, `an output file that exists` |
 
 Exit code, standard output and files must be the same. Three things belong to a language and not to your program:
@@ -152,10 +153,28 @@ Record it again:
 rewa app record
 ```
 
-When only your cases change, REWA asks the original again by itself.
+REWA asks the original once for each old case and keeps the answer when it is the same. New and changed cases run twice.
 
-REWA runs the original twice for each case. When the two runs give different answers, such as a printed date, the command exits with `3`. Add a normalizer or remove the changing value.
+```text
+REWA app record   COMPLETE   3/3 cases recorded in 592 ms
+1 earlier answer was kept, because the original still gives it. --fresh records every case again.
+The original has another answer now in 2 cases: note, again
+Record   .rewa/app-record/record.json
+```
+
+When only your cases change, or the `fresh` folders get new files, `rewa app replay` records what is missing by itself. When another file changed, it stops and names the file:
+
+```text
+REWA app replay   INCOMPLETE   0/3 cases matched in 24 ms
+the record is stale: data/note.txt changed. When that is meant, run rewa app record --config rewa.app.json
+```
+
+REWA sees the files that the command names and the files in the `fresh` folders. After a change in any other file of the original, run `rewa app record` yourself. You can stop it at any time: the next run keeps the finished cases.
+
+REWA runs several cases at the same time. When they disturb each other, for example over a port, it runs each one alone and says so.
+
+When two runs of a case give different answers, such as a printed date, the command exits with `3`. Add a normalizer or remove the changing value.
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Stack traces are left out on both sides, because each language writes its own. The error and its message are compared. For speed and memory, use [`rewa measure`](../measure/). Files outside those folders are not compared.
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](../measure/). Files outside those folders are not compared.

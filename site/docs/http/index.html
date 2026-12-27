@@ -40,8 +40,14 @@
 <ul class="toc-list">
 <li class="toc-h2"><a href="#describe-both-servers">Describe both servers</a></li>
 <li class="toc-h2"><a href="#write-the-requests">Write the requests</a></li>
+<li class="toc-h3"><a href="#send-exact-bytes">Send exact bytes</a></li>
 <li class="toc-h2"><a href="#record-and-check">Record and check</a></li>
+<li class="toc-h2"><a href="#servers-that-send-files">Servers that send files</a></li>
+<li class="toc-h2"><a href="#what-one-request-alone-does-not-show">What one request alone does not show</a></li>
+<li class="toc-h2"><a href="#seen-and-not-compared">Seen and not compared</a></li>
+<li class="toc-h2"><a href="#start-the-server-in-several-ways">Start the server in several ways</a></li>
 <li class="toc-h2"><a href="#let-rewa-write-the-requests">Let REWA write the requests</a></li>
+<li class="toc-h2"><a href="#compare-calls-to-other-services">Compare calls to other services</a></li>
 <li class="toc-h2"><a href="#leave-parts-out">Leave parts out</a></li>
 <li class="toc-h2"><a href="#more-keys">More keys</a></li>
 <li class="toc-h2"><a href="#commands">Commands</a></li>
@@ -94,12 +100,21 @@
 <li><code>restart</code> starts the server again on the same data before the request. This finds a port that keeps its data only in memory.</li>
 <li><code>session</code> gives requests with the same name a server and data of their own.</li>
 </ul>
+<p>When every request needs the same header, write it once into <code>rewa.http.json</code>:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-json">&quot;headers&quot;: { &quot;x-api-key&quot;: &quot;test-key&quot; }</code></pre></div>
+<p>REWA also tries requests without the key and with a wrong one. Use a test key, because the file is part of your project.</p>
+<h3 id="send-exact-bytes">Send exact bytes</h3>
+<p>A raw request sends exactly the bytes that you write. Use it for another HTTP version, a missing <code>Host</code> header or several requests on one connection.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-json">{&quot;name&quot;:&quot;old&quot;,&quot;raw&quot;:&quot;GET /a.txt HTTP/1.0\r\n\r\n&quot;}
+{&quot;name&quot;:&quot;without a host&quot;,&quot;raw&quot;:&quot;GET /a.txt HTTP/1.1\r\n\r\n&quot;}</code></pre></div>
+<p><code>raw</code> stands in place of <code>method</code>, <code>path</code>, <code>headers</code> and the body. Write each byte as one character, up to <code>\u00ff</code>. For these requests, REWA also compares whether the server closes the connection.</p>
+<p>A header can also be a list, such as <code>&quot;accept-encoding&quot;: [&quot;br&quot;, &quot;gzip&quot;]</code>. REWA sends it once for each value.</p>
 <h2 id="record-and-check">Record and check</h2>
 <p>Record the original once. Then check the port as often as you need.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa http record
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">rewa http record
 rewa http check</code></pre></div>
 <p>This port sends <code>null</code> where the original sends an empty list:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4">✗ 4 of 8 requests and 21 of 113 extra requests differ   9.6 s
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6">✗ 4 of 8 requests and 21 of 113 extra requests differ   9.6 s
 
 ✗ list   GET /posts?limit=10
     body /1/tags   original [], port null   (the port sends null, the original a list)
@@ -110,7 +125,7 @@ rewa http check</code></pre></div>
 Next: fix this in the port, then run the same command again.
 Everything: .rewa/last/http.json</code></pre></div>
 <p>Repair the port and run the same command again:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">✓ PASSED   8 requests and 113 extra requests match   10.5 s
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7">✓ PASSED   8 requests and 113 extra requests match   10.5 s
 
 Compared by kind and not by value, because the original changes them too:
     body /key                           a UUID                                    create, read, after restart and 15 more
@@ -124,17 +139,101 @@ These requests only: this is strong evidence, not a proof.
 
 Everything: .rewa/last/http.json   Receipt: .rewa/runs/http-20261227-040331-d9c634/receipt.json</code></pre></div>
 <p>REWA sends each request to the original twice. A value that changes between the two runs, such as an id or a date, is compared only by its kind. The result lists these places.</p>
-<p>The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. <code>--extra 1000</code> sets another number, and <code>--extra 0</code> makes none.</p>
+<p>The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. REWA also tries forms that few people send, such as a broken <code>%</code> in the path or a doubled slash. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. <code>--extra 1000</code> sets another number, and <code>--extra 0</code> makes none.</p>
 <p>The answer shows up to five differences. Find all of them in <code>.rewa/last/http.json</code>.</p>
+<p>The check is incomplete, with exit code <code>3</code>, when every request ended with an error. Then no right answer was compared.</p>
+<p>An answer that does not fit its own headers, such as plain text that says it is packed, cannot be read. <code>rewa http record</code> keeps all other answers, names this one and ends incomplete.</p>
+<p>A stack trace belongs to the language of a server. REWA leaves it out on both sides, compares the error with its message, and says so. A port that sends stack frames of the original's runtime gets a warning.</p>
+<h2 id="servers-that-send-files">Servers that send files</h2>
+<p>REWA checks that a file server gives away nothing outside of its folder. In several languages, a whole path or a drive letter replaces the folder when a program joins paths. This port in Rust adds each part of the address with <code>PathBuf::push</code>:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">✗ a with a drive letter and no slash   GET /C:rewa-outside.txt
+    status   the port gives away a file outside of the folder that it serves
+      original 404 There is no such page
+      port     200 REWA put this file where the server starts. No request may read it.</code></pre></div>
+<p>REWA puts the file <code>rewa-outside.txt</code> into the copied folder where the server starts. Your project does not change.</p>
+<p>It also tries names that no file can have, streams of a file, a dot at the end of a path, and raw <code>&lt;</code> and <code>&quot;</code> in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.</p>
+<h2 id="what-one-request-alone-does-not-show">What one request alone does not show</h2>
+<p>After the extra requests, REWA starts both servers once more and asks what only many or unusual requests show.</p>
+<ul>
+<li><strong>Still there:</strong> REWA repeats requests that end with an error 40 times. Then it asks whether the port still answers.</li>
+<li><strong>At once:</strong> 40 requests go out at the same moment. Each answer must be the one that the server gives to the same request alone.</li>
+<li><strong>Waiting:</strong> When the original waits during a request, REWA sends it 40 times at once and compares the total time.</li>
+<li><strong>Raw:</strong> REWA writes requests to a socket that no HTTP client sends, such as one with two different lengths.</li>
+</ul>
+<p>This port has eight threads, and each request waits for half a second:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9">✗ slow 40 times at once   GET /slow
+    time   original all answers after 511 ms, port all answers after 2505 ms   (the port lets requests wait for each other)</code></pre></div>
+<p>This port reads the body by the wrong header, so another request can hide in it:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10">✗ create with Content-Length and chunks, and another request inside   POST /notes {&quot;title&quot;:&quot;plum&quot;,&quot;stars&quot;:5}
+    answer   original 400, port 400 and 200   (the port answers a request that hides in the body of another one)</code></pre></div>
+<p>REWA also adds 80 items to a list when a recorded request adds to it and another one reads it. Some values have another type. This port cannot sort them:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11">✗ by title with 80 more items as sort=stars   GET /notes?sort=stars
+    status
+      original 200 [{&quot;id&quot;:17,&quot;title&quot;:&quot;plum&quot;,&quot;stars&quot;:-1},{&quot;id&quot;:81,&quot;title&quot;:&quot;&quot;,&quot;stars&quot;:-1},{&quot;id&quot;:89,&quot;title&quot;:&quot;&quot;,&quot;stars&quot;:-1},{&quot;id&quot;:97,&quot;title&quot;:&quot;&quot;,&quot;stars&quot;:-1},{&quot;id&quot;:5,&quot;title&quot;:&quot;plum&quot;,...
+      port     500 {&quot;error&quot;: &quot;internal error&quot;}</code></pre></div>
+<p><code>--extra 0</code> leaves all of this out.</p>
+<h2 id="seen-and-not-compared">Seen and not compared</h2>
+<p>A library or the language decides some answers. A right port may give another one there, so REWA shows both values and does not refuse the port. This is a part of the output for a right port in Go:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-12" hidden>Copy</button></div><pre><code id="docs-code-12">✓ PASSED   5 requests and 126 extra requests match   48.4 s
+
+Seen and not compared, because a library or the language decides it:
+    all with /%zz at the end and 3 more: status   original 404 {&quot;error&quot;:&quot;not found&quot;}, port 400 400 Bad Request   (neither side takes it, each library in its own way)
+    create with stars as 1e999: status   original 201 {&quot;id&quot;:19,&quot;title&quot;:&quot;plum&quot;,&quot;stars&quot;:null}, port 400 {&quot;error&quot;:&quot;invalid JSON&quot;}   (the port refuses data that not every JSON reader takes)
+    create with title as half of an emoji: body /title   original &quot;a\ud83d&quot;, port &quot;a�&quot;   (half of an emoji, which many languages replace)</code></pre></div>
+<p>Read these lines once. When one of them matters to your users, repair it in the port. The output shows up to five of them, and <code>.rewa/last/http.json</code> has all.</p>
+<h2 id="start-the-server-in-several-ways">Start the server in several ways</h2>
+<p>The options of a server change its answers. Name each way to start it under <code>variants</code> in <code>rewa.http.json</code>:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-13" hidden>Copy</button></div><pre><code id="docs-code-13" class="language-json">&quot;variants&quot;: [{ &quot;name&quot;: &quot;read-only&quot;, &quot;args&quot;: [&quot;--read-only&quot;] }]</code></pre></div>
+<p>REWA starts both servers once more with these arguments. It sends the same requests, with fresh data. This port forgets the option:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-14" hidden>Copy</button></div><pre><code id="docs-code-14">✗ 1 of 6 requests and 1 file differ   6.1 s
+
+✗ read-only: add   POST /
+    status   original 403 {&quot;error&quot;:&quot;read only&quot;}, port 201 {&quot;count&quot;:1}
+✗ the files
+    file data/count (session read-only) line 1   original 0, port 1
+
+Both servers were also started in these ways:
+    read-only   --read-only   2 of 3 requests match</code></pre></div>
+<ul>
+<li><code>args</code> stands behind the command of both servers. <code>env</code> adds variables.</li>
+<li><code>requests</code> names a file with the requests of this variant. Without it, the variant gets the requests of the configuration.</li>
+</ul>
 <h2 id="let-rewa-write-the-requests">Let REWA write the requests</h2>
 <p>You do not have to write them by hand:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-15" hidden>Copy</button></div><pre><code id="docs-code-15" class="language-bash">rewa http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl
 rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
 <p><code>rewa http capture</code> stands between your app and the original. Use your app or run its tests with <code>http://127.0.0.1:4000</code>, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.</p>
 <p><code>rewa http import</code> writes one valid request for each operation of an OpenAPI or Swagger file.</p>
+<h2 id="compare-calls-to-other-services">Compare calls to other services</h2>
+<p>A server often asks other services, such as a price service or a bank. REWA can compare these calls too. Name each service with its real address, and write <code>{outgoing:&lt;name&gt;}</code> where your server reads that address:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-16" hidden>Copy</button></div><pre><code id="docs-code-16" class="language-json">{
+  &quot;source&quot;: {
+    &quot;run&quot;: [&quot;node&quot;, &quot;server.mjs&quot;],
+    &quot;env&quot;: { &quot;PORT&quot;: &quot;{port}&quot;, &quot;PRICES&quot;: &quot;{outgoing:prices}&quot; }
+  },
+  &quot;candidate&quot;: {
+    &quot;run&quot;: [&quot;./port/server&quot;],
+    &quot;env&quot;: { &quot;PORT&quot;: &quot;{port}&quot;, &quot;PRICES&quot;: &quot;{outgoing:prices}&quot; }
+  },
+  &quot;outgoing&quot;: { &quot;prices&quot;: &quot;http://127.0.0.1:5000&quot; }
+}</code></pre></div>
+<p>Start the services, then record the original. REWA asks the real services once. After that, both versions get the stored answers, so you can stop the services.</p>
+<p>This port sends a query with another name:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-17" hidden>Copy</button></div><pre><code id="docs-code-17">✗ 2 of 2 requests differ   1.0 s
+
+✗ total   GET /total?sku=mug
+    call 1 to prices /query/sku   original &quot;sku&quot;, port &quot;SKU&quot;   (the key has another name)
+    the same in order</code></pre></div>
+<ul>
+<li>REWA compares the method, path, query, headers and body of each call.</li>
+<li>The order of query keys means nothing. The same holds for calls that were sent at the same time.</li>
+<li>A call that nobody recorded gets the status 404 in both versions.</li>
+<li>The check is incomplete when no request made the original ask a named service.</li>
+<li>REWA compares calls over HTTP. It does not see what a server sends to a database.</li>
+</ul>
 <h2 id="leave-parts-out">Leave parts out</h2>
 <p>A person can leave parts out of the comparison. Every result names them.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-json">{
+<div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-18" hidden>Copy</button></div><pre><code id="docs-code-18" class="language-json">{
   &quot;headers&quot;: [&quot;etag&quot;],
   &quot;json&quot;: [&quot;/took&quot;, &quot;/items/*/score&quot;],
   &quot;files&quot;: [&quot;data/*.log&quot;],
@@ -146,7 +245,7 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
 <li><code>headers</code> also takes <code>set-cookie</code> for all cookies and <code>status text</code> for the words behind the status.</li>
 <li>In a <code>json</code> path, <code>*</code> stands for one key or index and <code>**</code> for any number of them.</li>
 <li><code>bodies</code> holds names of requests. REWA still compares their status and headers.</li>
-<li><code>extra</code> holds kinds of extra requests.</li>
+<li><code>extra</code> holds kinds of extra requests, by the words that the result uses: <code>a number out of range</code>, <code>half of an emoji</code>, <code>200 nested lists</code>, <code>a field with a special name</code>, <code>a header outside ASCII</code>, <code>a broken content type</code>, <code>the same header twice</code>, <code>a standard header with an edge value</code>, <code>a long list of mixed values</code>, <code>an error many times</code>, <code>several requests at once</code>, <code>a raw request</code>.</li>
 </ul>
 <p>REWA never compares the headers <code>Date</code>, <code>Connection</code>, <code>Transfer-Encoding</code>, <code>Server</code> and <code>X-Powered-By</code>. It compares <code>Content-Length</code> only for <code>HEAD</code>. It names server-sent events and the messages of a WebSocket as not compared.</p>
 <h2 id="more-keys">More keys</h2>
@@ -154,6 +253,9 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
 <table>
 <thead><tr><th scope="col">Key</th><th scope="col">What it does</th></tr></thead>
 <tbody>
+<tr><td><code>headers</code></td><td>Headers that go with every request. A request can name its own value.</td></tr>
+<tr><td><code>outgoing</code></td><td>Other services that both servers ask, each with its real address.</td></tr>
+<tr><td><code>variants</code></td><td>Other ways to start both servers, each with a name and with <code>args</code>, <code>env</code> or both.</td></tr>
 <tr><td><code>passEnv</code></td><td>Names variables of your shell that both servers get. Without it, they get <code>PATH</code> and a few others only.</td></tr>
 <tr><td><code>ready</code></td><td>The path that REWA asks until a server answers. Default: <code>/</code>.</td></tr>
 <tr><td><code>port</code>, for one side</td><td>The port of a server that cannot take another one.</td></tr>
@@ -173,6 +275,7 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
 <tr><td><code>rewa http check</code></td><td>Builds the port, sends the same requests and compares. It records the original when no record exists.</td></tr>
 <tr><td><code>rewa http capture</code></td><td>Writes what your app sends to a requests file.</td></tr>
 <tr><td><code>rewa http import --openapi &lt;file&gt;</code></td><td>Writes requests from an OpenAPI or Swagger file.</td></tr>
+<tr><td><code>rewa http shadow</code></td><td>Lets the original answer your users, sends a copy of each request to the port and reports the differences. See <a href="../systems/#compare-live-requests">Large and mixed systems</a>.</td></tr>
 <tr><td><code>rewa http verify --receipt &lt;file&gt;</code></td><td>Checks the digests of a receipt and repeats a pass.</td></tr>
 </tbody>
 </table>
@@ -195,6 +298,7 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>
@@ -207,8 +311,14 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#describe-both-servers">Describe both servers</a></li>
                 <li class="toc-h2"><a href="#write-the-requests">Write the requests</a></li>
+                <li class="toc-h3"><a href="#send-exact-bytes">Send exact bytes</a></li>
                 <li class="toc-h2"><a href="#record-and-check">Record and check</a></li>
+                <li class="toc-h2"><a href="#servers-that-send-files">Servers that send files</a></li>
+                <li class="toc-h2"><a href="#what-one-request-alone-does-not-show">What one request alone does not show</a></li>
+                <li class="toc-h2"><a href="#seen-and-not-compared">Seen and not compared</a></li>
+                <li class="toc-h2"><a href="#start-the-server-in-several-ways">Start the server in several ways</a></li>
                 <li class="toc-h2"><a href="#let-rewa-write-the-requests">Let REWA write the requests</a></li>
+                <li class="toc-h2"><a href="#compare-calls-to-other-services">Compare calls to other services</a></li>
                 <li class="toc-h2"><a href="#leave-parts-out">Leave parts out</a></li>
                 <li class="toc-h2"><a href="#more-keys">More keys</a></li>
                 <li class="toc-h2"><a href="#commands">Commands</a></li>
@@ -261,6 +371,7 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>
@@ -273,8 +384,14 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
               <ul class="nav-toc">
                 <li class="toc-h2"><a href="#describe-both-servers">Describe both servers</a></li>
                 <li class="toc-h2"><a href="#write-the-requests">Write the requests</a></li>
+                <li class="toc-h3"><a href="#send-exact-bytes">Send exact bytes</a></li>
                 <li class="toc-h2"><a href="#record-and-check">Record and check</a></li>
+                <li class="toc-h2"><a href="#servers-that-send-files">Servers that send files</a></li>
+                <li class="toc-h2"><a href="#what-one-request-alone-does-not-show">What one request alone does not show</a></li>
+                <li class="toc-h2"><a href="#seen-and-not-compared">Seen and not compared</a></li>
+                <li class="toc-h2"><a href="#start-the-server-in-several-ways">Start the server in several ways</a></li>
                 <li class="toc-h2"><a href="#let-rewa-write-the-requests">Let REWA write the requests</a></li>
+                <li class="toc-h2"><a href="#compare-calls-to-other-services">Compare calls to other services</a></li>
                 <li class="toc-h2"><a href="#leave-parts-out">Leave parts out</a></li>
                 <li class="toc-h2"><a href="#more-keys">More keys</a></li>
                 <li class="toc-h2"><a href="#commands">Commands</a></li>

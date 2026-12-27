@@ -96,7 +96,7 @@ The brief shows each class once:
 REWA calls 4 methods and compares each with the original.
   rust/src/lru.rs
     impl LruCache {
-      pub fn new(max: f64) -> LruCache
+      pub fn new(max: f64) -> Result<LruCache, (&'static str, String)>
       pub fn size(&self) -> f64
       pub fn get(&mut self, key: &str) -> Option<f64>
       pub fn set(&mut self, key: &str, value: f64)
@@ -156,7 +156,7 @@ The finished program:
   shop (command): passed
 ```
 
-The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not.
+The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not. For each program and server, the check also says how many extra cases or requests REWA made, and what it saw and did not compare.
 
 - A blocked package takes part too, when it compiles. The report repeats what its last check found.
 - A function can match while the new program never calls it. The final check names such functions, because their match says nothing about the program.
@@ -165,6 +165,24 @@ A second check takes over the results of packages that have not changed. In this
 
 ```bash
 rewa rewrite check --all --fresh --approve
+```
+
+## Keep a known difference
+
+Some differences are kept on purpose, for example when you left a case out of the record. Note them, so that nobody has to find them again:
+
+```bash
+rewa rewrite note --known "prices above 9e15" --why "no shop has them"
+```
+
+The headline of the final check then says `PASSED, 1 known difference`, and the report lists it with your reason. A note changes no result: a difference that a check finds still fails.
+
+## Go on with a newer version
+
+A newer version of REWA can find functions that an older plan lacks. The check names them with the command that adds them. What is written, checked and noted stays:
+
+```bash
+rewa rewrite start --to rust --approve
 ```
 
 ## Compare a library that REWA cannot call

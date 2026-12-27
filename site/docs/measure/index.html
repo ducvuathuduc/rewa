@@ -51,7 +51,7 @@
 <p><code>rewa measure</code> shows what a port saves. It works with <code>rewa.http.json</code> and <code>rewa.app.json</code>.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">rewa measure --config rewa.http.json</code></pre></div>
 <h2 id="measure-a-server">Measure a server</h2>
-<p>It checks the port first and refuses one that does not pass. Then it runs both servers in turn, ten times each:</p>
+<p>It checks the port first. Then it runs both servers in turn, ten times each:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2">✓ Measured: 2.1x more requests per second, starts 3.9x faster, 2.6x less memory, 8.5x smaller to ship   67 s
 
                                original                port
@@ -78,8 +78,10 @@ For a pull request: .rewa/last/measure.md   Everything: .rewa/last/measure.json<
 <li>Each number is the median of the runs. The brackets hold their spread.</li>
 <li>REWA names a difference only when the two spreads do not touch.</li>
 <li>&quot;At least&quot; and &quot;not clear&quot; stand where the server can do more than the load client asked for.</li>
-<li>&quot;Size to ship&quot; counts the program, its packages and its runtime.</li>
+<li>&quot;Size to ship&quot; counts the files that npm packs or pip installs, the packages they need, and the runtime. Tests, development tools and the port are not in it. The result names the folders.</li>
+<li>&quot;Mostly waiting&quot; stands where the original waits for most of a request, such as for a timer or a disk. Such a number says nothing about speed.</li>
 </ul>
+<p>When a few requests differ, REWA measures the others, says so and exits with <code>1</code>. When more than half differ, it measures nothing.</p>
 <h2 id="get-clear-numbers">Get clear numbers</h2>
 <p><code>--runs 20</code> makes smaller differences clear. Ten runs of a server take about one minute.</p>
 <p>Close other programs first. When they use more than half of the processors, REWA waits up to one minute. If they do not stop, it compares memory and size only.</p>
@@ -104,6 +106,7 @@ For a pull request: .rewa/last/measure.md   Everything: .rewa/last/measure.json<
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>
@@ -166,6 +169,7 @@ For a pull request: .rewa/last/measure.md   Everything: .rewa/last/measure.json<
             <summary>Rewrite</summary>
             <ul class="nav-list">
             <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
             <li><a href="../plan/">Plan a port</a></li>
             <li><a href="../gate/">Check a port</a></li>
             </ul>

@@ -2,14 +2,16 @@
 // environment, a wall limit, and the captured exit, output and file effects.
 
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { delimiter, extname, isAbsolute, join, resolve } from "node:path";
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, delimiter, extname, isAbsolute, join, resolve } from "node:path";
 import { currentKeyValues } from "../../config.js";
 import { childEnv, runChild } from "../../engine/child-runner.js";
+import { removeTemp } from "../../temp.js";
 import type { AppCase, AppConfig, Normalizer } from "./config.js";
 import { AppUsageError } from "./config.js";
 import { type Redaction, normalizeBytes, pathForms } from "./normalize.js";
-import { AppRefusal, type FileEffects, type FileState, diffTrees, makeSandbox, walkTree } from "./snapshot.js";
+import { AppRefusal, type FileEffects, type FileState, type Sandbox, diffTrees, makeSandbox, walkTree } from "./snapshot.js";
 
 /** Most stdout bytes one run may print; more is refused. */
 export const OUTPUT_LIMIT = 1_048_576;
@@ -67,8 +69,10 @@ export interface ResolvedCommand {
  */
 export function resolveCommand(dir: string, run: readonly string[], field: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): ResolvedCommand {
   const files: Record<string, string> = {};
-  const argv = run.map((w) => {
-    const r = resolveWord(dir, w);
+  const argv = run.map((w, i) => {
+    // `./port/cli` is `cli.exe` after most builds on Windows.
+    const exe = i === 0 && platform === "win32" && /[\\/]/.test(w) && extname(w) === "" && !existsSync(resolve(dir, w)) && isFile(`${resolve(dir, w)}.exe`);
+    const r = resolveWord(dir, exe ? `${w}.exe` : w);
     if (r !== w || (isAbsolute(w) && isFile(w))) files[w] = r;
     return r;
   });
@@ -87,6 +91,40 @@ export function resolveCommand(dir: string, run: readonly string[], field: strin
   }
   return { argv, files };
 }
+
+/** True for a program that Windows starts under another name only: `go build -o cli` writes `cli` there too. */
+export function needsName(program: string): boolean {
+  if (process.platform !== "win32" || extname(program) !== "") return false;
+  const head = Buffer.alloc(2);
+  const fd = openSync(program, "r");
+  try {
+    readSync(fd, head, 0, 2, 0);
+  } finally {
+    closeSync(fd);
+  }
+  return head.toString("latin1") === "MZ";
+}
+
+/** Gives `f` the command in a form that this system starts. */
+export async function withProgram<T>(argv: readonly string[], f: (argv: string[]) => Promise<T>): Promise<T> {
+  if (!needsName(argv[0]!)) return f([...argv]);
+  const root = mkdtempSync(join(tmpdir(), "rewa-app-"));
+  try {
+    const copy = join(root, `${basename(argv[0]!)}.exe`);
+    copyFileSync(argv[0]!, copy);
+    return await f([copy, ...argv.slice(1)]);
+  } finally {
+    removeTemp(root);
+  }
+}
+
+/** What a program sees in its sandbox. Go, Rust and .NET do not read TZ on Windows, Node and Python do: there all of them get the zone of the computer. */
+export const programEnv = (box: Sandbox): Record<string, string> =>
+  childEnv({
+    toolchainVars: RUN_ENV_VARS,
+    keyValues: currentKeyValues(),
+    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home },
+  });
 
 /** What one run produced, after redaction and the configured normalizers. */
 export interface Observation {
@@ -130,14 +168,9 @@ export async function runCase(config: AppConfig, argv: readonly string[], c: App
   try {
     const before = walkTree(box.cwd, config.limits.fileBytes);
     const cwd = cwdRel === "" ? box.cwd : join(box.cwd, ...cwdRel.split("/"));
-    const env = childEnv({
-      toolchainVars: RUN_ENV_VARS,
-      keyValues: currentKeyValues(),
-      vars: { TZ: "UTC", LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home },
-    });
     const r = await runChild({ command: argv[0], args: [...argv.slice(1), ...c.args], cwd }, {
       stdin: c.stdin ?? "",
-      env,
+      env: programEnv(box),
       timeoutMs: config.limits.timeoutMs,
       rawStdoutLimitBytes: OUTPUT_LIMIT,
       keepStderrBytes: OUTPUT_LIMIT,

@@ -33,9 +33,11 @@
 ### Changed
 
 - **Exit codes.** 0 passed, 1 the port differs or does not build, 2 wrong command line, 3 incomplete, 4 invalid receipt. Before, 2 meant several things.
-- **MCP tools.** The server offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. `--tools all` adds the older ones. `plan` and `gate` do their work in one call and send progress. The list of tools costs an agent about 1,181 tokens. It was about 4,535.
+- **MCP tools.** The server offers five tools: `rewrite`, `plan`, `gate`, `compare` and `doctor`. `rewrite` leads the rewrite of a project. `compare` checks a program, a web server or a web application. `--tools all` adds the older ones. `plan` and `gate` do their work in one call and send progress. The list of tools costs an agent about 1,300 tokens. It was about 4,535.
 - **Skills.** There are three skills: `rewa-rewrite` leads the rewrite of a project, `rewa-port` writes one function or library, and `rewa-gate` checks a port with contracts and receipts. There is one reference file per target language. `rewa-review`, `rewa-go` and the other old skills are gone, and `rewa setup` replaces them.
 - **Help.** `rewa --help` lists the commands by task and in plain words.
+- `rewa app` and `rewa web` use `rewa.app.json` and `rewa.web.json` of the current folder when `--config` is left out.
+- `rewa app` keeps one record for each configuration of a folder. When only the cases change, it asks the original again by itself.
 - **Error texts.** REWA compares the text of an error that the original wrote itself. It does not compare a text that comes from the runtime, such as "Cannot read properties of undefined".
 - **Errors in a Go port.** A `panic` with an error or a text counts as a throw, as a returned `error` does. A crash, such as an index out of range, still fails.
 - **Literal types.** A parameter of type `"asc" | "desc"` or `4 | 8` only gets those values.
@@ -67,6 +69,7 @@
 - `rewa plan` printed declarations that do not compile: destructured parameters, reserved words and named types. All eleven target languages are fixed.
 - `rewa app` and `rewa web` stopped with an error when a command named a folder.
 - On Windows, a program that still held its folder open could cost the answer of a finished check.
+- On Windows, `rewa app` did not start a program that was built without `.exe`, and it gave a Go or Rust port another time zone than the original.
 
 ## 0.2.0-beta.3 (unreleased)
 

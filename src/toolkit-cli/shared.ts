@@ -27,7 +27,7 @@ import type { UnitRef } from "../engine/types.js";
 import { envSupport, readGitCommit } from "../mcp/tools.js";
 import type { Product } from "../product.js";
 import { EXIT } from "../rewa/status.js";
-import { EXIT_USAGE, type CommandContext } from "./command.js";
+import { EXIT_USAGE, type CommandContext, type FlagValues } from "./command.js";
 
 /** Stops a command with an exit code and a message for stderr. */
 export class CliStop extends Error {
@@ -40,6 +40,14 @@ export class CliStop extends Error {
     super(message);
     this.name = "CliStop";
   }
+}
+
+/** The configuration that --config names, or `name` in the current folder; without one the user gets a complete example. */
+export function configInFolder(flags: FlagValues, ctx: Pick<CommandContext, "cwd">, name: string, example: string): string {
+  if (flags.config !== undefined) return flags.config as string;
+  const path = join(ctx.cwd, name);
+  if (!existsSync(path)) throw new CliStop(EXIT_USAGE, `there is no ${name} in this folder. Write one, for example:\n  ${example}\nOr name another file with --config <file>`);
+  return path;
 }
 
 /** Default parent of run directories: outside any source checkout, as for the MCP_Server. */

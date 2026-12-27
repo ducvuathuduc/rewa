@@ -12,7 +12,7 @@ import { canonicalDigest } from "../canonical.js";
 import { type AppField, type Difference, compareObservations } from "./compare.js";
 import { loadAppConfig, loadCases } from "./config.js";
 import { RECORD_SCHEMA, type RecordFile, defaultRecordDir, inputsDigest, loadStoredCase } from "./record.js";
-import { type BuildResult, observe, resolveCommand, runBuild, runCase } from "./run.js";
+import { type BuildResult, observe, resolveCommand, runBuild, runCase, withProgram } from "./run.js";
 import { AppRefusal } from "./snapshot.js";
 
 export const DRIFT_SCHEMA = "rewa.app-drift/1";
@@ -114,8 +114,8 @@ export async function driftApp(o: DriftOptions): Promise<DriftOutcome> {
       return [{ field: "exit", witness: `${who} run refused: ${e.message}` }];
     }
   };
-  for (const entry of record.cases) {
-    let stored;
+  const each = async (entry: RecordFile["cases"][number], sourceArgv: readonly string[], candidateArgv: readonly string[] | undefined): Promise<DriftOutcome | undefined> => {
+    let stored: ReturnType<typeof loadStoredCase>;
     try {
       stored = loadStoredCase(recorded, entry.name, entry.sha256);
     } catch (e) {
@@ -123,8 +123,8 @@ export async function driftApp(o: DriftOptions): Promise<DriftOutcome> {
       return { ...base, decision: "incomplete", exitCode: 3, reason: e.message, stale, cases: record.cases.length, changed, failing, candidateChecked: candidate !== undefined, ...(build ? { build } : {}), ms: Date.now() - started };
     }
     const c = cases.find((x) => x.name === entry.name) ?? { name: entry.name, args: stored.stored.args, ...(stored.stored.stdin === undefined ? {} : { stdin: stored.stored.stdin }) };
-    const src = await run(source.argv, c, stored.expected, "source");
-    const cand = candidate === undefined ? undefined : await run(candidate.argv, c, stored.expected, "candidate");
+    const src = await run(sourceArgv, c, stored.expected, "source");
+    const cand = candidateArgv === undefined ? undefined : await run(candidateArgv, c, stored.expected, "candidate");
     if (src.length > 0) {
       const verdict = cand === undefined ? VERDICTS.sourceChanged : cand.length > 0 ? VERDICTS.bothDiffer : VERDICTS.candidateStillOld;
       changed.push({ case: c.name, args: c.args, ...summary(src), verdict });
@@ -133,7 +133,17 @@ export async function driftApp(o: DriftOptions): Promise<DriftOutcome> {
       failing.push({ case: c.name, args: c.args, ...summary(cand), verdict: src.length > 0 ? VERDICTS.bothDiffer : VERDICTS.candidateRegression });
     }
     log(`${c.name}: source ${src.length === 0 ? "same" : "changed"}${cand === undefined ? "" : `, candidate ${cand.length === 0 ? "same" : "differs"}`}`);
-  }
+    return undefined;
+  };
+  const all = async (sourceArgv: readonly string[], candidateArgv?: readonly string[]): Promise<DriftOutcome | undefined> => {
+    for (const entry of record.cases) {
+      const stopped = await each(entry, sourceArgv, candidateArgv);
+      if (stopped !== undefined) return stopped;
+    }
+    return undefined;
+  };
+  const stopped = await withProgram(source.argv, (s) => (candidate === undefined ? all(s) : withProgram(candidate.argv, (c) => all(s, c))));
+  if (stopped !== undefined) return stopped;
   if (build !== undefined && !build.ok) {
     failing.push({ case: "(build)", args: config.candidate.build ?? [], fields: ["exit"], witness: `the candidate build failed (exit ${build.exit})`, verdict: VERDICTS.candidateRegression });
   }

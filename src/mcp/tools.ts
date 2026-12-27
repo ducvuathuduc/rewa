@@ -359,7 +359,7 @@ export const TOOL_SCHEMAS = {
     description: "Check a command-line program against its port, in any two languages: build the port once, run every case on it and compare exit code, stdout, stderr and changed files. The first call also records the original. accepted=true is the only pass.",
     shape: {
       config: str(`Path of a JSON file you write in the working directory, for example ${EXAMPLE_CONFIG}. Paths are relative to that file; "fresh" lists folders copied anew for each case. Its commands run as written.`),
-      recorded: str("Record folder. Default: .rewa/app-record next to the configuration; delete it to record again after the original changed.").optional(),
+      recorded: str("Record folder. Default: one for each configuration in .rewa next to it; delete it to record again after the original changed.").optional(),
     },
   },
   web_check: {

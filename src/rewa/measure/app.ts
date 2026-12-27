@@ -4,10 +4,9 @@
 
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { currentKeyValues } from "../../config.js";
-import { childEnv, runChild } from "../../engine/child-runner.js";
+import { runChild } from "../../engine/child-runner.js";
 import { type AppCase, type AppConfig, loadCases } from "../app/config.js";
-import { OUTPUT_LIMIT, resolveCommand } from "../app/run.js";
+import { OUTPUT_LIMIT, programEnv, resolveCommand, withProgram } from "../app/run.js";
 import { AppRefusal, type Sandbox, makeSandbox } from "../app/snapshot.js";
 import type { SideName } from "../http/config.js";
 import { type MeasureInput, type Numbers, type Pair, SIDES, inTurn, metric, progress } from "./metric.js";
@@ -21,18 +20,14 @@ export function spread<T>(list: readonly T[], most: number): T[] {
   return list.length <= most ? [...list] : Array.from({ length: most }, (_, i) => list[Math.round((i * (list.length - 1)) / (most - 1))]!);
 }
 
-/** What the program sees, as in a check. */
-const environment = (box: Sandbox): Record<string, string> =>
-  childEnv({
-    toolchainVars: ["PATH", "PATHEXT", "SystemRoot", "SystemDrive", "ComSpec", "WINDIR"],
-    keyValues: currentKeyValues(),
-    vars: { TZ: "UTC", LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home },
-  });
-
 export async function measureProgram(config: AppConfig, o: MeasureInput): Promise<Numbers> {
+  const command = (side: SideName): string[] => resolveCommand(config.dir, config[side].run, `${side}.run`).argv;
+  return withProgram(command("source"), (source) => withProgram(command("candidate"), (candidate) => numbers(config, { source, candidate }, o)));
+}
+
+async function numbers(config: AppConfig, argv: Pair<string[]>, o: MeasureInput): Promise<Numbers> {
   const all = loadCases(config);
   const cases = spread(all, MOST_CASES);
-  const argv: Pair<string[]> = { source: resolveCommand(config.dir, config.source.run, "source.run").argv, candidate: resolveCommand(config.dir, config.candidate.run, "candidate.run").argv };
   const inBox = async <T>(f: (box: Sandbox, cwd: string) => Promise<T>): Promise<T> => {
     const box = makeSandbox(config);
     try {
@@ -43,7 +38,7 @@ export async function measureProgram(config: AppConfig, o: MeasureInput): Promis
   };
   const timed = (side: SideName, c: AppCase): Promise<number> =>
     inBox(async (box, cwd) => {
-      const env = environment(box);
+      const env = programEnv(box);
       const began = performance.now();
       const r = await runChild({ command: argv[side][0]!, args: [...argv[side].slice(1), ...c.args], cwd }, { stdin: c.stdin ?? "", env, timeoutMs: config.limits.timeoutMs, rawStdoutLimitBytes: OUTPUT_LIMIT });
       const ms = performance.now() - began;
@@ -70,7 +65,7 @@ export async function measureProgram(config: AppConfig, o: MeasureInput): Promis
     metrics.push(metric("shortest", { source: series(ms.source[least]!), candidate: series(ms.candidate[least]!) }, { fill: cases[least]!.name }));
   }
 
-  const peak = (side: SideName, c: AppCase): Promise<number> => inBox((box, cwd) => o.meter.run({ argv: [...argv[side], ...c.args], cwd, env: environment(box), stdin: c.stdin ?? "", timeoutMs: config.limits.timeoutMs }));
+  const peak = (side: SideName, c: AppCase): Promise<number> => inBox((box, cwd) => o.meter.run({ argv: [...argv[side], ...c.args], cwd, env: programEnv(box), stdin: c.stdin ?? "", timeoutMs: config.limits.timeoutMs }));
   try {
     o.log("Measuring memory ...");
     // The case that needs most stands for the program; it alone runs again.

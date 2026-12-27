@@ -2,7 +2,7 @@
 // app with its exit code, output and file effects.
 
 import { relative } from "node:path";
-import { AppUsageError, loadAppConfig } from "../../rewa/app/config.js";
+import { AppUsageError, EXAMPLE_CONFIG, loadAppConfig } from "../../rewa/app/config.js";
 import { resolveCommand } from "../../rewa/app/run.js";
 import { appJUnit } from "../../rewa/junit.js";
 import { appSarif, writeCiFiles } from "../../rewa/sarif.js";
@@ -11,8 +11,8 @@ import { verifyAppReceipt } from "../../rewa/app/receipt.js";
 import { replayApp } from "../../rewa/app/replay.js";
 import { driftApp } from "../../rewa/app/drift.js";
 import { AppRefusal } from "../../rewa/app/snapshot.js";
-import type { CommandContext, CommandSpec } from "../command.js";
-import { CliStop } from "../shared.js";
+import type { CommandContext, CommandSpec, FlagValues } from "../command.js";
+import { CliStop, configInFolder } from "../shared.js";
 import { rewaRunId, rewaRunsDir } from "./check.js";
 
 /** Most bytes of the human summary on stdout; the full detail is on disk. */
@@ -54,7 +54,10 @@ async function guarded<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
-const configFlag = { name: "config", kind: "file", value: "<file>", description: "rewa.app/1 configuration (JSON).", required: true, example: "--config rewa.app.json" } as const;
+const CONFIG = "rewa.app.json";
+const RECORD_DEFAULT = "Default: .rewa/app-record next to the configuration, or .rewa/app-record-admin for one named rewa.app.admin.json.";
+const configOf = (flags: FlagValues, ctx: CommandContext): string => configInFolder(flags, ctx, CONFIG, EXAMPLE_CONFIG);
+const configFlag = { name: "config", kind: "file", value: "<file>", description: `rewa.app/1 configuration (JSON). Default: ${CONFIG} in this folder.`, example: `--config ${CONFIG}` } as const;
 const jsonFlag = { name: "json", kind: "boolean", description: "Print one JSON document on stdout; progress goes to stderr." } as const;
 
 export const appRecordCommand: CommandSpec = {
@@ -63,12 +66,12 @@ export const appRecordCommand: CommandSpec = {
   usesLlm: false,
   flags: [
     configFlag,
-    { name: "out", kind: "path", value: "<dir>", description: "Record folder. Default: .rewa/app-record next to the configuration.", example: "--out .rewa/app-record" },
+    { name: "out", kind: "path", value: "<dir>", description: `Record folder. ${RECORD_DEFAULT}`, example: "--out .rewa/app-record" },
     jsonFlag,
   ],
   examples: ["app record --config rewa.app.json", "app record --config rewa.app.json --out .rewa/app-record --json"],
   async run(flags, ctx) {
-    const r = await guarded(() => recordApp({ configPath: flags.config as string, ...(flags.out === undefined ? {} : { out: flags.out as string }), log: (l) => ctx.io.err(l + "\n") }));
+    const r = await guarded(() => recordApp({ configPath: configOf(flags, ctx), ...(flags.out === undefined ? {} : { out: flags.out as string }), log: (l) => ctx.io.err(l + "\n") }));
     if (flags.json) {
       ctx.io.out(JSON.stringify({ schema: "rewa.app-record-result/1", ...r }, null, 2) + "\n");
       return r.exitCode;
@@ -92,7 +95,7 @@ export const appReplayCommand: CommandSpec = {
   usesLlm: false,
   flags: [
     configFlag,
-    { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from app record. Default: .rewa/app-record next to the configuration.", example: "--recorded .rewa/app-record" },
+    { name: "recorded", kind: "dir", value: "<dir>", description: `Record folder from app record. ${RECORD_DEFAULT}`, example: "--recorded .rewa/app-record" },
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: runs/ in this folder.", example: "--runs-dir runs" },
     { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
     { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
@@ -101,7 +104,7 @@ export const appReplayCommand: CommandSpec = {
   examples: ["app replay --config rewa.app.json", "app replay --config rewa.app.json --json"],
   async run(flags, ctx) {
     const r = await guarded(() => replayApp({
-      configPath: flags.config as string,
+      configPath: configOf(flags, ctx),
       ...(flags.recorded === undefined ? {} : { recorded: flags.recorded as string }),
       runsDir: rewaRunsDir(flags, ctx),
       runId: rewaRunId(ctx, "app"),
@@ -109,7 +112,7 @@ export const appReplayCommand: CommandSpec = {
     }));
     const candidateFile = (): string | undefined => {
       try {
-        const config = loadAppConfig(flags.config as string);
+        const config = loadAppConfig(configOf(flags, ctx));
         return Object.values(resolveCommand(config.dir, config.candidate.run, "candidate.run").files)[0];
       } catch {
         return undefined;
@@ -163,14 +166,14 @@ export const appDriftCommand: CommandSpec = {
   usesLlm: false,
   flags: [
     configFlag,
-    { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from app record. Default: .rewa/app-record next to the configuration.", example: "--recorded .rewa/app-record" },
+    { name: "recorded", kind: "dir", value: "<dir>", description: `Record folder from app record. ${RECORD_DEFAULT}`, example: "--recorded .rewa/app-record" },
     { name: "source-only", kind: "boolean", description: "Run only the original." },
     jsonFlag,
   ],
   examples: ["app drift --config rewa.app.json", "app drift --config rewa.app.json --source-only --json"],
   async run(flags, ctx) {
     const r = await guarded(() => driftApp({
-      configPath: flags.config as string,
+      configPath: configOf(flags, ctx),
       ...(flags.recorded === undefined ? {} : { recorded: flags.recorded as string }),
       sourceOnly: flags["source-only"] === true,
       log: (l) => ctx.io.err(l + "\n"),

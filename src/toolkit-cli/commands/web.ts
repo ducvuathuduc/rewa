@@ -5,12 +5,12 @@
 import { relative } from "node:path";
 import { WebRefusal } from "../../rewa/web/browser.js";
 import { checkWeb } from "../../rewa/web/check.js";
-import { WebUsageError } from "../../rewa/web/config.js";
+import { EXAMPLE_WEB_CONFIG, WebUsageError } from "../../rewa/web/config.js";
 import { WEB_PAIRS } from "../../rewa/web/pairs.js";
 import { verifyWebReceipt } from "../../rewa/web/receipt.js";
 import { recordWeb } from "../../rewa/web/record.js";
-import type { CommandContext, CommandSpec } from "../command.js";
-import { CliStop } from "../shared.js";
+import type { CommandContext, CommandSpec, FlagValues } from "../command.js";
+import { CliStop, configInFolder } from "../shared.js";
 import { boundedSummary } from "./app.js";
 import { rewaRunId, rewaRunsDir } from "./check.js";
 
@@ -29,7 +29,9 @@ async function guarded<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
-const configFlag = { name: "config", kind: "file", value: "<file>", description: "rewa.web/1 configuration (JSON).", required: true, example: "--config rewa.web.json" } as const;
+const CONFIG = "rewa.web.json";
+const configOf = (flags: FlagValues, ctx: CommandContext): string => configInFolder(flags, ctx, CONFIG, EXAMPLE_WEB_CONFIG);
+const configFlag = { name: "config", kind: "file", value: "<file>", description: `rewa.web/1 configuration (JSON). Default: ${CONFIG} in this folder.`, example: `--config ${CONFIG}` } as const;
 const jsonFlag = { name: "json", kind: "boolean", description: "Print one JSON document on stdout; progress goes to stderr." } as const;
 
 export const webPairsCommand: CommandSpec = {
@@ -59,7 +61,7 @@ export const webRecordCommand: CommandSpec = {
   ],
   examples: ["web record --config rewa.web.json", "web record --config rewa.web.json --out .rewa/web-record --json"],
   async run(flags, ctx) {
-    const r = await guarded(() => recordWeb({ configPath: flags.config as string, ...(flags.out === undefined ? {} : { out: flags.out as string }), log: (l) => ctx.io.err(l + "\n") }));
+    const r = await guarded(() => recordWeb({ configPath: configOf(flags, ctx), ...(flags.out === undefined ? {} : { out: flags.out as string }), log: (l) => ctx.io.err(l + "\n") }));
     if (flags.json) {
       ctx.io.out(JSON.stringify({ schema: "rewa.web-record-result/1", ...r }, null, 2) + "\n");
       return r.exitCode;
@@ -90,7 +92,7 @@ export const webCheckCommand: CommandSpec = {
   examples: ["web check --config rewa.web.json", "web check --config rewa.web.json --json"],
   async run(flags, ctx) {
     const r = await guarded(() => checkWeb({
-      configPath: flags.config as string,
+      configPath: configOf(flags, ctx),
       ...(flags.recorded === undefined ? {} : { recorded: flags.recorded as string }),
       runsDir: rewaRunsDir(flags, ctx),
       runId: rewaRunId(ctx, "web"),

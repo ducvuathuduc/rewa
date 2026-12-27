@@ -10,21 +10,22 @@
 //   cases/<name>.out/<path>        bytes of written and modified files (when stored)
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { inParallel } from "../../engine/parallel.js";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
 import { candidateDigest } from "../digest.js";
 import { type Comparable, type Difference, compareObservations } from "./compare.js";
 import { type AppCase, type AppConfig, AppUsageError, NORMALIZERS, type Normalizer, insideRel, loadAppConfig, loadCases } from "./config.js";
-import { type Observation, type RawRun, type ResolvedCommand, observe, resolveCommand, runCase } from "./run.js";
+import { type Observation, type RawRun, type ResolvedCommand, observe, resolveCommand, runCase, withProgram } from "./run.js";
 import { AppRefusal, type FileState, walkTree } from "./snapshot.js";
 
 export const RECORD_SCHEMA = "rewa.app-record/1";
 export const CASE_SCHEMA = "rewa.app-case/1";
 
-/** Default record folder, inside the configuration folder. */
-export function defaultRecordDir(config: Pick<AppConfig, "dir">): string {
-  return join(config.dir, ".rewa", "app-record");
+/** Default record folder, next to the configuration. One named `rewa.app.admin.json` is another program and keeps its record in `app-record-admin`. */
+export function defaultRecordDir(config: Pick<AppConfig, "dir" | "file">): string {
+  const name = basename(config.file, ".json");
+  return join(config.dir, ".rewa", name === "rewa.app" ? "app-record" : `app-record-${name.replace(/^rewa\.app\./, "")}`);
 }
 
 /** What a folder named in a command may hold besides the program: installed packages, history and REWA's own records. */
@@ -35,18 +36,25 @@ export function commandFiles(cmd: ResolvedCommand): Record<string, string> {
   return Object.fromEntries(Object.entries(cmd.files).map(([w, p]) => [w, statSync(p).isDirectory() ? candidateDigest(p, NOT_PROGRAM).sha256 : sha256Hex(readFileSync(p))]));
 }
 
+/** The original itself: its command with the files it names, and the fresh folders. */
+function original(config: AppConfig, source: ResolvedCommand): { source: object; fresh: object } {
+  return {
+    source: { run: config.source.run, cwd: config.source.cwd, files: commandFiles(source) },
+    fresh: Object.fromEntries(config.fresh.map((f) => [f, Object.fromEntries([...walkTree(join(config.dir, ...f.split("/")), -1)].map(([p, s]) => [p, s.sha256]))])),
+  };
+}
+
+/** Changes when the original does, and not when only the cases, the normalizers or the limits do. */
+export const originalDigest = (config: AppConfig, source: ResolvedCommand): string => canonicalDigest(original(config, source));
+
 /**
  * Digest of everything the recorded expectations depend on: the source
  * command and its files, the fresh folders, the cases file, the normalizers
  * and the limits. The candidate section is not part of it.
  */
 export function inputsDigest(config: AppConfig, source: ResolvedCommand): string {
-  const fresh = Object.fromEntries(
-    config.fresh.map((f) => [f, Object.fromEntries([...walkTree(join(config.dir, ...f.split("/")), -1)].map(([p, s]) => [p, s.sha256]))]),
-  );
   return canonicalDigest({
-    source: { run: config.source.run, cwd: config.source.cwd, files: commandFiles(source) },
-    fresh,
+    ...original(config, source),
     cases: sha256Hex(readFileSync(config.casesFile)),
     normalize: config.normalize,
     limits: config.limits,
@@ -84,6 +92,8 @@ export interface RecordFile {
   createdAt: string;
   rewa: string;
   inputsSha256: string;
+  /** Of the original alone; a record from before 0.3.0-beta.1 has none. */
+  originalSha256?: string;
   source: { run: string[]; cwd: string; files: Record<string, string>; node: string };
   normalize: Normalizer[];
   limits: AppConfig["limits"];
@@ -238,7 +248,7 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
   const stored: { name: string; sha256: string }[] = [];
   const unstable: Unstable[] = [];
   const refused: { case: string; reason: string }[] = [];
-  for (const [i, runs] of (await runTwice(config, source.argv, cases)).entries()) {
+  for (const [i, runs] of (await withProgram(source.argv, (argv) => runTwice(config, argv, cases))).entries()) {
     const c = cases[i];
     if ("refusal" in runs) {
       refused.push({ case: c.name, reason: runs.refusal });
@@ -271,6 +281,7 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
     createdAt: (o.now ?? (() => new Date()))().toISOString(),
     rewa: rewaVersion(),
     inputsSha256: inputsDigest(config, source),
+    originalSha256: originalDigest(config, source),
     source: { run: config.source.run, cwd: config.source.cwd, files: commandFiles(source), node: process.version },
     normalize: config.normalize,
     limits: config.limits,

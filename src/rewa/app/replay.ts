@@ -2,14 +2,14 @@
 // in a fresh sandbox and compare each field with the source's record.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { inParallel } from "../../engine/parallel.js";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
 import { type Difference, compareObservations } from "./compare.js";
 import { loadAppConfig, loadCases } from "./config.js";
-import { RECORD_SCHEMA, type RecordFile, commandFiles, defaultRecordDir, hasRecord, inputsDigest, loadStoredCase, recordApp, recordProblems, rewaVersion } from "./record.js";
+import { RECORD_SCHEMA, type RecordFile, commandFiles, defaultRecordDir, hasRecord, inputsDigest, loadStoredCase, originalDigest, recordApp, recordProblems, rewaVersion } from "./record.js";
 import { type AppReceipt, RECEIPT_SCHEMA, sealReceipt } from "./receipt.js";
-import { type BuildResult, observe, resolveCommand, runBuild, runCase } from "./run.js";
+import { type BuildResult, observe, resolveCommand, runBuild, runCase, withProgram } from "./run.js";
 import { AppRefusal } from "./snapshot.js";
 
 export const REPLAY_SCHEMA = "rewa.app-replay/1";
@@ -94,8 +94,15 @@ export async function replayApp(o: ReplayOptions): Promise<ReplayOutcome> {
   }
   try {
     record = readRecord(recorded);
-    if (inputsDigest(config, source) !== record.inputsSha256)
-      throw new AppRefusal("the record is stale: the source command, its files, the fresh folders, the cases, the normalizers or the limits changed since recording; record again");
+    if (inputsDigest(config, source) !== record.inputsSha256) {
+      // New cases for the same original: its answers to them are what is missing.
+      if (o.recorded === undefined && record.originalSha256 === originalDigest(config, source)) {
+        log("the cases or the settings changed: recording the source again");
+        await recordApp({ configPath: o.configPath, log });
+        record = readRecord(recorded);
+      } else
+        throw new AppRefusal(`the record is stale: the source program, its files or the fresh folders changed since recording. When that change is meant, run rewa app record --config ${basename(config.file)}`);
+    }
   } catch (e) {
     if (!(e instanceof AppRefusal)) throw e;
     return finish({ decision: "incomplete", reason: e.message, cases: [] });
@@ -120,12 +127,12 @@ export async function replayApp(o: ReplayOptions): Promise<ReplayOutcome> {
       return finish({ decision: "incomplete", reason: e.message, cases: [], ...(build ? { build } : {}) });
     }
   }
-  const check = async ({ entry, expected }: (typeof stored)[number]): Promise<CaseResult> => {
+  const check = async ({ entry, expected }: (typeof stored)[number], argv: readonly string[]): Promise<CaseResult> => {
     const c = cases.find((x) => x.name === entry.name) ?? { name: entry.name, args: expected.stored.args, ...(expected.stored.stdin === undefined ? {} : { stdin: expected.stored.stdin }) };
     const t0 = Date.now();
     let differences: Difference[];
     try {
-      const actual = observe(await runCase(config, candidate.argv, c, config.source.cwd), config.normalize);
+      const actual = observe(await runCase(config, argv, c, config.source.cwd), config.normalize);
       differences = compareObservations(expected.expected, actual, ["source", "candidate"]);
       if (differences.length > 0) {
         writeFileSync(join(runDir, "cases", c.name + ".candidate.stdout"), actual.stdout);
@@ -137,9 +144,12 @@ export async function replayApp(o: ReplayOptions): Promise<ReplayOutcome> {
     }
     return { name: c.name, status: differences.length === 0 ? "passed" : "failed", differences, ms: Date.now() - t0 };
   };
-  const results = await inParallel(stored, check);
-  // A case that failed beside others fails for good only when it also fails alone.
-  for (const [i, r] of results.entries()) if (r.status === "failed" && stored.length > 1) results[i] = await check(stored[i]);
+  const results = await withProgram(candidate.argv, async (argv) => {
+    const all = await inParallel(stored, (s) => check(s, argv));
+    // A case that failed beside others fails for good only when it also fails alone.
+    for (const [i, r] of all.entries()) if (r.status === "failed" && stored.length > 1) all[i] = await check(stored[i], argv);
+    return all;
+  });
   for (const r of results) log(`${r.name}: ${r.status === "passed" ? "passed" : `failed (${r.differences[0].witness})`}`);
   const decision = results.every((r) => r.status === "passed") ? "passed" : "failed";
   const out = finish({ decision, cases: results, ...(build ? { build } : {}) });

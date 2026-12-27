@@ -3,7 +3,7 @@
 // output, an unstable source and a source that writes 300 files. The Go block
 // compiles a correct and a copying Go port and replays both.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -147,6 +147,18 @@ if (what === "byte") process.stderr.write(Buffer.from([${byte}, 65]));
     const r = await replay(config);
     expect(r.decision).toBe("incomplete");
     expect(r.reason).toMatch(/^the record is stale/);
+    expect(r.reason).toContain("run rewa app record --config rewa.app.json");
+  });
+
+  it("records again by itself when only the cases change, and keeps a record for each configuration of a folder", async () => {
+    const config = project({ candidate: { run: ["node", "good-move.mjs"] } });
+    const second = join(config, "..", "rewa.app.none.json");
+    writeFileSync(second, readFileSync(config, "utf8").replace("cases.jsonl", "none.jsonl"));
+    writeFileSync(join(config, "..", "none.jsonl"), '{"name":"none","args":[]}\n');
+    for (const c of [config, second, config, second]) expect(await replay(c)).toMatchObject({ decision: "passed", total: 1 });
+    expect(readdirSync(join(config, "..", ".rewa")).sort()).toEqual(["app-record", "app-record-none"]);
+    writeFileSync(join(config, "..", "none.jsonl"), '{"name":"none","args":[]}\n{"name":"one","args":["data/in.txt"]}\n');
+    expect(await replay(second)).toMatchObject({ decision: "passed", total: 2, passed: 2 });
   });
 
   it("rejects fresh folders and cases outside the configuration folder", () => {
@@ -167,6 +179,8 @@ if (what === "byte") process.stderr.write(Buffer.from([${byte}, 65]));
     expect(rep.stdout).toContain("move   removed: data/in.txt (source) vs kept (candidate)");
     const usage = cli("app", "replay", "--config", join(work, "missing.json"));
     expect(usage.status).toBe(2);
+    const none = cli("app", "replay");
+    expect([none.status, none.stderr]).toEqual([2, expect.stringMatching(/there is no rewa\.app\.json in this folder\. Write one, for example:\n {2}\{"schema":"rewa\.app\/1".*\nOr name another file with --config <file>/)]);
   });
 });
 
@@ -239,4 +253,32 @@ describe("app replay of compiled Go ports", () => {
       if (decision === "failed") expect(r.cases[0].differences.map((d) => d.witness)).toEqual(["removed: data/in.txt (source) vs kept (candidate)"]);
     }, 180_000);
   }
+
+  it("starts a port that was built without .exe, and both sides have one time zone", async () => {
+    const config = project({ source: { run: ["node", "zone.mjs"] }, candidate: { build: [go, "build", "-C", "port", "-o", "zone", "."], run: ["./port/zone"] }, fresh: [], cases: "zone.jsonl" });
+    const dir = join(config, "..");
+    writeFileSync(join(dir, "zone.mjs"), "console.log(-new Date(Number(process.argv[2]) * 1000).getTimezoneOffset() * 60 || 0);\n");
+    writeFileSync(join(dir, "zone.jsonl"), '{"name":"winter","args":["1767225600"]}\n{"name":"summer","args":["1782864000"]}\n');
+    mkdirSync(join(dir, "port"));
+    writeFileSync(join(dir, "port", "go.mod"), "module zone\n\ngo 1.21\n");
+    writeFileSync(join(dir, "port", "main.go"), `package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+func main() {
+	at, _ := strconv.ParseInt(os.Args[1], 10, 64)
+	_, offset := time.Unix(at, 0).Zone()
+	fmt.Println(offset)
+}
+`);
+    const r = await replay(config);
+    expect(r.build?.ok, r.build?.output).toBe(true);
+    expect(r).toMatchObject({ decision: "passed", total: 2 });
+    expect((await verifyAppReceipt(r.receiptFile!)).decision).toBe("passed");
+  }, 180_000);
 });

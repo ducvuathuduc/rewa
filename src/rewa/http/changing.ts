@@ -465,8 +465,11 @@ function joinTokens(list: readonly Piece[]): Piece[] {
   const byChance = (at: number): boolean => /^[^\W_]$/.test(list[at] as string) && (isSlot(list[at - 1]) || isSlot(list[at + 1]));
   const token = (from: number, letters: boolean): [token: Slot, end: number] | undefined => {
     const inside = (at: number): boolean => at < list.length && (isSlot(list[at]) || /^[+/]$/.test(list[at] as string) || (letters && byChance(at)));
+    // A slash that never changes in front or behind belongs to the address around it: `/posts/` and then an id.
+    if (list[from] === "/") return undefined;
     let end = from;
     while (inside(end)) end++;
+    while (list[end - 1] === "/") end--;
     const stretch = list.slice(from, end);
     const slot = stretch.find(isSlot);
     if (slot === undefined || (stretch.length === 1 && !slot.open)) return undefined;

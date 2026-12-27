@@ -1,0 +1,37 @@
+name: A wrong port passed
+description: REWA said PASSED, and the new version behaves in another way than the original
+title: "Passed, but wrong: "
+labels: [wrong pass]
+body:
+  - type: markdown
+    attributes:
+      value: This is the most important kind of report. A small example is enough, and it becomes a test.
+  - type: textarea
+    id: original
+    attributes:
+      label: The original
+      description: The function, or the smallest program that shows it
+    validations: { required: true }
+  - type: textarea
+    id: port
+    attributes:
+      label: The port
+    validations: { required: true }
+  - type: textarea
+    id: input
+    attributes:
+      label: An input that shows the difference
+      placeholder: "slug(\"  a\") gives \"a\" in the original and \"-a\" in the port"
+    validations: { required: true }
+  - type: input
+    id: command
+    attributes:
+      label: The command you ran
+      placeholder: rewa gate --port-dir rust --approve
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: "`rewa --version`, and your operating system"
+    validations: { required: true }

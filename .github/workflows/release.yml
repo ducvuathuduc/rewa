@@ -74,6 +74,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+        # The notes are docs/releases/<tag>.md, or the part of the changelog about this version.
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$TAG" --notes "rewa-agents $TAG"
+          notes="docs/releases/$TAG.md"
+          if [ ! -f "$notes" ]; then
+            notes=notes.md
+            awk -v heading="## ${TAG#v}" '$0 == heading { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$notes"
+          fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --latest --title "REWA ${TAG#v}" --notes-file "$notes"
           gh release upload "$TAG" rewa-agents-*.tgz SHA256SUMS --clobber

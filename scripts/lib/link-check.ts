@@ -45,6 +45,8 @@ export interface LinkProblem {
 
 export interface LinkCheckResult {
   problems: LinkProblem[];
+  /** External links whose server gave no answer twice. That says nothing about the link, so they are named and fail nothing. */
+  unreached: LinkProblem[];
   files: number; // markdown files scanned
   checked: number; // link occurrences checked (local, anchor, mailto, and external when online)
   skippedExternal: number; // external link occurrences not fetched because of `offline`
@@ -364,7 +366,7 @@ function isTracked(path: string, tracked: Set<string>, trackedList: string[]): b
 // ---------------------------------------------------------------------------
 // External URLs
 
-const NO_ANSWER = /^(?:timed out|network error)/;
+const NO_ANSWER = /^(?:timed out|network error(?!.*ENOTFOUND)|HTTP (?:429|5\d\d)\b)/;
 
 /**
  * null when `url` ends at HTTP 200 within `timeoutMs` after at most
@@ -457,6 +459,7 @@ export async function checkLinks(files: readonly string[], opts: LinkCheckOption
   const trackedList = [...tracked];
 
   const problems: LinkProblem[] = [];
+  const unreached: LinkProblem[] = [];
   const external: Array<{ path: string; line: number; link: string; url: string }> = [];
   let checked = 0;
   let skippedExternal = 0;
@@ -517,13 +520,13 @@ export async function checkLinks(files: readonly string[], opts: LinkCheckOption
     const byUrl = new Map(unique.map((u, i) => [u, reasons[i]]));
     for (const e of external) {
       const reason = byUrl.get(e.url);
-      if (reason) problems.push({ path: e.path, line: e.line, link: e.link, reason });
+      if (reason) (NO_ANSWER.test(reason) ? unreached : problems).push({ path: e.path, line: e.line, link: e.link, reason });
     }
   }
 
   const order = new Map(files.map((f, i) => [relative(root, resolve(root, f)).split(sep).join("/"), i]));
   problems.sort((a, b) => (order.get(a.path) ?? 0) - (order.get(b.path) ?? 0) || a.line - b.line);
-  return { problems, files: files.length, checked, skippedExternal, offline: opts.offline === true };
+  return { problems, unreached, files: files.length, checked, skippedExternal, offline: opts.offline === true };
 }
 
 /** `<path>:<line>: <link> (<reason>)`, one problem per line (Requirement 12.8). */
@@ -533,7 +536,7 @@ export function formatProblem(p: LinkProblem): string {
 
 /** Summary line with file and link counts (Requirement 12.9) and the offline skip count. */
 export function formatSummary(r: LinkCheckResult): string {
-  const base = `link check: ${r.files} file(s), ${r.checked} link(s) checked, ${r.problems.length} problem(s)`;
+  const base = `link check: ${r.files} file(s), ${r.checked} link(s) checked, ${r.problems.length} problem(s)${r.unreached.length === 0 ? "" : `, ${r.unreached.length} without an answer: ${r.unreached.map((u) => u.link).join(", ")}`}`;
   return r.offline ? `${base}; offline: ${r.skippedExternal} external link(s) not checked` : base;
 }
 

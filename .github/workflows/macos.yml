@@ -1,0 +1,78 @@
+name: REWA checks on macOS
+# A machine with macOS is often not free for a long time, and then GitHub cancels the job.
+# So these run once a day and by hand: neither a commit nor a pull request is red because of it.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rewa-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests · ${{ matrix.os }} · part ${{ matrix.part }} of 3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        part: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+      - name: Test CLI, MCP, contracts and npm contents
+        env:
+          REWA_REQUIRE_TOOLCHAINS: '1'
+        run: npm test -- --shard=${{ matrix.part }}/3 --maxWorkers=3 --minWorkers=1
+
+  package:
+    name: Checks, benchmark and package · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
+      - name: Check catalog, claims, README, benchmark leaks and repo hygiene
+        run: npm run catalog-check && npm run claim-check && npm run readme-check && npm run bench-leak-check && npm run hygiene-check
+      - name: Check all three escape targets
+        run: npm run benchmark
+      - name: Replay frozen Rust submissions
+        run: npm run benchmark:agents
+      - name: Gate accuracy, no regression against the committed results
+        run: npm run benchmark:gate -- --compare bench/gate-accuracy/results/2026-12-27.json
+      - name: Install and run the actual tarball
+        run: |
+          package=$(npm pack --silent --ignore-scripts)
+          folder=$(mktemp -d)
+          npx -y "./$package" demo
+          npm install --prefix "$folder" --ignore-scripts --no-audit --no-fund "./$package"
+          cd "$folder"
+          node node_modules/rewa-agents/dist/rewa-cli.js review --suite escape --target rust --example good --sessions 2
+          node node_modules/rewa-agents/dist/rewa-cli.js review --suite integer --target cargo --example good --sessions 2
+          node node_modules/rewa-agents/dist/mcp/rewa-mcp.js --help
+      - name: Summarize the run
+        if: always()
+        run: |
+          echo '### REWA · ${{ matrix.os }}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Checks, port benchmark and npm smoke · **${{ job.status }}**' >> "$GITHUB_STEP_SUMMARY"
+          echo 'A passing run covers the bundled examples on this runner.' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://rewriteanything.tech/docs/getting-started/
+    about: How to start, every command and the limits
+  - name: Report a vulnerability in private
+    url: https://github.com/ducvuathuduc/twinport/security/advisories/new
+    about: Never in a public issue

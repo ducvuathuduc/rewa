@@ -1,0 +1,14 @@
+name: An idea or a language
+description: What would help you rewrite your project
+labels: [idea]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to rewrite, from which language to which
+    validations: { required: true }
+  - type: textarea
+    id: missing
+    attributes:
+      label: What is missing in REWA for that
+    validations: { required: true }

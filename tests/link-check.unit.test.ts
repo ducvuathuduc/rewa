@@ -4,6 +4,7 @@ import {
   type FetchResponseLike,
   checkExternalUrl,
   checkLinks,
+  formatSummary,
   extractLinks,
   formatSummary,
   githubSlug,
@@ -231,5 +232,14 @@ describe("checkExternalUrl", () => {
     const r = await checkLinks(["x.md"], { fetch, readFile, trackedFiles: ["x.md"] });
     expect(r.problems.map((p) => `${p.link} ${p.reason}`)).toEqual(["https://gone.example/ HTTP 404"]);
     expect(asked.sort()).toEqual(["https://gone.example/", "https://slow.example/", "https://slow.example/"]);
+  });
+
+  it("names a link whose server never answers, and fails only for a page or a server that is not there", async () => {
+    const fetch: FetchLike = (url) => (url.includes("busy") ? Promise.resolve(res(503)) : Promise.reject(new Error(url.includes("nowhere") ? "getaddrinfo ENOTFOUND nowhere.example" : "socket hang up")));
+    const readFile = (): string => "[a](https://slow.example/) [b](https://busy.example/) [c](https://nowhere.example/)\n";
+    const r = await checkLinks(["x.md"], { fetch, readFile, trackedFiles: ["x.md"] });
+    expect(r.unreached.map((p) => `${p.link} ${p.reason}`)).toEqual(["https://slow.example/ network error: socket hang up", "https://busy.example/ HTTP 503"]);
+    expect(r.problems.map((p) => p.link)).toEqual(["https://nowhere.example/"]);
+    expect(formatSummary(r)).toContain("1 problem(s), 2 without an answer: https://slow.example/, https://busy.example/");
   });
 });

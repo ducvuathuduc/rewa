@@ -474,10 +474,12 @@ describe("values that change between two runs of the original", () => {
     expect(compare((n) => page([a, b][n]!), page(port)).differences).toEqual([]);
   });
 
-  it("takes no letter of a path for a part of the random id behind it", () => {
-    const link = (folder: string): Given => ({ text: `<a href="/${folder}/${randomBytes(16).toString("base64url")}">` });
-    expect(compare(() => link("p"), link("p")).differences).toEqual([]);
-    expect(compare(() => link("p"), link("q")).differences).toHaveLength(1);
+  it("takes no letter and no sign of a path for a part of the random id behind it", () => {
+    const link = (folder: string, id: string): Given => ({ text: `<a href="/${folder}/${id}">` });
+    // By chance the first two ids have neither - nor _.
+    const ids = ["uQQjz4cJdsjTqikRuDLavg", "t23IIEikkccUwyqcYwmEeA"];
+    expect(compare((n) => link("p", ids[n]!), link("p", "-DyMTk6r-hiDLCOYUivKSg")).differences).toEqual([]);
+    expect(compare((n) => link("p", ids[n]!), link("q", "-DyMTk6r-hiDLCOYUivKSg")).differences).toHaveLength(1);
   });
 
   it("reads the claims of a JSON web token", () => {

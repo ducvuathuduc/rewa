@@ -14,6 +14,7 @@ import type { HttpRequest } from "./config.js";
 import type { HttpVerifyResult } from "./receipt.js";
 import { type HttpRecordOutcome, defaultHttpRecordDir, plural } from "./record.js";
 import { type ChangingGroup, type Group, isSpare } from "./runs.js";
+import type { ShadowReport } from "./shadow.js";
 
 /** Causes shown in full; the others are named. */
 const SHOWN = 5;
@@ -103,7 +104,10 @@ export function whatDiffers(r: Pick<HttpCheckResult, "counts">): string {
 
 function headline(r: HttpCheckResult): [Style, string] {
   const c = r.counts;
-  if (r.decision === "passed") return ["good", `✓ PASSED   ${plural(c.requests, "request")}${c.extra === 0 ? "" : ` and ${plural(c.extra, "extra request")}`} ${c.requests + c.extra === 1 ? "matches" : "match"}`];
+  if (r.decision === "passed") {
+    const parts = [plural(c.requests, "request"), ...(r.calls === undefined ? [] : [`${plural(r.calls, "call")} to other services`]), ...(c.extra === 0 ? [] : [plural(c.extra, "extra request")])];
+    return ["good", `✓ PASSED   ${andMore(parts)} ${parts.length === 1 && c.requests === 1 ? "matches" : "match"}`];
+  }
   if (r.build !== undefined && !r.build.ok) return ["bad", "✗ The port does not build, so nothing was compared"];
   if (r.decision === "failed") return ["bad", `✗ ${whatDiffers(r)}`];
   return ["warn", c.compared === 0 ? "! INCOMPLETE   nothing was compared" : "! INCOMPLETE   not everything was compared"];
@@ -198,6 +202,7 @@ export function checkText(r: HttpCheckResult, f: ReportFacts): string {
   const notes = [...leftOut(r)];
   if (r.decision === "failed" && r.counts.extra === 0 && r.extra > 0 && r.differences.length > 0) notes.push(`! The ${plural(r.extra, "extra request")} ${r.extra === 1 ? "was" : "were"} not sent: the recorded ones come first.`);
   if (r.counts.leftOut > 0) notes.push(`! ${plural(r.counts.leftOut, "extra request")} did not count: the original itself has no steady answer to ${r.counts.leftOut === 1 ? "it" : "them"}.`);
+  if (r.calls !== undefined && r.counts.extra > 0) notes.push("! The calls to other services were compared for the recorded requests only.");
   // The reason of an incomplete check names the first one already.
   const open = r.decision === "incomplete" && r.reason?.includes(r.notCompared[0]?.what ?? "\n") ? r.notCompared.slice(1) : r.notCompared;
   for (const n of open.slice(0, SHOWN)) notes.push(`! ${n.request}: not compared: ${n.what}`);
@@ -256,13 +261,49 @@ export function recordText(r: HttpRecordOutcome, f: Pick<ReportFacts, "cwd" | "p
     return `${out.join("\n")}\n`;
   }
   const answers = Object.entries(r.statuses).map(([status, n]) => `${n} with ${status}`);
-  out.push(`${paint("good", `✓ Recorded ${plural(r.total, "request")}`)}   answers: ${answers.join(", ")}   ${seconds(r.ms)}`);
+  out.push(`${paint("good", `✓ Recorded ${plural(r.total, "request")}${r.calls === undefined ? "" : ` and ${plural(r.calls, "call")} to other services`}`)}   answers: ${answers.join(", ")}   ${seconds(r.ms)}`);
   if (r.changing.length > 0) out.push("", "These places change between two runs of the original, so the port is held to their kind only:", ...places(r.changing));
   if (r.notCompared.length > 0) out.push("", ...r.notCompared.slice(0, SHOWN).map((n) => `${paint("warn", "!")} ${n.request}: cannot be compared: ${n.what}`));
   if (r.hints.length > 0) out.push("", ...r.hints.map((h) => `${paint("warn", "!")} ${h}`));
   const file = resolve(f.cwd, config);
   const elsewhere = r.dir === defaultHttpRecordDir({ dir: dirname(file), file }) ? "" : ` --recorded ${seenFrom(f.cwd, r.dir)}`;
   out.push("", `Next: rewa http check --config ${seenFrom(f.cwd, config)}${elsewhere}`, paint("dim", `Record: ${seenFrom(f.cwd, r.recordFile)}`));
+  return `${out.join("\n")}\n`;
+}
+
+export const SHADOW_FILE = ".rewa/last/http-shadow.json";
+const SHADOW_KINDS = 20;
+
+/** 0: no difference in what was compared, 1: differences, 3: nothing was compared. */
+export const shadowExit = (r: ShadowReport): 0 | 1 | 3 => (r.counts.differing > 0 ? 1 : r.counts.compared > 0 ? 0 : 3);
+
+/** What live requests have shown so far, as text. */
+export function shadowText(r: ShadowReport, { paint }: Pick<ReportFacts, "paint">): string {
+  const c = r.counts;
+  const out: string[] = [];
+  if (c.compared === 0) out.push(paint("warn", c.requests === 0 ? "! INCOMPLETE   no request came in" : `! INCOMPLETE   none of ${plural(c.requests, "request")} was compared`));
+  else if (c.differing === 0) out.push(paint("good", `✓ No difference in the ${c.compared} of ${plural(c.requests, "request")} that were compared`));
+  else out.push(paint("bad", `✗ ${c.differing} of ${plural(c.compared, "compared request")} ${c.differing === 1 ? "differs" : "differ"}, in ${plural(r.kinds.length + r.moreKinds, "way")}`));
+  const shown = r.kinds.slice(0, SHADOW_KINDS);
+  if (shown.length > 0) out.push("");
+  for (const k of shown) {
+    out.push(`${paint("bad", "✗")} ${paint("bold", oneLine(k.route))}   ${placeText(k)}   ${oneLine(k.what)}`);
+    if (k.example !== undefined) {
+      const [original, port] = pair(k.example.original, k.example.port);
+      out.push(`      ${cut(oneLine(k.example.path), VALUE_MAX)}`, `      original ${original}`, `      port     ${port}`);
+    }
+    out.push(paint("dim", `    ${plural(k.times, "time")}, first at ${k.first}`));
+  }
+  if (r.kinds.length + r.moreKinds > shown.length) out.push(`  and ${r.kinds.length + r.moreKinds - shown.length} more, not shown`);
+  const notes = [
+    ...(c.writes === 0 ? [] : [`${plural(c.writes, "request")} can change data, so the port did not get ${c.writes === 1 ? "it" : "them"}. When the port has data of its own, add --writes.`]),
+    ...(c.leftOut === 0 ? [] : [`${plural(c.leftOut, "request")} ${c.leftOut === 1 ? "was" : "were"} left out, because both servers were still busy with others or the body was too large.`]),
+    ...(c.withoutBody === 0 ? [] : [`${plural(c.withoutBody, "answer")} ${c.withoutBody === 1 ? "was" : "were"} compared without the body, which is too large or has no end.`]),
+    ...(c.unsure === 0 ? [] : [`${plural(c.unsure, "request")} could not be compared, because one of the servers gave no second answer.`]),
+  ];
+  if (notes.length > 0) out.push("", ...notes.map((n) => `${paint("warn", "!")} ${n}`));
+  if (r.kinds.length > 0) out.push("", ...nextLines("Add a request for each route above to requests.jsonl, then run rewa http check. It shows both values and repeats them while you repair the port."));
+  else if (c.compared === 0) out.push("", ...nextLines(`Let your app use the address that REWA listens on instead of ${r.original}.`));
   return `${out.join("\n")}\n`;
 }
 

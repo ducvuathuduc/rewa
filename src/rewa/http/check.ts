@@ -15,9 +15,9 @@ import { readBody } from "./compare.js";
 import { type HttpConfig, type HttpIgnore, type HttpRequest, HttpUsageError, isSafe, loadHttpConfig, loadRequests, unknownBodies } from "./config.js";
 import { type Extra, makeExtras, withExtras } from "./extra.js";
 import { writeHttpReceipt } from "./receipt.js";
-import { type Expected, type Problem, StaleRecord, defaultHttpRecordDir, downProblem, expectedRuns, keepOut, lastLines, plural, recordHints } from "./record.js";
-import { type SideRun, type Step, runSide } from "./run.js";
-import { type ChangingGroup, FILES, type Group, type StepResult, byWeight, compareRuns, groupChanging, groupDifferences, stepName } from "./runs.js";
+import { type Expected, type Problem, StaleRecord, defaultHttpRecordDir, downProblem, expectedRuns, keepOut, lastLines, plural, provesNothing, recordHints } from "./record.js";
+import { type RunOptions, type SideRun, type Step, runSide } from "./run.js";
+import { type ChangingGroup, FILES, type Group, type StepResult, byWeight, compareRuns, confirmed, groupChanging, groupDifferences, stepName } from "./runs.js";
 import { exitWords, keepPrograms, runSideBuild } from "./servers.js";
 
 export const HTTP_CHECK_SCHEMA = "rewa.http-check/1";
@@ -25,6 +25,8 @@ export type HttpDecision = "passed" | "failed" | "incomplete";
 export const HTTP_EXIT: Record<HttpDecision, 0 | 1 | 3> = { passed: 0, failed: 1, incomplete: 3 };
 /** Extra requests when nobody gives a number: as many as the original answers in this time, within these bounds. */
 export const USUAL_EXTRA = { least: 60, most: 300, ms: 2_000 } as const;
+/** What the usual extra requests may cost in one run, by the recorded times: sixty of them to an answer of four seconds would take four minutes. */
+const USUAL_COST_MS = 15_000;
 
 export interface HttpCheckOptions {
   /** Folder for the report and the receipt; `.rewa/runs` next to the configuration by default. */
@@ -78,6 +80,8 @@ export interface HttpCheckResult {
     differingExtra: number;
     leftOut: number;
   };
+  /** Requests to other services, when the configuration names some. */
+  calls?: number;
   extra: number;
   seed: number;
   ms: number;
@@ -94,22 +98,31 @@ function usualExtra(run: SideRun): number {
   return Math.min(USUAL_EXTRA.most, Math.max(USUAL_EXTRA.least, Math.round(USUAL_EXTRA.ms / Math.max(1, times[times.length >> 1] ?? 1))));
 }
 
+/** The extra requests that fit into the usual time. Those of quick answers still go out behind slow ones. */
+export function affordable(extras: readonly Extra[], run: SideRun): Extra[] {
+  let spent = 0;
+  return extras.filter((e) => {
+    const ms = run.answers[e.from]?.ms ?? 0;
+    if (spent + ms > USUAL_COST_MS) return false;
+    spent += ms;
+    return true;
+  });
+}
+
 const differs = (r: StepResult): boolean => r.differences.length > 0;
 
-/** Compares, and asks the original again before a difference stands: once, or as often as chance needs. */
-async function confirmed(o: { config: HttpConfig; steps: readonly Step[]; originals: SideRun[]; port: SideRun; counts?: (i: number) => boolean; log: (line: string) => void }): Promise<StepResult[]> {
-  const { config, steps, port, counts, log } = o;
-  const compare = (): StepResult[] => compareRuns({ steps, ignore: config.ignore, originals: o.originals, port, ...(counts === undefined ? {} : { counts }), files: port.crashes.length === 0 });
-  let results = compare();
-  const wanted = (): number => results.reduce((n, r) => r.differences.reduce((m, d) => Math.max(m, d.asks ?? 1), n), 0);
-  for (let n = 0; n < wanted(); n++) {
-    log("A difference: asking the original once more ...");
-    const again = await runSide({ config, side: "source", steps });
-    if (again.down !== undefined || again.crashes.length > 0) break;
-    o.originals.push(again);
-    results = compare();
-  }
-  return results;
+/** The differences that stay after the original was asked again. */
+function sureResults(o: { config: HttpConfig; tape: Pick<RunOptions, "tape">; steps: readonly Step[]; originals: SideRun[]; port: SideRun; counts?: (i: number) => boolean; log: (line: string) => void }): Promise<StepResult[]> {
+  const { config, tape, steps, originals, port, counts, log } = o;
+  return confirmed({
+    originals,
+    compare: () => compareRuns({ steps, ignore: config.ignore, originals, port, ...(counts === undefined ? {} : { counts }), files: port.crashes.length === 0 }),
+    ask: async (n, most) => {
+      log(n === 1 ? "A difference: asking the original once more ..." : `That may be chance: asking the original again, ${n} of at most ${most} times ...`);
+      const again = await runSide({ config, side: "source", steps, ...tape });
+      return again.down !== undefined || again.crashes.length > 0 ? undefined : again;
+    },
+  });
 }
 
 /** What the passes over the requests found, before the decision. */
@@ -159,6 +172,7 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
   let answered = 0;
   let extras = 0;
   let leftOut = 0;
+  let tooSlow = 0;
 
   const finish = (decision: HttpDecision, more: { problem?: Problem; expected?: Expected } = {}): HttpCheckResult => {
     const { problem, expected } = more;
@@ -176,8 +190,12 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
       notCompared: found.notCompared,
       changing: found.changing,
       ignore: config.ignore,
-      hints: expected === undefined ? [] : recordHints(config, requests, expected.runs[0]!, found.changing),
+      hints: [
+        ...(expected === undefined ? [] : recordHints(config, requests, expected.runs[0]!, found.changing)),
+        ...(tooSlow === 0 ? [] : [`${plural(tooSlow, "extra request")} ${tooSlow === 1 ? "was" : "were"} not sent, because the original answers ${tooSlow === 1 ? "it" : "them"} slowly. Send more with --extra ${extra + 1}.`]),
+      ],
       counts: { requests: requests.length, compared: answered, differing: found.differing.size, differingFiles: found.differingFiles.size, extra: extras, differingExtra: found.differingExtra.size, leftOut },
+      ...(expected?.runs[0]!.calls === undefined ? {} : { calls: expected.runs[0]!.calls.length }),
       extra,
       seed,
       ms: Date.now() - started,
@@ -213,11 +231,13 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
   const steps: Step[] = requests.map((request) => ({ request }));
   const originals = [...expected.runs];
   log("Asking the port ...");
-  const run = (at: readonly Step[], theirs: readonly SideRun[]): Promise<SideRun> => runSide({ config, side: "candidate", steps: at, timeoutMs: patience(config, theirs) });
+  const { calls } = expected.runs[0]!;
+  const tape = calls === undefined ? {} : { tape: calls };
+  const run = (at: readonly Step[], theirs: readonly SideRun[]): Promise<SideRun> => runSide({ config, side: "candidate", steps: at, timeoutMs: patience(config, theirs), ...tape });
   const first = await run(steps, originals);
   if (first.down !== undefined) return finish("incomplete", { problem: downProblem(first.down.error) });
   answered = first.answers.filter((a) => a !== undefined && a.status > 0).length;
-  const results = await confirmed({ config, steps, originals, port: first, log });
+  const results = await sureResults({ config, tape, steps, originals, port: first, log });
   found.add(results, steps);
 
   let unfinished: Problem | undefined;
@@ -225,7 +245,12 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
   const wrong = results.filter((r) => r.step < steps.length && r.differences.some((d) => !/^(?:header|cookie) /.test(d.part))).length;
   if (first.crashes.length === 0 && wrong * 2 <= steps.length) {
     if (extra > 0) {
-      const r = await checkExtras({ config, requests, extras: makeExtras(requests, expected.runs[0]!, extra, seed, config.ignore.extra), run, found, log });
+      const theirs = expected.runs[0]!;
+      const made = makeExtras(requests, theirs, extra, seed, config.ignore.extra);
+      // A verification names the number of the check that it repeats.
+      const chosen = o.extra === undefined || extra === usualExtra(theirs) ? affordable(made, theirs) : made;
+      tooSlow = made.length - chosen.length;
+      const r = await checkExtras({ config, tape, requests, extras: chosen, run, found, log });
       extras = r.compared;
       leftOut = r.leftOut;
       unfinished = r.problem;
@@ -233,7 +258,7 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
       // A list in the order of a hash map looks right once.
       const second = await run(steps, originals);
       if (second.down !== undefined) unfinished = downProblem(second.down.error);
-      else found.add(await confirmed({ config, steps, originals, port: second, log }), steps);
+      else found.add(await sureResults({ config, tape, steps, originals, port: second, log }), steps);
     }
   }
 
@@ -244,18 +269,23 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
     const { request, what } = open[0]!;
     const files = open.filter((x) => x.request === FILES).length;
     const accepted = request === FILES ? `When the file does not matter, name it in "ignore": {"files": [...]} in ${basename(config.file)}.` : `When that is all right, add ${JSON.stringify(request)} to "ignore": {"bodies": [...]} in ${basename(config.file)}: its status and headers are still compared.`;
+    // An answer that still comes is as a rule a slow one, and only a feed never ends.
+    const slow = what.includes("did not end within") ? `When the answer only needs more time, raise "limits": {"timeoutMs": ${Math.min(600_000, 3 * config.limits.timeoutMs)}} in ${basename(config.file)}. When it never ends: ` : "";
     return finish("incomplete", {
       problem: {
         text: `${plural(open.length, files === 0 ? "request" : files === open.length ? "file" : "place")} could not be compared in full. ${request === FILES ? "" : `${request}: `}${what}.`,
-        ...(found.notCompared.length === 0 ? {} : { next: accepted }),
+        ...(found.notCompared.length === 0 ? {} : { next: slow === "" ? accepted : `${slow}${accepted.replace("When that is all right, add", "add")}` }),
       },
     });
   }
-  return finish("passed", { expected });
+  const nothing = provesNothing(config, expected.runs[0]!);
+  return nothing === undefined ? finish("passed", { expected }) : finish("incomplete", { problem: nothing });
 }
 
 interface ExtrasInput {
   config: HttpConfig;
+  /** What other services answered when the original was recorded. */
+  tape: Pick<RunOptions, "tape">;
   requests: readonly HttpRequest[];
   extras: readonly Extra[];
   run: (steps: readonly Step[], originals: readonly SideRun[]) => Promise<SideRun>;
@@ -271,7 +301,7 @@ async function originalWithExtras(o: ExtrasInput, extras: readonly Extra[]): Pro
     const runs: SideRun[] = [];
     const broken = new Set<Step>();
     for (let n = 0; n < 2 && broken.size === 0; n++) {
-      const r = await runSide({ config: o.config, side: "source", steps });
+      const r = await runSide({ config: o.config, side: "source", steps, ...o.tape });
       if (r.down !== undefined) {
         const p = downProblem(r.down.error);
         if (r.down.step === steps.length) return { problem: p };
@@ -304,7 +334,7 @@ function without(r: SideRun, drop: ReadonlySet<number>): SideRun {
  * it is reported, taken out, and the rest is looked at again.
  */
 async function checkExtras(o: ExtrasInput): Promise<{ compared: number; leftOut: number; problem?: Problem }> {
-  const { config, requests, run, found, log } = o;
+  const { config, tape, requests, run, found, log } = o;
   if (o.extras.length === 0) return { compared: 0, leftOut: 0 };
   log(`Asking the original ${plural(o.extras.length, "extra request")} ...`);
   const theirs = await originalWithExtras(o, o.extras);
@@ -330,7 +360,7 @@ async function checkExtras(o: ExtrasInput): Promise<{ compared: number; leftOut:
       return { compared, leftOut, problem: port.down.step === steps.length ? p : { ...p, text: `${p.text} It was up before the extra requests.` } };
     }
     const originals = [...runs];
-    const all = await confirmed({ config, steps, originals, port, counts: (i) => steps[i]!.extra === undefined || steady(i, originals), log });
+    const all = await sureResults({ config, tape, steps, originals, port, counts: (i) => steps[i]!.extra === undefined || steady(i, originals), log });
     // A write that differs leaves other files: that is no second mistake.
     const wrote = all.some((r) => differs(r) && steps[r.step]?.extra !== undefined && !isSafe(steps[r.step]!.request.method));
     const results = wrote ? all.filter((r) => r.step < steps.length) : all;

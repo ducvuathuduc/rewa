@@ -3,12 +3,12 @@
 // another one of the same kind; everything else a client can see must be equal.
 import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { Links, type Moment } from "../../src/rewa/http/changing.js";
+import { Links, type Moment, asksFor } from "../../src/rewa/http/changing.js";
 import type { Answer } from "../../src/rewa/http/client.js";
 import { type Result, compareAnswer } from "../../src/rewa/http/compare.js";
 import type { HttpRequest } from "../../src/rewa/http/config.js";
 import type { SideRun } from "../../src/rewa/http/run.js";
-import { compareRuns } from "../../src/rewa/http/runs.js";
+import { compareRuns, confirmed } from "../../src/rewa/http/runs.js";
 
 const T0 = Date.parse("2026-03-01T10:00:00.000Z");
 /** Run `n` begins 7 seconds after the one before; its request leaves half a second later. */
@@ -237,6 +237,30 @@ describe("times that the original sends once more", () => {
   });
 });
 
+describe("times in answers that take seconds", () => {
+  /** One run with one answer that took `ms`, and in which the server read its clock after `read` milliseconds. */
+  const run = (n: number, ms: number, read: number, more = 0): SideRun => {
+    const m = moment(n * 10);
+    const at = m.at + read + more;
+    return { side: "source", answers: [{ ...answer({ json: { at: new Date(at).toISOString(), unix: Math.floor(at / 1000) }, headers: { "x-ratelimit-reset": String(60 - Math.floor(read / 1000)) } }, m), ms }], moments: [m], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
+  };
+  const found = (originals: SideRun[], port: SideRun): string[] => compareRuns({ steps: [{ request: request() }], ignore: NOTHING, originals, port }).flatMap((r) => r.differences.map((d) => `${d.part} ${d.place} ${d.why ?? ""}`.trim()));
+
+  it.each<[string, SideRun[], SideRun]>([
+    ["a quick original and a slow port", [run(0, 5, 2), run(1, 5, 2)], run(2, 9_000, 8_900)],
+    ["a slow original and a quick port", [run(0, 9_000, 8_900), run(1, 8_000, 7_900)], run(2, 5, 2)],
+    ["an original that is slow once", [run(0, 5, 2), run(1, 9_000, 8_900)], run(2, 5, 2)],
+    ["a clock that is read before the slow part", [run(0, 9_000, 1), run(1, 9_000, 1)], run(2, 9_000, 8_900)],
+  ])("are no difference: %s", (_, originals, port) => {
+    expect(found(originals, port)).toEqual([]);
+  });
+
+  it("are one when the time lies behind the end of the answer", () => {
+    expect(found([run(0, 5, 2), run(1, 5, 2)], run(2, 9_000, 8_900, 20_000))[0]).toBe("body /at the time is 29 seconds after the request, in the original it is at the time of the request");
+    expect(found([run(0, 9_000, 8_900), run(1, 9_000, 8_900)], run(2, 5, 2, -20_000))[0]).toBe("body /at the time is 20 seconds before the request, in the original it is at the time of the request");
+  });
+});
+
 describe("things with ids that change", () => {
   /** Whole runs of JSON answers: `make` gives those of one run, with the ids of three notes that are other ones in each run. */
   const differences = (make: (ids: string[], n: number) => unknown[]) => {
@@ -292,7 +316,26 @@ describe("lines that come in another order", () => {
   });
 
   it("are one difference otherwise, at the first line with other words and not at one with another time", () => {
-    expect(text(["abc", "abc"], "acb").differences).toMatchObject([{ place: "line 3", original: "b: 1", port: "c: 1", why: "the same 4 lines in another order", asks: 5 }]);
+    expect(text(["abc", "abc"], "acb").differences).toMatchObject([{ place: "line 3", original: "b: 1", port: "c: 1", why: "the same 4 lines in another order", asks: 19 }]);
+  });
+
+  /** One run in which the lines came in this order. */
+  const run = (n: number, order: string): SideRun => ({ side: "source", answers: [answer({ text: lines(order, n) }, moment(n))], moments: [moment(n)], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 });
+  const found = async (port: string, orderOf: (n: number) => string): Promise<[differences: number, runs: number]> => {
+    const originals = [run(0, orderOf(0)), run(1, orderOf(1))];
+    const compare = () => compareRuns({ steps: [{ request: request() }], ignore: NOTHING, originals, port: run(50, port) });
+    const results = await confirmed({ compare, originals, ask: async () => run(originals.length, orderOf(originals.length)) });
+    return [results.flatMap((r) => r.differences).length, originals.length];
+  };
+
+  it("are asked for until chance is no answer any more: an open order of two comes out the same seven times in one of 128 checks", async () => {
+    expect(await found("ba", (n) => (n < 7 ? "ab" : "ba"))).toEqual([0, 8]);
+    expect(await found("ba", () => "ab")).toEqual([1, 21]);
+    expect(await found("ab", () => "ab")).toEqual([0, 2]);
+  });
+
+  it.each<[port: string, asks: number]>([["bacd", 19], ["badc", 9], ["cabd", 7], ["dabc", 4], ["bacdfe", 9], ["fabcde", 2], ["zabcdefghijklmnopqrstuvwxy", 1]])("take the more runs the fewer orders there are: %s", (port, asks) => {
+    expect(asksFor([...port].sort(), [...port])).toBe(asks);
   });
 });
 
@@ -358,7 +401,7 @@ describe("values that change between two runs of the original", () => {
     expect(r.differences).toEqual([]);
     expect(r.changing[0]).toEqual({ part: "body", place: "", kind: "the order of the items" });
     expect(places(compare((n) => ({ json: rows(n === 0 ? [1, 2, 3] : [3, 1, 2], n) }), { json: rows([2, 3, 4], 2) }))).not.toEqual([]);
-    expect(compare((n) => ({ json: rows([1, 2, 3], n) }), { json: rows([1, 3, 2], 2) }).differences).toMatchObject([{ why: "the same 3 items in another order", asks: 5 }]);
+    expect(compare((n) => ({ json: rows([1, 2, 3], n) }), { json: rows([1, 3, 2], 2) }).differences).toMatchObject([{ why: "the same 3 items in another order", asks: 19 }]);
   });
 
   it("reads an object whose keys are ids, and a list that changes its length", () => {

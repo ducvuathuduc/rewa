@@ -15,8 +15,9 @@ import { AppRefusal, type FileState } from "../app/snapshot.js";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
 import type { Answer } from "./client.js";
 import { type HttpConfig, type HttpRequest, HttpUsageError, loadHttpConfig, loadRequests } from "./config.js";
+import type { Call } from "./outgoing.js";
 import { type Crash, type SideRun, type Step, runSide } from "./run.js";
-import { type ChangingGroup, type Group, compareRuns, groupChanging, groupDifferences, stepName } from "./runs.js";
+import { type ChangingGroup, type Group, type StepResult, asksOf, compareRuns, groupChanging, groupDifferences, isChance, stepName } from "./runs.js";
 import { type ServerDown, exitWords, freshDigests, runSideBuild, sideCommand, sideWords } from "./servers.js";
 
 export const HTTP_RECORD_SCHEMA = "rewa.http-record/1";
@@ -31,6 +32,7 @@ export function defaultHttpRecordDir(config: Pick<HttpConfig, "dir" | "file">): 
 
 type StoredBody = { text: string } | { blob: string; size: number };
 type StoredAnswer = Omit<Answer, "body"> & { body: StoredBody };
+type StoredCall = Omit<Call, "body" | "answer"> & { body: StoredBody; answer?: StoredAnswer };
 interface StoredRun {
   start: number;
   startMs: number;
@@ -38,6 +40,8 @@ interface StoredRun {
   sent: number[];
   answers: (StoredAnswer | null)[];
   ended?: Record<string, Crash>;
+  /** What the original asked of other services, with their answers. */
+  calls?: StoredCall[];
   files: Record<string, Record<string, { sha256: string; size: number; stored?: true }>>;
 }
 
@@ -82,6 +86,8 @@ export interface HttpRecordOutcome {
   problems: Problem[];
   /** What would make the check see more. */
   hints: string[];
+  /** Requests of the original to other services, when the configuration names some. */
+  calls?: number;
   ms: number;
 }
 
@@ -94,6 +100,7 @@ export function inputsDigest(config: HttpConfig): string {
     source: { run, env, cwd, ...(port === undefined ? {} : { port }), files: sourceFiles(config) },
     fresh: freshDigests(config),
     ...(config.reset === undefined ? {} : { reset: config.reset }),
+    ...(Object.keys(config.outgoing).length === 0 ? {} : { outgoing: config.outgoing }),
   });
 }
 
@@ -159,11 +166,13 @@ function storeRuns(dir: string, runs: readonly SideRun[], fresh: Record<string, 
     put(blob, b);
     return { blob, size: b.length };
   };
+  const answer = (a: Answer): StoredAnswer => ({ ...a, ms: Math.round(a.ms * 10) / 10, body: body(a.body) });
   return runs.map((r) => ({
     start: r.moments[0]!.start,
     startMs: Math.round(r.startMs),
     sent: r.moments.map((m) => m.at),
-    answers: r.answers.map((a) => (a === undefined ? null : { ...a, ms: Math.round(a.ms * 10) / 10, body: body(a.body) })),
+    answers: r.answers.map((a) => (a === undefined ? null : answer(a))),
+    ...(r.calls === undefined ? {} : { calls: r.calls.map(({ answer: a, ...c }) => ({ ...c, body: body(c.body), ...(a === undefined ? {} : { answer: answer(a) }) })) }),
     ...(r.ended.size === 0 ? {} : { ended: Object.fromEntries(r.ended) }),
     files: Object.fromEntries([...r.files].map(([session, tree]) => [session, Object.fromEntries([...tree].map(([p, s]) => {
       const stored = s.bytes !== undefined && fresh[p] !== s.sha256;
@@ -190,11 +199,13 @@ function loadRuns(dir: string, config: HttpConfig, runs: readonly StoredRun[]): 
     const bytes = existsSync(path) && statSync(path).size <= config.limits.fileBytes ? readFileSync(path) : undefined;
     return bytes !== undefined && sha256Hex(bytes) === sha ? bytes : undefined;
   };
+  const body = (b: StoredBody): Buffer => ("text" in b ? Buffer.from(b.text) : blob(b.blob));
   return runs.map((r) => ({
     side: "source",
     startMs: r.startMs,
     moments: r.sent.map((at) => ({ start: r.start, at })),
-    answers: r.answers.map((a) => (a === null ? undefined : { ...a, body: "text" in a.body ? Buffer.from(a.body.text) : blob(a.body.blob) })),
+    answers: r.answers.map((a) => (a === null ? undefined : { ...a, body: body(a.body) })),
+    ...(r.calls === undefined ? {} : { calls: r.calls.map(({ answer: a, ...c }) => ({ ...c, body: body(c.body), ...(a === undefined ? {} : { answer: { ...a, body: body(a.body) } }) })) }),
     skipped: new Map(),
     crashes: [],
     ended: new Map(Object.entries(r.ended ?? {})),
@@ -217,8 +228,8 @@ interface Recorded {
 export const lastLines = (text: string, n = 12): string[] => text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l !== "").slice(-n);
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** Runs the original twice and looks for requests that prove nothing. */
-async function runOriginal(config: HttpConfig, steps: readonly Step[], log: (line: string) => void): Promise<Recorded> {
+/** Runs the original twice and looks for requests that prove nothing. Without a tape, the first run asks the other services for real, and only that one. */
+async function runOriginal(config: HttpConfig, steps: readonly Step[], log: (line: string) => void, tape?: readonly Call[]): Promise<Recorded> {
   if (config.source.build !== undefined) {
     log("Building the original ...");
     const b = await runSideBuild(config, config.source.build, "source");
@@ -227,13 +238,18 @@ async function runOriginal(config: HttpConfig, steps: readonly Step[], log: (lin
   const runs: SideRun[] = [];
   for (const n of [1, 2]) {
     log(`Asking the original ${plural(steps.length, "request")}, run ${n} of 2 ...`);
-    const r = await runSide({ config, side: "source", steps });
+    const known = tape ?? runs[0]?.calls;
+    const r = await runSide({ config, side: "source", steps, ...(known === undefined ? {} : { tape: known }) });
     runs.push(r);
-    const problems = runProblems(r, steps, config);
+    const problems = [...(known === undefined ? serviceProblems(r, steps) : []), ...runProblems(r, steps, config)];
     if (problems.length > 0) return { runs, problems };
   }
   return { runs, problems: [] };
 }
+
+/** Calls that a real service left without an answer: nothing could be sent back later. */
+const serviceProblems = (r: SideRun, steps: readonly Step[]): Problem[] =>
+  (r.calls ?? []).filter((c) => c.answer === undefined).map((c) => ({ text: `The service ${c.to} gave no answer to ${c.method} ${c.path.split("?")[0]} during ${steps[c.step]!.request.name}.`, next: `Check that ${c.to} works, then run the same command again.` }));
 
 export const downProblem = (e: ServerDown): Problem => ({ text: `${e.message[0]!.toUpperCase()}${e.message.slice(1)}.`, log: e.log, next: e.next });
 
@@ -333,16 +349,38 @@ async function writeRecord(config: HttpConfig, requests: readonly HttpRequest[],
     notCompared: results.flatMap((r) => r.notCompared.map((what) => ({ request: stepName(steps[r.step]), what }))),
     problems,
     hints: status === "complete" ? recordHints(config, requests, runs[0]!, changing) : [],
+    ...(runs[0]?.calls === undefined ? {} : { calls: runs[0].calls.length }),
     ms: Date.now() - started,
+  };
+}
+
+const LOGIN_ADVICE = 'For a key, add "headers": {"x-api-key": "<test key>"} to the configuration: every request gets it. For a login, record it first, save its token or cookie with "save", and send it in the later requests.';
+
+/** Why a record proves too little although both sides agree: no request got to what the program does, or a service was never asked. */
+export function provesNothing(config: HttpConfig, run: SideRun): Problem | undefined {
+  const quiet = Object.keys(config.outgoing).find((name) => !(run.calls ?? []).some((c) => c.to === name));
+  if (quiet !== undefined)
+    return {
+      text: `No request made the original ask the service ${quiet}, so nothing about it was compared.`,
+      next: `Check that the server reads the address of ${quiet} where {outgoing:${quiet}} stands in ${basename(config.file)}. When it does, add a request that needs ${quiet}, or take ${quiet} out of "outgoing" and write its real address there. Then run the same command again.`,
+    };
+  const statuses = run.answers.flatMap((a) => (a === undefined ? [] : [a.status]));
+  if (!statuses.every((s) => s >= 400)) return undefined;
+  const isLocked = statuses.some((s) => s === 401 || s === 403);
+  return {
+    text: `Every request ended with an error (${[...new Set(statuses)].join(", ")}), so no right answer of the original was compared.`,
+    next: isLocked ? `${LOGIN_ADVICE} Then run the same command again.` : `Check the paths in ${basename(config.requestsFile)} and the data in "fresh", then run the same command again. When these errors are all that you want to compare, add one request that works.`,
   };
 }
 
 /** What a person may have forgotten: a check of 401 answers only proves little. */
 export function recordHints(config: HttpConfig, requests: readonly HttpRequest[], run: SideRun, changing: readonly ChangingGroup[]): string[] {
   const out: string[] = [];
+  const asked = new Set((run.calls ?? []).map((c) => c.to));
+  for (const name of Object.keys(config.outgoing)) if (!asked.has(name)) out.push(`No request made the original ask the service ${name}. Check that the server reads its address where {outgoing:${name}} stands, or add a request that needs ${name}.`);
   const answers = run.answers.map((a, i) => ({ a: a!, r: requests[i]! })).filter((x) => x.a !== undefined);
   const refused = answers.filter((x) => x.a.status === 401 || x.a.status === 403);
-  if (refused.length > 0 && refused.length >= answers.length / 3) out.push(`${refused.length} of ${answers.length} answers say that a login is needed (${refused[0]!.a.status}). Record the login first, save its token or cookie with "save", and send it in the later requests.`);
+  if (refused.length > 0 && refused.length >= answers.length / 3) out.push(`${refused.length} of ${answers.length} answers say that a login or a key is needed (${refused[0]!.a.status}). ${LOGIN_ADVICE}`);
   const wrong = answers.filter((x) => x.a.status >= 400 && !refused.includes(x));
   if (wrong.length === answers.length) out.push(`Every request ended with an error (${wrong[0]?.a.status ?? 401}). Check the paths in ${basename(config.requestsFile)} and the data in "fresh".`);
   for (const { a, r } of answers) {
@@ -429,14 +467,25 @@ export async function expectedRuns(config: HttpConfig, requests: readonly HttpRe
     return renew(await runOriginal(config, steps, log));
   }
   log("Files next to the original changed, so it is asked again ...");
-  const now = await runOriginal(config, steps, log);
+  // The same requests need no new answers of other services.
+  const tape = sameRequests ? old.runs[0]!.calls : undefined;
+  const now = await runOriginal(config, steps, log, tape);
   if (now.problems.length > 0) {
     // Without the original its record still holds, as long as only files around it changed.
     if (sameInputs && sameRequests) return { expected: old };
     return { problems: now.problems };
   }
   if (sameRequests) {
-    const groups = groupDifferences(compareRuns({ steps, ignore: config.ignore, originals: old.runs, port: now.runs[0]! }), steps);
+    const against = (run: SideRun): StepResult[] => compareRuns({ steps, ignore: config.ignore, originals: old.runs, port: run });
+    const [first, second] = now.runs as [SideRun, SideRun];
+    let results = against(first);
+    // An open order that came out the same in both recorded runs is no change of the original: one new run that fits is enough.
+    for (let n = 0; n < asksOf(results) && isChance(results); n++) {
+      const again = n === 0 ? second : await runSide({ config, side: "source", steps, ...(tape === undefined ? {} : { tape }) });
+      if (again.down !== undefined) break;
+      results = against(again);
+    }
+    const groups = groupDifferences(results, steps);
     if (groups.length > 0) throw new StaleRecord(`${sideWords.source} answers in another way than when it was recorded`, groups);
   }
   return renew(now);

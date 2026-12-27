@@ -5,19 +5,14 @@
 // So the request that got it saves it, and the later requests name it.
 
 import { existsSync, writeFileSync } from "node:fs";
-import { type IncomingMessage, type ServerResponse, createServer, request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
 import { isUtf8 } from "node:buffer";
-import { type Socket, connect as tcpConnect } from "node:net";
-import { connect as tlsConnect } from "node:tls";
-import { AppRefusal } from "../app/snapshot.js";
 import { ExactNumber, parseExact } from "../exact-json.js";
 import type { Answer } from "./client.js";
 import { header, readBody } from "./compare.js";
 import { type HttpRequest, HttpUsageError, type RequestBody, isSafe } from "./config.js";
 import { type Json, JsonNumber, JsonObject, jsonText, parseJson, pathStep } from "./json.js";
+import { type RawRequest, mustAnswer, startProxy, targetOf } from "./proxy.js";
 import { fromHtml } from "./run.js";
-import { answers } from "./servers.js";
 
 /** Bytes of one body that are kept. */
 const BODY_KEEP = 32 * 1_048_576;
@@ -26,15 +21,6 @@ const LEAVES = 5_000;
 /** The same reading request is kept this often while nothing is written. */
 const REPEATS = 3;
 const WRITE_EVERY_MS = 500;
-
-/** A request as it came in. */
-export interface RawRequest {
-  method: string;
-  path: string;
-  /** Header lines as received, names in lower case. */
-  headers: readonly (readonly [string, string])[];
-  body: Buffer;
-}
 
 interface Entry {
   request: HttpRequest;
@@ -57,7 +43,6 @@ const NOT_KEPT = new Set([
   "host", "connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "content-length", "expect",
   "accept-encoding", "accept-language", "user-agent", "referer", "dnt", "pragma", "cache-control", "if-none-match", "if-modified-since", "priority", "upgrade-insecure-requests", "cookie",
 ]);
-const HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"]);
 
 /** Words and numbers such as `my-first-post-2024`, or a date. */
 const READABLE = /^(?:[a-z]+(?:[-_.~:/=+](?:[a-z]+|\d+))*|\d{4}-\d\d-\d\d.*)$/i;
@@ -330,28 +315,11 @@ export interface Capture {
   stop(): Promise<CaptureSummary>;
 }
 
-function targetOf(to: string): URL {
-  let url: URL;
-  try {
-    url = new URL(/^\d+$/.test(to) ? `http://127.0.0.1:${to}` : /^https?:/.test(to) ? to : `http://${to}`);
-  } catch {
-    throw new HttpUsageError(`--to: ${to} is no address. Write it like http://127.0.0.1:3000`);
-  }
-  if ((url.pathname !== "/" && url.pathname !== "") || url.search !== "") throw new HttpUsageError(`--to: give the address without a path: ${url.origin}`);
-  return url;
-}
-
-const isLocal = (host: string): boolean => /^(?:localhost|127\.\d+\.\d+\.\d+|\[?::1\]?)$/i.test(host);
-const pairsOf = (raw: readonly string[]): [string, string][] => raw.flatMap((x, i): [string, string][] => (i % 2 === 0 ? [[x, raw[i + 1]!]] : []));
-
 /** Starts the proxy. Throws HttpUsageError or AppRefusal when it cannot work. */
 export async function startCapture(o: CaptureOptions): Promise<Capture> {
-  const target = targetOf(o.to);
-  const secure = target.protocol === "https:";
-  const host = target.hostname.replace(/^\[|\]$/g, "");
-  const port = Number(target.port || (secure ? 443 : 80));
+  const target = targetOf(o.to, "--to");
   if (existsSync(o.out)) throw new HttpUsageError(`${o.out} exists already. Name another file with --out, or remove it first`);
-  if (!(await answers(host, port, 3_000))) throw new AppRefusal(`nothing answers at ${target.origin}. Start the original there first, then run this command again`);
+  await mustAnswer(target, "the original");
   try {
     // Fails now and not after an hour of clicking.
     writeFileSync(o.out, "", { flag: "wx" });
@@ -361,7 +329,6 @@ export async function startCapture(o: CaptureOptions): Promise<Capture> {
 
   const own: string[] = [];
   const tape = new Tape(own);
-  const local = isLocal(host);
   let writing: NodeJS.Timeout | undefined;
   const write = (): void => {
     clearTimeout(writing);
@@ -370,87 +337,29 @@ export async function startCapture(o: CaptureOptions): Promise<Capture> {
   };
   const say = (method: string, path: string, what: string | number): void => o.log?.(`${method} ${path.length > 120 ? `${path.slice(0, 120)}...` : path}   ${what}`);
 
-  const pass = (req: IncomingMessage, res: ServerResponse): void => {
-    const method = req.method ?? "GET";
-    const path = req.url ?? "/";
-    const sent: Buffer[] = [];
-    let entry: Entry | undefined;
-    const raw = (): RawRequest => ({ method, path, headers: pairsOf(req.rawHeaders).map(([n, v]) => [n.toLowerCase(), v] as const), body: Buffer.concat(sent) });
-    // Without this header the answer comes as plain text, and REWA can read it on the way.
-    const headers = pairsOf(req.rawHeaders).filter(([n]) => !HOP.has(n.toLowerCase()) && !["accept-encoding", "expect"].includes(n.toLowerCase()) && (local || n.toLowerCase() !== "host"));
-    if (!local) headers.push(["Host", target.host]);
-    if (req.headers["transfer-encoding"] !== undefined) headers.push(["Transfer-Encoding", "chunked"]);
-    const at = Date.now();
-    const out = (secure ? httpsRequest : httpRequest)({ host, port, method, path, headers: headers.flat() as never, setHost: false, agent: false, ...(secure && local ? { rejectUnauthorized: false } : {}) });
-    req.on("data", (d: Buffer) => sent.push(d));
-    req.on("end", () => (entry = tape.add(raw())));
-    req.pipe(out);
-    out.on("response", (got) => {
-      const back = pairsOf(got.rawHeaders).filter(([n]) => !HOP.has(n.toLowerCase())).map(([n, v]) => [n, /^location$/i.test(n) && v.startsWith(target.origin) ? `${url}${v.slice(target.origin.length)}` : v]);
-      res.writeHead(got.statusCode!, got.statusMessage, back.flat());
-      const kept: Buffer[] = [];
-      let size = 0;
-      const events = String(got.headers["content-type"] ?? "").startsWith("text/event-stream");
-      let over = false;
-      const finish = (): void => {
-        if (entry === undefined || over) return;
-        over = true;
-        const answer: Answer = { status: got.statusCode!, statusText: got.statusMessage ?? "", headers: pairsOf(got.rawHeaders).map(([n, v]) => [n.toLowerCase(), v]), body: Buffer.concat(kept), at, ms: Date.now() - at };
-        tape.finish(entry, raw(), answer);
-        say(method, path, got.statusCode!);
+  const proxy = await startProxy({
+    target,
+    listen: o.listen,
+    // REWA reads the answers on the way.
+    plain: true,
+    keep: BODY_KEEP,
+    take(raw) {
+      const entry = tape.add(raw);
+      return (answer) => {
+        tape.finish(entry, raw, answer);
+        say(raw.method, raw.path, answer.status);
         writing ??= setTimeout(write, WRITE_EVERY_MS);
       };
-      // An event stream has no end to wait for.
-      if (events) {
-        res.flushHeaders();
-        finish();
-      }
-      got.on("data", (d: Buffer) => {
-        if (!events && (size += d.length) <= BODY_KEEP) kept.push(d);
-      });
-      got.on("end", finish);
-      got.on("error", () => res.destroy());
-      got.pipe(res);
-    });
-    out.on("upgrade", (_got, socket) => socket.destroy());
-    out.on("error", (e) => {
-      if (res.headersSent || res.destroyed) return void res.destroy();
-      res.writeHead(502, { "content-type": "text/plain; charset=utf-8" }).end(`REWA got no answer from ${target.origin}: ${e.message}\n`);
-      say(method, path, `no answer from ${target.origin} (${e.message}), not recorded`);
-    });
-    res.on("close", () => out.destroy());
-  };
-
-  const server = createServer({ maxHeaderSize: 262_144, requestTimeout: 0 }, pass);
-  server.on("clientError", (_e, socket) => socket.destroy());
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
-    tape.notes.add(`${req.url} is a WebSocket. It was passed on and is not in the file: test it with another tool.`);
-    const to = secure ? tlsConnect({ host, port, rejectUnauthorized: !local }) : tcpConnect({ host, port });
-    const start = `${req.method} ${req.url} HTTP/1.1\r\n${pairsOf(req.rawHeaders).map(([n, v]) => `${n}: ${v}\r\n`).join("")}\r\n`;
-    to.write(start);
-    to.write(head);
-    to.pipe(socket).pipe(to);
-    to.on("error", () => socket.destroy());
-    socket.on("error", () => to.destroy());
+    },
+    failed: (method, path, why) => say(method, path, `no answer from ${target.origin} (${why}), not recorded`),
+    upgraded: (path) => tape.notes.add(`${path} is a WebSocket. It was passed on and is not in the file: test it with another tool.`),
   });
-  // On both loopback addresses: "localhost" is one of them on one computer and the other on the next.
-  await new Promise<void>((done, fail) => {
-    server.once("error", (e: NodeJS.ErrnoException) => fail(new AppRefusal(e.code === "EADDRINUSE" ? `port ${o.listen} is already in use. Choose another one with --listen` : `cannot listen on port ${o.listen}: ${e.message}`)));
-    server.listen({ port: o.listen, host: "127.0.0.1" }, done);
-  });
-  const at = (server.address() as { port: number }).port;
-  const url = `http://localhost:${at}`;
-  const second = createServer({ maxHeaderSize: 262_144, requestTimeout: 0 }, pass);
-  for (const event of ["clientError", "upgrade"] as const) for (const f of server.listeners(event)) second.on(event, f as never);
-  await new Promise<void>((done) => second.once("error", () => done()).listen({ port: at, host: "::1" }, done));
-  own.push(`localhost:${at}`, `127.0.0.1:${at}`, `[::1]:${at}`);
+  own.push(...proxy.own);
 
   return {
-    url,
+    url: proxy.url,
     async stop() {
-      const closed = [server, second].filter((s) => s.listening).map((s) => new Promise<void>((done) => s.close(() => done())));
-      for (const s of [server, second]) s.closeAllConnections();
-      await Promise.all(closed);
+      await proxy.stop();
       write();
       return { file: o.out, requests: tape.requests().length, repeats: tape.repeats, notes: [...tape.notes] };
     },

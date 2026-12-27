@@ -1,8 +1,8 @@
-// `rewa http record | check | capture | import | verify`: a web server and its
+// `rewa http record | check | shadow | capture | import | verify`: a web server and its
 // port get the same requests, and everything a client can see of the answers
 // is compared.
 
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { currentKeyValues } from "../../config.js";
 import { redact } from "../../redact.js";
@@ -11,11 +11,14 @@ import { AppRefusal } from "../../rewa/app/snapshot.js";
 import { type Capture, startCapture } from "../../rewa/http/capture.js";
 import { USUAL_EXTRA, checkHttp } from "../../rewa/http/check.js";
 import { asks } from "../../rewa/http/client.js";
-import { EXAMPLE_HTTP_CONFIG, HttpUsageError, loadHttpConfig } from "../../rewa/http/config.js";
+import { EXAMPLE_HTTP_CONFIG, type HttpConfig, HttpUsageError, type SideName, loadHttpConfig } from "../../rewa/http/config.js";
+import { withRealServices } from "../../rewa/http/outgoing.js";
+import { targetOf } from "../../rewa/http/proxy.js";
 import { verifyHttpReceipt } from "../../rewa/http/receipt.js";
-import { plural, recordHttp } from "../../rewa/http/record.js";
-import { checkJson, checkText, recordText, saveLast, seenFrom, verifyText } from "../../rewa/http/report.js";
-import { type HttpServer, ServerDown, endServers, makeBox, resetData, startServer } from "../../rewa/http/servers.js";
+import { lastLines, plural, recordHttp } from "../../rewa/http/record.js";
+import { SHADOW_FILE, checkJson, checkText, recordText, saveLast, seenFrom, shadowExit, shadowText, verifyText } from "../../rewa/http/report.js";
+import { ServerDown, endServers, exitWords, makeBox, resetData, runSideBuild, startServer } from "../../rewa/http/servers.js";
+import { HTTP_SHADOW_SCHEMA, type Shadow, type ShadowReport, startShadow } from "../../rewa/http/shadow.js";
 import { paint } from "../../ui.js";
 import type { CommandContext, CommandSpec, FlagValues } from "../command.js";
 import { progressLine } from "../gate-progress.js";
@@ -145,6 +148,32 @@ export const httpVerifyCommand: CommandSpec = {
   },
 };
 
+/** A server of the configuration with fresh data, for a command that runs until Ctrl+C. */
+async function startSide(config: HttpConfig, side: SideName): Promise<{ address: string; stop(): Promise<void> }> {
+  const { build } = config[side];
+  const built = build === undefined ? undefined : await runSideBuild(config, build, side);
+  if (built?.ok === false) throw new CliStop(3, [`the build of ${side === "source" ? "the original" : "the port"} failed (${exitWords(built.exit)})`, ...lastLines(built.output).map((l) => `    ${l}`)].join("\n"));
+  const box = makeBox(config);
+  try {
+    await resetData(config, side);
+    const server = await startServer({ config: withRealServices(config), side, box, ask: asks });
+    return {
+      address: `http://${server.host.includes(":") ? `[${server.host}]` : server.host}:${server.port}`,
+      stop: () => server.stop().finally(() => box.dispose()),
+    };
+  } catch (e) {
+    box.dispose();
+    throw e;
+  }
+}
+
+/** Waits for Ctrl+C. */
+async function untilInterrupted(): Promise<void> {
+  let done = (): void => undefined;
+  await new Promise<void>((end) => (done = onInterrupt(() => end())));
+  done();
+}
+
 /** What to do with a new requests file. */
 function afterwards(ctx: CommandContext, file: string, notes: readonly string[]): string {
   const config = join(ctx.cwd, CONFIG);
@@ -179,22 +208,15 @@ export const httpCaptureCommand: CommandSpec = {
     if (listen < 0 || listen > 65_535) throw new CliStop(2, "--listen must be a port from 1 to 65535");
     const own = flags.to === undefined ? await guarded(async () => loadHttpConfig(configOf(flags, ctx), { newRequests: true })) : undefined;
     const out = (flags.out as string | undefined) ?? own?.requestsFile ?? join(ctx.cwd, "requests.jsonl");
-    let server: HttpServer | undefined;
+    let server: Awaited<ReturnType<typeof startSide>> | undefined;
     let capture: Capture | undefined;
-    const box = own === undefined ? undefined : makeBox(own);
     try {
       capture = await guarded(async () => {
-        if (own !== undefined) {
-          await resetData(own, "source");
-          server = await startServer({ config: own, side: "source", box: box!, ask: asks });
-        }
-        const to = (flags.to as string | undefined) ?? `http://${server!.host.includes(":") ? `[${server!.host}]` : server!.host}:${server!.port}`;
-        return startCapture({ to, listen, out, log: (l) => ctx.io.err(`${l}\n`) });
+        if (own !== undefined) server = await startSide(own, "source");
+        return startCapture({ to: (flags.to as string | undefined) ?? server!.address, listen, out, log: (l) => ctx.io.err(`${l}\n`) });
       });
       ctx.io.out(`${paint("good", `Listening on ${capture.url}`)}\nUse your app or run its tests with this address instead of the original's. Press Ctrl+C when you are done.\n\n`);
-      let done = (): void => undefined;
-      await new Promise<void>((end) => (done = onInterrupt(() => end())));
-      done();
+      await untilInterrupted();
       const s = await capture.stop();
       capture = undefined;
       if (s.requests === 0) {
@@ -207,7 +229,84 @@ export const httpCaptureCommand: CommandSpec = {
     } finally {
       await capture?.stop();
       await server?.stop();
-      box?.dispose();
+    }
+  },
+};
+
+/** The report of an earlier or a running shadow. */
+function lastShadow(cwd: string): ShadowReport {
+  try {
+    const r = JSON.parse(readFileSync(join(cwd, SHADOW_FILE), "utf8")) as ShadowReport;
+    if (r.schema === HTTP_SHADOW_SCHEMA) return r;
+  } catch {
+    // Said below.
+  }
+  throw new CliStop(3, `there is no report in ${SHADOW_FILE} yet. Start with rewa http shadow --to http://127.0.0.1:3000 --copy-to http://127.0.0.1:3001`);
+}
+
+const SAVE_EVERY_MS = 2_000;
+
+export const httpShadowCommand: CommandSpec = {
+  name: "http shadow",
+  summary: "let the original answer your users while the port gets a copy of each request, and report how the answers differ; exit 0 no difference, 1 different, 3 nothing compared",
+  usesLlm: false,
+  flags: [
+    { name: "to", kind: "string", value: "<address>", description: "Where the original listens. Without it, REWA starts the original of the configuration with fresh data.", example: "--to http://127.0.0.1:3000" },
+    { name: "copy-to", kind: "string", value: "<address>", description: "Where the port listens. Without it, REWA starts the port of the configuration with fresh data.", example: "--copy-to http://127.0.0.1:3001" },
+    configFlag,
+    { name: "listen", kind: "int", value: "<port>", description: "Port to use instead of the original's. Default: 4000.", example: "--listen 4000" },
+    { name: "host", kind: "string", value: "<address>", description: "Address to listen on, such as 0.0.0.0 for other computers. Default: this computer only.", example: "--host 0.0.0.0" },
+    { name: "writes", kind: "boolean", description: "Also send POST, PUT, PATCH and DELETE to the port. Only for a port with data of its own: otherwise everything is written twice." },
+    { name: "keep-bodies", kind: "boolean", description: "Store the path and both values of the first difference of each kind. Without it, the report holds no data of your users." },
+    { name: "report", kind: "boolean", description: `Print the report of the last or the running shadow from ${SHADOW_FILE} and end.` },
+    jsonFlag,
+  ],
+  examples: ["http shadow --to http://127.0.0.1:3000 --copy-to http://127.0.0.1:3001 --listen 4000", "http shadow --report"],
+  async run(flags, ctx) {
+    const show = (r: ShadowReport): number => {
+      print(ctx, flags.json === true ? document(r) : shadowText(r, { paint }));
+      return shadowExit(r);
+    };
+    if (flags.report === true) return show(lastShadow(ctx.cwd));
+    const listen = (flags.listen as number | undefined) ?? 4000;
+    if (listen < 0 || listen > 65_535) throw new CliStop(2, "--listen must be a port from 1 to 65535");
+    const named = flags.config !== undefined || existsSync(join(ctx.cwd, CONFIG));
+    const config = named || flags.to === undefined || flags["copy-to"] === undefined ? await guarded(async () => loadHttpConfig(configOf(flags, ctx), { newRequests: true })) : undefined;
+    const started: Awaited<ReturnType<typeof startSide>>[] = [];
+    let shadow: Shadow | undefined;
+    let saving: NodeJS.Timeout | undefined;
+    const save = (r: ShadowReport): boolean => saveLast(ctx.cwd, "http-shadow.json", document(r), currentKeyValues());
+    try {
+      shadow = await guarded(async () => {
+        const at = async (flag: "to" | "copy-to", side: SideName): Promise<ReturnType<typeof targetOf>> => {
+          if (flags[flag] === undefined) started.push(await startSide(config!, side));
+          return targetOf((flags[flag] as string | undefined) ?? started.at(-1)!.address, `--${flag}`);
+        };
+        return startShadow({
+          original: await at("to", "source"),
+          port: await at("copy-to", "candidate"),
+          listen,
+          ...(flags.host === undefined ? {} : { host: flags.host as string }),
+          writes: flags.writes === true,
+          keepBodies: flags["keep-bodies"] === true,
+          ...(config === undefined ? {} : { ignore: config.ignore }),
+          log: (l) => ctx.io.err(`${l}\n`),
+        });
+      });
+      if (flags.json !== true) ctx.io.out(`${paint("good", `Listening on ${shadow.url}`)}\nSend your users or your app to this address. The original answers, and the port gets a copy.\nrewa http shadow --report shows the differences so far. Press Ctrl+C to end.\n\n`);
+      saving = setInterval(() => save(shadow!.report()), SAVE_EVERY_MS);
+      await untilInterrupted();
+      clearInterval(saving);
+      const r = await shadow.stop();
+      shadow = undefined;
+      const saved = save(r);
+      const code = show(r);
+      if (saved && flags.json !== true) ctx.io.out(`${paint("dim", `Everything: ${SHADOW_FILE}`)}\n`);
+      return code;
+    } finally {
+      clearInterval(saving);
+      await shadow?.stop();
+      for (const s of started) await s.stop();
     }
   },
 };
@@ -230,4 +329,4 @@ export const httpImportCommand: CommandSpec = {
   },
 };
 
-export const HTTP_COMMANDS: readonly CommandSpec[] = [httpRecordCommand, httpCheckCommand, httpCaptureCommand, httpImportCommand, httpVerifyCommand];
+export const HTTP_COMMANDS: readonly CommandSpec[] = [httpRecordCommand, httpCheckCommand, httpShadowCommand, httpCaptureCommand, httpImportCommand, httpVerifyCommand];

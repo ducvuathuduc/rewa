@@ -3,6 +3,7 @@
 // content encoding. Redirects are answers like any other and are not followed.
 
 import { Agent, type ClientRequest, type IncomingMessage, type OutgoingHttpHeaders, request as httpRequest } from "node:http";
+import { Agent as SecureAgent, request as httpsRequest } from "node:https";
 import { promisify } from "node:util";
 import * as zlib from "node:zlib";
 
@@ -54,6 +55,9 @@ export interface SendOptions {
   timeoutMs: number;
   bodyBytes: number;
   agent?: Agent;
+  /** Over TLS; a server on this computer may have a home-made certificate. */
+  secure?: boolean;
+  local?: boolean;
 }
 
 const KEEP = { keepAlive: true, maxSockets: 1, keepAliveMsecs: 60_000 } as const;
@@ -124,7 +128,7 @@ export function send(r: Outgoing, o: SendOptions): Promise<Answer> {
     const headers: OutgoingHttpHeaders = { host: `localhost:${o.port}`, accept: "*/*", ...r.headers };
     if (r.body !== undefined && headers["content-length"] === undefined && headers["transfer-encoding"] === undefined) headers["content-length"] = r.body.length;
     try {
-      req = httpRequest({ host: o.host, port: o.port, method: r.method, path: r.path, headers, agent: o.agent ?? false, maxHeaderSize: 262_144 });
+      req = (o.secure ? httpsRequest : httpRequest)({ host: o.host, port: o.port, method: r.method, path: r.path, headers, agent: o.agent ?? false, maxHeaderSize: 262_144, ...(o.secure && o.local ? { rejectUnauthorized: false } : {}) });
     } catch (e) {
       finish({ kind: "invalid", text: `the request cannot be sent: ${(e as Error).message}` });
       return;
@@ -163,10 +167,16 @@ export function send(r: Outgoing, o: SendOptions): Promise<Answer> {
  * byte of an answer goes out once more on a new one, as in a browser.
  */
 export class Connection {
-  private agent = new Agent(KEEP);
+  private agent: Agent;
   private last = 0;
 
-  constructor(private readonly o: Omit<SendOptions, "agent">) {}
+  constructor(private readonly o: Omit<SendOptions, "agent">) {
+    this.agent = this.fresh();
+  }
+
+  private fresh(): Agent {
+    return this.o.secure ? new SecureAgent(KEEP) : new Agent(KEEP);
+  }
 
   async send(r: Outgoing, timeoutMs = this.o.timeoutMs): Promise<Answer> {
     if (Date.now() - this.last > FRESH_AFTER_MS) this.reset();
@@ -182,7 +192,7 @@ export class Connection {
 
   private reset(): void {
     this.agent.destroy();
-    this.agent = new Agent(KEEP);
+    this.agent = this.fresh();
   }
 
   close(): void {

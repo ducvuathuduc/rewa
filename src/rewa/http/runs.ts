@@ -2,10 +2,12 @@
 // files. Values that appear again later in a run (an id, a stored date) are
 // followed through all answers and files of that run.
 
-import { Links, type Moment, type Timeline } from "./changing.js";
+import { Links, type Moment, type Timeline, endOf, maskText } from "./changing.js";
+import type { Answer } from "./client.js";
 import { type Changing, type Difference, type Result, answerText, compareAnswer } from "./compare.js";
 import { type HttpIgnore, type HttpRequest, isSafe } from "./config.js";
 import { compareFiles } from "./files.js";
+import { type Call, callsBody, groupSizes } from "./outgoing.js";
 import type { SideRun, Step } from "./run.js";
 
 /** What one request or the files of one session showed. */
@@ -29,6 +31,9 @@ export interface RunsInput {
   files?: boolean;
 }
 
+/** When a request left and when its answer was there. */
+const momentOf = (r: SideRun, step: number): Moment => ({ ...r.moments[step]!, end: r.moments[step]!.at + (r.answers[step]?.ms ?? 0) });
+
 /** An answer that only shows that the original itself failed. */
 const failed = (status: number): boolean => status >= 500;
 
@@ -45,10 +50,36 @@ function keepsLength({ request }: Step, steps: readonly Step[], runs: readonly S
   return bodies.every((b) => b.equals(bodies[0]!));
 }
 
+/**
+ * What a server asked of other services during one request, compared like the
+ * body of an answer. An id in it is held to the same id in the answers.
+ */
+function compareCalls(i: number, step: Step, originals: readonly SideRun[], port: SideRun, links: Links, ignore: HttpIgnore): Result {
+  const during = (r: SideRun): Call[] => (r.calls ?? []).filter((c) => c.step === i);
+  const theirs = during(originals[0]!);
+  const placeOf = links.known();
+  const body = (r: SideRun): Answer => {
+    const m = momentOf(r, i);
+    return { status: 200, statusText: "", headers: [["content-type", "application/json"]], body: callsBody(during(r), groupSizes(theirs), (t) => maskText(t, m, placeOf)), at: m.at, ms: endOf(m) - m.at };
+  };
+  const r = compareAnswer({ request: step.request, name: stepName(step), samples: originals.map(body), moments: originals.map((x) => momentOf(x, i)), port: body(port), portMoment: momentOf(port, i), links, ignore: { ...ignore, bodies: [] }, length: false });
+  // `/0/query/sku` is the query of the first call.
+  const at = (place: string): { part: string; place: string } => {
+    const [, n, rest = ""] = /^\/(\d+)(\/.*)?$/.exec(place) ?? [];
+    return n === undefined ? { part: "calls to other services", place } : { part: `call ${Number(n) + 1} to ${theirs[Number(n)]?.to ?? "other services"}`, place: rest };
+  };
+  return {
+    differences: r.differences.map((d) => ({ ...d, ...at(d.place), cause: d.cause.replace(/^body/, "calls") })),
+    changing: r.changing.map((c) => ({ ...c, ...at(c.place) })),
+    notCompared: r.notCompared,
+  };
+}
+
 /** Compares one run of the port with two or more of the original. Results without anything to say are left out. */
 export function compareRuns(o: RunsInput): StepResult[] {
   const { steps, ignore, originals, port } = o;
   const links = new Links(timeline(steps, originals, port));
+  const withExtras = steps.some((s) => s.extra !== undefined);
   const out: StepResult[] = [];
   const add = (r: StepResult): void => {
     if (r.differences.length + r.changing.length + r.notCompared.length > 0 || r.skipped !== undefined) out.push(r);
@@ -70,20 +101,22 @@ export function compareRuns(o: RunsInput): StepResult[] {
       add({ step: i, differences: [], changing: [{ part: "status", place: "", kind: `the original fails with ${samples[0]!.status}, so any refusal will do` }], notCompared: [] });
       continue;
     }
-    const r = compareAnswer({ request, name: stepName(step), samples, moments: asked.map((x) => x.moments[i]!), port: own, portMoment: port.moments[i]!, links, ignore, ...(request.method === "HEAD" ? { length: keepsLength(step, steps, asked) } : {}) });
+    const r = compareAnswer({ request, name: stepName(step), samples, moments: asked.map((x) => momentOf(x, i)), port: own, portMoment: momentOf(port, i), links, ignore, ...(request.method === "HEAD" ? { length: keepsLength(step, steps, asked) } : {}) });
     if (broke) for (const d of r.differences) if (d.part === "status") d.why = "the original itself fails here, so any status of 400 or above will do, but the port takes the request";
     const crash = port.crashes.find((c) => c.step === i);
     if (crash !== undefined && !r.differences.some((d) => d.part !== "answer"))
       // "connection refused" is only the client's view of it.
       r.differences = [{ part: "answer", place: "", original: answerText(samples[0]!), port: `no answer: ${crash.how}`, cause: "crash" }];
     add({ step: i, differences: r.differences, changing: r.changing, notCompared: r.notCompared, ...(crash === undefined ? {} : { log: crash.log }) });
+    // Another status has other calls behind it. A call that nobody recorded has no answer, so the extra requests say nothing about them.
+    if (port.calls !== undefined && !withExtras && !r.differences.some((d) => d.part === "status" || d.part === "answer")) add({ step: i, ...compareCalls(i, step, asked, port, links, ignore) });
   }
   // A mistake in the background ends a server after an answer that was right.
   for (const [session, { step, how, log }] of port.ended)
     if (!originals.some((r) => r.ended.has(session))) add({ step, differences: [{ part: "answer", place: "", original: "the server goes on after it", port: `${how} after it`, cause: "ended" }], changing: [], notCompared: [], log });
   if (o.files === false) return out;
   links.step = steps.length;
-  const end = (r: SideRun): Moment => ({ start: r.moments[0]?.start ?? 0, at: r.moments.at(-1)?.at ?? 0 });
+  const end = (r: SideRun): Moment => ({ start: r.moments[0]?.start ?? 0, at: r.moments.length === 0 ? 0 : endOf(momentOf(r, r.moments.length - 1)) });
   for (const session of originals[0]!.files.keys()) {
     const trees = originals.map((r) => r.files.get(session));
     const own = port.files.get(session);
@@ -92,6 +125,30 @@ export function compareRuns(o: RunsInput): StepResult[] {
     add({ step: steps.length, differences: r.differences, changing: r.changing, notCompared: r.notCompared });
   }
   return out;
+}
+
+/** Enough for an order next to a difference that is sure: the port is wrong in any case, and nobody should wait for the rest. */
+const FEW_ASKS = 5;
+
+/** How often the original is asked again before these differences stand: once, or as often as chance needs. */
+export function asksOf(results: readonly StepResult[]): number {
+  const most = results.reduce((n, r) => r.differences.reduce((m, d) => Math.max(m, d.asks ?? 1), n), 0);
+  return isChance(results) ? most : Math.min(most, FEW_ASKS);
+}
+
+/** Whether an open order may explain every difference. */
+export const isChance = (results: readonly StepResult[]): boolean => results.every((r) => r.differences.every((d) => (d.asks ?? 1) > 1));
+
+/** Compares, and asks the original again before a difference stands. `ask` gives one more run of it, or nothing when it broke down. */
+export async function confirmed(o: { compare: () => StepResult[]; originals: SideRun[]; ask: (n: number, most: number) => Promise<SideRun | undefined> }): Promise<StepResult[]> {
+  let results = o.compare();
+  for (let n = 1; n <= asksOf(results); n++) {
+    const again = await o.ask(n, asksOf(results));
+    if (again === undefined) break;
+    o.originals.push(again);
+    results = o.compare();
+  }
+  return results;
 }
 
 /** Differences with one cause: the first of them, and the requests that show the same. */

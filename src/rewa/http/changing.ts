@@ -12,7 +12,10 @@ import { type Json, JsonNumber, JsonObject, jsonText, jsonType, parseJson } from
 export interface Moment {
   start: number;
   at: number;
+  /** When the answer was there, if that is known: a slow server reads its clock at any time until then. */
+  end?: number;
 }
+export const endOf = (m: Moment): number => m.end ?? m.at;
 
 export interface Kind {
   /** What the summary calls it: "a UUID". */
@@ -111,12 +114,14 @@ const fromRequest = (ms: number, near: number): string => (Math.abs(ms) <= near 
 /** How far a time lies from its request, when all runs agree on it: "1 hour later" is checked, a random date is not. */
 function timeKind(times: readonly Time[], samples: readonly string[], moments: readonly Moment[], read: (v: string, m: Moment) => Time | undefined, epoch: boolean): Kind | undefined {
   const forms = new Set(times.map((t) => t.form));
-  const offsets = times.flatMap((t, i) => (t.ms === undefined ? [] : [t.ms - moments[i]!.at]));
-  const [low, high] = [Math.min(...offsets), Math.max(...offsets)];
+  const dated = times.flatMap((t, i) => (t.ms === undefined ? [] : [{ ms: t.ms, m: moments[i]! }]));
+  // The clock was read between the request and the end of its answer, so the distance lies between these two.
+  const [atMost, atLeast] = [Math.min(...dated.map((t) => t.ms - t.m.at)), Math.max(...dated.map((t) => t.ms - endOf(t.m)))];
+  const [low, high] = [Math.min(atMost, atLeast), Math.max(atMost, atLeast)];
   const spent = Math.max(...moments.map((m) => m.at - m.start));
   const step = Math.max(...times.map((t) => t.step));
   const near = spent + step + SLACK_MS;
-  const tied = offsets.length > 0 && high - low <= near;
+  const tied = dated.length > 0 && atLeast - atMost <= near;
   const wall = times.every((t) => t.zoneless) ? localOffset(moments[0]!.at) : 0;
   // An id that grows with the time runs at a speed of its own.
   if (epoch && !tied) return undefined;
@@ -140,7 +145,7 @@ function timeKind(times: readonly Time[], samples: readonly string[], moments: r
       if (t === undefined || !forms.has(t.form)) return instead(words);
       if (!tied || t.ms === undefined) return undefined;
       const off = t.ms - m.at;
-      if (off >= low - (m.at - m.start) - step - SLACK_MS && off <= high + near) return undefined;
+      if (off >= low - (m.at - m.start) - step - SLACK_MS && t.ms - endOf(m) <= high + near) return undefined;
       const local = wall === 0 || Math.abs(Math.abs(off - low) - Math.abs(wall)) > near ? "" : off - low > 0 === wall > 0 ? ": the port writes local time, the original UTC" : ": the original writes local time, the port UTC";
       return `the time is ${fromRequest(off, near)}, in the original it is ${fromRequest(low, near)}${local}`;
     },
@@ -152,7 +157,7 @@ export function isClock(s: string, m: Moment): boolean {
   const t = timeOf(s) ?? epochOf(s, m.at);
   if (t?.ms === undefined || t.step > 1_000) return false;
   const { ms } = t;
-  return [0, ...(t.zoneless ? [localOffset(m.at)] : [])].some((ahead) => ms - ahead >= m.start - 2_000 && ms - ahead <= m.at + 10_000);
+  return [0, ...(t.zoneless ? [localOffset(m.at)] : [])].some((ahead) => ms - ahead >= m.start - 2_000 && ms - ahead <= endOf(m) + 10_000);
 }
 
 /** The coarsest step of the times that a server has just read from its clock, in milliseconds; undefined when the text holds none. */
@@ -768,16 +773,31 @@ export function aligned<T>(list: readonly T[], keys: readonly string[], order: r
 }
 export const sameRow = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 export const sameBag = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && sameRow([...a].sort(), [...b].sort());
+/** One in so many checks may call an open order a difference by chance. */
+const CHANCE = 1_000_000;
+const asksForOrders = (orders: number): number => Math.max(1, Math.ceil(Math.log(CHANCE) / Math.log(orders)) - 1);
+/** For a choice of two things, the one that takes the most runs. */
+export const MOST_ASKS = asksForOrders(2);
 /**
  * How often the original is asked again when only the order of two lists
- * differs. An open order comes twice by chance: that of two items in half of
- * all runs, that of four in one of 24.
+ * differs. An open order, such as that of a hash map or of random ids, comes
+ * out the same by chance: one of two items in half of all runs, one of four
+ * in one of 24. Stretches that are mixed within themselves count each.
  */
 export function asksFor(a: readonly string[], b: readonly string[]): number {
-  const moved = a.filter((x, i) => x !== b[i]).length;
-  return moved > 3 ? 1 : moved === 3 ? 2 : MOST_ASKS;
+  const at = new Map<string, number[]>();
+  for (const [i, x] of a.entries()) at.set(x, at.get(x) ?? []).get(x)!.push(i);
+  let orders = 1;
+  let from = 0;
+  let top = 0;
+  for (const [i, x] of b.entries()) {
+    top = Math.max(top, at.get(x)?.shift() ?? i);
+    if (top > i) continue;
+    for (let n = 2; n <= i + 1 - from && orders < CHANCE; n++) orders *= n;
+    from = i + 1;
+  }
+  return asksForOrders(Math.max(2, orders));
 }
-export const MOST_ASKS = 5;
 
 export interface LineResult extends TextResult {
   /** Line of the first difference, from 1, with both texts; an absent line is undefined. */

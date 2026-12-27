@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 
-const { PORT, MODE = "" } = process.env;
+const { PORT, MODE = "", KEY } = process.env;
 if (MODE === "fork" && process.argv[2] !== "child") {
   spawn(process.execPath, [process.argv[1], "child"], { detached: true, stdio: "ignore", env: process.env }).unref();
   process.exit(0);
@@ -26,6 +26,17 @@ const routes = {
     res.writeHead(200, json);
     res.write('{"parts":');
     setTimeout(() => res.end("[1,2,3]}"), 30);
+  },
+  // Two rows a second, as from a slow query.
+  "GET /rows": (res) => {
+    res.writeHead(200, json);
+    let n = 0;
+    const timer = setInterval(() => {
+      res.write(`${n === 0 ? "[" : ","}{"row":${++n}}`);
+      if (n < 4) return;
+      clearInterval(timer);
+      res.end("]");
+    }, 500);
   },
   "GET /empty": (res) => res.writeHead(204).end(),
   "GET /same": (res) => res.writeHead(304, { ETag: '"v1"' }).end(),
@@ -50,10 +61,16 @@ const routes = {
   "GET /crash": () => process.exit(7),
 };
 
-const server = createServer((req, res) => {
+let stall = MODE === "stall" ? 3_300 : 0;
+const server = createServer(async (req, res) => {
   loud();
   req.resume();
   const route = routes[`${req.method} ${req.url}`];
+  // A key that every request needs. Port "open" forgets to look at it.
+  if (KEY !== undefined && MODE !== "open" && req.url !== "/" && req.headers["x-service-key"] !== KEY) return void res.writeHead(401, json).end('{"error":"the key is missing"}');
+  // One long pause, as on a computer that is busy with something else.
+  if (req.url === "/text" && stall > 0) await new Promise((done) => setTimeout(done, stall));
+  if (req.url === "/text") stall = 0;
   if (route === undefined) res.writeHead(404, json).end('{"error":"not found"}');
   else route(res);
 });

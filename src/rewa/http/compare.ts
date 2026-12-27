@@ -7,7 +7,7 @@
 
 import { isUtf8 } from "node:buffer";
 import { STATUS_CODES } from "node:http";
-import { type Kind, Links, type Moment, MOST_ASKS, aligned, asksFor, compareLines, compareText, isClock, maskText, numberKind, sameBag, sameRow } from "./changing.js";
+import { type Kind, Links, type Moment, MOST_ASKS, aligned, asksFor, compareLines, compareText, endOf, isClock, maskText, numberKind, sameBag, sameRow } from "./changing.js";
 import type { Answer } from "./client.js";
 import type { HttpIgnore, HttpRequest } from "./config.js";
 import { type Json, JsonError, JsonNumber, JsonObject, jsonText, jsonType, parseJson, pathMatches, pathStep, sameJson, sameNumber } from "./json.js";
@@ -607,7 +607,7 @@ function compareHeader(name: string, values: readonly string[], moments: readonl
   }
   if (COUNTDOWN.test(name) && [...theirs, mine].every((v) => /^\d+$/.test(v))) {
     const numbers = theirs.map(Number);
-    const slack = 5 + Math.ceil(Math.max(...[...moments, c.o.portMoment].map((m) => m.at - m.start)) / 1000);
+    const slack = 5 + Math.ceil(Math.max(...[...moments, c.o.portMoment].map((m) => endOf(m) - m.start)) / 1000);
     if (Number(mine) >= Math.min(...numbers) - slack && Number(mine) <= Math.max(...numbers) + slack) {
       c.changes("", "a number of seconds");
       return;

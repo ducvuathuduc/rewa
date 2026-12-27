@@ -48,6 +48,28 @@ describe("the record", () => {
     expect((await checkHttp(config, { extra: 0 })).differences.map((d) => [d.requests[0], d.original, d.port])).toEqual([["unknown", '"nothing here"', '"not found"']]);
   });
 
+  it("is renewed when only an open order came out in another way than in both recorded runs", async () => {
+    const dir = join(work, "order");
+    mkdirSync(dir);
+    // Counts its starts. Starts 3 and 4 send the other order.
+    writeFileSync(join(dir, "server.mjs"), `import { createServer } from "node:http";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const file = new URL("starts.txt", import.meta.url);
+const n = process.env.SIDE === "port" ? 1 : existsSync(file) ? Number(readFileSync(file, "utf8")) + 1 : 1;
+if (process.env.SIDE !== "port") writeFileSync(file, String(n));
+const tags = n === 3 || n === 4 ? ["b", "a"] : ["a", "b"];
+createServer((req, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(tags))).listen(Number(process.env.PORT), "127.0.0.1");`);
+    const side = (SIDE: string) => ({ run: ["node", "server.mjs"], env: { PORT: "{port}", SIDE } });
+    lines(join(dir, "requests.jsonl"), [{ path: "/tags" }]);
+    const config = join(dir, "rewa.http.json");
+    writeFileSync(config, JSON.stringify({ schema: "rewa.http/1", source: side("original"), candidate: side("port"), requests: "requests.jsonl" }));
+    expect((await recordHttp(config)).exitCode).toBe(0);
+    writeFileSync(join(dir, "notes.txt"), "A changed file, so REWA asks the original again.");
+    const r = await checkHttp(config, { extra: 0 });
+    expect(r.reason).toBeUndefined();
+    expect(r).toMatchObject({ decision: "passed", differences: [], changing: [{ part: "body", place: "", kind: "the order of the items" }] });
+  });
+
   it("is made again by itself when the requests change, and refuses one that was edited", async () => {
     const config = project("edited");
     lines(join(work, "edited/requests.jsonl"), [{ path: "/posts" }]);
@@ -107,7 +129,7 @@ describe("the record", () => {
     const config = project("hints");
     lines(join(work, "hints/requests.jsonl"), [{ name: "login", method: "POST", path: "/login", json: { name: "ada" } }, { path: "/me" }, { path: "/me", headers: { authorization: "Bearer x" } }]);
     const { hints } = await recordHttp(config);
-    expect(hints[0]).toMatch(/^2 of 3 answers say that a login is needed \(401\)\. Record the login first/);
+    expect(hints[0]).toBe('2 of 3 answers say that a login or a key is needed (401). For a key, add "headers": {"x-api-key": "<test key>"} to the configuration: every request gets it. For a login, record it first, save its token or cookie with "save", and send it in the later requests.');
     expect(hints[1]).toContain('login sets the cookie sid, and no request sends it back. To test what comes after it, add "save": {"sid": "cookie:sid"}');
   });
 });

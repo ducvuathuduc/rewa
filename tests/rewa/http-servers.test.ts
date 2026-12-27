@@ -158,6 +158,48 @@ describe("servers of every kind", () => {
     expect(r.decision, r.reason).toBe("passed");
   });
 
+  it("passes a port that pauses once for longer than the original ever takes", async () => {
+    const r = await checkHttp(project("stall", [{ path: "/text" }, { path: "/links" }], inMode("stall")), { extra: 0 });
+    expect(told(r)).toEqual([]);
+    expect(r.decision).toBe("passed");
+  });
+
+  it("compares an answer that comes in parts over seconds, and sends it few of the usual extra requests", async () => {
+    const r = await checkHttp(project("rows", [{ path: "/rows" }, { path: "/text" }]), {});
+    expect(told(r)).toEqual([]);
+    expect(r.decision).toBe("passed");
+    expect(r.hints).toEqual([expect.stringMatching(/^\d+ extra requests were not sent, because the original answers them slowly\. Send more with --extra 61\.$/)]);
+    expect(r.counts.extra).toBeGreaterThan(10);
+  });
+
+  it("says that an answer may need more time than the limit", async () => {
+    const r = await checkHttp(project("rows-late", [{ path: "/rows" }, { path: "/text" }], { config: { limits: { timeoutMs: 1_200 } } }), { extra: 0 });
+    expect(r).toMatchObject({ decision: "incomplete", exitCode: 3 });
+    expect(r.reason).toMatch(/^1 request could not be compared in full\. GET \/rows: the body: the answer did not end within 1200 ms, after \d+ bytes\.$/);
+    expect(r.next).toBe('When the answer only needs more time, raise "limits": {"timeoutMs": 3600} in rewa.http.json. When it never ends: add "GET /rows" to "ignore": {"bodies": [...]} in rewa.http.json: its status and headers are still compared.');
+  });
+
+  it("sends the headers of the configuration with every request, and tries each one without the key", async () => {
+    const KEY = "k1";
+    const both = (MODE = "") => ({ source: { env: { PORT: "{port}", KEY } }, candidate: { env: { PORT: "{port}", KEY, MODE } } });
+    const requests = [{ path: "/text" }, { name: "wrong key", path: "/links", headers: { "X-Service-Key": "k2" } }];
+    const headers = { "X-Service-Key": KEY };
+    expect((await checkHttp(project("key", requests, { ...both(), config: { headers } }), { extra: 20 })).decision).toBe("passed");
+    expect(JSON.parse(readFileSync(join(work, "key/.rewa/http-record/record.json"), "utf8")).runs[0].answers.map((a: { status: number }) => a.status)).toEqual([200, 401]);
+    const open = await checkHttp(project("key", [requests[0]!], { ...both("open"), config: { headers } }), { extra: 20 });
+    expect(told(open)).toContain("GET /text without the login: status");
+  });
+
+  it("does not pass a port when every request was refused, and says how to send a key or which paths to look at", async () => {
+    const env = { PORT: "{port}", KEY: "k1" };
+    const refused = await checkHttp(project("refused", [{ path: "/text" }, { path: "/links" }], { source: { env }, candidate: { env } }), { extra: 5 });
+    expect(refused).toMatchObject({ decision: "incomplete", exitCode: 3, reason: "Every request ended with an error (401), so no right answer of the original was compared." });
+    expect(refused.next).toMatch(/^For a key, add "headers": \{"x-api-key": "<test key>"\} to the configuration: every request gets it\./);
+    const lost = await checkHttp(project("lost", [{ path: "/api/text" }]), { extra: 0 });
+    expect(lost).toMatchObject({ decision: "incomplete", reason: "Every request ended with an error (404), so no right answer of the original was compared." });
+    expect(lost.next).toMatch(/^Check the paths in requests\.jsonl/);
+  });
+
   it("says what to do when the port never answers", async () => {
     const r = await checkHttp(project("silent", [{ path: "/text" }], { ...inMode("silent"), config: { limits: { readyTimeoutMs: 1_500 } } }), { extra: 0 });
     expect(r).toMatchObject({ decision: "incomplete", exitCode: 3, log: ["starting, please wait"], counts: { compared: 0 } });

@@ -65,7 +65,9 @@ const configShape = z
     passEnv: names.optional(),
     fresh: z.array(z.string().min(1)).max(32).optional(),
     reset: argv.optional(),
+    outgoing: z.record(z.string().regex(/^[\w-]{1,64}$/, "a name of letters, digits, '_' and '-'"), z.string().regex(/^https?:\/\/[^\s?#]+$/, "an address such as http://127.0.0.1:5000")).optional(),
     requests: z.string().min(1),
+    headers: z.record(z.string(), z.string()).optional(),
     ignore: z
       .object({
         headers: names.optional(),
@@ -156,7 +158,11 @@ export interface HttpConfig {
   fresh: string[];
   /** Command that puts the data back before each run, for data in a database server. */
   reset?: string[];
+  /** Name of another service that both servers ask -> its real address. */
+  outgoing: Record<string, string>;
   requestsFile: string;
+  /** Headers of every request that does not name them itself, such as the key of an API. Names in lower case. */
+  headers: Record<string, string>;
   ignore: HttpIgnore;
   limits: HttpLimits;
 }
@@ -252,6 +258,12 @@ export function loadHttpConfig(path: string, { newRequests = false } = {}): Http
   if (st !== undefined && st.size > REQUESTS_FILE_MAX) throw new HttpUsageError(`requests: ${c.requests} is larger than 32 MiB`);
   const ready = c.ready ?? "/";
   const ignore = c.ignore ?? {};
+  const outgoing = c.outgoing ?? {};
+  for (const [field, s] of [["source", c.source], ["candidate", c.candidate]] as const) {
+    const told = [...s.run, ...Object.values(s.env ?? {})].flatMap((w) => [...w.matchAll(/\{outgoing:([^}]*)\}/g)].map((m) => m[1]!));
+    for (const name of told) if (!Object.hasOwn(outgoing, name)) throw new HttpUsageError(`${field}: {outgoing:${name}} names no service. Add its real address, such as "outgoing": {${JSON.stringify(name)}: "http://127.0.0.1:5000"}`);
+    for (const name of Object.keys(outgoing)) if (!told.includes(name)) throw new HttpUsageError(`${field}: this server does not know the address that REWA uses for ${name}, so it would ask the real service. Write {outgoing:${name}} where the server reads that address, for example "env": {"${name.toUpperCase().replace(/-/g, "_")}_URL": "{outgoing:${name}}"}`);
+  }
   return {
     file,
     dir,
@@ -261,7 +273,9 @@ export function loadHttpConfig(path: string, { newRequests = false } = {}): Http
     passEnv: [...new Set(c.passEnv ?? [])],
     fresh,
     ...(c.reset === undefined ? {} : { reset: c.reset }),
+    outgoing,
     requestsFile,
+    headers: headersOf(c.headers ?? {}, "headers"),
     ignore: { headers: (ignore.headers ?? []).map((h) => h.toLowerCase()), json: ignore.json ?? [], files: ignore.files ?? [], bodies: ignore.bodies ?? [], extra: ignore.extra ?? [] },
     limits: { ...DEFAULT_HTTP_LIMITS, ...(c.limits ?? {}) },
   };
@@ -305,6 +319,19 @@ export function placeholders(r: HttpRequest): string[] {
   return [...new Set(textsOf(r).flatMap((t) => [...t.matchAll(PLACEHOLDER)].map((m) => m[1]!)))];
 }
 
+/** Checks headers and writes their names in lower case. */
+function headersOf(given: Record<string, string>, where: string): Record<string, string> {
+  for (const [name, value] of Object.entries(given)) {
+    try {
+      validateHeaderName(name);
+      validateHeaderValue(name, value);
+    } catch {
+      throw new HttpUsageError(`${where}: the header ${JSON.stringify(name)} holds a character that HTTP does not allow`);
+    }
+  }
+  return Object.fromEntries(Object.entries(given).map(([n, v]) => [n.toLowerCase(), v]));
+}
+
 /** Reads one line of the requests file; `where` names it in an error. */
 export function parseRequest(line: string, where: string): HttpRequest {
   let raw: unknown;
@@ -320,16 +347,7 @@ export function parseRequest(line: string, where: string): HttpRequest {
   if (bodies.length > 1) throw new HttpUsageError(`${where}: give one body, not ${bodies.join(" and ")}`);
   const method = (d.method ?? (bodies.length === 0 ? "GET" : "POST")).toUpperCase();
   if (method === "CONNECT") throw new HttpUsageError(`${where}: CONNECT opens a tunnel and has no answer to compare`);
-  const headers: Record<string, string> = {};
-  for (const [name, value] of Object.entries(d.headers ?? {})) {
-    try {
-      validateHeaderName(name);
-      validateHeaderValue(name, value);
-    } catch {
-      throw new HttpUsageError(`${where}: the header ${JSON.stringify(name)} holds a character that HTTP does not allow`);
-    }
-    headers[name.toLowerCase()] = value;
-  }
+  const headers = headersOf(d.headers ?? {}, where);
   for (const [name, from] of Object.entries(d.save ?? {})) {
     if (!from.startsWith("match:")) continue;
     try {
@@ -353,7 +371,7 @@ export function parseRequest(line: string, where: string): HttpRequest {
 }
 
 /** Reads the requests, one JSON object per line. Blank lines and lines that start with `//` or `#` are skipped. */
-export function loadRequests(config: Pick<HttpConfig, "requestsFile">): HttpRequest[] {
+export function loadRequests(config: Pick<HttpConfig, "requestsFile"> & Partial<Pick<HttpConfig, "headers">>): HttpRequest[] {
   const text = withoutMark(readFileSync(config.requestsFile, "utf8"));
   const out: HttpRequest[] = [];
   const used = new Set<string>();
@@ -368,7 +386,7 @@ export function loadRequests(config: Pick<HttpConfig, "requestsFile">): HttpRequ
     for (let n = 2; used.has(name); n++) name = `${r.name} #${n}`;
     used.add(name);
     for (const s of Object.keys(r.save)) saved.add(s);
-    out.push({ ...r, name });
+    out.push({ ...r, name, headers: { ...config.headers, ...r.headers } });
     if (out.length > MAX_REQUESTS) throw new HttpUsageError(`the requests file holds more than ${MAX_REQUESTS} requests`);
   }
   if (out.length === 0) throw new HttpUsageError(`the requests file holds no requests. A complete line: ${EXAMPLE_REQUEST}`);

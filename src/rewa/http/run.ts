@@ -15,6 +15,7 @@ import { type Answer, Connection, type Outgoing, asks } from "./client.js";
 import { header, readBody } from "./compare.js";
 import { type HttpConfig, type HttpRequest, PLACEHOLDER, type SideName, escapeText, isSafe, placeholders, routeOf } from "./config.js";
 import { type Json, JsonNumber, atPath, jsonText } from "./json.js";
+import { type Call, type Services, startServices } from "./outgoing.js";
 import { type HttpServer, ServerDown, answers, freshDigests, makeBox, resetData, settleFiles, sideWords, sleep, startServer } from "./servers.js";
 
 /** One request of a run: from the file, or one that REWA made from it. */
@@ -45,6 +46,8 @@ export interface SideRun {
   ended: Map<string, Crash>;
   /** What each session left in its folder. */
   files: Map<string, Tree>;
+  /** What the server asked of other services, when the configuration names some. */
+  calls?: Call[];
   /** Milliseconds until the first server answered. */
   startMs: number;
   /** Why the run is worth nothing: a server that did not start for this step, or, behind the last one, one that wrote into the project. */
@@ -55,10 +58,12 @@ export interface RunOptions {
   config: HttpConfig;
   side: SideName;
   steps: readonly Step[];
-  /** Longest wait for one answer. */
+  /** Longest wait for one answer once the side has let the whole limit pass: one long pause is a busy computer, a second one is not. */
   timeoutMs?: (step: number) => number;
   /** Called after the last request of a session, while its server still runs; `sent` holds the requests as they went out. */
   beforeEnd?: (session: string, server: HttpServer, sent: ReadonlyMap<number, Outgoing>) => Promise<void>;
+  /** The calls of an earlier run: other services are not asked again, and their stored answers come back. */
+  tape?: readonly Call[];
 }
 
 /** A server that has gone away this often is not started again. */
@@ -203,6 +208,16 @@ function tidy(a: Answer, port: number, names: readonly [string, string][]): Answ
 
 /** Sends the steps in order to one side. A server that does not start ends the run; nothing is thrown for it. */
 export async function runSide(o: RunOptions): Promise<SideRun> {
+  if (Object.keys(o.config.outgoing).length === 0) return runSteps(o);
+  const services = await startServices(o.config, o.tape, !o.steps.some((s) => s.extra !== undefined));
+  try {
+    return { ...(await runSteps({ ...o, config: services.config }, services)), calls: services.calls };
+  } finally {
+    await services.stop();
+  }
+}
+
+async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
   const { config, side, steps } = o;
   const run: SideRun = { side, answers: steps.map(() => undefined), moments: [], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
   const sessions = new Map<string, Session>();
@@ -213,6 +228,7 @@ export async function runSide(o: RunOptions): Promise<SideRun> {
   const clock = steps.some((s) => s.extra !== undefined) ? undefined : new ClockWait(steps);
   const project = canonicalDigest(freshDigests(config));
   const start = Date.now();
+  let hung = false;
 
   const up = async (box: Sandbox, port?: number): Promise<Session> => {
     const server = await startServer({ config, side, box, ask: asks, ...(port === undefined ? {} : { port }) });
@@ -279,7 +295,9 @@ export async function runSide(o: RunOptions): Promise<SideRun> {
         else {
           const out = outgoing(r, saved);
           sent.set(step, out);
-          const a = await s.line.send(out, o.timeoutMs?.(step));
+          services?.during(step);
+          const a = await s.line.send(out, hung ? o.timeoutMs?.(step) : undefined);
+          hung ||= a.failure?.kind === "timeout" || a.failure?.kind === "endless";
           run.moments[step] = { start, at: a.at };
           clock?.after(r, a, run.moments[step]!);
           for (const [name, from] of Object.entries(r.save)) {
@@ -289,7 +307,8 @@ export async function runSide(o: RunOptions): Promise<SideRun> {
           }
           const { box, server } = s;
           const names = ([[box.cwd, "[CWD]"], [box.root, "[SANDBOX]"], [config.dir, "[PROJECT]"]] as const).flatMap(([p, name]) => (p.length < 6 ? [] : pathForms([p]).map((f): [string, string] => [f, name])));
-          run.answers[step] = tidy(a, server.port, names);
+          run.answers[step] = tidy(a, server.port, [...names, ...(services?.names ?? [])]);
+          await services?.settled();
           if (a.failure !== undefined && a.failure.kind !== "large" && a.failure.kind !== "endless" && !(await works(s))) {
             const ended = s.launched ? undefined : server.ended();
             run.crashes.push({ step, how: ended === undefined ? "it does not answer any more" : `it ended with ${ended}`, log: server.tail() });

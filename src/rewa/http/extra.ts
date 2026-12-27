@@ -234,16 +234,17 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
   if (used.size > 0) add("a preflight request", `as a preflight for ${r.method}`, { ...bare, method: "OPTIONS", headers: { origin: r.headers.origin ?? "https://example.com", "access-control-request-method": r.method, "access-control-request-headers": "content-type,authorization" } });
 
   if (hasLogin(r)) {
-    const other = (change: (secret: string) => string): HttpRequest => ({ ...r, headers: Object.fromEntries(Object.entries(r.headers).map(([n, v]) => [n, LOGINS.includes(n) ? otherLogin(n, v, change) : v])) });
-    add("without the login", "without the login", { ...r, headers: Object.fromEntries(Object.entries(r.headers).filter(([n]) => !LOGINS.includes(n))) });
+    const other = (change: (secret: string) => string): HttpRequest => ({ ...r, headers: Object.fromEntries(Object.entries(r.headers).map(([n, v]) => [n, isLogin(n) ? otherLogin(n, v, change) : v])) });
+    add("without the login", "without the login", { ...r, headers: Object.fromEntries(Object.entries(r.headers).filter(([n]) => !isLogin(n))) });
     add("a wrong login", "with a wrong login", other(() => "wrong"));
     // The readable part of a token stays, and only its signature says that it was changed.
     add("a changed login", "with a changed end of the login", other((secret) => `${secret}0000`));
   }
 }
 
-const LOGINS = ["authorization", "cookie", "x-api-key", "x-auth-token"];
-const hasLogin = (r: HttpRequest): boolean => LOGINS.some((n) => r.headers[n] !== undefined);
+/** `x-api-key`, `apikey`, `x-access-token` or `ocp-apim-subscription-key`; the `idempotency-key` of a write is none. */
+const isLogin = (name: string): boolean => /^(?:authorization|cookie)$|(?:api|access|auth|session|service|subscription|functions?|secret|client)[-_]?(?:key|token|secret)$/.test(name);
+const hasLogin = (r: HttpRequest): boolean => Object.keys(r.headers).some(isLogin);
 
 /** A header with another secret in it; `Bearer` and the names of cookies stay. */
 function otherLogin(name: string, value: string, change: (secret: string) => string): string {

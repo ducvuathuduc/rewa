@@ -831,7 +831,7 @@ describe("the folder", () => {
     expect(shortFolder("/home/lan/shop", "/home/lan")).toBe("~/shop");
     expect(shortFolder("/home/lan", "/home/lan")).toBe("~");
     expect(shortFolder("/home/lana/shop", "/home/lan")).toBe("/home/lana/shop");
-    expect(shortFolder("C:\\Users\\lan\\shop", "C:\\Users\\lan")).toBe("~\\shop");
+    expect(shortFolder("D:\\people\\lan\\shop", "D:\\people\\lan")).toBe("~\\shop");
     expect(shortFolder("/tmp/a\u001b[31m\nb", "/home/lan")).toBe("/tmp/a b");
   });
 });

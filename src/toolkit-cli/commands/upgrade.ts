@@ -9,7 +9,7 @@ const file = (name:string,description:string,required=true) =>
 
 export const upgradeCommand: CommandSpec = {
   name:"upgrade", usesLlm:false,
-  summary:"run trusted Node modules on two runtimes and separate runtime changes from code changes",
+  summary:"run a module under two Node.js versions and tell changes of Node.js from changes of your code",
   flags:[
     file("old-node","Old Node executable."),
     file("new-node","New Node executable."),

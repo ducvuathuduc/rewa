@@ -11,14 +11,14 @@ import { cliArgv, rewaRunId, rewaRunsDir } from "./check.js";
 
 export const verifyCommand: CommandSpec = {
   name: "verify",
-  summary: "recompute a Receipt's digests and rerun required checks; exit 0 passed, 1 failed, 3 incomplete, 4 invalid",
+  summary: "check a receipt: every file is unchanged, and the checks pass again; exit 0 passed, 1 failed, 3 incomplete, 4 invalid",
   usesLlm: false,
   flags: [
-    { name: "receipt", kind: "file", value: "<file>", description: "Receipt JSON (rewa.receipt/1) written by `check`.", required: true, example: "--receipt runs/<run>/receipt.json" },
-    { name: "contract", kind: "file", value: "<file>", description: "The host's copy of the Contract.", required: true, example: "--contract examples/date-fns-isvalid/rewa.contract.json" },
-    { name: "candidate", kind: "dir", value: "<dir>", description: "The sealed Candidate directory; only read.", required: true, example: "--candidate examples/date-fns-isvalid/ports/fixed-year1" },
+    { name: "receipt", kind: "file", value: "<file>", description: "The receipt file (rewa.receipt/1) that `check` wrote.", required: true, example: "--receipt runs/<run>/receipt.json" },
+    { name: "contract", kind: "file", value: "<file>", description: "Your own copy of the contract.", required: true, example: "--contract examples/date-fns-isvalid/rewa.contract.json" },
+    { name: "candidate", kind: "dir", value: "<dir>", description: "Folder of the port that the receipt names; only read.", required: true, example: "--candidate examples/date-fns-isvalid/ports/fixed-year1" },
     { name: "json", kind: "boolean", description: "Print one rewa.verify/1 JSON document on stdout." },
-    { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the Verifier's rerun directory. Default: runs/ under the working directory.", example: "--runs-dir runs" },
+    { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of the second run go. Default: runs/ in this folder.", example: "--runs-dir runs" },
   ],
   examples: ["verify --receipt runs/<run>/receipt.json --contract examples/date-fns-isvalid/rewa.contract.json --candidate examples/date-fns-isvalid/ports/fixed-year1"],
   async run(flags, ctx) {

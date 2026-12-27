@@ -6,7 +6,9 @@ import type { Facts } from "../src/tui/commands.js";
 import { type HomeOptions, openHome, shortFolder } from "../src/tui/home.js";
 import { FakeTerminal } from "./tui-fake-terminal.js";
 
-const MODERN = { WT_SESSION: "1", REWA_NO_ANIMATION: "1" };
+/** Windows Terminal, and a terminal with all colours on Linux and macOS. */
+const COLOURS = { WT_SESSION: "1", TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "en_US.UTF-8" };
+const MODERN = { ...COLOURS, REWA_NO_ANIMATION: "1" };
 const PLAIN_ASCII = { TERM: "xterm-256color", LANG: "C", NO_COLOR: "1" };
 const known = [["typescript", "TypeScript"], ["javascript", "JavaScript"], ["go", "Go"], ["rust", "Rust"], ["python", "Python"]].map(([id, name]) => ({ id: id!, name: name! }));
 const FACTS: Facts = {
@@ -470,7 +472,7 @@ describe("the light over the logo", () => {
   };
 
   it("runs once for 0.9 s and never moves a sign", () => {
-    const f = open({ WT_SESSION: "1" });
+    const f = open(COLOURS);
     const still = f.screen();
     const codes = f.codesOf("██████");
     const seen = new Set<string>();
@@ -487,7 +489,7 @@ describe("the light over the logo", () => {
   });
 
   it("stops at once on a key press", () => {
-    const f = open({ WT_SESSION: "1" });
+    const f = open(COLOURS);
     const codes = f.codesOf("██████");
     vi.advanceTimersByTime(200);
     f.type("/");
@@ -497,7 +499,7 @@ describe("the light over the logo", () => {
     expect(f.writes.length).toBe(writes);
   });
 
-  it.each([[{ WT_SESSION: "1", REWA_NO_ANIMATION: "1" }], [{ WT_SESSION: "1", NO_COLOR: "1" }], [{ WT_SESSION: "1", FORCE_COLOR: "1" }]])("does not run with %o", (env) => {
+  it.each<[NodeJS.ProcessEnv]>([[MODERN], [{ ...COLOURS, NO_COLOR: "1" }], [{ ...COLOURS, FORCE_COLOR: "1" }]])("does not run with %o", (env) => {
     const f = open(env);
     const writes = f.writes.length;
     vi.advanceTimersByTime(5_000);

@@ -26,7 +26,7 @@ const PLAIN_KEYS = [
 const WIDE_KEYS = ["tiếng Việt", "e\u0301", "\u0301", "é", "日本", "👍", "👨‍👩‍👧", "🇻🇳", "👍🏽", "กำ", "क्ष", "\u200b", "\u202e"];
 const OUTPUTS = ["", "one line\n", "no line end", "two\nlines\n", `${"long ".repeat(50)}\n`, "x".repeat(40), `${ESC}[31mred`, `${ESC}[?25l${ESC}[?7lhidden\n`, "a\r\nb\r\n"];
 
-const MODERN = { WT_SESSION: "1", REWA_NO_ANIMATION: "1" };
+const MODERN = { WT_SESSION: "1", TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "en_US.UTF-8", REWA_NO_ANIMATION: "1" };
 const LOOKS: Record<string, NodeJS.ProcessEnv> = {
   "all colours": MODERN,
   "16 colours": { ...MODERN, FORCE_COLOR: "1" },

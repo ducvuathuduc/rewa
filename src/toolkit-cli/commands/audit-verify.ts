@@ -1,4 +1,4 @@
-// `audit verify`: verify the SHA-256 hash chain of an Audit_Log (task 20.2;
+// `audit verify`: check that nobody changed the log of a run (task 20.2;
 // Requirements 18.8).
 //
 // Mirrors the MCP `audit_verify` tool: an intact chain prints "intact: yes"
@@ -14,14 +14,14 @@ export const AUDIT_VERIFY_COMMAND = "audit verify";
 
 export const auditVerifyCommand: CommandSpec = {
   name: AUDIT_VERIFY_COMMAND,
-  summary: "verify the SHA-256 hash chain of an Audit_Log",
+  summary: "check that nobody changed the log of a run",
   usesLlm: false,
   flags: [
     {
       name: "audit",
       kind: "file",
       value: "<file>",
-      description: "Audit_Log JSONL file (audit.jsonl).",
+      description: "The log file of the run (audit.jsonl).",
       required: true,
       example: "--audit runs/cli-1/audit.jsonl",
     },

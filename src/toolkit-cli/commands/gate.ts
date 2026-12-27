@@ -51,16 +51,16 @@ export const gateCommand: CommandSpec = {
   usesLlm: false,
   flags: [
     { name: "port-dir", kind: "dir", value: "<dir>", description: "Directory of the port: a Go module, a Cargo package or port files; only read.", required: true },
-    { name: "pair", kind: "string", value: "<source->target>", description: 'Language_Pair, as `pairs` lists it, e.g. "typescript->go". Default: read from the files of --repo and --port-dir.' },
-    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "Gate one function: source file relative to --repo plus symbol, or a symbol name that matches one Unit. Default: every public function." },
-    { name: "trace", kind: "file", value: "<file>", description: "Trace_File to gate against. Default: record the source first, into the run's sandbox." },
-    { name: "repo", kind: "dir", value: "<dir>", description: "Source checkout root; only read. Default: the current directory." },
-    { name: "config", kind: "file", value: "<file>", description: "Run configuration JSON (Pinned_Environment, caseBudget, fuzzSeed, floatTolerance, messageMatching). Default: built-in defaults." },
-    { name: "seed", kind: "int", value: "<n>", description: "Fuzzer seed, 0 to 4294967295; overrides the run configuration." },
-    { name: "budget", kind: "int", value: "<n>", description: "Random Fuzzer Cases, 0 to 100000; overrides the run configuration." },
-    { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the run directory (Audit_Log and sandbox output). Default: ~/.{cli}/runs." },
+    { name: "pair", kind: "string", value: "<source->target>", description: 'The two languages, as `pairs` lists them, e.g. "typescript->go". Default: read from the files of --repo and --port-dir.' },
+    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "Check one function: its file below --repo and its name, or only the name when one function has it. Default: every public function." },
+    { name: "trace", kind: "file", value: "<file>", description: "A recording to compare with. Default: run the original first." },
+    { name: "repo", kind: "dir", value: "<dir>", description: "Folder of the original; only read. Default: this folder." },
+    { name: "config", kind: "file", value: "<file>", description: "Settings file (JSON): clock, time zone, number of inputs, tolerance for numbers, how error texts are matched. Default: the built-in values." },
+    { name: "seed", kind: "int", value: "<n>", description: "Another number gives other random inputs, 0 to 4294967295. It wins over the settings file." },
+    { name: "budget", kind: "int", value: "<n>", description: "How many random inputs, 0 to 100000. It wins over the settings file." },
+    { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: ~/.{cli}/runs." },
     { name: "json", kind: "boolean", description: "Print one JSON document. Every differing call is in .rewa/last/report.json." },
-    { name: "approve", kind: "boolean", description: "Allow the run: it executes the original and the port locally and writes reports into its own run directory." },
+    { name: "approve", kind: "boolean", description: "Allow the run: it executes the original and the port on this computer and writes reports into a folder of its own." },
   ],
   examples: [
     "gate --port-dir rust-port --approve",
@@ -142,7 +142,7 @@ function printGate(flags: Readonly<Record<string, unknown>>, ctx: CommandContext
 
 /** `gate` without `--unit`: every public function. */
 async function gateWholePackage(flags: Readonly<Record<string, unknown>>, ctx: CommandContext, pair: AdapterPair, repoRoot: string, keyValues: string[]): Promise<number> {
-  if (flags.trace !== undefined) throw new CliStop(2, "--trace needs --unit: a trace records one Unit", true);
+  if (flags.trace !== undefined) throw new CliStop(2, "--trace needs --unit: a recording holds one function", true);
   const portDir = flags["port-dir"] as string;
   const started = Date.now();
   const print = (r: PackageGateResult): number => printGate(flags, ctx, pair, r, started);

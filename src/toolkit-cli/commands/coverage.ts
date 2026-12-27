@@ -26,11 +26,11 @@ const show = (v: number): string => numberKey(v) === "nan" ? "NaN" : numberKey(v
 
 export const coverageCommand: CommandSpec = {
   name: "coverage",
-  summary: "list comparison constants of each contract entry with no recorded case at c-1, c or c+1 and propose fixture lines",
+  summary: "name the limits in the code that no recorded input reaches, and propose inputs for them",
   usesLlm: false,
   flags: [
-    { name: "contract", kind: "file", value: "<file>", description: "Contract JSON (rewa.contract/1).", required: true, example: "--contract rewa.contract.json" },
-    { name: "fixture-out", kind: "path", value: "<file>", description: "Write the proposed fixture lines (JSONL) here.", example: "--fixture-out boundaries.jsonl" },
+    { name: "contract", kind: "file", value: "<file>", description: "The contract file (rewa.contract/1).", required: true, example: "--contract rewa.contract.json" },
+    { name: "fixture-out", kind: "path", value: "<file>", description: "File for the proposed inputs.", example: "--fixture-out boundaries.jsonl" },
     { name: "json", kind: "boolean", description: "Print one rewa.coverage/1 JSON document." },
   ],
   examples: ["coverage --contract rewa.contract.json", "coverage --contract rewa.contract.json --fixture-out boundaries.jsonl --json"],

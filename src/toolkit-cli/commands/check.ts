@@ -41,11 +41,11 @@ export function oneObligationContract(flags: FlagValues, ctx: Pick<CommandContex
   const repo = flags.repo as string | undefined;
   const trace = flags.trace as string | undefined;
   if (pair === undefined || unit === undefined || repo === undefined || trace === undefined) {
-    throw new CliStop(2, "pass --contract <file>, or all of --pair, --unit, --repo and --trace for a one-Obligation check", true);
+    throw new CliStop(2, "pass --contract <file>, or all of --pair, --unit, --repo and --trace to check one function", true);
   }
   const [src, tgt] = pair.split("->");
   const parsed = parseTrace(readFileSync(trace));
-  if (!parsed.ok) throw new CliStop(2, `--trace ${trace} is not a valid Trace_File`);
+  if (!parsed.ok) throw new CliStop(2, `--trace ${trace} is not a valid recording`);
   // The working directory itself is "." (an empty source.repo fails the Contract schema).
   const rel = (p: string): string => relative(ctx.cwd, p).split(/[\\/]/).join("/") || ".";
   const raw = {
@@ -82,28 +82,28 @@ export function oneObligationContract(flags: FlagValues, ctx: Pick<CommandContex
     deltas: [],
   };
   const r = parseContract(raw);
-  if (!r.ok) throw new CliStop(2, `cannot build a Contract from the flags: ${r.issues.map((i) => `${i.pointer}: ${i.message}`).join("; ")}`);
+  if (!r.ok) throw new CliStop(2, `cannot build a contract from the flags: ${r.issues.map((i) => `${i.pointer}: ${i.message}`).join("; ")}`);
   return { contract: r.contract, raw };
 }
 
 export const checkCommand: CommandSpec = {
   name: CHECK_COMMAND,
-  summary: "check a Candidate against every Obligation of a Contract; exit 0 passed, 1 failed, 3 incomplete",
+  summary: "check a port against a contract, which lists what has to stay the same; exit 0 passed, 1 failed, 3 incomplete",
   usesLlm: false,
   flags: [
-    { name: "contract", kind: "file", value: "<file>", description: "Contract JSON (rewa.contract/1).", example: "--contract examples/date-fns-isvalid/rewa.contract.json" },
-    { name: "candidate", kind: "dir", value: "<dir>", description: "Candidate directory (the port); only read.", required: true, example: "--candidate examples/date-fns-isvalid/ports/corrected" },
-    { name: "only", kind: "string", value: "<id>[,<id>]", description: "Check only these Obligations. The Status then covers this scope only.", example: "--only ISVALID-YEAR1-001" },
-    { name: "json", kind: "boolean", description: "Print exactly one Check_Result JSON document on stdout; progress goes to stderr." },
+    { name: "contract", kind: "file", value: "<file>", description: "The contract file (rewa.contract/1).", example: "--contract examples/date-fns-isvalid/rewa.contract.json" },
+    { name: "candidate", kind: "dir", value: "<dir>", description: "Folder of the port; only read.", required: true, example: "--candidate examples/date-fns-isvalid/ports/corrected" },
+    { name: "only", kind: "string", value: "<id>[,<id>]", description: "Check only these points of the contract. The result then covers only them.", example: "--only ISVALID-YEAR1-001" },
+    { name: "json", kind: "boolean", description: "Print one JSON document on stdout; progress goes to stderr." },
     { name: "quiet", kind: "boolean", description: "Print only the Status line (ignored with --json)." },
-    { name: "verbose", kind: "boolean", description: "Also print the full parity report and Trace paths on stderr." },
-    { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the run directory. Default: runs/ under the working directory.", example: "--runs-dir runs" },
+    { name: "verbose", kind: "boolean", description: "Also print the full report and the paths of the recordings on stderr." },
+    { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: runs/ in this folder.", example: "--runs-dir runs" },
     { name: "run-id", kind: "string", value: "<id>", description: "Run directory name. Default: check-<UTC time>-<random>.", example: "--run-id corrected-1" },
-    { name: "pair", kind: "string", value: "<source->target>", description: "One-Obligation mode: Language_Pair.", example: '--pair "typescript->go"' },
-    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "One-Obligation mode: the Unit.", example: "--unit pkgs/core/src/isValid/index.ts#isValid" },
-    { name: "repo", kind: "dir", value: "<dir>", description: "One-Obligation mode: source checkout.", example: "--repo vendor/date-fns" },
-    { name: "trace", kind: "file", value: "<file>", description: "One-Obligation mode: the Trace_File Oracle.", example: "--trace examples/date-fns-isvalid/range.trace" },
-    { name: "known-failures", kind: "file", value: "<file>", description: "JSONL of known failing cases ({obligation, input}). Listed as known; the Status stays failed.", example: "--known-failures known.jsonl" },
+    { name: "pair", kind: "string", value: "<source->target>", description: "Without a contract: the two languages.", example: '--pair "typescript->go"' },
+    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "Without a contract: the function.", example: "--unit pkgs/core/src/isValid/index.ts#isValid" },
+    { name: "repo", kind: "dir", value: "<dir>", description: "Without a contract: the folder of the original.", example: "--repo vendor/date-fns" },
+    { name: "trace", kind: "file", value: "<file>", description: "Without a contract: the recording of the original.", example: "--trace examples/date-fns-isvalid/range.trace" },
+    { name: "known-failures", kind: "file", value: "<file>", description: "Failures that you know already, one {obligation, input} on each line. They are listed as known, and the result stays failed.", example: "--known-failures known.jsonl" },
     { name: "known-sha256", kind: "string", value: "<digest>", description: "Owner-pinned SHA-256 of the known-failures file. Required with --known-failures.", example: "--known-sha256 <digest>" },
     { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
     { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },

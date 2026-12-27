@@ -50,6 +50,10 @@ import { projectCommand } from "./toolkit-cli/commands/project.js";
 import { graphBuildCommand, graphNextCommand, graphQueryCommand } from "./toolkit-cli/commands/graph.js";
 import { APP_COMMANDS } from "./toolkit-cli/commands/app.js";
 import { WEB_COMMANDS } from "./toolkit-cli/commands/web.js";
+import { HTTP_COMMANDS } from "./toolkit-cli/commands/http.js";
+import { measureCommand } from "./toolkit-cli/commands/measure.js";
+import { REWRITE_COMMANDS } from "./toolkit-cli/commands/rewrite.js";
+import { checkHttp } from "./rewa/http/check.js";
 import { selftestCommand } from "./toolkit-cli/commands/selftest.js";
 import { coverageCommand } from "./toolkit-cli/commands/coverage.js";
 import { mutateCommand } from "./toolkit-cli/commands/mutate.js";
@@ -81,7 +85,7 @@ export const COMMANDS: readonly CommandSpec[] = [
  * command unchanged. The `twinport` bin keeps COMMANDS, so its output stays
  * byte-identical (task 1.1).
  */
-export const REWA_COMMANDS: readonly CommandSpec[] = [guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphQueryCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS];
+export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphQueryCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS];
 
 export function usageLine(product: Product = PRODUCT): string {
   return renderUsageLine(product);
@@ -207,7 +211,7 @@ export function run(
     registry: deps.context?.registry ?? (() => createDefaultRegistry()),
     runsDir: typeof runsFlag === "string" ? runsFlag : (deps.context?.runsDir ?? defaultRunsDir(product)),
     newRunId: deps.context?.newRunId ?? (() => newRunId()),
-    services: deps.context?.services ?? {},
+    services: deps.context?.services ?? { checkHttp },
   };
   return runCommand(spec, parsed.flags, ctx);
 }

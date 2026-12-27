@@ -248,7 +248,7 @@ function projectHookInstalled(project: string, client: Client): boolean {
 
 export const hookCommand: CommandSpec = {
   name: "hook",
-  summary: "run the opted-in agent hook for a project port",
+  summary: "check a port from the hook of a coding agent, when the project asks for it",
   usesLlm: false,
   flags: [
     { name: "project", kind: "dir", value: "<directory>", description: "Project root. Default: the client payload cwd, else the working directory." },

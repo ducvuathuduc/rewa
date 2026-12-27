@@ -123,15 +123,18 @@ type Paint = (style: Style, text: string) => string;
 /** What `rewa` alone prints: the few commands most people need. */
 export function startScreen(p: Paint = paint): string {
   const rows: [string, string][] = [
+    ["rewa rewrite start --to <language>", "rewrite this project, package by package"],
     ['rewa plan --pair "typescript->rust"', "what the port needs, before you write it"],
     ["rewa gate --port-dir <port> --approve", "check every public function of the port"],
     ["rewa app replay --config rewa.app.json", "check a command-line program"],
+    ["rewa http check --config rewa.http.json", "check a web server"],
     ["rewa web check --config rewa.web.json", "check a web app in a browser"],
+    ["rewa measure", "compare speed, memory and size"],
     ["rewa doctor", "which compilers are ready here"],
     ["rewa setup", "connect your coding agent"],
   ];
   return [
-    `${p("bold", "REWA")} checks that rewritten code behaves like the original.`,
+    `${p("bold", "REWA")} rewrites software in another language and checks that it still works the same.`,
     "",
     ...rows.map(([command, text]) => `  ${p("brand", command.padEnd(41))}${text}`),
     "",
@@ -142,8 +145,9 @@ export function startScreen(p: Paint = paint): string {
 
 /** `rewa --help`: the commands by task. A command that no group names is under Other. */
 const GROUPS: readonly [string, readonly string[]][] = [
-  ["Port and check", ["plan", "gate", "pairs", "record", "replay", "fuzz", "port", "review", "repo", "project"]],
-  ["Apps and web", ["app record", "app replay", "app verify", "app drift", "web pairs", "web record", "web check", "web verify"]],
+  ["Rewrite a project", ["rewrite start", "rewrite next", "rewrite brief", "rewrite check", "rewrite status", "rewrite note", "rewrite block"]],
+  ["Functions and libraries", ["plan", "gate", "pairs", "record", "replay", "fuzz", "port", "review", "repo", "project"]],
+  ["Programs, servers and web pages", ["app record", "app replay", "app verify", "app drift", "http record", "http check", "http capture", "http import", "http verify", "web pairs", "web record", "web check", "web verify", "measure"]],
   ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify", "coverage", "mutate", "drift", "graph build", "graph next", "graph query"]],
   ["Setup", ["setup", "doctor", "demo", "mcp", "init", "hook"]],
 ];
@@ -156,7 +160,7 @@ export function groupedHelp(product: Product, commands: readonly CommandSpec[], 
   const groups = [...GROUPS, ["Other", [...all.keys()].filter((n) => !named.has(n))] as const];
   const width = Math.max(...[...all.keys()].map((n) => n.length));
   return [
-    `${p("bold", product.displayName)} checks that rewritten code behaves like the original.`,
+    `${p("bold", product.displayName)} rewrites software in another language and checks that it still works the same.`,
     "",
     renderUsageLine(product),
     ...groups.flatMap(([title, names]) => {

@@ -8,14 +8,14 @@ import { boundedSummary } from "./app.js";
 
 export const driftCommand: CommandSpec = {
   name: "drift",
-  summary: "record the source again on the inputs of a trace and list the recorded answers that changed; exit 0 no drift, 1 drift, 3 incomplete",
+  summary: "record the original again with the same inputs and name the answers that changed; exit 0 nothing changed, 1 something changed, 3 incomplete",
   usesLlm: false,
   flags: [
-    { name: "pair", kind: "string", value: "<source->target>", description: "Language_Pair of the trace.", required: true, example: '--pair "javascript->typescript"' },
-    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "Unit of the trace.", required: true, example: '--unit "src/api.js#add"' },
-    { name: "repo", kind: "dir", value: "<dir>", description: "Source checkout as it is now; only read.", required: true, example: "--repo source" },
-    { name: "trace", kind: "file", value: "<file>", description: "Trace_File written by record.", required: true, example: "--trace runs/rec-ID/out/traces/add.trace" },
-    { name: "candidate", kind: "dir", value: "<dir>", description: "Also check this candidate against the old and the new recording.", example: "--candidate port" },
+    { name: "pair", kind: "string", value: "<source->target>", description: "The two languages of the recording.", required: true, example: '--pair "javascript->typescript"' },
+    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "The function of the recording.", required: true, example: '--unit "src/api.js#add"' },
+    { name: "repo", kind: "dir", value: "<dir>", description: "Folder of the original as it is now; only read.", required: true, example: "--repo source" },
+    { name: "trace", kind: "file", value: "<file>", description: "The recording that `record` wrote.", required: true, example: "--trace runs/rec-ID/out/traces/add.trace" },
+    { name: "candidate", kind: "dir", value: "<dir>", description: "Folder of the port: compare it with the old and the new recording too.", example: "--candidate port" },
     { name: "out", kind: "path", value: "<file>", description: "Keep the new recording here.", example: "--out traces/add.new.trace" },
     { name: "json", kind: "boolean", description: "Print one rewa.drift/1 JSON document; progress goes to stderr." },
   ],

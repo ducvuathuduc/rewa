@@ -22,12 +22,12 @@ const SETTINGS = [
   { flag: "budget", key: "budget", description: "Calls across fresh anchor sessions." },
   { flag: "sessions", key: "sessions", description: "Fresh processes for anchor and A,A,B sessions." },
   { flag: "random-calls", key: "randomCalls", description: "Seeded random calls in the warm stream." },
-  { flag: "shrink-runs", key: "shrinkRuns", description: "Candidate runs spent on reducing a failing sequence." },
+  { flag: "shrink-runs", key: "shrinkRuns", description: "Runs of the port spent on making a failing sequence shorter." },
 ] as const;
 
 export const reviewCommand: CommandSpec = {
   name: "review",
-  summary: "compare a port with a bundled source, reduce failures to a native test and verify a receipt by rerunning it",
+  summary: "compare a port with a bundled example and turn each failure into a small test",
   usesLlm: false,
   flags: [
     {name:"suite",kind:"string",value:"<id>",description:"date (default), escape, integer or float.",example:"--suite date"},
@@ -39,7 +39,7 @@ export const reviewCommand: CommandSpec = {
     {name:"challenge",kind:"path",value:"<file>",description:"Reviewer rows, or an object with cases and required sequences.",example:"--challenge review/more.json"},
     {name:"schedule",kind:"string",value:"full",description:"Always run the full sequence schedule.",example:"--schedule full"},
     {name:"verify",kind:"path",value:"<file>",description:"Check a receipt and repeat the comparison.",example:"--verify runs/review-ID/receipt.json"},
-    {name:"runs-dir",kind:"path",value:"<dir>",description:"Output parent, outside the candidate. Defaults to runs/, or ~/.rewa/runs when runs/ would fall inside the candidate.",example:"--runs-dir runs"},
+    {name:"runs-dir",kind:"path",value:"<dir>",description:"Where the files of each run go, outside the port. Default: runs/, or ~/.rewa/runs when runs/ would be inside the port.",example:"--runs-dir runs"},
     ...SETTINGS.map(s => ({ name: s.flag, kind: "int" as const, value: "<n>", description: s.description + " Default " + REVIEW_DEFAULTS[s.key] + ".", example: "--" + s.flag + " " + REVIEW_DEFAULTS[s.key] })),
     {name:"json",kind:"boolean",description:"Print a machine-readable decision."},
     {name:"junit",kind:"path",value:"<file>",description:"Also write JUnit XML of the result here. Never changes the exit code.",example:"--junit rewa.junit.xml"},

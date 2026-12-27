@@ -156,7 +156,7 @@ if (what === "home") process.exitCode = await startHome();
 else {
   const stop = new AbortController();
   if (what === "stopped") stop.abort();
-  if (what === "stop") process.stdin.once("data", () => stop.abort());
+  if (what === "stop") process.once("message", () => stop.abort());
   console.log(\`code \${await runApart(argv, stop.signal)}\`);
   process.exit(0);
 }
@@ -175,14 +175,14 @@ else {
 
   it("end soon after Ctrl+C, also a command that does not listen", async () => {
     // The MCP server waits for messages until its input ends, and here it does not end.
-    const child = spawn(process.execPath, ["--import", TSX, runner, "stop", "mcp"], { cwd: work, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(process.execPath, ["--import", TSX, runner, "stop", "mcp"], { cwd: work, stdio: ["pipe", "pipe", "ignore", "ipc"] });
     let out = "";
-    child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+    child.stdout!.on("data", (d: Buffer) => (out += d.toString()));
     const ended = new Promise((done) => child.once("close", done));
     await new Promise((done) => setTimeout(done, 1_500));
     expect(out).toBe("");
     const pressed = performance.now();
-    child.stdin.write("stop\n");
+    child.send("stop");
     await ended;
     expect(out).toMatch(/^code [1-9]\d*\n$/);
     expect(performance.now() - pressed).toBeLessThan(6_000);

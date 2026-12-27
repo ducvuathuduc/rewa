@@ -96,7 +96,7 @@ export function comparePackage(
 export const repoCommand: CommandSpec = {
   name: "repo",
   summary:
-    "inventory a TypeScript package entry and compare supplied caller observations across every export and CLI",
+    "compare a whole TypeScript package with results that you recorded yourself",
   usesLlm: false,
   flags: [
     {
@@ -114,14 +114,14 @@ export const repoCommand: CommandSpec = {
       name: "approve",
       kind: "boolean",
       description:
-        "Allow local execution of trusted source and candidate code.",
+        "Allow REWA to run the original and the port on this computer.",
     },
     { name: "seed", kind: "int", description: "Input generation seed." },
     {
       name: "extra-inputs",
       kind: "file",
       description:
-        "Additional JSONL calls, each with api and args. Their expected results are computed from the original.",
+        "More calls to compare, one JSON object with api and args on each line. The original gives the expected results.",
     },
     {
       name: "repo",
@@ -133,12 +133,12 @@ export const repoCommand: CommandSpec = {
       name: "expected",
       kind: "file",
       description:
-        "Source JSONL with one {api,id,value} per case. Use cli:<bin> for commands.",
+        "Results of the original, one {api,id,value} on each line. Use cli:<bin> for commands.",
     },
     {
       name: "actual",
       kind: "file",
-      description: "Candidate JSONL from the same calls and case IDs.",
+      description: "Results of the port for the same calls and ids.",
     },
   ],
   examples: ["repo", "repo --expected source.jsonl --actual go.jsonl"],

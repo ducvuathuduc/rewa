@@ -8,14 +8,14 @@ import { rewaRunId, rewaRunsDir } from "./check.js";
 
 export const projectCommand: CommandSpec = {
   name: "project",
-  summary: "check every owner-pinned contract and independently rerun passes",
+  summary: "give one decision for several contracts, and run each pass again",
   usesLlm: false,
   flags: [
     { name: "manifest", kind: "file", value: "<file>", description: "Owner-reviewed rewa.project/1 file.", required: true, example: "--manifest project.json" },
     { name: "sha256", kind: "string", value: "<digest>", description: "Trusted SHA-256 of the exact manifest bytes.", required: true, example: "--sha256 <digest>" },
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent for check and verification evidence.", example: "--runs-dir runs" },
     { name: "json", kind: "boolean", description: "Print one rewa.review/1 JSON document." },
-    { name: "preflight", kind: "boolean", description: "Check contracts, oracles, entries, candidates and source checkouts without running any code. Exit 0 ready, 3 blocked." },
+    { name: "preflight", kind: "boolean", description: "Check that every file is there and unchanged, without running any code. Exit 0 ready, 3 blocked." },
     { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
     { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
   ],

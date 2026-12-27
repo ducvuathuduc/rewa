@@ -38,14 +38,14 @@ function readJson<T>(path: string, what: string): T {
 
 export const graphBuildCommand: CommandSpec = {
   name: "graph build",
-  summary: "build the Relate evidence store and its Flat_Index from a Contract and check runs",
+  summary: "build a graph of functions, points and differences from a contract and its check runs",
   usesLlm: false,
   flags: [
-    { name: "contract", kind: "file", value: "<file>", description: "Contract JSON.", required: true, example: `--contract ${EXAMPLE}/rewa.contract.json` },
-    { name: "ports", kind: "file", value: "<file>", description: "Port manifest: variant, dir, origin, current, run (check run directory).", required: true, example: `--ports ${EXAMPLE}/ports.json` },
+    { name: "contract", kind: "file", value: "<file>", description: "The contract file.", required: true, example: `--contract ${EXAMPLE}/rewa.contract.json` },
+    { name: "ports", kind: "file", value: "<file>", description: "List of the ports: variant, dir, origin, current, run (folder of the check run).", required: true, example: `--ports ${EXAMPLE}/ports.json` },
     { name: "seeded", kind: "file", value: "<file>", description: "Seeded control CALLS edges, labelled seeded in the store.", example: `--seeded ${EXAMPLE}/seeded-controls.json` },
-    { name: "out", kind: "path", value: "<file.rl>", description: "Relate store to write (replaced atomically).", required: true, example: `--out ${EXAMPLE}/rewa.rl` },
-    { name: "flat", kind: "path", value: "<file.json>", description: "Flat_Index JSON to write with the same facts.", required: true, example: `--flat ${EXAMPLE}/rewa.flat.json` },
+    { name: "out", kind: "path", value: "<file.rl>", description: "The graph file to write.", required: true, example: `--out ${EXAMPLE}/rewa.rl` },
+    { name: "flat", kind: "path", value: "<file.json>", description: "JSON file to write with the same facts.", required: true, example: `--flat ${EXAMPLE}/rewa.flat.json` },
   ],
   examples: [`graph build --contract ${EXAMPLE}/rewa.contract.json --ports ${EXAMPLE}/ports.json --seeded ${EXAMPLE}/seeded-controls.json --out ${EXAMPLE}/rewa.rl --flat ${EXAMPLE}/rewa.flat.json`],
   async run(flags, ctx) {
@@ -159,15 +159,15 @@ export function renderNext(a: NextAnswer): string {
 
 export const graphNextCommand: CommandSpec = {
   name: "graph next",
-  summary: "rank the open Obligations reachable from a caller, with the Witness to replay first",
+  summary: "name the open points behind one caller, the most important first",
   usesLlm: false,
   flags: [
     { name: "caller", kind: "string", value: "<id>", description: "Caller SourceUnit: <file>#<symbol>, or a symbol name that matches one unit.", required: true, example: "--caller format" },
-    { name: "store", kind: "file", value: "<file.rl>", description: `Relate store, opened read-only. Default: ${EXAMPLE}/rewa.rl.`, example: `--store ${EXAMPLE}/rewa.rl` },
-    { name: "flat", kind: "file", value: "<file.json>", description: "Flat_Index JSON. Default: rewa.flat.json next to the store.", example: `--flat ${EXAMPLE}/rewa.flat.json` },
+    { name: "store", kind: "file", value: "<file.rl>", description: `The graph file; only read. Default: ${EXAMPLE}/rewa.rl.`, example: `--store ${EXAMPLE}/rewa.rl` },
+    { name: "flat", kind: "file", value: "<file.json>", description: "The same facts as JSON. Default: rewa.flat.json next to the graph file.", example: `--flat ${EXAMPLE}/rewa.flat.json` },
     { name: "backend", kind: "string", value: "relate|flat", description: "Query backend. Default: relate (flat when the binding is missing).", example: "--backend flat" },
     { name: "port", kind: "string", value: "<variant>", description: "Use this stored Port's results as the current Status.", example: "--port legacy" },
-    { name: "candidate", kind: "dir", value: "<dir>", description: "A Candidate directory: matched to a stored Port by digest; an unknown digest gets historical Witnesses to replay.", example: "--candidate my-port" },
+    { name: "candidate", kind: "dir", value: "<dir>", description: "Folder of a port. When the graph knows it, its own differences come first; for a new port, the older differences to try.", example: "--candidate my-port" },
     { name: "history", kind: "boolean", description: "Also follow CALLS edges that are not current (stale revisions, seeded controls)." },
     { name: "cursor", kind: "int", value: "<n>", description: "Continue a truncated answer from this item.", example: "--cursor 2" },
     { name: "json", kind: "boolean", description: "Print one rewa.graph-answer/1 JSON document." },
@@ -219,12 +219,12 @@ export const graphNextCommand: CommandSpec = {
 
 export const graphQueryCommand: CommandSpec = {
   name: "graph query",
-  summary: "run one read-only Cypher query on the Relate store and print the rows as JSON",
+  summary: "ask the graph one question in Cypher and print the rows as JSON",
   usesLlm: false,
   flags: [
-    { name: "cypher", kind: "string", value: "<text>", description: "openCypher text. The store is opened read-only, so writes are refused.", required: true, example: '--cypher "MATCH (o:Obligation) RETURN o.id AS id, o.public AS public"' },
+    { name: "cypher", kind: "string", value: "<text>", description: "The question in openCypher. It can only read.", required: true, example: '--cypher "MATCH (o:Obligation) RETURN o.id AS id, o.public AS public"' },
     { name: "params", kind: "string", value: "<json>", description: "Query parameters as a JSON object.", example: "--params '{\"node\":\"pkgs/core/src/format/index.ts#format\",\"history\":false}'" },
-    { name: "store", kind: "file", value: "<file.rl>", description: `Relate store. Default: ${EXAMPLE}/rewa.rl.`, example: `--store ${EXAMPLE}/rewa.rl` },
+    { name: "store", kind: "file", value: "<file.rl>", description: `The graph file. Default: ${EXAMPLE}/rewa.rl.`, example: `--store ${EXAMPLE}/rewa.rl` },
   ],
   examples: ['graph query --cypher "MATCH (a:SourceUnit)-[c:CALLS]->(b:SourceUnit) RETURN a.id AS caller, c.kind AS kind, c.file AS file, c.line AS line, c.current AS current, c.seeded AS seeded ORDER BY caller"'],
   async run(flags, ctx) {

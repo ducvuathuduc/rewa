@@ -34,7 +34,7 @@ const jsonFlag = { name: "json", kind: "boolean", description: "Print one JSON d
 
 export const webPairsCommand: CommandSpec = {
   name: "web pairs",
-  summary: "list the web framework pairs rewa web checks in a browser",
+  summary: "list the web frameworks that REWA compares in a browser",
   usesLlm: false,
   flags: [jsonFlag],
   examples: ["web pairs", "web pairs --json"],
@@ -50,7 +50,7 @@ export const webPairsCommand: CommandSpec = {
 
 export const webRecordCommand: CommandSpec = {
   name: "web record",
-  summary: "run every flow on the source web app twice in Chromium and record its checkpoints; exit 0 recorded, 3 unstable or refused",
+  summary: "use the original web app twice in Chromium and keep each page; exit 0 recorded, 3 unstable or refused",
   usesLlm: false,
   flags: [
     configFlag,
@@ -79,12 +79,12 @@ export const webRecordCommand: CommandSpec = {
 
 export const webCheckCommand: CommandSpec = {
   name: "web check",
-  summary: "build the candidate web app once, run every recorded flow on it in Chromium and compare each checkpoint; exit 0 passed, 1 failed, 3 incomplete",
+  summary: "build the port, use it the same way in Chromium and compare each page; exit 0 passed, 1 failed, 3 incomplete",
   usesLlm: false,
   flags: [
     configFlag,
     { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from web record. Default: .rewa/web-record next to the configuration.", example: "--recorded .rewa/web-record" },
-    { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the run directory. Default: runs/ under the working directory.", example: "--runs-dir runs" },
+    { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: runs/ in this folder.", example: "--runs-dir runs" },
     jsonFlag,
   ],
   examples: ["web check --config rewa.web.json", "web check --config rewa.web.json --json"],
@@ -114,7 +114,7 @@ export const webCheckCommand: CommandSpec = {
 
 export const webVerifyCommand: CommandSpec = {
   name: "web verify",
-  summary: "recompute every digest of a web receipt and check a pass again in Chromium; exit 0 passed, 1 failed, 3 incomplete, 4 invalid",
+  summary: "check the receipt of web check: every file is unchanged, and the port passes again; exit 0 passed, 1 failed, 3 incomplete, 4 invalid",
   usesLlm: false,
   flags: [
     { name: "receipt", kind: "file", value: "<file>", description: "rewa.web-receipt/1 file written by web check.", required: true, example: "--receipt runs/web-ID/receipt.json" },

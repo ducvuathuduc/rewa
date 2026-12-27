@@ -1,4 +1,4 @@
-// `report`: print a Parity_Report JSON file (task 20.2; Requirements 18.8).
+// `report`: print the report of one function (task 20.2; Requirements 18.8).
 //
 // Mirrors the MCP `parity_report` tool. `--json` prints the file's JSON
 // re-serialized pretty; the default prints one field per line. A file that is
@@ -22,14 +22,14 @@ function count(v: unknown): number {
 
 export const reportCommand: CommandSpec = {
   name: REPORT_COMMAND,
-  summary: "print a Parity_Report JSON file",
+  summary: "print the report of one function",
   usesLlm: false,
   flags: [
     {
       name: "report",
       kind: "file",
       value: "<file>",
-      description: "Parity_Report JSON file, reports/<unit>.parity.json in a run's sandbox output directory.",
+      description: "The report file, reports/<function>.parity.json in the folder of the run.",
       required: true,
       example: "--report reports/addDays.parity.json",
     },
@@ -51,11 +51,11 @@ export const reportCommand: CommandSpec = {
     try {
       parsed = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
     } catch (e) {
-      throw new CliStop(EXIT.usage, `${path} is not a Parity_Report: ${(e as Error).message}`);
+      throw new CliStop(EXIT.usage, `${path} is not a report of REWA: ${(e as Error).message}`);
     }
-    if (!isRecord(parsed)) throw new CliStop(EXIT.usage, `${path} is not a Parity_Report: not a JSON object`);
+    if (!isRecord(parsed)) throw new CliStop(EXIT.usage, `${path} is not a report of REWA: not a JSON object`);
     for (const field of ["unit", "pair", "verdict"]) {
-      if (typeof parsed[field] !== "string") throw new CliStop(EXIT.usage, `${path} is not a Parity_Report: missing string field "${field}"`);
+      if (typeof parsed[field] !== "string") throw new CliStop(EXIT.usage, `${path} is not a report of REWA: missing string field "${field}"`);
     }
     if (flags.json === true) {
       ctx.io.out(`${JSON.stringify(parsed, null, 2)}\n`);

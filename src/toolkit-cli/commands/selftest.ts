@@ -6,7 +6,7 @@ import type { CommandSpec } from "../command.js";
 
 export const selftestCommand: CommandSpec = {
   name: "selftest",
-  summary: "plant wrong candidates and one correct candidate, run each through REWA and report which were caught; exit 0 all caught, 1 a plant was missed, 3 a plant was skipped",
+  summary: "check wrong ports and a right one, and show which mistakes REWA finds; exit 0 all found, 1 one was missed, 3 one was skipped",
   usesLlm: false,
   flags: [{ name: "json", kind: "boolean", description: "Print one rewa.selftest/1 JSON document; progress goes to stderr." }],
   examples: ["selftest", "selftest --json"],

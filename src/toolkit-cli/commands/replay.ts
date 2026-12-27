@@ -1,4 +1,4 @@
-// `replay`: replay a Trace_File against the port and diff every Case (task
+// `replay`: run the port on a recording and name every difference (task
 // 20.2; Requirements 5.1, 18.8).
 //
 // Mirrors the MCP `replay` tool: the `gate` body with a required `--trace` and
@@ -17,14 +17,14 @@ export const REPLAY_COMMAND = "replay";
 
 export const replayCommand: CommandSpec = {
   name: REPLAY_COMMAND,
-  summary: "replay a Trace_File against the port and diff every Case",
+  summary: "run the port on a recording and name every difference",
   usesLlm: false,
   flags: [
     {
       name: "pair",
       kind: "string",
       value: "<source->target>",
-      description: 'Language_Pair, as `pairs` lists it, e.g. "typescript->go".',
+      description: 'The two languages, as `pairs` lists them, e.g. "typescript->go".',
       required: true,
       example: '--pair "typescript->go"',
     },
@@ -32,7 +32,7 @@ export const replayCommand: CommandSpec = {
       name: "unit",
       kind: "string",
       value: "<file>#<symbol>",
-      description: 'Unit: source file relative to --repo plus symbol, or a symbol name that matches one Unit.',
+      description: 'The function: its file below --repo and its name, or only the name when one function has it.',
       required: true,
       example: "--unit addDays",
     },
@@ -40,7 +40,7 @@ export const replayCommand: CommandSpec = {
       name: "trace",
       kind: "file",
       value: "<file>",
-      description: "Trace_File to replay.",
+      description: "The recording to compare with.",
       required: true,
       example: "--trace traces/addDays.trace.jsonl",
     },
@@ -48,7 +48,7 @@ export const replayCommand: CommandSpec = {
       name: "port-dir",
       kind: "dir",
       value: "<dir>",
-      description: "Directory of the ported Unit; only read.",
+      description: "Folder of the port; only read.",
       required: true,
       example: "--port-dir port",
     },
@@ -56,24 +56,24 @@ export const replayCommand: CommandSpec = {
       name: "repo",
       kind: "dir",
       value: "<dir>",
-      description: "Source checkout root; only read. Default: the current directory.",
+      description: "Folder of the original; only read. Default: this folder.",
       example: "--repo .",
     },
     {
       name: "config",
       kind: "file",
       value: "<file>",
-      description: "Run configuration JSON (Pinned_Environment, caseBudget, fuzzSeed, floatTolerance, messageMatching). Default: built-in defaults.",
+      description: "Settings file (JSON): clock, time zone, number of inputs, tolerance for numbers, how error texts are matched. Default: the built-in values.",
       example: "--config {cli}.config.json",
     },
     {
       name: "runs-dir",
       kind: "path",
       value: "<dir>",
-      description: "Parent of the run directory (Audit_Log and sandbox output). Default: ~/.{cli}/runs.",
+      description: "Where the files of each run go. Default: ~/.{cli}/runs.",
       example: "--runs-dir runs",
     },
-    { name: "approve", kind: "boolean", description: "Approve the run's writes into its sandbox output directory (reports, patch).", example: "--approve" },
+    { name: "approve", kind: "boolean", description: "Allow the run: it executes the port on this computer and writes the reports.", example: "--approve" },
   ],
   examples: [
     'replay --pair "typescript->go" --unit addDays --trace traces/addDays.trace.jsonl --port-dir port --approve',

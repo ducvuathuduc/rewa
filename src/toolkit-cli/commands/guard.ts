@@ -6,18 +6,18 @@ import { acceptCandidate } from "../../rewa/guard.js";
 export const guardCommand: CommandSpec = {
   name: "guard accept",
   positional: "candidate",
-  summary: "score a trusted repair and retain the best candidate by digest",
+  summary: "compare a repaired port with the best one so far and keep the better one",
   usesLlm: false,
   flags: [
-    {name: "candidate", kind: "dir", required: true, value: "<dir>", description: "Directory containing the candidate source."},
+    {name: "candidate", kind: "dir", required: true, value: "<dir>", description: "Folder of the repaired port."},
     {name: "suite", kind: "string", value: "<id>", description: "date (default), escape, integer or float."},
     {name: "target", kind: "string", value: "<language>", description: "go (default), rust, python or cargo."},
     {name: "member", kind: "string", value: "<name>", description: "Cargo workspace package."},
     {name: "held-out", kind: "file", value: "<file>", description: "Trusted reviewer cases and sequences, using the review challenge format."},
     {name: "protect", kind: "file", value: "<file>", description: "Additional owner-controlled file to pin in the store."},
-    {name: "store", kind: "path", value: "<dir>", description: "Dedicated store for this candidate lineage. Defaults to repair-guard under the runs directory."},
+    {name: "store", kind: "path", value: "<dir>", description: "Folder that keeps the best version of this port. Default: repair-guard in the runs folder."},
     {name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the default repair-guard store."},
-    {name: "retention", kind: "string", value: "<mode>", description: "case (default): reject a candidate that fails any case the best passes. count: compare failure counts only. Fixed per store."},
+    {name: "retention", kind: "string", value: "<mode>", description: "case (default): refuse a repair that breaks anything the best version did right. count: compare only the number of failures. Fixed for each store."},
   ],
   examples: ["guard accept review/date/good --store ../date-guard"],
   async run(flags, ctx) {

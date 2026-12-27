@@ -55,18 +55,18 @@ function service<T>(ctx: CommandContext, name: string, fallback: () => T): T {
 
 export const portCommand: CommandSpec = {
   name: PORT_COMMAND,
-  summary: "port one Unit with the LLM and gate it: plan, record, port, replay, fuzz, gate",
+  summary: "let a model rewrite one function, then check it",
   usesLlm: true,
   flags: [
-    { name: "pair", kind: "string", value: "<source->target>", description: 'Language_Pair, as `pairs` lists it, e.g. "typescript->go".', required: true },
-    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "Unit: source file relative to --repo plus symbol, or a symbol name that matches one Unit.", required: true },
-    { name: "port-dir", kind: "path", value: "<dir>", description: "Destination port directory; only read. The patch at verdict parity applies to it.", required: true },
-    { name: "repo", kind: "dir", value: "<dir>", description: "Source checkout root; only read. Default: the current directory." },
-    { name: "config", kind: "file", value: "<file>", description: "Run configuration JSON (Pinned_Environment, caseBudget, fuzzSeed, floatTolerance, messageMatching). Default: built-in defaults." },
-    { name: "seed", kind: "int", value: "<n>", description: "Fuzzer seed, 0 to 4294967295; overrides the run configuration." },
-    { name: "budget", kind: "int", value: "<n>", description: "Random Fuzzer Cases, 0 to 100000; overrides the run configuration." },
-    { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the run directory (Audit_Log and sandbox output). Default: ~/.{cli}/runs." },
-    { name: "approve", kind: "boolean", description: "Approve the run's writes into its sandbox output directory (trace, port, reports, patch)." },
+    { name: "pair", kind: "string", value: "<source->target>", description: 'The two languages, as `pairs` lists them, e.g. "typescript->go".', required: true },
+    { name: "unit", kind: "string", value: "<file>#<symbol>", description: "The function: its file below --repo and its name, or only the name when one function has it.", required: true },
+    { name: "port-dir", kind: "path", value: "<dir>", description: "Folder for the port; only read. The patch of a port that passes fits this folder.", required: true },
+    { name: "repo", kind: "dir", value: "<dir>", description: "Folder of the original; only read. Default: this folder." },
+    { name: "config", kind: "file", value: "<file>", description: "Settings file (JSON): clock, time zone, number of inputs, tolerance for numbers, how error texts are matched. Default: the built-in values." },
+    { name: "seed", kind: "int", value: "<n>", description: "Another number gives other random inputs, 0 to 4294967295. It wins over the settings file." },
+    { name: "budget", kind: "int", value: "<n>", description: "How many random inputs, 0 to 100000. It wins over the settings file." },
+    { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: ~/.{cli}/runs." },
+    { name: "approve", kind: "boolean", description: "Allow the run: it executes the original and the port on this computer and writes the port, the reports and a patch." },
   ],
   examples: [
     'port --pair "typescript->go" --unit addDays --port-dir port --approve',

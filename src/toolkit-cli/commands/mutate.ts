@@ -8,18 +8,18 @@ import { boundedSummary } from "./app.js";
 
 export const mutateCommand: CommandSpec = {
   name: "mutate",
-  summary: "plant small changes in a copy of a passing candidate and list the ones the gate still passes; exit 0 every mutant killed, 1 a mutant survived, 3 incomplete",
+  summary: "plant small mistakes in a copy of a passing port and name those that the check misses; exit 0 all found, 1 one was missed, 3 incomplete",
   usesLlm: false,
   flags: [
-    { name: "candidate", kind: "dir", value: "<dir>", description: "Candidate that passes the gate. Only a temporary copy is changed.", required: true, example: "--candidate port" },
-    { name: "contract", kind: "file", value: "<file>", description: "Check mutants with `rewa check` against this Contract (a one-unit check writes it into its run directory as contract.json).", example: "--contract runs/check-ID/contract.json" },
-    { name: "suite", kind: "string", value: "<id>", description: "Check mutants with `rewa review` on this bundled suite instead: date, escape, integer or float.", example: "--suite escape" },
+    { name: "candidate", kind: "dir", value: "<dir>", description: "Folder of a port that passes. Only a copy is changed.", required: true, example: "--candidate port" },
+    { name: "contract", kind: "file", value: "<file>", description: "Check each mistake with `rewa check` and this contract. A check of one function writes it into its run folder as contract.json.", example: "--contract runs/check-ID/contract.json" },
+    { name: "suite", kind: "string", value: "<id>", description: "Check each mistake with `rewa review` and this bundled example instead: date, escape, integer or float.", example: "--suite escape" },
     { name: "target", kind: "string", value: "<language>", description: "Review target with --suite: go (default), rust, python or cargo.", example: "--target python" },
     { name: "member", kind: "string", value: "<name>", description: "Cargo workspace package name with --suite.", example: "--member frontend" },
     { name: "challenge", kind: "file", value: "<file>", description: "Reviewer challenge file with --suite.", example: "--challenge review/more.json" },
     { name: "limit", kind: "int", value: "<n>", description: `Mutants to try, 1 to ${MAX_LIMIT}. Default ${DEFAULT_LIMIT}.`, example: "--limit 10" },
     { name: "seed", kind: "int", value: "<n>", description: `Seed of the site selection. Default ${DEFAULT_SEED}.`, example: "--seed 1" },
-    { name: "timeout", kind: "int", value: "<seconds>", description: `Time for all mutants together. Default ${DEFAULT_TIMEOUT_S}.`, example: "--timeout 300" },
+    { name: "timeout", kind: "int", value: "<seconds>", description: `Seconds for all mistakes together. Default ${DEFAULT_TIMEOUT_S}.`, example: "--timeout 300" },
     { name: "json", kind: "boolean", description: "Print one rewa.mutate/1 JSON document; progress goes to stderr." },
   ],
   examples: ["mutate --candidate port --suite escape", "mutate --candidate ts-port --contract runs/check-ID/contract.json --limit 10 --json"],

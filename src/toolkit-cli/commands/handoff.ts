@@ -11,9 +11,9 @@ function read(file: string, limit: number) {
 
 export const handoffCommand: CommandSpec = {
   name:"handoff", usesLlm:false,
-  summary:"preview a Go tier rule from reconstructed C# without executing it",
+  summary:"read one rule from recovered C# code and write it in Go, without running it",
   flags:[
-    {name:"source",kind:"path",required:true,value:"<file>",description:"Recovered.cs tier template.",example:"--source examples/recovered/Recovered.cs"},
+    {name:"source",kind:"path",required:true,value:"<file>",description:"The recovered C# file (.cs).",example:"--source examples/recovered/Recovered.cs"},
     {name:"observations",kind:"file",value:"<file>",description:"Compare measured original, reconstruction and target rows.",example:"--observations rows.json"},
     {name:"evidence",kind:"path",value:"<file>",description:"Optional analysis JSON, up to 64 KiB.",example:"--evidence result.json"},
   ],

@@ -1,4 +1,4 @@
-// `init`: write the run configuration file with Pinned_Environment defaults
+// `init`: write a settings file with the built-in values
 // (task 20.2; Requirements 18.3, 18.7, 18.8).
 //
 // Writes exactly one file, with node:fs, and nothing else: no Sandbox, no
@@ -31,7 +31,7 @@ export function defaultRunConfig(): Record<string, unknown> {
 
 export const initCommand: CommandSpec = {
   name: INIT_COMMAND,
-  summary: "write the run configuration file with Pinned_Environment defaults",
+  summary: "write a settings file with the built-in values",
   usesLlm: false,
   flags: [
     {
@@ -41,7 +41,7 @@ export const initCommand: CommandSpec = {
       description: "Run configuration file to write. Default: {cli}.config.json in the current directory.",
       example: "--path {cli}.config.json",
     },
-    { name: "approve", kind: "boolean", description: "Overwrite an existing run configuration file.", example: "--approve" },
+    { name: "approve", kind: "boolean", description: "Replace a settings file that exists.", example: "--approve" },
   ],
   examples: ["init", "init --path my.config.json --approve"],
   async run(flags, ctx) {

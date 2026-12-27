@@ -59,7 +59,7 @@ const jsonFlag = { name: "json", kind: "boolean", description: "Print one JSON d
 
 export const appRecordCommand: CommandSpec = {
   name: "app record",
-  summary: "run a command-line source twice per case and record exit code, output and file effects; exit 0 recorded, 3 unstable or refused",
+  summary: "run the original program twice for each case and keep its exit code, output and files; exit 0 recorded, 3 unstable or refused",
   usesLlm: false,
   flags: [
     configFlag,
@@ -88,12 +88,12 @@ export const appRecordCommand: CommandSpec = {
 
 export const appReplayCommand: CommandSpec = {
   name: "app replay",
-  summary: "build the candidate once, run it on every recorded case and compare exit code, output and file effects; exit 0 passed, 1 failed, 3 incomplete",
+  summary: "build the port, run it on every recorded case and compare exit code, output and files; exit 0 passed, 1 failed, 3 incomplete",
   usesLlm: false,
   flags: [
     configFlag,
     { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from app record. Default: .rewa/app-record next to the configuration.", example: "--recorded .rewa/app-record" },
-    { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the run directory. Default: runs/ under the working directory.", example: "--runs-dir runs" },
+    { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: runs/ in this folder.", example: "--runs-dir runs" },
     { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
     { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
     jsonFlag,
@@ -135,7 +135,7 @@ export const appReplayCommand: CommandSpec = {
 
 export const appVerifyCommand: CommandSpec = {
   name: "app verify",
-  summary: "recompute every digest of an app receipt and replay a pass again; exit 0 passed, 1 failed, 3 incomplete, 4 invalid",
+  summary: "check the receipt of app replay: every file is unchanged, and the port passes again; exit 0 passed, 1 failed, 3 incomplete, 4 invalid",
   usesLlm: false,
   flags: [
     { name: "receipt", kind: "file", value: "<file>", description: "rewa.app-receipt/1 file written by app replay.", required: true, example: "--receipt runs/app-ID/receipt.json" },
@@ -159,12 +159,12 @@ export const appVerifyCommand: CommandSpec = {
 
 export const appDriftCommand: CommandSpec = {
   name: "app drift",
-  summary: "run the source and the candidate on every recorded case and list the cases whose answers changed since recording; exit 0 no drift, 1 drift, 3 incomplete",
+  summary: "run both programs on every recorded case and name the cases that changed since the recording; exit 0 no drift, 1 drift, 3 incomplete",
   usesLlm: false,
   flags: [
     configFlag,
     { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from app record. Default: .rewa/app-record next to the configuration.", example: "--recorded .rewa/app-record" },
-    { name: "source-only", kind: "boolean", description: "Run only the source, not the candidate." },
+    { name: "source-only", kind: "boolean", description: "Run only the original." },
     jsonFlag,
   ],
   examples: ["app drift --config rewa.app.json", "app drift --config rewa.app.json --source-only --json"],

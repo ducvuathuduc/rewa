@@ -92,7 +92,7 @@ export async function resolveUnit(pair: AdapterPair, repoRoot: string, text: str
   requireListing(source, approved);
   const units = (await source.discoverUnits(repoRoot)).filter((u) => u.symbol === text);
   if (units.length === 1) return units[0];
-  if (units.length === 0) throw new CliStop(EXIT_USAGE, `no Unit named ${JSON.stringify(text)} in ${repoRoot}; pass --unit "<file>#<symbol>"`);
+  if (units.length === 0) throw new CliStop(EXIT_USAGE, `no function named ${JSON.stringify(text)} in ${repoRoot}; pass --unit "<file>#<symbol>"`);
   throw new CliStop(EXIT_USAGE, `${units.length} Units are named ${JSON.stringify(text)}: ${units.map(unitId).join(", ")}; pass --unit "<file>#<symbol>"`);
 }
 

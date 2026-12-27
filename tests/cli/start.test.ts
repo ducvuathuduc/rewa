@@ -21,12 +21,12 @@ describe("rewa alone", () => {
     const r = await rewa();
     expect(r).toMatchObject({ code: 0, err: "" });
     expect(r.out).toBe(startScreen((_, t) => t));
-    expect(r.out.split("\n")).toHaveLength(11);
+    expect(r.out.split("\n")).toHaveLength(14);
   });
 
   it("names only commands and flags that exist", () => {
-    const lines = startScreen((_, t) => t).split("\n").filter((l) => /^ {2}rewa (plan|gate|app|web)/.test(l));
-    expect(lines).toHaveLength(4);
+    const lines = startScreen((_, t) => t).split("\n").filter((l) => /^ {2}rewa (rewrite|plan|gate|app|http|web|measure)/.test(l));
+    expect(lines).toHaveLength(7);
     for (const line of lines) {
       const argv = line.trim().split(/ {2,}/)[0]!.replaceAll('"', "").split(" ").slice(1);
       const found = findCommand(REWA_COMMANDS, argv)!;
@@ -40,7 +40,7 @@ describe("rewa --help", () => {
   it("lists every command once, by task", async () => {
     const { code, out } = await rewa("--help");
     expect(code).toBe(0);
-    const at = ["Port and check", "Apps and web", "Receipts and contracts", "Setup", "Other"].map((t) => out.indexOf(`\n${t}\n`));
+    const at = ["Rewrite a project", "Functions and libraries", "Programs, servers and web pages", "Receipts and contracts", "Setup", "Other"].map((t) => out.indexOf(`\n${t}\n`));
     expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
     for (const name of [...REWA_COMMANDS.map((c) => c.name), "mcp"]) expect(out.split("\n").filter((l) => l.startsWith(`  ${name} `)), name).toHaveLength(1);
   });

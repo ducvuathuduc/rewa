@@ -40,14 +40,14 @@ export function pairTable(registry: DefaultRegistry): string {
 
 export const pairsCommand: CommandSpec = {
   name: PAIRS_COMMAND,
-  summary: "list the registered Language_Pairs, or print a pair's Type_Map and Error_Map",
+  summary: "show the languages REWA compares, or the types and errors of one pair",
   usesLlm: false,
   flags: [
     {
       name: "pair",
       kind: "string",
       value: "<source->target>",
-      description: 'Language_Pair whose Type_Map and Error_Map to print, e.g. "typescript->go". Default: list every registered pair.',
+      description: 'Two languages whose types and errors to print, e.g. "typescript->go". Default: show all languages.',
       example: '--pair "typescript->go"',
     },
   ],

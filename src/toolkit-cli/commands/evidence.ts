@@ -72,14 +72,14 @@ function findRun(runsDir: string, id: string): { dir: string; groups: Groups } |
 
 export const evidenceCommand: CommandSpec = {
   name: "evidence show",
-  summary: "print the differing calls of one Witness group from a check run, five at a time",
+  summary: "print the calls behind one difference, five at a time",
   usesLlm: false,
   positional: "id",
   flags: [
-    { name: "id", kind: "string", value: "<evidence-id>", description: "Evidence ID from a Check_Result, e.g. ev:date-fns.isValid.ts-go:ISVALID-RANGE-001:g1.", required: true, example: "--id ev:date-fns.isValid.ts-go:ISVALID-RANGE-001:g1" },
+    { name: "id", kind: "string", value: "<evidence-id>", description: "The id of the difference from the result of check, e.g. ev:date-fns.isValid.ts-go:ISVALID-RANGE-001:g1.", required: true, example: "--id ev:date-fns.isValid.ts-go:ISVALID-RANGE-001:g1" },
     { name: "page", kind: "int", value: "<n>", description: "1-based page. Default: 1.", example: "--page 1" },
     { name: "page-size", kind: "int", value: "<n>", description: `Cases per page, 1 to ${MAX_PAGE_SIZE}. Default: ${PAGE_SIZE}.`, example: "--page-size 20" },
-    { name: "run", kind: "dir", value: "<dir>", description: "Check run directory. Default: the newest run under runs/ that holds the ID.", example: "--run runs/<run>" },
+    { name: "run", kind: "dir", value: "<dir>", description: "Folder of the check run. Default: the newest run in runs/ that has the id.", example: "--run runs/<run>" },
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Where to look for runs. Default: runs/ under the working directory.", example: "--runs-dir runs" },
     { name: "json", kind: "boolean", description: "Print the page as JSON with every value whole." },
   ],

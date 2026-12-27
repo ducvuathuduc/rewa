@@ -7,9 +7,7 @@ const argv = process.argv.slice(2);
 if (argv.length === 0) {
   const { startHome } = await import("./tui/start.js");
   const { HOME_COMMANDS } = await import("./tui/table.js");
-  // These have a screen already; their commands follow.
-  const later = new Set(["rewrite", "status", "http", "measure"]);
-  process.exitCode = await startHome(HOME_COMMANDS.filter((c) => !later.has(c.name)));
+  process.exitCode = await startHome(HOME_COMMANDS);
 } else if (argv[0] === "mcp") {
   const { main } = await import("./mcp/main.js");
   process.exitCode = await main(argv.slice(1));

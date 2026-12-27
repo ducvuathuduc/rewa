@@ -29,8 +29,8 @@ const ALLOWED_WRITES: Record<string, Record<string, string[]>> = {
 };
 
 describe("workflows", () => {
-  it("includes ci, pages, rattle and release", () => {
-    expect(files.sort()).toEqual(["ci.yml", "pages.yml", "rattle.yml", "release.yml"]);
+  it("includes ci, macos, pages, rattle and release", () => {
+    expect(files.sort()).toEqual(["ci.yml", "macos.yml", "pages.yml", "rattle.yml", "release.yml"]);
   });
 
   it.each(files)("%s pins every action to a 40-hex commit SHA", (f) => {
@@ -48,9 +48,17 @@ describe("workflows", () => {
     }
   });
 
-  it("ci runs the repo checks on three OSes and requires the toolchains in the test step", () => {
+  it("macos runs the same jobs as ci once a day and by hand, so that a missing machine makes no pull request red", () => {
+    const [ci, mac] = [load("ci.yml"), load("macos.yml")];
+    const steps = (jobs: typeof ci.jobs) => Object.entries(jobs).map(([name, j]) => [name, { ...j, strategy: { ...j.strategy, matrix: { ...j.strategy?.matrix, os: [] } } }]);
+    expect(steps(mac.jobs)).toEqual(steps(ci.jobs));
+    for (const j of Object.values(mac.jobs)) expect(j.strategy?.matrix?.os).toEqual(["macos-latest"]);
+    expect(Object.keys(mac.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+  });
+
+  it("ci runs the repo checks on two systems and requires the toolchains in the test step", () => {
     const { test: tests, package: job } = load("ci.yml").jobs;
-    for (const j of [tests, job]) expect(j.strategy?.matrix?.os).toEqual(["ubuntu-latest", "windows-latest", "macos-latest"]);
+    for (const j of [tests, job]) expect(j.strategy?.matrix?.os).toEqual(["ubuntu-latest", "windows-latest"]);
     for (const check of ["catalog-check", "claim-check", "readme-check", "bench-leak-check", "hygiene-check"]) {
       expect(runs(job), check).toContain(`npm run ${check}`);
     }

@@ -1,0 +1,653 @@
+// Values that change from run to run: ids, dates, tokens, durations.
+//
+// REWA runs the original more than once. Text that is not the same in all runs
+// is cut into parts; the parts that stay must be in the port as they are, and
+// a part that changes must be of the same kind: a UUID for a UUID, a date in
+// the same form for a date. So "Post 8f3a21 created at 10:00:01" still checks
+// the words, and no id of the port is ever called a difference.
+
+import { type Json, JsonNumber, JsonObject, jsonText, jsonType, parseJson } from "./json.js";
+
+/** When a run began and when the request left, in epoch milliseconds. */
+export interface Moment {
+  start: number;
+  at: number;
+}
+
+export interface Kind {
+  /** What the summary calls it: "a UUID". */
+  words: string;
+  /** Undefined when a client would take `v` for a value of this kind, otherwise what is wrong with it. */
+  wrong(v: string, m: Moment): string | undefined;
+  /**
+   * The value names one thing, so a repeated value has to be repeated: always
+   * for an id, and for a time when this many milliseconds lie between the two
+   * requests. Absent when two equal values may be chance.
+   */
+  repeats?: number;
+}
+
+const instead = (words: string): string => `the original sends ${words} here`;
+const kind = (words: string, fits: (v: string) => boolean, repeats?: number): Kind => ({ words, wrong: (v) => (fits(v) ? undefined : instead(words)), ...(repeats === undefined ? {} : { repeats }) });
+
+// ---------------------------------------------------------------------------
+// Times
+
+const MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec";
+const DAYS = "Mon|Tue|Wed|Thu|Fri|Sat|Sun";
+const ISO_TIME = /^(\d{4})-(\d{2})-(\d{2})(?:([T ])(\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+const CLOCK = /^\d{1,2}:\d{2}:\d{2}(?:[.,](\d+))?( ?[AP]M)?$/;
+const NAMED_DATE = new RegExp(`^(?:${DAYS}),? .*\\d{2}:\\d{2}:\\d{2}|^\\d{1,2}/\\d{1,2}/\\d{4}`);
+const DAY = 86_400_000;
+
+interface Time {
+  /** The way it is written; another form is another text to a client that reads it. */
+  form: string;
+  /** Epoch milliseconds, read as UTC when the text names no zone; absent for a time without a date. */
+  ms?: number;
+  /** The text names no zone, so it may be local time. */
+  zoneless?: true;
+  /** Smallest step of the form, in milliseconds. */
+  step: number;
+}
+
+/** Fractions of a second drop their last zeros in some languages, so only thousandths and finer count as two forms. */
+const fraction = (digits: string | undefined): string => (digits === undefined ? "" : digits.length <= 3 ? ".mmm" : ".mmmmmm");
+
+function timeOf(s: string): Time | undefined {
+  if (s.length > 80 || !/\d/.test(s)) return undefined;
+  const iso = ISO_TIME.exec(s);
+  if (iso !== null) {
+    const [, year, month, day, sep, hour, minute, second, part, zone] = iso;
+    if (Number(month) < 1 || Number(month) > 12 || Number(day) < 1 || Number(day) > 31 || Number(hour ?? 0) > 24) return undefined;
+    const offset = zone === undefined || zone === "Z" ? 0 : (zone[0] === "-" ? -1 : 1) * (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2)));
+    const ms = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour ?? 0), Number(minute ?? 0) - offset, Number(second ?? 0), Number((part ?? "0").slice(0, 3).padEnd(3, "0")));
+    if (sep === undefined) return { form: "yyyy-mm-dd", ms, step: DAY };
+    const zoneForm = zone === undefined || zone === "Z" ? (zone ?? "") : zone.includes(":") ? "+hh:mm" : "+hhmm";
+    return { form: `yyyy-mm-dd${sep}hh:mm${second === undefined ? "" : ":ss"}${fraction(part)}${zoneForm}`, ms, step: second === undefined ? 60_000 : part === undefined ? 1_000 : 1, ...(zone === undefined ? { zoneless: true } : {}) };
+  }
+  const clock = CLOCK.exec(s);
+  if (clock !== null) return { form: `hh:mm:ss${fraction(clock[1])}${clock[2] === undefined ? "" : " AM/PM"}`, step: 1_000 };
+  if (!NAMED_DATE.test(s)) return undefined;
+  const zoneless = !/\b(?:GMT|UTC|Z)\b|[+-]\d{2}:?\d{2}\b/.test(s);
+  const ms = Date.parse(`${s.replace(/^(\w{3}, \d{2})-(\w{3})-/, "$1 $2 ").replace(/^(\w{3} \w{3} [ \d]\d) (\d{2}:\d{2}:\d{2})(?: [A-Z]+)? (\d{4})$/, "$1 $3 $2")}${zoneless ? " UTC" : ""}`);
+  if (Number.isNaN(ms)) return undefined;
+  // The form is the text without its own names and digits; 1/2/2026 and 12/27/2026 are one form.
+  const form = s.replace(new RegExp(`\\b(?:${DAYS})\\b`, "g"), "Day").replace(new RegExp(`\\b(?:${MONTHS})\\b`, "g"), "Mon").replace(/\(.*\)/, "(zone)").replace(/[+-]\d{4}/, "+hhmm").replace(/\d+/g, (d) => (d.length > 2 ? "9999" : "9"));
+  return { form, ms, step: 1_000, ...(zoneless ? { zoneless } : {}) };
+}
+
+/** How far the clock on the wall is ahead of UTC on this computer. */
+const localOffset = (at: number): number => -new Date(at).getTimezoneOffset() * 60_000;
+
+const UNITS: readonly [string, number][] = [["seconds", 1e3], ["milliseconds", 1], ["microseconds", 1e-3], ["nanoseconds", 1e-6]];
+
+/** A number that is a time around now: its unit, and epoch milliseconds. */
+function epochOf(s: string, at: number): Time | undefined {
+  if (!/^\d{10,19}(?:\.\d+)?$/.test(s)) return undefined;
+  for (const [unit, factor] of UNITS) {
+    const ms = Number(s) * factor;
+    if (Math.abs(ms - at) < 3 * 365 * DAY) return { form: `${unit}${s.includes(".") ? " with a fraction" : ""}`, ms, step: Math.max(1, factor) };
+  }
+  return undefined;
+}
+
+/** What a slower or a faster computer may add to a time. */
+const SLACK_MS = 5_000;
+
+const span = (ms: number): string => {
+  const s = Math.abs(ms) / 1000;
+  const n = (v: number, word: string): string => `${v} ${word}${v === 1 ? "" : "s"}`;
+  return s < 90 ? n(Math.round(s), "second") : s < 5_400 ? n(Math.round(s / 60), "minute") : s < 129_600 ? n(Math.round(s / 360) / 10, "hour") : n(Math.round(s / 86_400), "day");
+};
+const fromRequest = (ms: number, near: number): string => (Math.abs(ms) <= near ? "at the time of the request" : `${span(ms)} ${ms < 0 ? "before" : "after"} the request`);
+
+/** How far a time lies from its request, when all runs agree on it: "1 hour later" is checked, a random date is not. */
+function timeKind(times: readonly Time[], samples: readonly string[], moments: readonly Moment[], read: (v: string, m: Moment) => Time | undefined, epoch: boolean): Kind | undefined {
+  const forms = new Set(times.map((t) => t.form));
+  const offsets = times.flatMap((t, i) => (t.ms === undefined ? [] : [t.ms - moments[i]!.at]));
+  const [low, high] = [Math.min(...offsets), Math.max(...offsets)];
+  const spent = Math.max(...moments.map((m) => m.at - m.start));
+  const step = Math.max(...times.map((t) => t.step));
+  const near = spent + step + SLACK_MS;
+  const tied = offsets.length > 0 && high - low <= near;
+  const wall = times.every((t) => t.zoneless) ? localOffset(moments[0]!.at) : 0;
+  // An id that grows with the time runs at a speed of its own.
+  if (epoch && !tied) return undefined;
+  const far = !tied || Math.abs(low) <= near ? "" : wall !== 0 && Math.abs(low - wall) <= near ? " in local time" : `, ${fromRequest(low, near)}`;
+  const words = `${epoch ? `a time in ${times[0]!.form}` : `a ${times[0]!.ms === undefined ? "time" : "date"} such as ${samples[0]}`}${far}`;
+  return {
+    words,
+    ...(times[0]!.ms === undefined ? {} : { repeats: step + 5 }),
+    wrong: (v, m) => {
+      const t = read(v, m);
+      if (t === undefined || !forms.has(t.form)) return instead(words);
+      if (!tied || t.ms === undefined) return undefined;
+      const off = t.ms - m.at;
+      if (off >= low - (m.at - m.start) - step - SLACK_MS && off <= high + near) return undefined;
+      const local = wall === 0 || Math.abs(Math.abs(off - low) - Math.abs(wall)) > near ? "" : off - low > 0 === wall > 0 ? ": the port writes local time, the original UTC" : ": the original writes local time, the port UTC";
+      return `the time is ${fromRequest(off, near)}, in the original it is ${fromRequest(low, near)}${local}`;
+    },
+  };
+}
+
+/** True for a time that lies inside its own run: the original read its clock, even when two quick runs show the same second. */
+export function isClock(s: string, m: Moment): boolean {
+  const t = timeOf(s) ?? epochOf(s, m.at);
+  if (t?.ms === undefined || t.step > 1_000) return false;
+  const { ms } = t;
+  return [0, ...(t.zoneless ? [localOffset(m.at)] : [])].some((ahead) => ms - ahead >= m.start - 2_000 && ms - ahead <= m.at + 10_000);
+}
+
+// ---------------------------------------------------------------------------
+// Kinds of one part
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const HEX = /^[0-9a-f]+$/i;
+const BCRYPT = /^\$2[abxy]?\$(\d\d)\$[./A-Za-z0-9]{53}$/;
+/** Lengths of random bytes, object ids and digests written in hex; such text never changes its length. */
+const HEX_SIZES = new Set([16, 20, 24, 32, 40, 48, 56, 64, 96, 128]);
+const AMOUNT = /^\d+(?:\.\d+)?(\p{L}*|%)$/u;
+const WHOLE = /^-?\d+$/;
+
+const range = (samples: readonly string[]): string => {
+  const sizes = samples.map((s) => s.length);
+  const [low, high] = [Math.min(...sizes), Math.max(...sizes)];
+  return low === high ? String(low) : `${low} to ${high}`;
+};
+
+type Around = Pick<TextInput, "moments" | "links" | "place">;
+
+/** The kind of a part that is one word, number, date or token in every run. */
+function kindOf(samples: readonly string[], o: Around): Kind {
+  const { moments } = o;
+  const claims = samples.map(claimsOf);
+  if (claims.every((c) => c !== undefined)) return { words: "a JSON web token", wrong: (v, m) => wrongToken(claims, v, { ...o, samples, port: v, portMoment: m }) };
+  const times = samples.map(timeOf);
+  if (times.every((t) => t !== undefined)) return timeKind(times, samples, moments, timeOf, false)!;
+  const time = epochKind(samples, moments);
+  if (time !== undefined) return time;
+  if (samples.every((s) => UUID.test(s))) return kind("a UUID", (v) => UUID.test(v), 0);
+  // PHP writes $2y$, most others $2a$ or $2b$: one algorithm, and each one reads the others.
+  const cost = BCRYPT.exec(samples[0]!)?.[1];
+  if (cost !== undefined && samples.every((s) => BCRYPT.exec(s)?.[1] === cost)) return kind(`a bcrypt hash of cost ${Number(cost)}`, (v) => BCRYPT.exec(v)?.[1] === cost);
+
+  const unit = AMOUNT.exec(samples[0]!)?.[1];
+  if (unit !== undefined && samples.every((s) => AMOUNT.exec(s)?.[1] === unit)) {
+    if (unit === "" && samples.every((s) => s.length >= 6 && WHOLE.test(s))) return kind("a whole number", (v) => WHOLE.test(v), 0);
+    return kind(unit === "" ? "a number" : `a number of ${unit}`, (v) => AMOUNT.exec(v)?.[1] === unit);
+  }
+  const size = samples[0]!.length;
+  if (HEX_SIZES.has(size) && samples.every((s) => s.length === size && HEX.test(s))) return kind(`${size} hex digits`, (v) => v.length === size && HEX.test(v), 0);
+  return joinedKind(samples, o) ?? tokenKind(samples);
+}
+
+/** Random text: about as long, and with the letters and signs that the original uses. */
+function tokenKind(samples: readonly string[]): Kind {
+  const all = samples.join("");
+  if (samples.every((s) => s.length < 16 && !(/\d/.test(s) && /\p{L}/u.test(s)))) return kind("a word", (v) => v !== "" && !/\s/.test(v));
+  const sizes = samples.map((s) => s.length);
+  const [low, high] = [Math.min(...sizes), Math.max(...sizes)];
+  const slack = 2 + 2 * (high - low);
+  // Base64 for URLs has - and _ where the common form has + and /. Two short samples may show neither.
+  const mixed = /[A-Z]/.test(all) && /[a-z]/.test(all);
+  const forUrl = !/[^\w.~-]/.test(all) && (/[-_]/.test(all) || (!mixed && all.length >= 20));
+  const plain = /[+/]/.test(all) && !/[-_]/.test(all);
+  const words = `text of ${range(samples)} characters`;
+  return {
+    words,
+    ...(low >= 6 ? { repeats: 0 } : {}),
+    wrong: (v) => {
+      if (v.length < Math.max(1, low - slack) || v.length > high + slack || /\s/.test(v)) return instead(words);
+      if (forUrl && /[^\w.~-]/.test(v)) return "the original sends only letters, digits and signs here that a URL can hold as they are";
+      return plain && /[-_]/.test(v) ? "the original sends plain base64 with + and / here, not the form for URLs" : undefined;
+    },
+  };
+}
+
+/** `post-8f3a`, `cus_9s6X` or `item42`: what stays the same around the changing part is still checked. */
+function joinedKind(samples: readonly string[], o: Around): Kind | undefined {
+  const split = (s: string): string[] => s.split(/([-_.])/);
+  const parts = samples.map(split);
+  const first = parts[0]!;
+  const n = first.length;
+  const same = first.map((x, i) => parts.every((p) => p.length === n && p[i] === x));
+  // Two random texts share one letter by chance, and two of them hardly ever.
+  if (n > 1 && same.every((s, i) => i % 2 === 0 || s) && same.some((s, i) => i % 2 === 0 && s && first[i]!.length > 1)) {
+    const kinds = first.map((_, i) => (same[i] ? undefined : kindOf(parts.map((p) => p[i]!), o)));
+    return around(first.map((x, i) => (same[i] ? x : "...")).join(""), kinds.flatMap((k) => k ?? []), (v, m) => {
+      const p = split(v);
+      if (p.length !== n || p.some((x, i) => same[i] && x !== first[i])) return "";
+      return p.map((x, i) => kinds[i]?.wrong(x, m)).find((w) => w !== undefined);
+    });
+  }
+  // The changing part holds such signs itself: only the words before and after it stay.
+  const words = (s: string): string => (/[\p{L}\p{N}]{2}/u.test(s) ? s : "");
+  const head = words(commonStart(samples).match(/^(?:.*[-_.]|\p{L}{3,}(?=\d*$))/u)?.[0] ?? "");
+  const rest = samples.map((s) => s.slice(head.length));
+  const tail = words(reverse(commonStart(rest.map(reverse)).match(/^.*[-_.]/)?.[0] ?? ""));
+  const middle = rest.map((s) => s.slice(0, s.length - tail.length));
+  if (head + tail === "" || middle.includes("")) return undefined;
+  const inner = kindOf(middle, o);
+  return around(`${head}...${tail}`, [inner], (v, m) => (v.length > head.length + tail.length && v.startsWith(head) && v.endsWith(tail) ? inner.wrong(v.slice(head.length, v.length - tail.length), m) : ""));
+}
+
+function around(form: string, inner: readonly Kind[], wrong: (v: string, m: Moment) => string | undefined): Kind {
+  const words = `${form} with ${[...new Set(inner.map((k) => k.words))].join(" and ")}`;
+  return { words, ...(inner.some((k) => k.repeats === 0) ? { repeats: 0 } : {}), wrong: (v, m) => (wrong(v, m) === undefined ? undefined : wrong(v, m) || instead(words)) };
+}
+
+const reverse = (s: string): string => [...s].reverse().join("");
+
+function commonStart(samples: readonly string[]): string {
+  const [a, ...rest] = samples as [string];
+  let n = 0;
+  while (n < a.length && rest.every((s: string) => s[n] === a[n])) n++;
+  return a.slice(0, n);
+}
+
+function epochKind(samples: readonly string[], moments: readonly Moment[]): Kind | undefined {
+  const epochs = samples.map((s, i) => epochOf(s, moments[i]!.at));
+  return epochs.every((t) => t !== undefined) ? timeKind(epochs, samples, moments, (v, m) => epochOf(v, m.at), true) : undefined;
+}
+
+/** The kind of a JSON number; values that are whole in every run stay whole. */
+export function numberKind(samples: readonly string[], moments: readonly Moment[]): Kind {
+  const time = epochKind(samples, moments);
+  if (time !== undefined) return time;
+  if (!samples.every((s) => WHOLE.test(s))) return kind("a number", () => true);
+  return kind("a whole number", (v) => WHOLE.test(v), samples.every((s) => s.length >= 6) ? 0 : undefined);
+}
+
+// ---------------------------------------------------------------------------
+// JSON web tokens
+
+const JWT = /^eyJ[\w-]*\.[\w-]+\.[\w-]*$/;
+
+/** The readable parts of a token, `header.alg` and `sub` as they stand in it. */
+function claimsOf(token: string): Map<string, Json> | undefined {
+  if (!JWT.test(token)) return undefined;
+  const out = new Map<string, Json>();
+  try {
+    for (const [i, part] of token.split(".").slice(0, 2).entries()) {
+      const v = parseJson(Buffer.from(part, "base64url").toString("utf8"));
+      if (!(v instanceof JsonObject)) return undefined;
+      for (const [k, x] of v.map) out.set(i === 0 ? `header.${k}` : k, x);
+    }
+  } catch {
+    return undefined;
+  }
+  return out;
+}
+
+/** Compares what a client can read in a token; the signature only has to be there. */
+function wrongToken(samples: readonly Map<string, Json>[], port: string, o: TextInput): string | undefined {
+  const claims = claimsOf(port);
+  if (claims === undefined) return instead("a JSON web token");
+  for (const k of new Set(samples.flatMap((s) => [...s.keys()]))) {
+    const values = samples.map((s) => s.get(k));
+    if (!values.every((v) => v !== undefined)) continue;
+    const v = claims.get(k);
+    if (v === undefined) return `the token has no ${k}`;
+    if (jsonType(v) !== jsonType(values[0]!)) return `${k} in the token is ${jsonText(v)}, in the original it is ${jsonText(values[0]!)}`;
+    const texts = values.map((x) => (typeof x === "string" ? x : jsonText(x)));
+    const text = typeof v === "string" ? v : jsonText(v);
+    const place = `${k} in the token`;
+    const steady = texts.every((x) => x === texts[0]);
+    let why: string | undefined;
+    if (v instanceof JsonNumber && (!steady || texts.every((x, i) => isClock(x, o.moments[i]!)))) why = numberKind(texts, o.moments).wrong(text, o.portMoment);
+    else if (typeof v === "string") why = compareText({ ...o, samples: texts, port: text, place }).mismatch;
+    else if (steady && text !== texts[0]) why = "";
+    if (why !== undefined) return why === "" ? `${place} is ${text}, in the original it is ${texts[0]}` : `${place}: ${why}`;
+  }
+  const extra = [...claims.keys()].find((k) => !samples.some((s) => s.has(k)));
+  return extra === undefined ? undefined : `the token has ${extra}, which the original does not send`;
+}
+
+// ---------------------------------------------------------------------------
+// Parts of a text
+
+const PART = new RegExp(
+  [
+    "eyJ[\\w-]*\\.[\\w-]+\\.[\\w-]*",
+    "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?![\\p{L}\\p{N}_])",
+    "\\$2[abxy]?\\$\\d\\d\\$[./A-Za-z0-9]{53}",
+    `(?:${DAYS}), \\d{1,2}[ -](?:${MONTHS})[ -]\\d{2,4} \\d{2}:\\d{2}:\\d{2}(?: (?:GMT|UTC|[+-]\\d{4}))?`,
+    `(?:${DAYS}) (?:${MONTHS}) [ \\d]\\d (?:\\d{4} \\d{2}:\\d{2}:\\d{2}(?: GMT[+-]\\d{4}(?: \\([^)\\n]*\\))?)?|\\d{2}:\\d{2}:\\d{2}(?: [A-Z]{2,5})? \\d{4})`,
+    "\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:Z|[+-]\\d{2}:?\\d{2})?)?(?![\\w-])",
+    "\\d{1,2}/\\d{1,2}/\\d{4}(?:,? \\d{1,2}:\\d{2}(?::\\d{2})?(?: ?[AP]M)?)?(?![\\w-])",
+    "\\d{1,2}:\\d{2}:\\d{2}(?:[.,]\\d+)?(?: ?[AP]M)?(?![\\w-])",
+    "[\\p{L}\\p{N}_]+(?:[-.][\\p{L}\\p{N}_]+)*",
+    "\\s+",
+    "[^]",
+  ].join("|"),
+  "gu",
+);
+
+const partsOf = (s: string): string[] => s.match(PART) ?? [];
+const isWord = (p: string): boolean => /[\p{L}\p{N}]/u.test(p);
+
+/** One changing part in every run, or a stretch whose number of parts changes too. */
+interface Slot {
+  samples: string[];
+  open: boolean;
+}
+type Piece = string | Slot;
+
+const MAX_EDITS = 1_500;
+
+/** For each unit of `a` the unit of `b` it stands for, or -1: Myers' shortest edit script. */
+export function matchUnits(a: readonly string[], b: readonly string[]): Int32Array {
+  const to = new Int32Array(a.length).fill(-1);
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) to[head] = head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) {
+    to[a.length - 1 - tail] = b.length - 1 - tail;
+    tail++;
+  }
+  const n = a.length - head - tail;
+  const m = b.length - head - tail;
+  if (n === 0 || m === 0) return to;
+  const max = Math.min(n + m, MAX_EDITS);
+  const reach: Int32Array[] = [];
+  const at = new Int32Array(2 * max + 3);
+  const mid = max + 1;
+  for (let d = 0; d <= max; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && at[mid + k - 1]! < at[mid + k + 1]!) ? at[mid + k + 1]! : at[mid + k - 1]! + 1;
+      while (x < n && x - k < m && a[head + x] === b[head + x - k]) x++;
+      at[mid + k] = x;
+      if (x < n || x - k < m) continue;
+      for (let [i, j, e] = [n, m, d]; i > 0 || j > 0; e--) {
+        // Row e - 1 holds diagonals -e to e, the one of k at index k + e.
+        const row = e === 0 ? undefined : reach[e - 1];
+        const kk = i - j;
+        const down = row !== undefined && (kk === -e || (kk !== e && row[kk - 1 + e]! < row[kk + 1 + e]!));
+        const from = row === undefined ? 0 : down ? row[kk + 1 + e]! : row[kk - 1 + e]! + 1;
+        while (i > from) to[head + --i] = head + --j;
+        if (row === undefined) break;
+        if (down) j--;
+        else i--;
+      }
+      return to;
+    }
+    reach.push(at.slice(mid - d - 1, mid + d + 2));
+  }
+  return to; // Too different: only the common start and end stay.
+}
+
+/** Units that stay in all runs, and the stretches between them. */
+function pieces(runs: readonly (readonly string[])[], join: string): Piece[] {
+  const base = runs[0]!;
+  const n = base.length;
+  if (runs.every((r) => r.length === n)) {
+    const same = base.map((u, i) => runs.every((r) => r[i] === u));
+    if (same.filter((s) => !s).length <= Math.max(8, n / 2)) return base.map((u, i) => (same[i] ? u : { samples: runs.map((r) => r[i]!), open: false }));
+  }
+  const maps = runs.slice(1).map((r) => matchUnits(base, r));
+  const out: Piece[] = [];
+  let from = runs.map(() => 0);
+  const gap = (to: number[]): void => {
+    const cut = runs.map((r, i) => r.slice(from[i], to[i]));
+    if (cut.every((c) => c.length === 0)) return;
+    // The same number of units: each one changes for itself.
+    if (cut.every((c) => c.length === cut[0]!.length)) for (let k = 0; k < cut[0]!.length; k++) out.push(cut.every((c) => c[k] === cut[0]![k]) ? cut[0]![k]! : { samples: cut.map((c) => c[k]!), open: false });
+    else out.push({ samples: cut.map((c) => c.join(join)), open: true });
+  };
+  for (let i = 0; i < n; i++) {
+    if (maps.some((m) => m[i] === -1)) continue;
+    const here = [i, ...maps.map((m) => m[i]!)];
+    gap(here);
+    out.push(base[i]!);
+    from = here.map((x) => x + 1);
+  }
+  gap(runs.map((r) => r.length));
+  return out;
+}
+
+/** Whether changing texts of several parts are random letters, digits and signs, as base64 is. */
+function areTokens(samples: readonly string[]): boolean {
+  const all = samples.join("");
+  return samples.every((s) => s.length >= 12 && /^[\w+/-]+$/.test(s)) && /[A-Z]/.test(all) && /[a-z]/.test(all) && /\d/.test(all);
+}
+
+/** Base64 text falls apart at its + and /: changing parts with nothing but such signs between them are one token. */
+function joinTokens(list: readonly Piece[]): Piece[] {
+  const out: Piece[] = [];
+  const inToken = (p: Piece | undefined): boolean => (typeof p === "string" ? /^[+/]$/.test(p) : p !== undefined);
+  for (let i = 0; i < list.length; ) {
+    let end = i;
+    while (inToken(list[end])) end++;
+    const stretch = list.slice(i, end);
+    const samples = (stretch.find((p) => typeof p !== "string") as Slot | undefined)?.samples.map((_, k) => stretch.map((p) => (typeof p === "string" ? p : p.samples[k]!)).join(""));
+    if (samples !== undefined && (stretch.length > 1 || (stretch[0] as Slot).open) && areTokens(samples)) out.push({ samples, open: false });
+    else out.push(...(end === i ? [list[end++]!] : stretch));
+    i = end;
+  }
+  return out;
+}
+
+/** A text with its ids and times taken out: what two runs of the original have in common when nothing else changes. */
+export function maskText(s: string, m: Moment): string {
+  if (s.length > 2_000) return s;
+  const mask = (p: string): string | undefined => {
+    if (UUID.test(p)) return "<uuid>";
+    if (JWT.test(p)) return "<token>";
+    if (HEX_SIZES.has(p.length) && HEX.test(p) && /\d/.test(p)) return "<hex>";
+    if (isClock(p, m)) return `<${(timeOf(p) ?? epochOf(p, m.at))!.form}>`;
+    return p.length >= 16 && /\d/.test(p) && /[A-Za-z]/.test(p) && !/[.\s]/.test(p) ? "<text>" : undefined;
+  };
+  // `1766800000000-photo.png`: a time, a sign and words.
+  return partsOf(s).map((p) => mask(p) ?? p.split(/([-_.])/).map((x) => mask(x) ?? x).join("")).join("");
+}
+
+// ---------------------------------------------------------------------------
+// The comparison of a text
+
+interface Seen {
+  port: string;
+  place: string;
+  moments: readonly Moment[];
+}
+
+/** Values seen so far in one run of the port: which one of the port stands for which one of the original. */
+export class Links {
+  /** One value of each run of the original -> the value of the port in the same place. */
+  private readonly toPort = new Map<string, Seen>();
+  /** Ids of the port -> where each one was seen first. */
+  private readonly ids = new Map<string, string>();
+  /** Every value that the original has sent in any run: only one that no run has sent before is a new one. */
+  private readonly sent = new Set<string>();
+  private undo: (() => void)[] = [];
+
+  /** A sentence when the port breaks a link of the original; remembers the value otherwise. */
+  check(k: Kind, samples: readonly string[], port: string, o: Pick<TextInput, "place" | "moments" | "naming">): string | undefined {
+    if (k.repeats === undefined) return undefined;
+    const key = JSON.stringify(samples);
+    const known = this.toPort.get(key);
+    if (known !== undefined) {
+      const apart = Math.min(...o.moments.map((m, i) => m.at - (known.moments[i]?.at ?? m.at)));
+      return known.port === port || apart < k.repeats ? undefined : `the original sends the value of ${known.place} again, the port sends another one`;
+    }
+    const other = this.ids.get(port);
+    if (k.repeats === 0 && o.naming && other !== undefined && !samples.some((s) => this.sent.has(s))) return `the original sends a new value here, the port repeats the one of ${other}`;
+    this.toPort.set(key, { port, place: o.place, moments: o.moments });
+    this.undo.push(() => this.toPort.delete(key));
+    for (const s of samples.filter((x) => !this.sent.has(x))) {
+      this.sent.add(s);
+      this.undo.push(() => this.sent.delete(s));
+    }
+    if (o.naming && other === undefined) {
+      this.ids.set(port, o.place);
+      this.undo.push(() => this.ids.delete(port));
+    }
+    return undefined;
+  }
+
+  /** Runs an attempt; what it remembered is forgotten again when it fails. */
+  attempt(works: () => boolean): boolean {
+    const before = this.undo;
+    this.undo = [];
+    const ok = works();
+    if (!ok) this.undo.reverse().forEach((f) => f());
+    this.undo = ok ? before.concat(this.undo) : before;
+    return ok;
+  }
+}
+
+export interface TextResult {
+  /** Kinds of the changing parts, for the summary. */
+  changing: string[];
+  /** Why the port's text does not fit; "" when it is simply another text. */
+  mismatch?: string;
+}
+
+export interface TextInput {
+  /** The text in each run of the original. */
+  samples: readonly string[];
+  moments: readonly Moment[];
+  port: string;
+  portMoment: Moment;
+  links: Links;
+  /** Where the text stands, for messages about repeated values: "/id of create". */
+  place: string;
+  /** The text is the id of something: two things never share one. */
+  naming?: boolean;
+}
+
+/** Compares one text without looking at its lines. */
+export function compareText(o: TextInput): TextResult {
+  const [first] = o.samples as [string];
+  const steady = o.samples.every((s) => s === first);
+  if (steady && first === o.port) return { changing: [] };
+  const runs = o.samples.map(partsOf);
+  let list: Piece[];
+  if (steady) {
+    // Two runs in the same second show the same clock, and tokens with it.
+    const clock = runs[0]!.map((p) => JWT.test(p) || o.moments.every((m) => isClock(p, m)));
+    if (!clock.includes(true)) return { changing: [], mismatch: "" };
+    list = runs[0]!.map((p, i) => (clock[i] ? { samples: o.samples.map(() => p), open: false } : p));
+  } else {
+    list = joinTokens(pieces(runs, ""));
+    // Nothing but signs and spaces in common: the text as a whole changes.
+    if (list.length > 1 && !list.some((p) => typeof p === "string" && isWord(p))) return wholeText(o);
+  }
+  const kinds = list.map((p) => (typeof p === "string" || p.open ? undefined : kindOf(p.samples, o)));
+  const changing = [...new Set([...kinds.flatMap((k) => (k === undefined ? [] : [k.words])), ...(list.some((p) => typeof p !== "string" && p.open) ? ["text of changing length"] : [])])];
+  const mismatch = fitPieces(list, kinds, partsOf(o.port), o);
+  return { changing, ...(mismatch === undefined ? {} : { mismatch }) };
+}
+
+/** Text of which no word stays, such as a random name or a sentence of random words. */
+function wholeText(o: TextInput): TextResult {
+  const words = `changing text of ${range(o.samples)} characters`;
+  return { changing: [words], ...(o.port === "" && o.samples.every((s) => s !== "") ? { mismatch: "the original always sends some text here" } : {}) };
+}
+
+/** Why the parts of the port do not fit the pieces; undefined when they do. */
+function fitPieces(list: readonly Piece[], kinds: readonly (Kind | undefined)[], port: readonly string[], o: TextInput): string | undefined {
+  const isOpen = (i: number): boolean => typeof list[i] === "object" && (list[i] as Slot).open;
+  /** Whether piece `i` may begin at part `at`. */
+  const begins = (i: number, at: number): boolean => (i === list.length ? at === port.length : typeof list[i] === "string" ? port[at] === list[i] : isOpen(i) || at < port.length);
+  /** Fits the pieces from `i` to the next open one: the part after them, or a reason. */
+  const run = (i: number, at: number, found: [Kind, readonly string[], string][]): number | string => {
+    for (; i < list.length && !isOpen(i); i++) {
+      const p = list[i]!;
+      if (typeof p === "string") {
+        if (port[at++] !== p) return "";
+        continue;
+      }
+      // One part as a rule; a token with signs in it is several.
+      let text = "";
+      let why: string | undefined = at < port.length ? undefined : "";
+      let n = 0;
+      while (at + n < port.length && n < 64) {
+        text += port[at + n++]!;
+        if (!begins(i + 1, at + n)) continue;
+        const wrong = kinds[i]!.wrong(text, o.portMoment);
+        if (wrong === undefined) {
+          why = undefined;
+          found.push([kinds[i]!, p.samples, text]);
+          break;
+        }
+        why ??= wrong;
+      }
+      if (why !== undefined || !begins(i + 1, at + n)) return why ?? "";
+      at += n;
+    }
+    return i === list.length && at !== port.length ? "" : at;
+  };
+  const found: [Kind, readonly string[], string][] = [];
+  let i = 0;
+  let at = 0;
+  while (i < list.length) {
+    let end = isOpen(i) ? i + 1 : i;
+    if (end > i) {
+      // Any number of parts, up to the first place where the next pieces fit.
+      let from = at + ((list[i] as Slot).samples.every((s) => s !== "") ? 1 : 0);
+      let next: number | string = "";
+      for (; from <= port.length; from++) {
+        const here: [Kind, readonly string[], string][] = [];
+        if (!begins(end, from) || typeof (next = run(end, from, here)) !== "number") continue;
+        found.push(...here);
+        break;
+      }
+      if (typeof next !== "number") return "";
+      at = next;
+    } else {
+      const next = run(i, at, found);
+      if (typeof next === "string") return next;
+      at = next;
+    }
+    while (end < list.length && !isOpen(end)) end++;
+    i = end;
+  }
+  for (const [k, samples, text] of found) {
+    const broken = o.links.check(k, samples, text, o);
+    if (broken !== undefined) return broken;
+  }
+  return undefined;
+}
+
+export interface LineResult extends TextResult {
+  /** Line of the first difference, from 1, with both texts; an absent line is undefined. */
+  line?: number;
+  original?: string;
+  portLine?: string;
+}
+
+/** Compares a text line by line, so that a difference in a page names its line. */
+export function compareLines(o: TextInput): LineResult {
+  const [first] = o.samples as [string];
+  if (first === o.port && o.samples.every((s) => s === first)) return { changing: [] };
+  const split = (s: string): string[] => s.split("\n");
+  const list = pieces(o.samples.map(split), "\n");
+  const port = split(o.port);
+  if (list.some((p) => typeof p !== "string" && p.open)) {
+    const r = compareText(o);
+    return r.mismatch === undefined ? r : { ...r, ...firstLine(split(first), port) };
+  }
+  const changing = new Set<string>();
+  const at = (i: number): LineResult => {
+    const p = list[i];
+    const original = typeof p === "object" ? p.samples[0] : p;
+    return { changing: [...changing], mismatch: "", line: i + 1, ...(original === undefined ? {} : { original }), ...(port[i] === undefined ? {} : { portLine: port[i] }) };
+  };
+  for (let i = 0; i < Math.max(list.length, port.length); i++) {
+    const p = list[i];
+    const line = port[i];
+    if (p === line) continue;
+    if (p === undefined || line === undefined) return at(i);
+    const r = compareText({ ...o, samples: typeof p === "string" ? o.samples.map(() => p) : p.samples, port: line });
+    r.changing.forEach((c) => changing.add(c));
+    if (r.mismatch !== undefined) return { ...at(i), mismatch: r.mismatch };
+  }
+  return { changing: [...changing] };
+}
+
+function firstLine(a: readonly string[], b: readonly string[]): Pick<LineResult, "line" | "original" | "portLine"> {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return { line: i + 1, ...(a[i] === undefined ? {} : { original: a[i] }), ...(b[i] === undefined ? {} : { portLine: b[i] }) };
+}

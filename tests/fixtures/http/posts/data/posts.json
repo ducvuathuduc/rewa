@@ -1,0 +1,4 @@
+[
+  { "id": 1, "key": "5f0c1a52-8a44-4b0e-9c55-0d3b1f2a7c11", "title": "First post", "tags": ["news"], "likes": 3, "createdAt": "2024-05-01T08:00:00.000Z" },
+  { "id": 2, "key": "9b7e6f0a-13f4-4d0c-8e53-7f1f7f0d2b22", "title": "Second <b>post</b> é", "tags": [], "likes": 0, "createdAt": "2024-05-02T08:00:00.000Z" }
+]

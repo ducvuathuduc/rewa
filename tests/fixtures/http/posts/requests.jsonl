@@ -1,0 +1,13 @@
+{"name":"list","path":"/posts"}
+{"name":"filter","path":"/posts?q=second&limit=10"}
+{"name":"create","method":"POST","path":"/posts","json":{"title":"Third post","tags":["a","b"]},"save":{"id":"/id"}}
+{"name":"read","path":"/posts/{{id}}"}
+{"name":"change","method":"PUT","path":"/posts/{{id}}","json":{"title":"Third post, changed"}}
+{"name":"unknown","path":"/posts/99"}
+{"name":"bad title","method":"POST","path":"/posts","json":{"title":""}}
+{"name":"login","method":"POST","path":"/login","json":{"name":"ada"},"save":{"token":"/token","sid":"cookie:sid"}}
+{"name":"me","path":"/me","headers":{"authorization":"Bearer {{token}}","cookie":"sid={{sid}}"}}
+{"name":"old","path":"/old"}
+{"name":"after restart","path":"/posts/{{id}}","restart":true}
+{"name":"delete","method":"DELETE","path":"/posts/1"}
+{"name":"list at the end","path":"/posts"}

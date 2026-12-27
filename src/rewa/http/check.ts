@@ -1,0 +1,348 @@
+// `rewa http check`: the port gets the recorded requests and has to answer as
+// the original did. Then both servers get the extra requests, in the same
+// order and with fresh data.
+//
+// The original has the last word on what may change. Before a difference is
+// reported it answers once more, and a value that is another one then counts
+// as changing.
+
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import type { BuildResult } from "../app/run.js";
+import { AppRefusal } from "../app/snapshot.js";
+import { jsonType } from "./json.js";
+import { readBody } from "./compare.js";
+import { type HttpConfig, type HttpIgnore, type HttpRequest, HttpUsageError, loadHttpConfig, loadRequests, unknownBodies } from "./config.js";
+import { type Extra, isSafe, makeExtras, withExtras } from "./extra.js";
+import { writeHttpReceipt } from "./receipt.js";
+import { type Expected, type Problem, StaleRecord, defaultHttpRecordDir, downProblem, expectedRuns, keepOut, lastLines, plural, recordHints } from "./record.js";
+import { type SideRun, type Step, runSide } from "./run.js";
+import { type ChangingGroup, FILES, type Group, type StepResult, byWeight, compareRuns, groupChanging, groupDifferences, stepName } from "./runs.js";
+import { exitWords, keepPrograms, runSideBuild } from "./servers.js";
+
+export const HTTP_CHECK_SCHEMA = "rewa.http-check/1";
+export type HttpDecision = "passed" | "failed" | "incomplete";
+export const HTTP_EXIT: Record<HttpDecision, 0 | 1 | 3> = { passed: 0, failed: 1, incomplete: 3 };
+export const DEFAULT_EXTRA = 60;
+
+export interface HttpCheckOptions {
+  /** Folder for the report and the receipt; `.rewa/runs` next to the configuration by default. */
+  runsDir?: string;
+  runId?: string;
+  /** Record folder of the original. */
+  recorded?: string;
+  /** Number of extra requests. */
+  extra?: number;
+  seed?: number;
+  /** Verification runs the port as it is and never builds it again. */
+  skipBuild?: boolean;
+  log?: (line: string) => void;
+  now?: () => Date;
+}
+
+export interface HttpCheckResult {
+  schema: typeof HTTP_CHECK_SCHEMA;
+  decision: HttpDecision;
+  exitCode: 0 | 1 | 3;
+  /** Why nothing or not everything could be compared, or why the build failed. */
+  reason?: string;
+  /** Last lines of the program that kept the check from finishing. */
+  log?: string[];
+  next?: string;
+  config: string;
+  recorded: string;
+  runDir: string;
+  reportFile: string;
+  receiptFile?: string;
+  build?: BuildResult;
+  /** One entry per cause, in the order of the requests. */
+  differences: Group[];
+  notCompared: { request: string; what: string }[];
+  /** Places where only the kind of the value was compared. */
+  changing: ChangingGroup[];
+  /** What the configuration leaves out of the comparison. */
+  ignore: HttpIgnore;
+  /** What would make the check see more. */
+  hints: string[];
+  counts: {
+    /** Requests of the file, and how many of them differ. */
+    requests: number;
+    /** Those that the port got and answered. */
+    compared: number;
+    differing: number;
+    /** Files that differ after the last request. */
+    differingFiles: number;
+    /** Extra requests that were compared, that differ, and that the original itself could not answer. */
+    extra: number;
+    differingExtra: number;
+    leftOut: number;
+  };
+  extra: number;
+  seed: number;
+  ms: number;
+}
+
+/** A port that needs far longer than the original is waiting for something. */
+function patience(config: HttpConfig, originals: readonly SideRun[]): (step: number) => number {
+  return (i) => Math.min(config.limits.timeoutMs, Math.max(3_000, 20 * Math.max(...originals.map((r) => r.answers[i]?.ms ?? 0))));
+}
+
+const differs = (r: StepResult): boolean => r.differences.length > 0;
+
+/** Compares, and asks the original again before a difference stands: once, and more often when only an order differs. */
+async function confirmed(o: { config: HttpConfig; steps: readonly Step[]; originals: SideRun[]; port: SideRun; counts?: (i: number) => boolean; log: (line: string) => void }): Promise<StepResult[]> {
+  const { config, steps, port, counts, log } = o;
+  const compare = (): StepResult[] => compareRuns({ steps, ignore: config.ignore, originals: o.originals, port, ...(counts === undefined ? {} : { counts }), files: port.crashes.length === 0 });
+  let results = compare();
+  for (let n = 0; results.some(differs) && n < (results.some((r) => r.differences.some((d) => d.order)) ? 3 : 1); n++) {
+    log("A difference: asking the original once more ...");
+    const again = await runSide({ config, side: "source", steps });
+    if (again.down !== undefined || again.crashes.length > 0) break;
+    o.originals.push(again);
+    results = compare();
+  }
+  return results;
+}
+
+/** What the passes over the requests found, before the decision. */
+class Findings {
+  groups: Group[] = [];
+  changing: ChangingGroup[] = [];
+  readonly notCompared: { request: string; what: string }[] = [];
+  readonly differing = new Set<string>();
+  readonly differingExtra = new Set<string>();
+  readonly differingFiles = new Set<string>();
+  readonly skipped: { request: string; what: string }[] = [];
+
+  add(results: readonly StepResult[], steps: readonly Step[]): void {
+    this.groups = groupDifferences(results, steps, this.groups);
+    this.changing = groupChanging(results, steps, this.changing);
+    for (const r of results) {
+      const s = steps[r.step];
+      const request = stepName(s);
+      for (const what of r.notCompared) if (!this.notCompared.some((x) => x.request === request && x.what === what)) this.notCompared.push({ request, what });
+      if (r.skipped !== undefined) this.skipped.push({ request, what: r.skipped });
+      if (s === undefined) r.differences.forEach((d) => this.differingFiles.add(d.part));
+      else if (differs(r)) (s.extra === undefined ? this.differing : this.differingExtra).add(request);
+    }
+  }
+}
+
+/** Compares a port with its original, as `rewa http check` does. Throws HttpUsageError for a wrong configuration. */
+export const checkHttp = (configPath: string, o: HttpCheckOptions = {}): Promise<HttpCheckResult> => keepPrograms(() => check(configPath, o));
+
+async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheckResult> {
+  const started = Date.now();
+  const log = o.log ?? (() => undefined);
+  const config = loadHttpConfig(configPath);
+  const requests = loadRequests(config);
+  const unknown = unknownBodies(config, requests);
+  if (unknown.length > 0) throw new HttpUsageError(`ignore.bodies: no request has the name ${JSON.stringify(unknown[0])}. The names: ${requests.slice(0, 20).map((r) => r.name).join(", ")}`);
+  const extra = o.extra ?? DEFAULT_EXTRA;
+  const seed = o.seed ?? 1;
+  const recorded = o.recorded === undefined ? defaultHttpRecordDir(config) : resolve(o.recorded);
+  const runDir = join(o.runsDir ?? join(config.dir, ".rewa", "runs"), o.runId ?? `http-${started}-${process.pid}`);
+  if (existsSync(runDir)) throw new AppRefusal(`run directory already exists: ${runDir}`);
+  mkdirSync(runDir, { recursive: true });
+  if (o.runsDir === undefined) keepOut(join(config.dir, ".rewa"));
+  const reportFile = join(runDir, "check.json");
+  const found = new Findings();
+  let build: BuildResult | undefined;
+  let answered = 0;
+  let extras = 0;
+  let leftOut = 0;
+
+  const finish = (decision: HttpDecision, more: { problem?: Problem; expected?: Expected } = {}): HttpCheckResult => {
+    const { problem, expected } = more;
+    const out: HttpCheckResult = {
+      schema: HTTP_CHECK_SCHEMA,
+      decision,
+      exitCode: HTTP_EXIT[decision],
+      ...(problem === undefined ? {} : { reason: problem.text, ...(problem.log === undefined || problem.log.length === 0 ? {} : { log: problem.log }), ...(problem.next === undefined ? {} : { next: problem.next }) }),
+      config: config.file,
+      recorded,
+      runDir,
+      reportFile,
+      ...(build === undefined ? {} : { build }),
+      differences: byWeight(found.groups),
+      notCompared: found.notCompared,
+      changing: found.changing,
+      ignore: config.ignore,
+      hints: expected === undefined ? [] : recordHints(config, requests, expected.runs[0]!, found.changing),
+      counts: { requests: requests.length, compared: answered, differing: found.differing.size, differingFiles: found.differingFiles.size, extra: extras, differingExtra: found.differingExtra.size, leftOut },
+      extra,
+      seed,
+      ms: Date.now() - started,
+    };
+    writeFileSync(reportFile, JSON.stringify(out, null, 2) + "\n");
+    if (decision === "incomplete" || expected === undefined) return out;
+    return { ...out, receiptFile: writeHttpReceipt({ config, expected, result: out, ...(o.now === undefined ? {} : { now: o.now }) }) };
+  };
+
+  let expected: Expected;
+  try {
+    const e = await expectedRuns(config, requests, { log, ...(o.recorded === undefined ? {} : { recorded: o.recorded }), ...(o.now === undefined ? {} : { now: o.now }) });
+    if ("problems" in e) return finish("incomplete", { problem: e.problems[0]! });
+    expected = e.expected;
+  } catch (e) {
+    if (e instanceof StaleRecord) {
+      const g = e.groups[0]!;
+      const where = `${g.requests[0]}: ${g.part}${g.place === "" ? "" : ` ${g.place}`} was ${g.original.slice(0, 80)} and is ${g.port.slice(0, 80)}`;
+      return finish("incomplete", { problem: { text: `The original answers in another way than when it was recorded (${where}).`, next: `When you changed the original or its data on purpose, run rewa http record --config ${basename(config.file)} to record it again.` } });
+    }
+    if (e instanceof AppRefusal) return finish("incomplete", { problem: { text: `${e.message[0]!.toUpperCase()}${e.message.slice(1)}.` } });
+    throw e;
+  }
+
+  if (config.candidate.build !== undefined && o.skipBuild !== true) {
+    log("Building the port ...");
+    build = await runSideBuild(config, config.candidate.build, "candidate");
+    if (!build.ok) return finish("failed", { expected, problem: { text: `The build of the port failed (${exitWords(build.exit)}).`, log: lastLines(build.output, 15), next: "Fix what the build says, then run the same command again." } });
+  }
+
+  // The recorded requests alone: what differs here differs for every client.
+  const steps: Step[] = requests.map((request) => ({ request }));
+  const originals = [...expected.runs];
+  log("Asking the port ...");
+  const run = (at: readonly Step[], theirs: readonly SideRun[]): Promise<SideRun> => runSide({ config, side: "candidate", steps: at, timeoutMs: patience(config, theirs) });
+  const first = await run(steps, originals);
+  if (first.down !== undefined) return finish("incomplete", { problem: downProblem(first.down.error) });
+  answered = first.answers.filter((a) => a !== undefined && a.status > 0).length;
+  const results = await confirmed({ config, steps, originals, port: first, log });
+  found.add(results, steps);
+
+  let unfinished: Problem | undefined;
+  // A header that is missing everywhere is one mistake; other data on every page make all that follows wrong.
+  const wrong = results.filter((r) => r.step < steps.length && r.differences.some((d) => !/^(?:header|cookie) /.test(d.part))).length;
+  if (first.crashes.length === 0 && wrong * 2 <= steps.length) {
+    if (extra > 0) {
+      const r = await checkExtras({ config, requests, extras: makeExtras(requests, expected.runs[0]!, extra, seed, config.ignore.extra), run, found, log });
+      extras = r.compared;
+      leftOut = r.leftOut;
+      unfinished = r.problem;
+    } else if (!results.some(differs)) {
+      // A list in the order of a hash map looks right once.
+      const second = await run(steps, originals);
+      if (second.down !== undefined) unfinished = downProblem(second.down.error);
+      else found.add(await confirmed({ config, steps, originals, port: second, log }), steps);
+    }
+  }
+
+  if (found.groups.length > 0) return finish("failed", { expected });
+  if (unfinished !== undefined) return finish("incomplete", { problem: unfinished });
+  const open = [...found.notCompared, ...found.skipped];
+  if (open.length > 0) {
+    const { request, what } = open[0]!;
+    const files = open.filter((x) => x.request === FILES).length;
+    const accepted = request === FILES ? `When the file does not matter, name it in "ignore": {"files": [...]} in ${basename(config.file)}.` : `When that is all right, add ${JSON.stringify(request)} to "ignore": {"bodies": [...]} in ${basename(config.file)}: its status and headers are still compared.`;
+    return finish("incomplete", {
+      problem: {
+        text: `${plural(open.length, files === 0 ? "request" : files === open.length ? "file" : "place")} could not be compared in full. ${request === FILES ? "" : `${request}: `}${what}.`,
+        ...(found.notCompared.length === 0 ? {} : { next: accepted }),
+      },
+    });
+  }
+  return finish("passed", { expected });
+}
+
+interface ExtrasInput {
+  config: HttpConfig;
+  requests: readonly HttpRequest[];
+  extras: readonly Extra[];
+  run: (steps: readonly Step[], originals: readonly SideRun[]) => Promise<SideRun>;
+  found: Findings;
+  log: (line: string) => void;
+}
+
+/** Runs of the original with the extra requests, without those that break it. */
+async function originalWithExtras(o: ExtrasInput, extras: readonly Extra[]): Promise<{ extras: readonly Extra[]; runs: SideRun[] } | { problem: Problem }> {
+  let left = extras;
+  for (let round = 0; ; round++) {
+    const steps = withExtras(o.requests, left);
+    const runs: SideRun[] = [];
+    const broken = new Set<Step>();
+    for (let n = 0; n < 2 && broken.size === 0; n++) {
+      const r = await runSide({ config: o.config, side: "source", steps });
+      if (r.down !== undefined) {
+        const p = downProblem(r.down.error);
+        if (r.down.step === steps.length) return { problem: p };
+        // After an extra request the original may be unable to start again on its own data.
+        const before = steps.slice(0, r.down.step).filter((s) => s.extra !== undefined);
+        if (r.down.step === 0 || before.length === 0) return { problem: { ...p, text: `${p.text} REWA needs it to send the extra requests.`, next: `${p.next} To check with the record alone, use --extra 0.` } };
+        before.forEach((s) => broken.add(s));
+        break;
+      }
+      runs.push(r);
+      r.crashes.forEach((c) => broken.add(steps[c.step]!));
+      r.answers.forEach((a, i) => (a?.failure !== undefined && steps[i]!.extra !== undefined ? broken.add(steps[i]!) : undefined));
+    }
+    if (broken.size === 0) return { extras: left, runs };
+    const next = left.filter((e) => !broken.has(e));
+    if (next.length === left.length || round === 5) return { problem: { text: "The original does not stay up under the extra requests.", next: "Use --extra 0 to check with the recorded requests alone." } };
+    left = next;
+  }
+}
+
+/** The answers without those of some steps: a request that changed nothing can be taken out afterwards. */
+function without(r: SideRun, drop: ReadonlySet<number>): SideRun {
+  const keep = <T>(list: readonly T[]): T[] => list.filter((_, i) => !drop.has(i));
+  return { ...r, answers: keep(r.answers), moments: keep(r.moments) };
+}
+
+/**
+ * Sends the extra requests to both sides. One that only one side accepts
+ * leaves the two with other data, and later answers differ because of that. So
+ * it is reported, taken out, and the rest is looked at again.
+ */
+async function checkExtras(o: ExtrasInput): Promise<{ compared: number; leftOut: number; problem?: Problem }> {
+  const { config, requests, run, found, log } = o;
+  if (o.extras.length === 0) return { compared: 0, leftOut: 0 };
+  log(`Asking the original ${plural(o.extras.length, "extra request")} ...`);
+  const theirs = await originalWithExtras(o, o.extras);
+  if ("problem" in theirs) return { compared: 0, leftOut: 0, problem: theirs.problem };
+  let { extras, runs } = theirs;
+  const shape = (r: SideRun, i: number): string => {
+    const a = r.answers[i];
+    if (a === undefined) return "none";
+    const body = readBody(a);
+    return `${a.status} ${"json" in body ? jsonType(body.json) : Object.keys(body)[0]}`;
+  };
+  const steady = (at: number, all: readonly SideRun[]): boolean => all.every((r) => shape(r, at) === shape(all[0]!, at));
+  const all = withExtras(requests, extras);
+  const compared = all.filter((s, i) => s.extra !== undefined && steady(i, runs)).length;
+  const leftOut = o.extras.length - compared;
+
+  for (let round = 1; ; round++) {
+    const steps = withExtras(requests, extras);
+    log(round === 1 ? "Asking the port the same ..." : "Asking the port again, without the requests that only one side accepts ...");
+    const port = await run(steps, runs);
+    if (port.down !== undefined) {
+      const p = downProblem(port.down.error);
+      return { compared, leftOut, problem: port.down.step === steps.length ? p : { ...p, text: `${p.text} It was up before the extra requests.` } };
+    }
+    const originals = [...runs];
+    const all = await confirmed({ config, steps, originals, port, counts: (i) => steps[i]!.extra === undefined || steady(i, originals), log });
+    // A write that differs leaves other files: that is no second mistake.
+    const wrote = all.some((r) => differs(r) && steps[r.step]?.extra !== undefined && !isSafe(steps[r.step]!.request.method));
+    const results = wrote ? all.filter((r) => r.step < steps.length) : all;
+    const split = results.filter((r) => {
+      const s = steps[r.step];
+      return s?.extra !== undefined && (r.log !== undefined || (!isSafe(s.request.method) && r.differences.some((d) => d.part === "status" || d.part === "answer")));
+    });
+    const after = split[0]?.step ?? Infinity;
+    if (split.length === 0 || round === 3 || !results.some((r) => differs(r) && r.step > after && !split.includes(r))) {
+      found.add(results, steps);
+      return { compared, leftOut };
+    }
+    found.add(results.filter((r) => r.step < after || split.includes(r)), steps);
+    const drop = new Set(split.map((r) => r.step));
+    extras = extras.filter((e) => ![...drop].some((i) => steps[i] === e));
+    const accepted = split.some((r) => originals.some((x) => (x.answers[r.step]?.status ?? 0) < 400));
+    if (!accepted) runs = runs.map((r) => without(r, drop));
+    else {
+      const again = await originalWithExtras(o, extras);
+      if ("problem" in again) return { compared, leftOut, problem: again.problem };
+      ({ extras, runs } = again);
+    }
+  }
+}

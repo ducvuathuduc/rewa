@@ -1,0 +1,104 @@
+{
+ "made": "2026-12-27T09:30:25.184Z",
+ "computer": {
+  "system": "Windows 11 Home Single Language 10.0.26300, x64",
+  "node": "v22.23.5",
+  "go": "go version go1.27.5 windows/amd64",
+  "python": "Python 3.15.2",
+  "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "linker": "GNU toolchain with its own linker; no MSVC tools; Zig 0.17.1 as the C compiler"
+ },
+ "tools": {
+  "rewa": {
+   "version": "0.3.0-beta.1",
+   "commit": "94a5bb8"
+  },
+  "rustAnything": {
+   "version": "6.4.1",
+   "commit": "a4fd281ef4b6952a4d0eba665ef8a6a3c2edf72e"
+  },
+  "goAnything": {
+   "version": "0.5.1",
+   "commit": "1baee07b156838a4170e2d8a40c9a9cc2b317a99"
+  }
+ },
+ "summary": {
+  "rust": {
+   "rustAnythingFirstTry": {
+    "ports": 48,
+    "wrongStopped": 28,
+    "wrongAccepted": [
+     "ts-months century",
+     "ts-months roll-over",
+     "ts-months year-back",
+     "js-duration error-text",
+     "js-duration m-before-ms",
+     "js-duration u32",
+     "py-week calendar-year",
+     "py-week one-digit"
+    ],
+    "rightAccepted": 7,
+    "rightRejected": [
+     "js-slug",
+     "js-csv",
+     "py-wrap",
+     "py-split",
+     "py-top"
+    ],
+    "secondsMedian": 9.3,
+    "secondsMin": 6.5,
+    "secondsMax": 42.1
+   },
+   "rustAnythingAfterDocumentedSteps": {
+    "ports": 48,
+    "wrongStopped": 24,
+    "wrongAccepted": [
+     "ts-months century",
+     "ts-months roll-over",
+     "ts-months year-back",
+     "js-duration error-text",
+     "js-duration m-before-ms",
+     "js-duration u32",
+     "js-slug no-default",
+     "py-wrap one-short",
+     "py-week calendar-year",
+     "py-week february-30",
+     "py-week one-digit",
+     "py-top ties-by-name"
+    ],
+    "rightAccepted": 12,
+    "rightRejected": [],
+    "secondsMedian": 9.9,
+    "secondsMin": 6.5,
+    "secondsMax": 26.9
+   }
+  },
+  "go": {
+   "goAnythingAsReleased": {
+    "ports": 24,
+    "notDecided": 24,
+    "why": "record stops on Windows: fork/exec node.exe: not supported by windows"
+   },
+   "goAnythingRepairedForWindowsDiffOnly": {
+    "ports": 24,
+    "wrongStopped": 9,
+    "wrongAccepted": [
+     "ts-order half-away",
+     "ts-order no-default",
+     "py-wrap one-short",
+     "js-duration error-text",
+     "js-duration int32",
+     "js-duration m-before-ms",
+     "ts-sales map-order",
+     "ts-sales no-trim",
+     "ts-sales whole-amounts"
+    ],
+    "rightAccepted": 6,
+    "rightRejected": [],
+    "secondsMedian": 25.4,
+    "secondsMin": 18,
+    "secondsMax": 54
+   }
+  }
+ }
+}

@@ -1,0 +1,669 @@
+{
+ "schema": "rewa.bench.realistic/1",
+ "version": "0.3.0-beta.1",
+ "commit": "94a5bb8",
+ "note": "The first run, on 27 December 2026, before anything was repaired with these ports.",
+ "wrong": {
+  "ports": 54,
+  "stopped": 50,
+  "passed": 4,
+  "notDecided": 0
+ },
+ "right": {
+  "ports": 18,
+  "passed": 15,
+  "refused": 3,
+  "notDecided": 0
+ },
+ "medianSeconds": 4.5,
+ "rows": [
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "error-text",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 3.6
+  },
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "int32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4
+  },
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "m-before-ms",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.1
+  },
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 3.8
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "empty-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.8
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "missing-clears",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.8
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "null-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.8
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "right",
+   "right": true,
+   "said": "failed",
+   "ok": false,
+   "seconds": 4.5
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "last-pay",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "right",
+   "right": true,
+   "said": "failed",
+   "ok": false,
+   "seconds": 4
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "truncated",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "zero-people",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.5
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "bytes",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.1
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "one-short",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.5
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "right",
+   "right": true,
+   "said": "failed",
+   "ok": false,
+   "seconds": 3.9
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "width-zero",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "half-away",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.7
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "int32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.6
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.5
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 4.5
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "map-order",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 27.4
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "no-trim",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "whole-amounts",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "columns-sorted",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 6.2
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "line-break",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 6.2
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "quote-once",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5.4
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 10.9
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "error-text",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.9
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "m-before-ms",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.9
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 4.3
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "u32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.5
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "empty-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "missing-clears",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5.2
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "null-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.9
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 5.3
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.8
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 4.4
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "separator-at-end",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.7
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "unicode-letters",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "last-pay",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 5.1
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "truncated",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "zero-people",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.7
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "limit-first",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5.1
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "negative-limit",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.4
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 5.4
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "ties-by-name",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.5
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "calendar-year",
+   "right": false,
+   "said": "passed",
+   "ok": false,
+   "seconds": 3.7
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "february-30",
+   "right": false,
+   "said": "passed",
+   "ok": false,
+   "seconds": 3.7
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "one-digit",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 3.8
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 3.8
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "bytes",
+   "right": false,
+   "said": "passed",
+   "ok": false,
+   "seconds": 4
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "one-short",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.1
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 3.7
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "width-zero",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "bytes",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 3.8
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.1
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 3.8
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "second-word",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.5
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "century",
+   "right": false,
+   "said": "passed",
+   "ok": false,
+   "seconds": 4.3
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 4.6
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "roll-over",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.4
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "year-back",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "half-away",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 5.2
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "i32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.8
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.6
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 4.6
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "no-trim",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.2
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 4.3
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "sorted",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.4
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "whole-amounts",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 4.4
+  }
+ ]
+}

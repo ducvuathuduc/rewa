@@ -58,6 +58,7 @@
     "bench/agent-ab/README.md",
     "bench/gate-accuracy/README.md",
     "bench/language-matrix/README.md",
+    "bench/realistic-mistakes/README.md",
     "bench/rust-mutants/README.md",
     "docs/parity-with-upstream.md",
     "THIRD_PARTY_NOTICES.md",
@@ -156,6 +157,7 @@
     "benchmark": "node bench/ports.mjs",
     "benchmark:go": "node bench/fixed-candidates/run.mjs",
     "benchmark:gate": "node bench/gate-accuracy/run.mjs",
+    "benchmark:mistakes": "node bench/realistic-mistakes/run.mjs",
     "benchmark:agents": "node bench/agent-ports/run.mjs",
     "benchmark:paired": "node bench/paired/replay.mjs"
   },

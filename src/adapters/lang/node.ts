@@ -57,10 +57,10 @@ import { CANONICAL_TAGS, type Canonical, type CanonicalTag, entriesOf, floatText
 import { childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import { holdsFields } from "../../engine/fuzzer.js";
 import type { Case, CanonicalType, ObjectField, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
-import { OPEN, digestOf, fitted, kept, learned, needsLearning, orLeftOut } from "./learn.js";
+import { NO_FORM, NoTypeFound, type ObjectRow, OPEN, digestOf, fitted, kept, learned, learnedClass, needsLearning, objectCases, orLeftOut, padded, withBorrowed } from "./learn.js";
 import { caseLetters, numberLiterals, stringsIn } from "./literals.js";
 import { saidOf } from "./near.js";
-import { type OpenFile, type TestCall, testCalls } from "./test-rows.js";
+import { type OpenFile, type TestCall, objectCalls, testCalls } from "./test-rows.js";
 import type { BuildResult, CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 
 /** The Node runner harness, from `src/adapters/lang` or `dist/adapters/lang`. */
@@ -748,8 +748,14 @@ function declaredIn(checker: ts.TypeChecker, sf: ts.SourceFile): Offered[] {
   const named = offeredBy(checker, sf);
   const whole = wholeOf(checker, sf);
   if (whole !== undefined && !named.some((o) => o.name === whole.name)) named.push(whole);
+  /** `exports.Cart = require("./cart").Cart` */
+  const passedOn = (d: ts.Declaration): boolean => {
+    const given = ts.isPropertyAssignment(d) ? d.initializer : ts.isBinaryExpression(d.parent) && (d.parent.left as ts.Node) === d ? lastAssigned(d.parent) : undefined;
+    const member = given === undefined ? undefined : unwrap(given);
+    return member !== undefined && ts.isPropertyAccessExpression(member) && requireSpec(unwrap(member.expression))?.text.startsWith(".") === true;
+  };
   return named
-    .filter((o) => o.decl.getSourceFile() === sf)
+    .filter((o) => o.decl.getSourceFile() === sf && !passedOn(o.decl))
     .map((o) => {
       // `export default function parse` is known as parse, unless the file offers another parse.
       const own = o.name === "default" && (ts.isFunctionDeclaration(o.decl) || ts.isFunctionExpression(o.decl)) ? o.decl.name?.text : undefined;
@@ -920,7 +926,9 @@ export function typeShown(values: readonly (Canonical | { t: "datetime" })[], em
   if (objects.length > 0) {
     const seen = new Map<string, Canonical[]>();
     for (const o of objects) for (const [k, x] of o.v) seen.set((k as { v: string }).v, [...(seen.get((k as { v: string }).v) ?? []), x]);
-    const fields = [...seen].flatMap(([name, xs]): ObjectField[] => {
+    const fields = [...seen].flatMap(([name, all]): ObjectField[] => {
+      // `{ loose: undefined }` says no more than an object without the property.
+      const xs = all.filter((x) => x.t !== "undefined");
       const type = typeShown(xs, empty) ?? (xs.some((x) => x.t === "list") ? (empty === undefined ? undefined : { t: "list" as const, of: empty }) : undefined);
       return type === undefined ? [] : [{ name, type, ...(xs.length < objects.length ? { optional: true as const } : {}) }];
     });
@@ -938,9 +946,8 @@ function callsInTests(root: string, absFile: string, access: UnitAccess, count: 
     .flatMap((file) => callArguments(file, readFileSync(file, "utf-8"), absFile, access, count));
 }
 
-/** What the evidence shows of each of `count` parameters: the type of its values, and whether a call may leave it out. */
-function evidenceTypes(absFile: string, access: UnitAccess, ctx: SignatureContext, count: number): { type?: CanonicalType; leftOut: boolean }[] {
-  const calls: (readonly Shown[])[] = [...(ctx.evidence ?? []).map((c) => c.args), ...(ctx.repoRoot === undefined ? [] : callsInTests(resolve(ctx.repoRoot), absFile, access, count))];
+/** What calls show of each of `count` parameters: the type of its values, and whether a call may leave it out. */
+function evidenceTypes(calls: readonly (readonly Shown[])[], count: number): { type?: CanonicalType; leftOut: boolean }[] {
   return [...Array(count).keys()].map((i) => {
     const values = calls.flatMap((args) => args[i] ?? []);
     const type = typeShown(values.filter((v) => v.t !== "undefined"));
@@ -992,17 +999,29 @@ function openMembers(cls: ts.ClassLikeDeclaration): ts.ClassElement[] {
  * `Cart.add` as a function: what the constructor takes, the calls made on the
  * object before, and what the method itself takes. After the call, the list of
  * calls holds what the object shows: its getters and public fields.
+ * `rows`: the file only declares the types of a class in JavaScript, and these
+ * are the calls that choose between several declarations of one method.
  */
-function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitRef): UnitSignature | undefined {
+function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitRef, rows?: readonly ObjectRow[]): UnitSignature | undefined {
+  const declared = rows !== undefined;
   const ts = compiler();
   const [owner, name] = unit.symbol.split(".");
   const cls = classOf(checker, sf, owner!);
   if (cls === undefined) return undefined;
   const members = openMembers(cls);
+  const leftForms: string[] = [];
   const paramsOf = (d: ts.SignatureDeclaration | undefined, where: string): ParamSignature[] =>
     (d?.parameters ?? []).map((p) => {
       if (p.dotDotDotToken !== undefined || !ts.isIdentifier(p.name)) throw new SignatureError(`${where}: a parameter REWA cannot pass`);
-      const type = canonicalTypeOf(checker, checker.getTypeAtLocation(p), `${where} parameter ${p.name.text}`);
+      withoutForm = declared ? [] : undefined;
+      const type = ((): CanonicalType => {
+        try {
+          return canonicalTypeOf(checker, checker.getTypeAtLocation(p), `${where} parameter ${p.name.text}`);
+        } finally {
+          if (where === unit.symbol || where.startsWith("new ")) leftForms.push(...(withoutForm ?? []).map((form) => `${(p.name as ts.Identifier).text} as ${form}`));
+          withoutForm = undefined;
+        }
+      })();
       return { name: p.name.text, type: checker.isOptionalParameter(p) || p.initializer !== undefined ? unionOf([type, { t: "undefined" }]) : type };
     });
   const returnsOf = (d: ts.SignatureDeclaration, where: string): CanonicalType => {
@@ -1011,8 +1030,14 @@ function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitR
     if ((type as { isThisType?: boolean }).isThisType === true || type.symbol?.valueDeclaration === cls) return { t: "null" };
     return canonicalTypeOf(checker, checker.getAwaitedType(type) ?? type, `${where} return`);
   };
-  const methods = members.filter((m): m is ts.MethodDeclaration => ts.isMethodDeclaration(m) && m.body !== undefined);
-  const own = methods.find((m) => (m.name as ts.Identifier).text === name);
+  const methods = members.filter((m): m is ts.MethodDeclaration => ts.isMethodDeclaration(m) && (declared || m.body !== undefined));
+  const fitting = <T extends ts.SignatureDeclaration>(all: readonly T[], calls: readonly ObjectRow["args"][]): T | undefined => {
+    if (all.length < 2 || !declared) return all[0];
+    const sigs = all.map((d) => checker.getSignatureFromDeclaration(d)!);
+    const count = Math.max(...sigs.map((s) => s.getParameters().length));
+    return all[sigs.indexOf(overloadFor(checker, sigs, calls.map((args) => padded(args, count))))];
+  };
+  const own = fitting(methods.filter((m) => (m.name as ts.Identifier).text === name), (rows ?? []).filter((r) => r.name === name).map((r) => r.args));
   if (own === undefined) return undefined;
   const steps = methods.flatMap((m): CanonicalType[] => {
     const called = (m.name as ts.Identifier).text;
@@ -1034,10 +1059,11 @@ function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitR
       throw e;
     }
   });
-  const made = paramsOf(cls.members.find((m) => ts.isConstructorDeclaration(m)) as ts.ConstructorDeclaration | undefined, `new ${owner}`);
+  const made = paramsOf(fitting(cls.members.filter((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m)), (rows ?? []).map((r) => r.made)), `new ${owner}`);
   const state: CanonicalType = { t: "map", key: { t: "str" }, value: unionOf(shown.length === 0 ? [{ t: "null" }] : shown.map((f) => f.type)), object: true, fields: shown };
   const calls: ParamSignature = { name: "calls", type: { t: "list", of: { t: "union", of: steps } }, mutable: true, after: { t: "list", of: state } };
-  return { unit, params: [...made.map((p) => ({ ...p, name: `new ${p.name}` })), calls, ...paramsOf(own, unit.symbol)], returns: returnsOf(own, unit.symbol), calls: made.length };
+  const params = [...made.map((p) => ({ ...p, name: `new ${p.name}` })), calls, ...paramsOf(own, unit.symbol)];
+  return { unit, params, returns: returnsOf(own, unit.symbol), calls: made.length, ...(leftForms.length > 0 ? { omitted: leftForms } : {}) };
 }
 
 /** The methods of an exported class that REWA can call on an object, and the others with the reason. */
@@ -1062,6 +1088,123 @@ function methodsOf(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, own
   return { units, lost };
 }
 
+/** A class as its file writes it: `class`, or a function that gets its methods on its prototype. */
+interface ClassShape {
+  node: ts.Node;
+  made?: ts.SignatureDeclaration;
+  methods: Map<string, ts.SignatureDeclaration>;
+}
+
+/** The constructor of a class, also the one that it takes from another class of the program. */
+function constructorOf(checker: ts.TypeChecker, cls: ts.ClassLikeDeclaration, level = 0): ts.SignatureDeclaration | undefined {
+  const ts = compiler();
+  const own = cls.members.find((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m) && m.body !== undefined);
+  const base = cls.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+  if (own !== undefined || base === undefined || level > 8) return own;
+  const sym = checker.getSymbolAtLocation(base);
+  const parent = [...(sym === undefined ? [] : (behind(checker, sym).declarations ?? []))].find((d): d is ts.ClassLikeDeclaration => ts.isClassLike(d));
+  return parent === undefined ? undefined : constructorOf(checker, parent, level + 1);
+}
+
+/** The functions that a file puts on the prototype of `name`, one by one or as an object. */
+function prototypeMethods(sf: ts.SourceFile, name: string): Map<string, ts.SignatureDeclaration> {
+  const ts = compiler();
+  const methods = new Map<string, ts.SignatureDeclaration>();
+  const aliases = new Set<string>();
+  const isPrototype = (e: ts.Expression): boolean =>
+    ts.isPropertyAccessExpression(e) ? e.name.text === "prototype" && ts.isIdentifier(e.expression) && e.expression.text === name : ts.isIdentifier(e) && aliases.has(e.text);
+  const add = (key: string, value: ts.Node): void => {
+    const fn = ts.isMethodDeclaration(value) ? value : ts.isExpression(value) ? unwrap(value) : value;
+    if (ts.isMethodDeclaration(fn) || ts.isFunctionExpression(fn) || ts.isArrowFunction(fn)) methods.set(key, fn);
+  };
+  const addAll = (o: ts.Expression): void => {
+    if (ts.isObjectLiteralExpression(o)) for (const p of o.properties) if (p.name !== undefined && ts.isIdentifier(p.name)) add(p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p);
+  };
+  const visit = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined && isPrototype(unwrap(n.initializer))) aliases.add(n.name.text);
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (isPrototype(n.left)) addAll(lastAssigned(n));
+      else if (ts.isPropertyAccessExpression(n.left) && isPrototype(unwrap(n.left.expression))) add(n.left.name.text, lastAssigned(n));
+    }
+    // Object.assign(Cart.prototype, { add() {} })
+    if (ts.isCallExpression(n) && n.arguments.length > 1 && isPrototype(unwrap(n.arguments[0]!))) n.arguments.slice(1).forEach((a) => addAll(unwrap(a)));
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return methods;
+}
+
+/** A class that a file offers under `owner`, or undefined when that is no class. */
+function shapeOf(checker: ts.TypeChecker, sf: ts.SourceFile, owner: string): ClassShape | undefined {
+  const ts = compiler();
+  const cls = classOf(checker, sf, owner);
+  if (cls !== undefined) {
+    const methods = new Map<string, ts.SignatureDeclaration>();
+    for (const m of openMembers(cls)) {
+      const fn = ts.isMethodDeclaration(m) && m.body !== undefined ? m : ts.isPropertyDeclaration(m) && m.initializer !== undefined ? unwrap(m.initializer) : undefined;
+      if (fn !== undefined && (ts.isMethodDeclaration(fn) || ts.isFunctionExpression(fn) || ts.isArrowFunction(fn))) methods.set((m.name as ts.Identifier).text, fn);
+    }
+    const made = constructorOf(checker, cls);
+    return { node: cls, ...(made === undefined ? {} : { made }), methods };
+  }
+  const decl = declaredIn(checker, sf).find((o) => o.name === owner)?.decl;
+  const fn = signatureDeclOf(decl);
+  if (fn === undefined || decl === undefined || !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn))) return undefined;
+  const name = ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) ? decl.name.text : (fn.name?.text ?? owner);
+  const methods = prototypeMethods(sf, name);
+  return methods.size === 0 ? undefined : { node: fn, made: fn, methods };
+}
+
+/** A method of a class that a file offers, also one that stands on a prototype. */
+export function methodOf(checker: ts.TypeChecker, sf: ts.SourceFile, symbol: string): ts.SignatureDeclaration | undefined {
+  const [owner, name] = symbol.split(".");
+  return name === undefined ? undefined : shapeOf(checker, sf, owner!)?.methods.get(name);
+}
+
+/** Members of a class that a user calls: a name with _ in front is not for others. */
+const isOpenName = (name: string): boolean => !/^[_#]/.test(name);
+
+/** How a file offers a class. */
+function classAccess(checker: ts.TypeChecker, sf: ts.SourceFile, owner: string): UnitAccess {
+  if (owner === "default") return { kind: "default" };
+  return offeredBy(checker, sf).some((o) => o.name === owner) ? { kind: "named", name: owner } : { kind: "module" };
+}
+
+/** The constructor and the methods of a JavaScript class, each with an open place where nothing declares a type; the reason for a method that REWA cannot call. */
+function openClass(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, owner: string, shape: ClassShape, rows: readonly ObjectRow[] = []): { made: UnitSignature; methods: Map<string, UnitSignature>; lost: Map<string, string> } {
+  const read = (name: string, decl: ts.SignatureDeclaration | undefined, calls: readonly ObjectRow["args"][]): UnitSignature => {
+    const unit = { file, symbol: `${owner}.${name}` };
+    const sig = decl === undefined ? undefined : checker.getSignatureFromDeclaration(decl);
+    if (sig === undefined) return { unit, params: [], returns: OPEN };
+    return declaredSignature(checker, sf, { unit, where: name === "" ? `new ${owner}` : `${owner}.${name}`, sig, location: decl! }, { open: true }, (count) => calls.map((args) => padded(args, count)));
+  };
+  const made: UnitSignature = { ...read("", shape.made, rows.map((r) => r.made)), returns: OPEN };
+  made.calls = made.params.length;
+  const methods = new Map<string, UnitSignature>();
+  const lost = new Map<string, string>();
+  for (const [name, decl] of shape.methods) {
+    if (!isOpenName(name)) continue;
+    try {
+      methods.set(name, read(name, decl, rows.filter((r) => r.name === name).map((r) => r.args)));
+    } catch (e) {
+      if (!(e instanceof SignatureError)) throw e;
+      lost.set(name, e.message);
+    }
+  }
+  return { made, methods, lost };
+}
+
+/** The methods of a JavaScript class as Units, and the others with the reason. */
+function openMethods(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, owner: string, shape: ClassShape): ReturnType<typeof methodsOf> {
+  try {
+    const { methods, lost } = openClass(checker, sf, file, owner, shape);
+    return { units: [...methods.keys()].map((name) => ({ file, symbol: `${owner}.${name}` })), lost: [...lost].map(([name, reason]) => ({ name, reason })) };
+  } catch (e) {
+    if (!(e instanceof SignatureError)) throw e;
+    return { units: [], lost: [...shape.methods.keys()].filter(isOpenName).map((name) => ({ name, reason: e.message })) };
+  }
+}
+
 /** Reads a Unit_Signature from a program; `absFile` must be one of its root files. */
 export function signatureFromProgram(program: ts.Program, absFile: string, unit: UnitRef, ctx: SignatureContext = {}): UnitSignature {
   const ts = compiler();
@@ -1080,7 +1223,7 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
     const sigs = callSignatures(checker, found.sym, found.decl);
     if (sigs.length === 0) throw new SignatureError(`${where} is not a function`);
     if (sigs.length > 1) throw new SignatureError(`${where} has ${sigs.length} overloads; one call signature is needed`);
-    sig = sigs[0];
+    sig = sigs[0]!;
     location = found.decl;
   } else {
     const resolved = resolveUnit(checker, sf, unit.symbol);
@@ -1092,11 +1235,45 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
     if (sigs.length === 0) throw new SignatureError(`${where} is not a function`);
     // Every call of an overload is a call of the one body, which says what it takes.
     const body = sigs.length === 1 ? undefined : type.getSymbol()?.declarations?.find((d): d is ts.FunctionDeclaration => ts.isFunctionDeclaration(d) && d.body !== undefined);
-    if (sigs.length > 1 && body === undefined) throw new SignatureError(`${where} has ${sigs.length} overloads and no body to read; one call signature is needed`);
+    if (sigs.length > 1 && body === undefined && ctx.typesOf === undefined) throw new SignatureError(`${where} has ${sigs.length} overloads and no body to read; one call signature is needed`);
     location = body ?? resolved.decl;
     sig = checker.getSignatureFromDeclaration(body ?? resolved.decl) ?? sigs[0];
+    if (sigs.length > 1 && body === undefined) sig = overloadFor(checker, sigs, ctx.repoRoot === undefined ? [] : callsInTests(resolve(ctx.repoRoot), ctx.typesOf!.file, ctx.typesOf!.access, Math.max(...sigs.map((s) => s.getParameters().length))));
   }
+  const shown = (count: number): (readonly Shown[])[] => [
+    ...(ctx.evidence ?? []).map((c) => c.args),
+    ...(ctx.repoRoot === undefined ? [] : callsInTests(resolve(ctx.repoRoot), ctx.typesOf?.file ?? absFile, ctx.typesOf?.access ?? access ?? { kind: "named", name: unit.symbol }, count)),
+  ];
+  return declaredSignature(checker, sf, { unit, where, sig, location }, ctx, shown);
+}
 
+/** Of several declared ways to call a function, the one that takes the most calls of the tests; when they do not decide, the last one, which by custom is the widest. */
+function overloadFor(checker: ts.TypeChecker, sigs: readonly ts.Signature[], calls: readonly (readonly Shown[])[]): ts.Signature {
+  const ts = compiler();
+  const takes = (sig: ts.Signature): number => {
+    const types = sig.getParameters().map((p): CanonicalType | undefined => {
+      const decl = p.valueDeclaration;
+      const optional = decl !== undefined && ts.isParameter(decl) && checker.isOptionalParameter(decl);
+      withoutForm = [];
+      try {
+        const type = canonicalTypeOf(checker, checker.getTypeOfSymbolAtLocation(p, decl ?? sig.declaration!), p.getName());
+        return optional ? orLeftOut(type) : type;
+      } catch (e) {
+        if (!(e instanceof SignatureError)) throw e;
+        return undefined;
+      } finally {
+        withoutForm = undefined;
+      }
+    });
+    return calls.filter((row) => row.every((v, i) => v === undefined || !("v" in v || v.t === "null" || v.t === "undefined") || (i >= types.length ? v.t === "undefined" : types[i] !== undefined && fitted(v as Canonical, types[i]!) !== undefined))).length;
+  };
+  const counts = sigs.map(takes);
+  return sigs[counts.lastIndexOf(Math.max(...counts))]!;
+}
+
+/** The types of a function as its declaration, its code and its calls say them. */
+function declaredSignature(checker: ts.TypeChecker, sf: ts.SourceFile, { unit, where, sig, location }: { unit: UnitRef; where: string; sig: ts.Signature; location: ts.Node }, ctx: SignatureContext, calls: (count: number) => readonly (readonly Shown[])[]): UnitSignature {
+  const ts = compiler();
   const taken = new Set(sig.getParameters().map((p) => p.getName()));
   const infos = sig.getParameters().map((p) => {
     const decl = p.valueDeclaration;
@@ -1114,7 +1291,7 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
     const anyUnknown: "any" | "unknown" | undefined = type.flags & ts.TypeFlags.Any ? "any" : type.flags & ts.TypeFlags.Unknown ? "unknown" : undefined;
     return { name, type, optional, anyUnknown, used, dropped: untypedJs && decl.initializer !== undefined ? droppedNames(checker, decl.name, type) : [] };
   });
-  const evidence = infos.some((i) => i.anyUnknown !== undefined || i.used) ? evidenceTypes(ctx.typesOf?.file ?? absFile, ctx.typesOf?.access ?? access ?? { kind: "named", name: unit.symbol }, ctx, infos.length) : [];
+  const evidence = infos.some((i) => i.anyUnknown !== undefined || i.used) ? evidenceTypes(calls(infos.length), infos.length) : [];
   // What a member of an untyped value holds is a number or a text.
   const loose = JS_FILE.test(sf.fileName);
 
@@ -1127,7 +1304,7 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
     if (p.anyUnknown !== undefined || (p.used && shown !== undefined)) {
       if (shown !== undefined) canonical = shown;
       else if (ctx.open === true) canonical = OPEN;
-      else failure = new SignatureError(`${where}: nothing in the code or its tests shows what ${p.name} is; give it a type${JS_FILE.test(absFile) ? " with a JSDoc @param comment" : ""}`);
+      else failure = new SignatureError(`${where}: nothing in the code or its tests shows what ${p.name} is; give it a type${loose ? " with a JSDoc @param comment" : ""}`);
     } else {
       if (loose) anyInside = ctx.open === true ? OPEN : { t: "union", of: [{ t: "float" }, { t: "str" }], open: true };
       try {
@@ -1639,6 +1816,26 @@ function callArguments(testFile: string, text: string, unitAbsFile: string, acce
   );
 }
 
+/** Every object that the tests and the program make of a class, with the calls on it; the tests come first. */
+function objectsMade(root: string, absFile: string, owner: string, access: UnitAccess): ObjectRow[] {
+  const ts = compiler();
+  const files = walk(root);
+  const tests = files.filter((f) => isTestPath(relative(root, f)));
+  const value = (a: ts.Expression): Canonical | undefined => (ts.isSpreadElement(a) ? undefined : literalCanonical(a, undefined));
+  const rows = [...tests, ...files.filter((f) => !tests.includes(f))].flatMap((file) => {
+    const text = readFileSync(file, "utf-8");
+    if (!/\bnew\b/.test(text)) return [];
+    const sf = parsed(file, text);
+    const bindings: CallBindings = resolve(file) === resolve(absFile) ? { direct: new Set([owner]), namespaces: new Map() } : unitCallBindings(sf, file, absFile, access);
+    if (bindings.direct.size === 0 && bindings.namespaces.size === 0) return [];
+    return objectCalls(sf, (callee) => reachesUnit(callee, bindings), valuesBeside(absFile, access)).map((c): ObjectRow => {
+      const objects = Object.fromEntries(c.args.flatMap((a, i) => ((e) => (value(a) === undefined && ts.isNewExpression(e) && ts.isIdentifier(e.expression) ? [[i, e.expression.text]] : []))(unwrap(a))));
+      return { made: c.made.map(value), before: c.before.map((b) => ({ name: b.name, args: b.args.map(value) })), ...(c.name === undefined ? {} : { name: c.name }), args: c.args.map(value), ...(Object.keys(objects).length > 0 ? { objects } : {}) };
+    });
+  });
+  return [...new Map(rows.map((r) => [JSON.stringify(r), r])).values()];
+}
+
 /** Real_Inputs from the calls to the Unit in one test file. */
 export function harvestFile(testFile: string, text: string, unitAbsFile: string, signature: UnitSignature, access?: UnitAccess): HarvestResult {
   const ts = compiler();
@@ -1968,6 +2165,19 @@ export class SignatureCache {
     return s;
   }
 
+  /** The signature of a method of a JavaScript class as a .d.ts file declares it. */
+  declaredMethod(abs: string, unit: UnitRef, rows: readonly ObjectRow[]): UnitSignature | undefined {
+    const [owner, method] = unit.symbol.split(".");
+    const cls = this.classAt(abs, owner!);
+    for (const { file, names } of cls === undefined ? [] : typeFiles(abs, owner!, cls.access)) {
+      const program = this.program(file);
+      const sf = program.getSourceFile(file);
+      const found = sf === undefined ? undefined : names.map((n) => methodSignature(program.getTypeChecker(), sf, { file: unit.file, symbol: `${n}.${method}` }, rows)).find((s) => s !== undefined);
+      if (found !== undefined) return { ...found, unit: { file: unit.file, symbol: unit.symbol } };
+    }
+    return undefined;
+  }
+
   /** The signature of a JavaScript function as a .d.ts file declares it: the one beside its file, or the types of its package. */
   private declaredBeside(abs: string, unit: UnitRef, ctx: SignatureContext): UnitSignature | undefined {
     const access = JS_FILE.test(abs) ? this.access(abs, unit.symbol) : undefined;
@@ -1981,6 +2191,32 @@ export class SignatureCache {
     return undefined;
   }
 
+  /** A class of a JavaScript file and how the file offers it; undefined for every other file and symbol. */
+  classAt(abs: string, owner: string): { checker: ts.TypeChecker; sf: ts.SourceFile; shape: ClassShape; access: UnitAccess } | undefined {
+    if (!JS_FILE.test(abs)) return undefined;
+    const program = this.program(abs);
+    const checker = program.getTypeChecker();
+    const sf = program.getSourceFile(abs);
+    const shape = sf === undefined ? undefined : shapeOf(checker, sf, owner);
+    return sf === undefined || shape === undefined ? undefined : { checker, sf, shape, access: classAccess(checker, sf, owner) };
+  }
+
+  /** The names of the parameters that the constructor and the public methods of a class take. */
+  parameterNames(abs: string, owner: string): { made: string[]; methods: Map<string, string[]> } {
+    const program = this.program(abs);
+    const sf = program.getSourceFile(abs);
+    const shape = sf === undefined ? undefined : shapeOf(program.getTypeChecker(), sf, owner);
+    const names = (d: ts.SignatureDeclaration | undefined): string[] => (d?.parameters ?? []).map((p) => p.name.getText());
+    return { made: names(shape?.made), methods: new Map([...(shape?.methods ?? [])].filter(([name]) => isOpenName(name)).map(([name, d]) => [name, names(d)])) };
+  }
+
+  /** How a file offers a class of any kind. */
+  classAccessOf(abs: string, owner: string): UnitAccess | undefined {
+    const program = this.program(abs);
+    const sf = program.getSourceFile(abs);
+    return sf === undefined ? undefined : classAccess(program.getTypeChecker(), sf, owner);
+  }
+
   /** How the file reaches `symbol`, or undefined when it does not name a function. */
   access(abs: string, symbol: string): UnitAccess | undefined {
     if (symbol.includes(".")) return { kind: "named", name: symbol };
@@ -1991,16 +2227,19 @@ export class SignatureCache {
 
   /**
    * The text of a function and of what it uses of its program: helpers, tables,
-   * constants and types, in its own file and in those it imports.
+   * constants and types, in its own file and in those it imports. A method comes
+   * with its class; `Range.` is the constructor of Range.
    */
   textOf(abs: string, symbol: string): string {
     const ts = compiler();
     const program = this.program(abs);
     const checker = program.getTypeChecker();
     const sf = program.getSourceFile(abs);
-    const start = sf === undefined ? undefined : resolveUnit(checker, sf, symbol)?.decl;
+    const [owner, method] = symbol.split(".");
+    const cls = method === undefined || sf === undefined ? undefined : shapeOf(checker, sf, owner!);
+    const start = sf === undefined ? undefined : cls === undefined ? resolveUnit(checker, sf, symbol)?.decl : ((method === "" ? cls.made : cls.methods.get(method!)) ?? cls.node);
     if (start === undefined) return "";
-    const parts: ts.Node[] = [start];
+    const parts: ts.Node[] = [...new Set([start, ...(cls === undefined ? [] : [cls.node, ...[...cls.methods.values()].filter((m) => m.pos < cls.node.pos || m.end > cls.node.end)])])];
     let text = "";
     const reach = (n: ts.Node): void => {
       if (ts.isIdentifier(n)) {
@@ -2176,6 +2415,97 @@ export function call(...args) {
 `;
 }
 
+/** The first lines of a shim for a class: the class, and whether the runner can write a value down. */
+const classLines = (spec: string, owner: string): string => `import * as m from ${JSON.stringify(spec)};
+const Class = m[${JSON.stringify(owner)}] ?? m.default?.[${JSON.stringify(owner)}] ?? m.default;
+/** \`data\` says whether an object of a class counts as a value. */
+function hasForm(v, data, depth = 0) {
+  if (v === null || typeof v !== "object") return typeof v !== "function" && typeof v !== "symbol";
+  const all = (xs) => [...xs].every((x) => hasForm(x, data, depth + 1));
+  if (depth > 60) return false;
+  if (Array.isArray(v) || v instanceof Set) return all(v);
+  if (v instanceof Map) return all(v.keys()) && all(v.values());
+  if (v instanceof Date) return !Number.isNaN(v.getTime());
+  if (v instanceof Uint8Array) return true;
+  const proto = Object.getPrototypeOf(v);
+  return (proto === null || proto === Object.prototype || (data && !(v instanceof Error) && /^class\\b/.test(Function.prototype.toString.call(proto.constructor)))) && all(Object.values(v));
+}
+`;
+
+/**
+ * The shim that shows what the values of a class are, while nothing declares
+ * them. Without a method it makes an object and tells what that shows and what
+ * its methods without parameters answer. With one, it tells whether the call
+ * changed the object, by comparing it with a second one that did not get the call.
+ */
+function lookShim(spec: string, signature: UnitSignature): string {
+  const [owner, name] = signature.unit.symbol.split(".");
+  const at = signature.calls!;
+  return `${classLines(spec, owner!)}
+function digest(v) {
+  const seen = new Set();
+  try {
+    return JSON.stringify(v, (_, x) => {
+      if (typeof x === "bigint") return String(x);
+      if (x === null || typeof x !== "object") return x;
+      if (seen.has(x)) return "~";
+      seen.add(x);
+      return x instanceof Map || x instanceof Set ? [...x] : x;
+    }) ?? "";
+  } catch { return ""; }
+}
+function look(me) {
+  const names = new Set(), methods = new Set(), out = {}, formless = [];
+  for (let p = Object.getPrototypeOf(me); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+    for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(p))) if (d.get) names.add(k); else if (k !== "constructor" && typeof d.value === "function" && d.value.length === 0) methods.add(k);
+  }
+  const all = digest(me);
+  // What the constructor sets, then the getters: reading one may store something in the object.
+  for (const k of [...Object.keys(me), ...names]) {
+    if (/^[_#]/.test(k)) continue;
+    let v;
+    try { v = me[k]; } catch { continue; }
+    if (v === undefined || typeof v === "function") continue;
+    if (hasForm(v, false)) out[k] = structuredClone(v); else formless.push(k);
+  }
+  for (const k of methods) {
+    if (/^[_#]/.test(k)) continue;
+    let r;
+    try { r = me[k](); } catch (e) { if (e instanceof TypeError || e instanceof ReferenceError) throw e; }
+    if (typeof r?.then === "function") Promise.resolve(r).catch(() => {}); else if (r !== undefined && r !== me && hasForm(r, false)) out[k + "()"] = structuredClone(r);
+  }
+  return { ...out, "": all, ...(formless.length > 0 ? { "-": formless } : {}) };
+}
+/** The class of an object inside of a value. */
+function classIn(v) {
+  if (typeof v === "function" || typeof v === "symbol") return typeof v;
+  if (v === null || typeof v !== "object" || hasForm(v, false)) return undefined;
+  const inside = Array.isArray(v) || v instanceof Set ? [...v] : v instanceof Map ? [...v.values()] : [null, Object.prototype].includes(Object.getPrototypeOf(v)) ? Object.values(v) : undefined;
+  return inside === undefined ? (v.constructor?.name ?? "object") : inside.map(classIn).find((c) => c !== undefined);
+}
+${name === "" ? `export const call = (...args) => look(new Class(...args));` : `async function made(args, past) {
+  const me = new Class(...args);
+  for (const { ".": name, ...given } of past) try { await me[name](...Object.values(given)); } catch {}
+  return me;
+}
+const quiet = (me) => { try { return look(me); } catch { return { "": digest(me) }; } };
+export async function call(...args) {
+  const calls = args[${at}], past = calls.slice();
+  const without = digest(quiet(await made(structuredClone(args.slice(0, ${at})), structuredClone(past))));
+  const me = await made(args.slice(0, ${at}), past);
+  try {
+    const r = await me[${JSON.stringify(name)}](...args.slice(${at + 1}));
+    const of = r === me ? undefined : classIn(r);
+    if (of !== undefined) throw Object.assign(new Error(of), { name: ${JSON.stringify(NO_FORM)} });
+    return r === me ? null : r;
+  } finally {
+    const now = quiet(me);
+    if (digest(now) !== without) calls.splice(0, calls.length, now);
+  }
+}`}
+`;
+}
+
 /**
  * The call shim of a method: makes the object, makes the calls before on it,
  * then the call that counts. What an earlier call throws belongs to the past
@@ -2184,18 +2514,19 @@ export function call(...args) {
 function methodShim(spec: string, signature: UnitSignature): string {
   const [owner, name] = signature.unit.symbol.split(".");
   const at = signature.calls!;
-  const after = signature.params[at]!.after as { of: { fields: ObjectField[] } };
-  return `import * as m from ${JSON.stringify(spec)};
-const Class = m[${JSON.stringify(owner)}] ?? m.default?.[${JSON.stringify(owner)}] ?? m.default;
+  const after = signature.params[at]?.after as { of: { fields: ObjectField[] } } | undefined;
+  if (after === undefined) return lookShim(spec, signature);
+  return `${classLines(spec, owner!)}
+const shown = (me, k) => { try { return hasForm(me[k], true) ? me[k] : undefined; } catch { return undefined; } };
 export async function call(...args) {
   const calls = args[${at}], past = calls.splice(0);
   const me = new Class(...args.slice(0, ${at}));
   try {
     for (const { ".": name, ...given } of past) try { await me[name](...Object.values(given)); } catch {}
     const r = await me[${JSON.stringify(name)}](...args.slice(${at + 1}));
-    return r === me || r === undefined ? ${signature.returns.t === "null" ? "null" : "r"} : r;
+    return r === me || (r === undefined && ${signature.returns.t === "null"}) ? null : r;
   } finally {
-    calls.push(Object.fromEntries(${JSON.stringify(after.of.fields.map((f) => f.name))}.map((k) => [k, me[k]])));
+    calls.push(Object.fromEntries(${JSON.stringify(after.of.fields.map((f) => f.name))}.map((k) => [k, shown(me, k)])));
   }
 }
 `;
@@ -2279,12 +2610,16 @@ export class NodeSourceAdapter implements SourceAdapter {
       const sf = program.getSourceFile(file);
       if (sf === undefined) continue;
       const rel = toPosix(relative(root, file));
-      const names = declaredIn(checker, sf).filter((o) => !(o.sym.flags & ts.SymbolFlags.Class) && callSignatures(checker, o.sym, o.decl).length > 0 && !readsThis(o.decl)).map((o) => o.name);
+      const offered = declaredIn(checker, sf);
+      const shapes = new Map(offered.flatMap((o) => ((shape) => (shape === undefined ? [] : [[o.name, shape] as const]))(JS_FILE.test(file) ? shapeOf(checker, sf, o.name) : undefined)));
+      const names = offered.filter((o) => !(o.sym.flags & ts.SymbolFlags.Class) && !shapes.has(o.name) && callSignatures(checker, o.sym, o.decl).length > 0 && !readsThis(o.decl)).map((o) => o.name);
       for (const n of names.sort()) units.push({ file: rel, symbol: n });
       if (this.opts.methods !== true) continue;
-      for (const { name } of declaredIn(checker, sf)) {
-        const cls = classOf(checker, sf, name);
-        if (cls !== undefined) units.push(...methodsOf(checker, sf, rel, name, cls).units);
+      for (const { name } of offered) {
+        const shape = shapes.get(name);
+        const cls = shape === undefined ? classOf(checker, sf, name) : undefined;
+        if (shape !== undefined) units.push(...openMethods(checker, sf, rel, name, shape).units);
+        else if (cls !== undefined) units.push(...methodsOf(checker, sf, rel, name, cls).units);
       }
     }
     return units;
@@ -2303,18 +2638,20 @@ export class NodeSourceAdapter implements SourceAdapter {
       if (sf === undefined) continue;
       for (const { name, sym, decl: first } of declaredIn(checker, sf)) {
         const assigned = ts.isBinaryExpression(first.parent) ? unwrap(first.parent.right) : ts.isPropertyAssignment(first) ? unwrap(first.initializer) : first;
-        if (!(sym.flags & ts.SymbolFlags.Class) && callSignatures(checker, sym, first).length > 0 && readsThis(first)) out.push({ file: toPosix(relative(root, file)), symbol: name, reason: "it reads `this`, and REWA calls it without an object" });
-        const decl = [...(sym.declarations ?? []), assigned].find((d) => ts.isClassLike(d));
-        if (decl === undefined || !ts.isClassLike(decl)) continue;
+        const shape = JS_FILE.test(file) ? shapeOf(checker, sf, name) : undefined;
+        if (shape === undefined && !(sym.flags & ts.SymbolFlags.Class) && callSignatures(checker, sym, first).length > 0 && readsThis(first)) out.push({ file: toPosix(relative(root, file)), symbol: name, reason: "it reads `this`, and REWA calls it without an object" });
         const rel = toPosix(relative(root, file));
-        const cls = this.opts.methods === true ? classOf(checker, sf, name) : undefined;
+        const decl = [...(sym.declarations ?? []), assigned].find((d) => ts.isClassLike(d));
+        if (shape !== undefined && decl === undefined && this.opts.methods !== true) out.push({ file: rel, symbol: name, reason: `REWA calls functions, so the methods of this class are not compared: ${[...shape.methods.keys()].filter(isOpenName).sort().join(", ")}` });
+        const cls = this.opts.methods === true ? (shape ?? classOf(checker, sf, name)) : undefined;
         if (cls !== undefined) {
-          const { units, lost } = methodsOf(checker, sf, rel, name, cls);
+          const { units, lost } = "node" in cls ? openMethods(checker, sf, rel, name, cls) : methodsOf(checker, sf, rel, name, cls);
           const reasons = new Set(lost.map((l) => l.reason));
           if (units.length === 0 && reasons.size === 1) out.push({ file: rel, symbol: name, reason: `its methods are not compared: ${lost.map((l) => l.name).sort().join(", ")}. ${[...reasons][0]}` });
           else out.push(...lost.map((l) => ({ file: rel, symbol: `${name}.${l.name}`, reason: l.reason })));
           continue;
         }
+        if (decl === undefined || !ts.isClassLike(decl)) continue;
         const methods = decl.members.filter((m) => ts.isMethodDeclaration(m) && !ts.isPrivateIdentifier(m.name) && (ts.getCombinedModifierFlags(m) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) === 0).map((m) => m.name!.getText(sf));
         if (methods.length > 0) out.push({ file: toPosix(relative(root, file)), symbol: name, reason: `REWA calls functions, so the methods of this class are not compared: ${[...new Set(methods)].sort().join(", ")}` });
       }
@@ -2336,6 +2673,8 @@ export class NodeSourceAdapter implements SourceAdapter {
 
   private async signatureOf(root: string, unit: UnitRef, evidence: readonly Case[] | undefined, run: boolean): Promise<UnitSignature> {
     const abs = absUnitFile(root, unit.file);
+    const method = await this.methodOf(root, abs, unit, run);
+    if (method !== undefined) return method;
     const read = this.sigs.read(abs, unit, { repoRoot: root, ...(evidence === undefined ? {} : { evidence }), ...(run ? { open: true } : {}) });
     const access = this.sigs.access(abs, unit.symbol)?.kind;
     const signature = access === undefined ? read : { ...read, access };
@@ -2349,9 +2688,44 @@ export class NodeSourceAdapter implements SourceAdapter {
     return learned(signature, { text, name: unit.symbol, calls, script: true, declareIn: `${unit.file.replace(/\.[^./]+$/, "").replace(/^.*\//, "")}.d.ts`, run: (s, list, env) => this.runCases(root, s, list, env) });
   }
 
+  /** A method of a JavaScript class: by the types beside the file, or by calls in the tests and of the original. Undefined for every other Unit. */
+  private async methodOf(root: string, abs: string, unit: UnitRef, run: boolean): Promise<UnitSignature | undefined> {
+    const [owner, name] = unit.symbol.split(".");
+    const cls = name === undefined ? undefined : this.sigs.classAt(abs, owner!);
+    if (cls === undefined) return undefined;
+    const rows = this.objects(root, abs, owner!);
+    const declared = this.sigs.declaredMethod(abs, unit, rows);
+    if (declared !== undefined) return declared;
+    const open = openClass(cls.checker, cls.sf, unit.file, owner!, cls.shape, rows);
+    const own = open.methods.get(name!);
+    if (own === undefined) throw new SignatureError(open.lost.get(name!) ?? `${unit.file} has no method ${unit.symbol} that REWA can call`);
+    const at = open.made.params.length;
+    if (!run) return { ...own, params: [...open.made.params.map((p) => ({ ...p, name: `new ${p.name}` })), { name: "calls", type: { t: "list", of: { t: "null" } }, mutable: true }, ...own.params], calls: at };
+    const text = (method = ""): string => this.sigs.textOf(abs, `${owner}.${method}`).replace(/\/\*\* @type \{[\s\S]*?\} \*\/ ?/g, "");
+    const { methods, lost } = await learnedClass({
+      owner: owner!, constructorName: "constructor", made: open.made, methods: open.methods, rows, script: true, text, run: (s, list, env) => this.runCases(root, s, list, env),
+      declareIn: `${unit.file.replace(/\.[^./]+$/, "").replace(/^.*\//, "")}.d.ts`,
+    });
+    const found = methods.get(name!);
+    if (found === undefined) throw new NoTypeFound(lost.get(name!) ?? `REWA cannot call ${unit.symbol}`);
+    return found;
+  }
+
+  private readonly made = new Map<string, ObjectRow[]>();
+  /** The objects of a class that the tests and the program make. */
+  private objects(root: string, abs: string, owner: string): ObjectRow[] {
+    const key = `${abs}#${owner}`;
+    const access = this.sigs.classAccessOf(abs, owner);
+    const params = this.sigs.parameterNames(abs, owner);
+    const rows = this.made.get(key) ?? (access === undefined ? [] : withBorrowed(objectsMade(root, abs, owner, access), params.made, params.methods));
+    this.made.set(key, rows);
+    return rows;
+  }
+
   async harvestRealInputs(repoRoot: string, signature: UnitSignature): Promise<HarvestResult> {
     const root = resolve(repoRoot);
     const unitAbs = absUnitFile(root, signature.unit.file);
+    if (signature.calls !== undefined) return objectCases(this.objects(root, unitAbs, signature.unit.symbol.split(".")[0]!), signature);
     const access = signature.unit.symbol.includes(".") ? undefined : this.sigs.access(unitAbs, signature.unit.symbol);
     const cases: Case[] = [];
     let skipped = 0;

@@ -25,9 +25,20 @@ export interface TestCall {
   rows: ts.Expression[][];
 }
 
+/** A call on an object that a test makes: what made the object, the calls on it before, and this one. Without a name, the object is only made. */
+export interface ObjectCall {
+  made: readonly ts.Expression[];
+  before: readonly { name: string; args: readonly ts.Expression[] }[];
+  name?: string;
+  args: readonly ts.Expression[];
+}
+
 const ITERATORS = new Set(["forEach", "map", "flatMap", "filter", "some", "every", "find"]);
 const MAX_ROWS = 400;
 const MAX_DEPTH = 6;
+/** Calls on objects that one file gives, and calls that one of them has behind it. */
+const MAX_OBJECTS = 2000;
+const MAX_PAST = 20;
 
 function strip(e: ts.Expression): ts.Expression {
   const ts = compiler();
@@ -40,7 +51,14 @@ type Fn = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
 /** The file that `from` loads by `spec`, or undefined when its values are not to be read. */
 export type OpenFile = (from: ts.SourceFile, spec: string) => ts.SourceFile | undefined;
 
-export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => boolean, open: OpenFile = () => undefined): TestCall[] {
+/** Every object that a file makes of a class, and every call on it, in the order of the text. */
+export function objectCalls(sf: ts.SourceFile, isClass: (callee: ts.Expression) => boolean, open?: OpenFile): ObjectCall[] {
+  const objects = { isClass, calls: [] as ObjectCall[] };
+  testCalls(sf, () => false, open, objects);
+  return objects.calls;
+}
+
+export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => boolean, open: OpenFile = () => undefined, objects?: { isClass: (callee: ts.Expression) => boolean; calls: ObjectCall[] }): TestCall[] {
   const ts = compiler();
   const isFn = (n: ts.Node | undefined): n is Fn => n !== undefined && ( ts.isFunctionDeclaration(n) || ts.isFunctionExpression(n) || ts.isArrowFunction(n));
   /** Constants and local functions by the block that declares them; suites reuse a name in each describe. */
@@ -57,8 +75,11 @@ export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => 
     scopes.set(block, names.set(name, value));
     if (isFn(value)) helpers.add(value);
   };
+  /** A variable that keeps its value; one that holds a new object keeps it as well, however it is declared. */
   const isConstant = (n: ts.VariableDeclaration): n is ts.VariableDeclaration & { initializer: ts.Expression } =>
-    n.initializer !== undefined && ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const) !== 0;
+    n.initializer !== undefined && ts.isVariableDeclarationList(n.parent) && ((n.parent.flags & ts.NodeFlags.Const) !== 0 || (objects !== undefined && ts.isNewExpression(strip(n.initializer))));
+  /** Variables without a first value: `let cart; beforeEach(() => { cart = new Cart() })`. */
+  const later = new Map<ts.Node, Set<string>>();
   /** The file that a node made here, `require("./rows").more` for example, was written in. */
   const origin = new WeakMap<ts.Node, ts.SourceFile>();
   const member = (of: ts.Expression, name: string): ts.Expression => ts.factory.createPropertyAccessExpression(of, name);
@@ -73,6 +94,12 @@ export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => 
           if (el.dotDotDotToken === undefined && ts.isIdentifier(el.name) && ts.isIdentifier(key)) declare(n, el.name.text, member(value, key.text));
         }
       }
+    }
+    if (ts.isVariableDeclaration(n) && n.initializer === undefined && ts.isIdentifier(n.name)) later.set(blockOf(n), (later.get(blockOf(n)) ?? new Set()).add(n.name.text));
+    if (objects !== undefined && ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && ts.isNewExpression(strip(n.right))) {
+      let block: ts.Node | undefined = n;
+      while (block !== undefined && later.get(block)?.has(n.left.text) !== true) block = block.parent;
+      if (block !== undefined && scopes.get(block)?.has(n.left.text) !== true) scopes.set(block, (scopes.get(block) ?? new Map<string, ts.Expression | Fn>()).set(n.left.text, strip(n.right)));
     }
     if (ts.isImportDeclaration(n) && n.importClause !== undefined) {
       const { name, namedBindings: many } = n.importClause;
@@ -235,8 +262,37 @@ export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => 
       });
       return changed ? ts.factory.createObjectLiteralExpression(parts) : e;
     }
+    if (ts.isNewExpression(e) && e.arguments !== undefined) {
+      const parts = e.arguments.map((x) => (ts.isSpreadElement(x) ? x : close(x, env, depth + 1)));
+      return parts.every((x, i) => x === e.arguments![i]) ? e : ts.factory.createNewExpression(e.expression, undefined, parts);
+    }
     return e;
   };
+
+  /** The object of a wanted class that an expression stands for. */
+  const objectAt = (raw: ts.Expression, env: Env): ts.NewExpression | undefined => {
+    const e = lookup(raw, env);
+    // `cart.add(1).add(2)`: a method that gives the object back for the next call.
+    const inner = ts.isCallExpression(e) ? strip(e.expression) : undefined;
+    if (inner !== undefined && ts.isPropertyAccessExpression(inner)) return objectAt(inner.expression, env);
+    return objects !== undefined && ts.isNewExpression(e) && objects.isClass(lookup(e.expression, env)) ? e : undefined;
+  };
+  /** The calls that an object with a name got so far. */
+  const past = new Map<ts.NewExpression, { name: string; args: ts.Expression[] }[]>();
+  /** A call on an object, once the calls inside of its expression are known. */
+  const noteCall = (node: ts.CallExpression, envs: readonly Env[]): void => {
+    const callee = strip(node.expression);
+    if (objects === undefined || !ts.isPropertyAccessExpression(callee)) return;
+    for (const env of envs) {
+      const object = objectAt(callee.expression, env);
+      if (object === undefined || objects.calls.length >= MAX_OBJECTS) continue;
+      const [args, before] = [closeAll(node.arguments, env), past.get(object) ?? []];
+      objects.calls.push({ made: closeAll(object.arguments, env), before: [...before], name: callee.name.text, args });
+      // Written where it is used, an object has no past.
+      if (object !== strip(callee.expression) && before.length < MAX_PAST) past.set(object, [...before, { name: callee.name.text, args }]);
+    }
+  };
+  const closeAll = (args: readonly ts.Expression[] | undefined, env: Env): ts.Expression[] => (args ?? []).map((a) => (ts.isSpreadElement(a) ? a : close(a, env)));
 
   /** The rows of a table expression, or undefined when it is not a known array. */
   const table = (raw: ts.Expression, env: Env): ts.Expression[] | undefined => {
@@ -355,6 +411,9 @@ export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => 
       visit(node.statement, next, depth);
       return;
     }
+    if (objects !== undefined && ts.isNewExpression(node)) {
+      for (const env of envs) if (objectAt(node, env) !== undefined) objects.calls.push({ made: closeAll(node.arguments, env), before: [], args: [] });
+    }
     if (ts.isCallExpression(node)) {
       for (const env of envs) {
         const callee = lookup(node.expression, env);
@@ -393,6 +452,7 @@ export function testCalls(sf: ts.SourceFile, wanted: (callee: ts.Expression) => 
       if (callback !== undefined) inlined.add(callback);
       visit(node.expression, envs, depth);
       for (const a of node.arguments) if (callback === undefined || strip(a) !== callback) visit(a, envs, depth);
+      noteCall(node, envs);
       return;
     }
     ts.forEachChild(node, (n) => visit(n, envs, depth));

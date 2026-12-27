@@ -51,6 +51,7 @@ _STDERR = sys.stderr
 import twinport_preamble as _pre  # noqa: E402  (must precede the Unit's import)
 
 import base64 as _b64  # noqa: E402
+import copy as _copy  # noqa: E402
 import collections.abc as _abc  # noqa: E402
 import dataclasses as _dc  # noqa: E402
 import datetime as _dt  # noqa: E402
@@ -550,28 +551,134 @@ class Past:
         return out
 
 
+class RewaNoForm(Exception):
+    """The result holds an object of a class, whose name is the message."""
+
+
+def class_in(x, depth: int = 1) -> str | None:
+    """The class of an object inside of a value; None for a value that other languages can hold."""
+    if x is None or isinstance(x, (bool, int, float, str, bytes, bytearray, memoryview, _decimal.Decimal, _dt.datetime, _REAL_DATETIME, _enum.Enum)):
+        return None
+    if depth > MAX_VALUE_DEPTH:
+        return type(x).__name__
+    if isinstance(x, _abc.Mapping):
+        inside = [*x.keys(), *x.values()]
+    elif isinstance(x, (list, tuple, _abc.Set)):
+        inside = list(x)
+    elif _dc.is_dataclass(x) and not isinstance(x, type):
+        inside = [getattr(x, f.name) for f in _dc.fields(x)]
+    else:
+        return type(x).__name__
+    return next((c for c in (class_in(m, depth + 1) for m in inside) if c is not None), None)
+
+
+def digest(x, depth: int = 1, seen: tuple = ()) -> str:
+    """Everything an object holds as one text, also what it does not show."""
+    if depth > 8 or id(x) in seen:
+        return "~"
+    of = lambda m: digest(m, depth + 1, (*seen, id(x)))  # noqa: E731
+    if isinstance(x, _abc.Mapping):
+        return "{" + ",".join(f"{of(k)}:{of(v)}" for k, v in x.items()) + "}"
+    if isinstance(x, (list, tuple)):
+        return "[" + ",".join(of(m) for m in x) + "]"
+    if isinstance(x, _abc.Set):
+        return "{" + ",".join(sorted(of(m) for m in x)) + "}"
+    held = getattr(x, "__dict__", None)
+    if isinstance(held, dict) and not isinstance(x, type) and not callable(x):
+        return type(x).__name__ + of(held)
+    return repr(x) if class_in(x) is None else type(x).__name__
+
+
+class Look(Shown):
+    """What an object shows and answers while nothing declares its types: the names of values without a form under "-", a digest of all it holds under ""."""
+
+    def __init__(self, x) -> None:
+        self.text = digest(x)
+        super().__init__(x)
+        pairs, formless = [], []
+        for name, value in self.value["v"]:
+            try:
+                plain = class_in(getattr(x, name["v"])) is None
+            except Exception:  # noqa: BLE001
+                plain = False
+            if plain:
+                pairs.append([name, value])
+            else:
+                formless.append(name)
+        for name, fn in _inspect.getmembers(type(x), _inspect.isfunction):
+            if name.startswith("_") or len(_inspect.signature(fn).parameters) != 1:
+                continue
+            try:
+                r = getattr(x, name)()
+            except (TypeError, AttributeError, NameError):
+                raise
+            except Exception:  # noqa: BLE001  (an error of the program itself says that it works with what it has)
+                continue
+            if hasattr(r, "close") and hasattr(r, "send"):
+                r.close()
+            elif r is not None and r is not x and class_in(r) is None:
+                pairs.append([encode(f"{name}()"), encode(r)])
+        self.value = {"t": "map", "v": [*pairs, [encode(""), encode(self.text)], *([[encode("-"), {"t": "list", "v": formless}]] if formless else [])], "object": True}
+
+    @staticmethod
+    def quiet(x):
+        try:
+            return Look(x)
+        except Exception:  # noqa: BLE001
+            only = Shown.__new__(Shown)
+            only.value = {"t": "map", "v": [[encode(""), encode(digest(x))]], "object": True}
+            return only
+
+
+def object_unit(cls) -> tuple:
+    """The object alone: what it shows and answers, with the parameters of the constructor."""
+    made = parameters(cls)
+    plain = [(p.replace(kind=p.POSITIONAL_ONLY) if p.kind is p.KEYWORD_ONLY else p, hint) for p, hint in made]
+
+    def call(*args):
+        positional, named = spread(args, made)
+        return Look(cls(*positional, **named))
+
+    return call, plain
+
+
 def method_unit(cls, name: str) -> tuple:
-    """A method as a function of the object's past, with its parameters: see method_signature in twinport_signature.py."""
+    """A method as a function of the object's past, with its parameters: see method_signature in twinport_signature.py.
+
+    With REWA_LOOK set, nobody knows yet what the object shows: the past is then what the object shows and answers when
+    the call changed anything of it, compared with a second object that did not get the call.
+    """
     made, own = parameters(cls), parameters(getattr(cls, name))[1:]
+    look = _os.environ.get("REWA_LOOK") == "1"
     plain = [(p.replace(kind=p.POSITIONAL_ONLY) if p.kind is p.KEYWORD_ONLY else p, hint) for p, hint in [*made, *own]]
 
     def call(*args):
         past = args[len(made)]
         steps = past[:]
         past.clear()
-        positional, named = spread(args[: len(made)], made)
-        me = cls(*positional, **named)
-        try:
+
+        def object_of(values, steps):
+            positional, named = spread(values, made)
+            me = cls(*positional, **named)
             for step, by_place, by_name in steps:
                 try:
                     finished(getattr(me, step)(*by_place, **by_name))
                 except Exception:  # noqa: BLE001  (what an earlier call raises belongs to the past of the object)
                     pass
+            return me
+
+        without = Look.quiet(object_of(*_copy.deepcopy((args[: len(made)], steps)))) if look else None
+        me = object_of(args[: len(made)], steps)
+        try:
             positional, named = spread(args[len(made) + 1 :], own)
             r = finished(getattr(me, name)(*positional, **named))
+            if look and r is not me and class_in(r) is not None:
+                raise RewaNoForm(class_in(r))
             return None if r is me else r
         finally:
-            past.append(Shown(me))
+            now = Look.quiet(me) if look else Shown(me)
+            if without is None or now.value != without.value:
+                past.append(now)
 
     return call, [*plain[: len(made)], (None, Past(cls)), *plain[len(made) :]]
 
@@ -643,9 +750,12 @@ def main() -> None:
             # Pin before the import so module-level clock and random reads are pinned too.
             _pre.apply_pinned(c["env"])
             if fn is None:
-                fn = load_unit(root, c["unit"])
-                params = parameters(fn)
                 owner, _, method = c["unit"]["symbol"].partition(".")
+                alone = c["unit"]["symbol"].endswith(".")
+                fn = load_unit(root, {**c["unit"], "symbol": owner} if alone else c["unit"])
+                params = parameters(fn)
+                if alone:
+                    fn, params = object_unit(fn)
                 if method:
                     cls = load_unit(root, {**c["unit"], "symbol": owner})
                     if isinstance(cls, type) and not isinstance(_inspect.getattr_static(cls, method), (staticmethod, classmethod)):

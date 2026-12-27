@@ -14,6 +14,7 @@
 //         only roughly (an array of anything), where values in tests say more, and
 //         "optional":true one with a default, which a call may leave out. Such a call
 //         gives {"t":"undefined"} there, and the runner then leaves the argument out.
+//         "leavesOutTo":<position> when it then has to leave out every parameter up to there.
 //         "whole":true with "error" is a public class whose methods cannot be called.
 //   run   reads Case lines and writes one Observation line each, as in
 //         src/engine/harness-protocol.ts.
@@ -157,7 +158,7 @@ export function filesUnder(root: string, wanted: RegExp): string[] {
 }
 
 interface KitFunction {
-  params: { name: string; type: CanonicalType | null; mutable?: true; loose?: true; optional?: true }[];
+  params: { name: string; type: CanonicalType | null; mutable?: true; loose?: true; optional?: true; leavesOutTo?: number }[];
   returns: CanonicalType | null;
   file: string;
   name: string;

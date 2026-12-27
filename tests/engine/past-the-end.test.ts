@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { type Canonical, int, list, str } from "../../src/engine/canonical.js";
-import { type CaseComparison, type DifferOptions, compareCase, pastTheEnd } from "../../src/engine/differ.js";
+import { type CaseComparison, type DifferOptions, compareCase, notForPort, pastTheEnd } from "../../src/engine/differ.js";
 import type { ObservationView } from "../../src/engine/types.js";
 
 const MAX = (1n << 63n) - 1n;
@@ -50,5 +50,24 @@ describe("an input at the end of 64 bits", () => {
 
   it("does not excuse another error", () => {
     expect(judged(call([int(MAX)], throws("ValueError", "too many"), throws("ValueError", "too much")))).toEqual([undefined, "error message"]);
+  });
+});
+
+describe("an input that the port cannot be given", () => {
+  const refused = (reason: string): ObservationView => ({ kind: "missing", reason });
+  const wrongType = call([list([])], gives(int(1)), refused("input cannot be built: parameter text: a list does not fit text"));
+
+  it("counts when the types of the original are declared, and when a test of the original makes that call", () => {
+    expect([notForPort(wrongType, OPTS), compareCase(wrongType, OPTS)?.kind]).toEqual([undefined, "outcome"]);
+    expect(notForPort({ ...wrongType, origin: "real" }, { ...OPTS, undeclared: true })).toBeUndefined();
+  });
+
+  it("does not count when nobody declared what the function takes, or when JSON cannot hold the value", () => {
+    expect([notForPort(wrongType, { ...OPTS, undeclared: true }), compareCase(wrongType, { ...OPTS, undeclared: true })]).toEqual(["another type", undefined]);
+    expect(notForPort(call([int(1)], gives(int(1)), refused("input cannot be built: argument 1: port.Field[float64] reads JSON, which has no text for this float")), OPTS)).toBe("no text");
+  });
+
+  it("is no excuse for a port that gives no result for another reason", () => {
+    expect(notForPort(call([int(1)], gives(int(1)), refused("the runner ended")), { ...OPTS, undeclared: true })).toBeUndefined();
   });
 });

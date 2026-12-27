@@ -48,7 +48,7 @@ import { compiler } from "../../compiler.js";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { UnitRef } from "../../engine/types.js";
-import { functionOf, offeredBy } from "../lang/node.js";
+import { functionOf, methodOf, offeredBy } from "../lang/node.js";
 import { normalizeSignals, ScanError, type NondeterminismSignal, type SignalKind } from "./signal.js";
 
 export { ScanError };
@@ -229,6 +229,8 @@ export function scanNodeUnit(repoRoot: string, unit: UnitRef, opts: NodeScanOpti
       start = decl;
     }
   }
+  // `Cart.prototype.add = function ...`
+  start ??= methodOf(checker, entrySf, unit.symbol);
   if (start === undefined) throw new ScanError(`unit symbol not found: ${unit.symbol} in ${unit.file}`);
 
   const signals: NondeterminismSignal[] = [];
@@ -264,6 +266,8 @@ export function scanNodeUnit(repoRoot: string, unit: UnitRef, opts: NodeScanOpti
       }
     }
     for (const named of sym.declarations ?? []) {
+      // `require("./limits.json")` stands for the whole file, which declares nothing to follow.
+      if (ts.isSourceFile(named)) continue;
       // `exports.f = function ...` declares f by the left side of the assignment.
       const d = ts.isBinaryExpression(named.parent) && (named.parent.left as ts.Node) === named ? named.parent : named;
       if (!inRepo(d.getSourceFile()) || visited.has(d) || !isFollowable(d)) continue;

@@ -544,6 +544,7 @@ template <std::size_t Needed, class R, class... A, class F> bool add(const char*
       return union_of(std::move(of));
     });
     if (changes<A>) line += R"(,"mutable":true)";
+    if (at >= Needed && at + 1 < sizeof...(A) && !Maybe<T> && !Variant<T>) line += R"(,"leavesOutTo":)" + std::to_string(sizeof...(A) - 1);
     line += '}';
     at++;
   }(), ...);

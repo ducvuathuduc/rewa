@@ -48,6 +48,8 @@ export interface ParamSignature {
   mutable?: boolean;
   /** Type of the post-call state where it is not that of the argument: the earlier calls of an object go in, what the object shows comes out. */
   after?: CanonicalType;
+  /** A call that leaves this one out leaves out every one up to this position too: the language of the original gives values from the left. */
+  leavesOutTo?: number;
 }
 
 /** The declared input and output types of a Unit, in Canonical_Value types. */
@@ -206,6 +208,8 @@ export interface DivergenceDetail {
   }[];
   /** An input the Type_Map cannot carry to the target; the Case was not sent (Requirement 7.8). */
   unrepresentable?: UnrepresentableInput;
+  /** A long input (`long-inputs.ts`): what the original needed for it, start included, and how long the port had. */
+  long?: { sourceMs: number; limitMs: number };
 }
 
 /** The first argument value of a Case that has no target representation (Requirement 7.8). */
@@ -306,10 +310,16 @@ export interface ParityReport {
   calls?: number;
   /** Forms of input that were made and that the original could not take, so a port that is wrong for one of them is not noticed. */
   untried?: Untried[];
+  /** Calls that the port's types cannot take, for a function whose types nobody declared: how many, one of them, and why. */
+  otherTypes?: { calls: number; args: Canonical[]; reason: string };
   /** How many recorded calls gave an answer and how many an error. */
   outcomes?: { returned: number; threw: number };
   /** Calls left out because the port's whole numbers end before the original's: how many, and one of them. */
   pastTheEnd?: { stops: number; goesOn: number; args: Canonical[] };
+  /** Calls with texts and lists of about 100,000 characters or values: those the original answered quickly, which the port got too, and those it did not. */
+  longInputs?: { compared: number; slow: number };
+  /** Inputs made by REWA for which the original took too long, or its stack or memory was full, of all inputs. */
+  unanswered?: { inputs: number; of: number };
   /** Digest of the final Trace_File; "" when none was written. */
   traceDigest: string;
   /** Non-literal test calls skipped while harvesting Real_Inputs. */

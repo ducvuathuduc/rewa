@@ -229,6 +229,14 @@ describe.skipIf(!links)("Rust kit", () => {
     }
   });
 
+  it("reaches a type in a module that only the module above it may see", async () => {
+    const files = { "Cargo.toml": '[package]\nname = "deep"\nversion = "0.1.0"\nedition = "2021"\n', "src/lib.rs": "mod deep;\npub use deep::{Link, count};\n", "src/deep/mod.rs": "mod extras;\npub use extras::{Link, count};\n", "src/deep/extras/mod.rs": "pub(super) mod links;\npub use links::Link;\npub fn count(links: &[Link]) -> usize { links.len() }\n", "src/deep/extras/links.rs": "pub struct Link { pub from: String }\n" };
+    const root = write(mkdtempSync(join(dir, "deep-")), files);
+    expect(await target.build(root)).toEqual({ exitCode: 0, output: "" });
+    const sig: UnitSignature = { unit: { file: "a.ts", symbol: "count" }, params: [{ name: "links", type: listOf(record({ from: STR })) }], returns: NUM };
+    expect((await target.runCases!(root, sig, [{ origin: "generated", args: [list([object([["from", str("a")]])])] }], env))[0]).toMatchObject({ kind: "return", value: float(1) });
+  });
+
   it("gives the compiler's own words for a port that does not compile", async () => {
     const broken = write(mkdtempSync(join(dir, "broken-")), { "port.rs": "pub fn f(x: i64) -> String { x }\npub fn g() {}\n" });
     const built = await target.build(broken);

@@ -342,7 +342,7 @@ module RewaRunner
       params = f.method.parameters.each_with_index.map do |(kind, name), i|
         { "name" => name.to_s, "type" => shown(t[:params][i]) }
           .merge(member(t[:params][i], "list", "map", "set") || t[:params][i].nil? ? { "mutable" => true } : {}).merge(loose?(t[:params][i]) ? { "loose" => true } : {})
-          .merge(%i[opt key].include?(kind) ? { "optional" => true } : {})
+          .merge(%i[opt key].include?(kind) ? { "optional" => true } : {}).merge(leaves_out_to(f, i))
       end
       line = { "owner" => f.owner&.name.to_s, "name" => f.name, "symbol" => f.symbol, "file" => f.file, "params" => params, "returns" => shown(t[:returns]) }
       line["error"] = t[:error] if t[:error]
@@ -352,6 +352,13 @@ module RewaRunner
       line = { "owner" => mod.name, "name" => mod.name, "symbol" => mod.name, "file" => file, "params" => [], "returns" => nil, "whole" => true }
       OUT.write(JSON.generate(line.merge("error" => "REWA cannot create an object of this #{mod.class.name.downcase}, so its methods are not compared: #{names.join(", ")}")), "\n")
     end
+  end
+
+  # Ruby gives values to these parameters from the left: without this one, none of the later ones can be given.
+  def leaves_out_to(f, i)
+    params = f.method.parameters
+    last = params.rindex { |kind, _| kind == :opt }
+    params[i][0] == :opt && last > i && !nil_default?(f, params[i][1]) ? { "leavesOutTo" => last } : {}
   end
 
   # Whether the default of a parameter is nil: the first `name =` of a method is in its head.

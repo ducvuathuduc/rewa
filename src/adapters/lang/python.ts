@@ -36,8 +36,8 @@ import { canonicalSchema } from "../../engine/harness-protocol.js";
 import type { Case, CanonicalType, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import type { CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, ToolchainReq } from "../types.js";
 import { marked } from "./kit.js";
-import { caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
-import { OPEN, digestOf, fitted, kept, learned, needsLearning, pythonLibraries } from "./learn.js";
+import { bodyOf, caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
+import { NoTypeFound, type ObjectRow, OPEN, digestOf, fitted, kept, learned, learnedClass, needsLearning, objectCases, pythonLibraries, withBorrowed } from "./learn.js";
 import { NearReader } from "./near.js";
 
 /** Directory of the Python harness programs (`<package root>/harness/python`). */
@@ -182,6 +182,16 @@ const harvestSchema = z
   .object({ cases: z.array(z.array(canonicalSchema)), skipped: z.number().int().min(0), files: z.array(z.string()), partial: z.array(z.array(canonicalSchema.nullable())) })
   .strict();
 
+/** The constructor of a class and its methods, each with its own parameters. */
+const classSchema = z.object({ made: signatureSchema, methods: z.record(signatureSchema) }).strict();
+const rowArgs = z.array(canonicalSchema.nullable());
+const objectsSchema = z
+  .object({
+    rows: z.array(z.object({ made: rowArgs, before: z.array(z.object({ name: z.string(), args: rowArgs }).strict()), name: z.string().optional(), args: rowArgs, objects: z.record(z.string()).optional() }).strict()),
+    files: z.array(z.string()),
+  })
+  .strict();
+
 /** The signature program's full answer, with the hint text and the un-annotated names. */
 export type PythonSignatureDetail = z.output<typeof signatureSchema>;
 
@@ -278,8 +288,59 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     return known;
   }
 
+  const classes = new Map<string, Promise<{ made: PythonSignatureDetail; methods: Record<string, PythonSignatureDetail>; rows: ObjectRow[]; files: string[] }>>();
+  /** A class as its file writes it, with the objects that the tests and the program make of it. */
+  function classIn(repoRoot: string, file: string, owner: string): ReturnType<typeof readClass> {
+    const key = [repoRoot, file, owner].join("\0");
+    const known = classes.get(key) ?? readClass(repoRoot, file, owner);
+    classes.set(key, known);
+    return known;
+  }
+
+  async function readClass(repoRoot: string, file: string, owner: string) {
+    const [{ made, methods }, { rows, files }] = await Promise.all([
+      tool("signature", "twinport_signature.py", ["class", repoRoot, file, owner], repoRoot, classSchema),
+      tool("harvest", "twinport_harvest.py", ["objects", repoRoot, file, owner], repoRoot, objectsSchema),
+    ]);
+    // A TypedDict is written as a dict in a test; only its type tells that it is a record.
+    const read = (args: readonly (Canonical | null)[], params: PythonSignatureDetail["params"]): (Canonical | undefined)[] => args.map((a, i) => (a === null ? undefined : params[i] === undefined ? a : marked(a, params[i].type)));
+    const own = rows.map((r): ObjectRow => ({
+      made: read(r.made as (Canonical | null)[], made.params),
+      before: r.before.map((b) => ({ name: b.name, args: read(b.args as (Canonical | null)[], methods[b.name]?.params ?? []) })),
+      ...(r.name === undefined ? {} : { name: r.name }),
+      args: read(r.args as (Canonical | null)[], r.name === undefined ? [] : (methods[r.name]?.params ?? [])),
+      ...(r.objects === undefined ? {} : { objects: r.objects }),
+    }));
+    const names = (d: PythonSignatureDetail): string[] => d.params.map((p) => p.name);
+    return { made, methods, files, rows: withBorrowed(own, names(made), new Map(Object.entries(methods).map(([name, d]) => [name, names(d)]))) };
+  }
+
+  /** The type of a method for which neither its class nor its file declares everything. */
+  async function methodOf(repoRoot: string, unit: UnitRef): Promise<UnitSignature> {
+    const [owner, name] = unit.symbol.split(".") as [string, string];
+    const { made, methods, rows } = await classIn(repoRoot, unit.file, owner);
+    const code = readFileSync(join(repoRoot, unit.file), "utf8");
+    const lines = code.split(/\r?\n/);
+    const from = lines.findIndex((l) => new RegExp(`^class\\s+${owner}\\b`).test(l));
+    const end = lines.findIndex((l, i) => i > from && /^[^\s#)\]}]/.test(l));
+    const cls = lines.slice(Math.max(0, from), end < 0 ? undefined : end).join("\n");
+    const open = (d: PythonSignatureDetail): UnitSignature => ({ unit: d.unit, params: d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}) })), returns: d.returns, ...(d.untyped.length > 0 ? { inferred: d.untyped.filter((n) => n !== "<return>") } : {}) });
+    const text = (method = "__init__"): string => [bodyOf(cls, method) ?? "", cls, near.text(repoRoot, unit.file, code, method)].join("\n");
+    const { methods: found, lost } = await learnedClass({
+      owner, constructorName: "__init__", made: { ...open(made), returns: OPEN, calls: made.params.length }, methods: new Map(Object.entries(methods).map(([m, d]) => [m, open(d)])), rows, text,
+      declareIn: `${unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env),
+    });
+    const own = found.get(name);
+    if (own === undefined) throw new NoTypeFound(lost.get(name) ?? `REWA cannot call ${unit.symbol}`);
+    return own;
+  }
+
   async function harvest(repoRoot: string, signature: UnitSignature): Promise<PythonHarvest> {
     checkUnitRef(signature.unit);
+    if (signature.calls !== undefined) {
+      const { rows, files } = await classIn(repoRoot, signature.unit.file, signature.unit.symbol.split(".")[0]!);
+      return { ...objectCases(rows, signature), files, partial: [] };
+    }
     const out = await tool(
       "harvest",
       "twinport_harvest.py",
@@ -304,17 +365,20 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
   const digests = new Map<string, string>();
   const runner = (repoRoot: string): ChildCommand => ({ command: python, args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
   const pinned = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars } });
+  /** Until the types of what an object shows are known, the runner tells all of it. */
+  const looking = (s: UnitSignature, env: CaseEnv): CaseEnv => (s.calls !== undefined && s.params[s.calls]?.after === undefined ? { ...env, vars: { ...env.vars, REWA_LOOK: "1" } } : env);
   /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
   const asRecords = (o: CaseResult, { params, returns, calls }: UnitSignature, cs: Case): CaseResult => {
     if (o.kind === "missing") return o;
     const typed = (v: Canonical, t: CanonicalType): Canonical => asFloats(marked(v, t), t);
     // The runner tells the state of the default for an argument that nobody gave.
-    const mutated = o.mutated.map((m) => ({ ...m, value: m.position === calls ? typed(shownAs(m.value, params[calls]!.after!), params[calls]!.after!) : cs.args[m.position]?.t === "undefined" ? undef : params[m.position] === undefined ? m.value : typed(m.value, params[m.position]!.type) }));
+    const looks = calls !== undefined && params[calls]?.after === undefined;
+    const mutated = o.mutated.map((m) => ({ ...m, value: m.position === calls && looks ? m.value : m.position === calls ? typed(shownAs(m.value, params[calls]!.after!), params[calls]!.after!) : cs.args[m.position]?.t === "undefined" ? undef : params[m.position] === undefined ? m.value : typed(m.value, params[m.position]!.type) }));
     return o.kind === "return" ? { ...o, value: typed(o.value, returns), mutated } : { ...o, mutated };
   };
   const caseOptions: RunCaseOptions = { toolchainVars: PYTHON_ENV_VARS, parentEnv: opts.parentEnv, keyValues: opts.keyValues, timeoutMs: opts.caseTimeoutMs ?? CASE_TIME_LIMIT_MS };
   const runCases = async (repoRoot: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]> =>
-    (await runCasesInChild(runner(repoRoot), signature, cases, pinned(env), caseOptions)).map((o, i) => (o === undefined ? undefined : asRecords(o, signature, cases[i]!)));
+    (await runCasesInChild(runner(repoRoot), signature, cases, looking(signature, pinned(env)), caseOptions)).map((o, i) => (o === undefined ? undefined : asRecords(o, signature, cases[i]!)));
 
   return {
     async discoverUnits(repoRoot: string): Promise<UnitRef[]> {
@@ -331,12 +395,16 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       const d = await readSignatureDetail(repoRoot, unit);
       const params: ParamSignature[] = d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}), ...(p.after === undefined ? {} : { after: p.after }) }));
       const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns, ...(d.calls === undefined ? {} : { calls: d.calls }) };
-      if (!run || d.calls !== undefined || !needsLearning(signature)) return signature;
+      if (!run || !needsLearning(signature)) return signature;
+      const learn = (work: () => Promise<UnitSignature>): Promise<UnitSignature> => {
+        const digest = digests.get(repoRoot) ?? digestOf(repoRoot, /\.(?:pyi?|json)$/i);
+        digests.set(repoRoot, digest);
+        return kept(digest, [python, pythonLibraries(python), signature, evidence], work);
+      };
+      if (d.calls !== undefined) return learn(() => methodOf(repoRoot, d.unit));
       const own = readFileSync(join(repoRoot, d.unit.file), "utf8");
       const { cases, partial } = await harvestDetail(repoRoot, signature);
-      const digest = digests.get(repoRoot) ?? digestOf(repoRoot, /\.(?:pyi?|json)$/i);
-      digests.set(repoRoot, digest);
-      return kept(digest, [python, pythonLibraries(python), signature, evidence], () => learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...[...evidence, ...cases].map((c) => c.args), ...partial], declareIn: `${d.unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env) }));
+      return learn(() => learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...[...evidence, ...cases].map((c) => c.args), ...partial], declareIn: `${d.unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env) }));
     },
 
     harvestDetail,

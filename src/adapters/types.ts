@@ -25,6 +25,8 @@ export interface CaseEnv {
   seed: number;
   /** User-declared variables passed to the child. */
   vars: Record<string, string>;
+  /** In place of the usual limits, for calls that REWA made up: the time for one answer, how much time may be lost on calls without one before the rest is left out, and the time for all answers. */
+  limits?: { answerMs: number; lostMs: number; totalMs?: number };
 }
 
 /**

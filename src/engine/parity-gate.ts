@@ -107,5 +107,7 @@ export function decideVerdict(input: GateInput): GateDecision {
 
 /** Stub_Gate over the ported files; `file` is the path shown in the report. */
 export function stubCheck(files: readonly { file: string; text: string }[]): StubHit[] {
-  return scanStubMarkers(files).map((h) => ({ marker: h.marker, file: h.file, line: h.line }));
+  const lineOf = (h: StubHit): string => files.find((f) => f.file === h.file)?.text.split("\n")[h.line - 1] ?? "";
+  // The name of the HTTP status 501 is no unfinished place.
+  return scanStubMarkers(files).map((h) => ({ marker: h.marker, file: h.file, line: h.line })).filter((h) => !(/not[ _]?implemented/i.test(h.marker) && /\b501\b/.test(lineOf(h))));
 }

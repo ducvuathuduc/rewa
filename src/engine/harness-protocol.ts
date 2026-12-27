@@ -96,9 +96,32 @@ const bytesPayload = z
   .regex(BASE64_TEXT, "bytes payload must be padded base64")
   .transform((v) => Buffer.from(v, "base64").toString("base64"));
 
+const PLAIN_INT = /^(?:0|-?[1-9]\d*)$/;
+
+/** True for a value that the schema below gives back as it is. The schema takes microseconds for each value, and a long list holds 100,000 of them. */
+function isPlain(c: unknown): c is Canonical {
+  if (c === null || typeof c !== "object") return false;
+  const { t, v, object } = c as { t?: unknown; v?: unknown; object?: unknown };
+  const keys = Object.keys(c).length;
+  if (t === "null" || t === "undefined") return keys === 1;
+  if (t === "map") return keys === (object === true ? 3 : 2) && Array.isArray(v) && v.every((e) => Array.isArray(e) && e.length === 2 && isPlain(e[0]) && isPlain(e[1]));
+  if (keys !== 2) return false;
+  if (t === "list" || t === "set") return Array.isArray(v) && v.every(isPlain);
+  if (t === "bool") return typeof v === "boolean";
+  if (typeof v !== "string") return false;
+  if (t === "float") return floatText(parseFloatText(v) ?? NaN) === v;
+  return t === "str" || (t === "int" && PLAIN_INT.test(v));
+}
+
 /** Canonical_Value schema; the output is normalised (see the header comment). */
-export const canonicalSchema: z.ZodType<Canonical, z.ZodTypeDef, unknown> = z.lazy(() => (values ??= canonicalValues()));
-/** Built once: z.lazy asks again for every value, and building the schema costs far more than checking with it. */
+export const canonicalSchema: z.ZodType<Canonical, z.ZodTypeDef, unknown> = z.unknown().transform((c, ctx) => {
+  if (isPlain(c)) return c;
+  const r = (values ??= canonicalValues()).safeParse(c);
+  if (r.success) return r.data;
+  for (const issue of r.error.issues) ctx.addIssue(issue);
+  return z.NEVER;
+});
+/** Built once: building the schema costs far more than checking with it. */
 let values: z.ZodType<Canonical, z.ZodTypeDef, unknown> | undefined;
 const canonicalValues = (): z.ZodType<Canonical, z.ZodTypeDef, unknown> =>
   z.discriminatedUnion("t", [

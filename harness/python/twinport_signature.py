@@ -3,6 +3,7 @@
 Usage:
   python twinport_signature.py discover <root>
   python twinport_signature.py signature <root> <file> <symbol>
+  python twinport_signature.py class <root> <file> <class>
 
 Nothing is imported or executed: every answer comes from ``ast`` over the file
 text, so the checkout is read only. One JSON line goes to stdout; a problem with
@@ -173,7 +174,7 @@ def discover(root: str, methods: bool = False) -> list:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
                 units.append({"file": rel, "symbol": node.name})
             elif methods and isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-                known, _ = methods_of(Scope(root, rel, tree), node)
+                known, _ = methods_of(declared_scope(root, rel, tree, node), node)
                 units += [{"file": rel, "symbol": f"{node.name}.{m}"} for m in known]
     return units
 
@@ -204,7 +205,7 @@ def left_out(root: str, methods: bool = False) -> list:
                 reason = "REWA calls functions of a module, so the methods of this class are not compared: " + ", ".join(named)
                 out.append({"file": rel, "symbol": node.name, "reason": reason})
                 continue
-            known, lost = methods_of(Scope(root, rel, tree), node)
+            known, lost = methods_of(declared_scope(root, rel, tree, node), node)
             lost = {m: lost.get(m, "it belongs to the class itself, and REWA calls the methods of an object") for m in named if m not in known}
             if not known and len(set(lost.values())) == 1:
                 out.append({"file": rel, "symbol": node.name, "reason": f"its methods are not compared: {', '.join(lost)}. {next(iter(lost.values()))}"})
@@ -759,33 +760,33 @@ NO_METHOD = frozenset({"property", "cached_property", "setter", "deleter", "gett
 PLAIN_BASES = frozenset({"object", "ABC", "Generic", "Protocol"})
 
 
-def typed(a: ast.arguments, changed: set, at: Place, first: int) -> list:
-    """The parameters of a function whose types are all declared; raises Unsupported with the reason."""
-    params, untyped, unsupported = described(a, changed, at, first)
+def passed(a: ast.arguments, changed: set, at: Place, first: int, untyped: list | None = None) -> list:
+    """The parameters of a method or constructor, those without a type also in `untyped`; raises Unsupported for one that REWA cannot pass."""
+    params, names, unsupported = described(a, changed, at, first)
     if unsupported:
         raise Unsupported(f"{unsupported[0]['name']}: {unsupported[0]['reason']}")
-    if untyped:
-        raise Unsupported(f"nothing declares what {', '.join(untyped)} {'is' if len(untyped) == 1 else 'are'}")
+    if untyped is not None:
+        untyped += names
     return params
 
 
-def constructor(at: Place, cls: ast.ClassDef, seen: tuple = ()) -> list:
+def constructor(at: Place, cls: ast.ClassDef, seen: tuple = (), untyped: list | None = None) -> list:
     """What a class is made from: the parameters of its `__init__`, of the one it inherits, or the fields of a dataclass."""
     if record_kind(at.scope, cls) == "enum":
         raise Unsupported("it is an Enum")
     init = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"), None)
     if init is not None:
-        return typed(init.args, set(), at, 1)
+        return passed(init.args, set(), at, 1, untyped)
     if record_kind(at.scope, cls) is not None:
         out = []
         for f in record_fields(at.scope, cls) or []:
-            t = convert(f.hint, [], f.name, at._replace(scope=f.scope))
+            t = convert(f.hint, [] if untyped is None else untyped, f.name, at._replace(scope=f.scope))
             out.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None})
         return out
     for b in cls.bases:
         found = at.scope.find(dotted(b)) if dotted(b) else None
         if isinstance(found, tuple) and isinstance(found[1], ast.ClassDef) and found[1] not in seen:
-            return constructor(Place(found[0]), found[1], (*seen, cls))
+            return constructor(Place(found[0]), found[1], (*seen, cls), untyped)
         if last_name(at.scope, b) not in PLAIN_BASES:
             raise Unsupported(f"its base class {ast.unparse(b)} comes from a library")
     return []
@@ -843,11 +844,20 @@ def methods_of(scope: Scope, cls: ast.ClassDef) -> tuple:
         return {}, {name: f"REWA cannot make such an object: {e}" for name in nodes}
     for name, node in nodes.items():
         try:
-            typed(node.args, set(), at, 1)
+            passed(node.args, set(), at, 1)
+            result_of(at, cls, node, [])
             known[name] = node
         except (Unsupported, Recursive) as e:
             lost[name] = str(e)
     return known, lost
+
+
+def result_of(at: Place, cls: ast.ClassDef, method, untyped: list) -> dict:
+    """The type of what a method returns; one that gives the object back for the next call gives nothing new."""
+    hint = method.returns
+    found = at.scope.find(dotted(hint)) if hint is not None and dotted(hint) else None
+    same = hint is not None and (last_name(at.scope, hint) == "Self" or isinstance(found, tuple) and found[1] is cls or isinstance(hint, ast.Constant) and hint.value == cls.name)
+    return {"t": "null"} if same else convert(hint, untyped, "<return>", at._replace(returned=True))
 
 
 def method_signature(unit: dict, scope: Scope, cls: ast.ClassDef, name: str) -> dict:
@@ -860,23 +870,96 @@ def method_signature(unit: dict, scope: Scope, cls: ast.ClassDef, name: str) -> 
     if name not in known:
         raise RequestError(f"{unit['file']} has no method {cls.name}.{name} that REWA can call{': ' + lost[name] if name in lost else ''}")
     own = known[name]
-    made = [{**p, "name": f"new {p['name']}"} for p in constructor(at, cls)]
+    untyped: list = []
+    made = [{**p, "name": f"new {p['name']}"} for p in constructor(at, cls, untyped=untyped)]
+    untyped[:] = [f"new {n}" for n in untyped]
     record = lambda fields: {"t": "map", "key": {"t": "str"}, "value": union([f["type"] for f in fields]) if fields else {"t": "null"}, "object": True, "fields": fields}  # noqa: E731
-    step = lambda m: record([{"name": ".", "type": {"t": "str", "values": [m]}}, *({"name": p["name"], "type": p["type"]} for p in typed(known[m].args, set(), at, 1))])  # noqa: E731
+    step = lambda m: record([{"name": ".", "type": {"t": "str", "values": [m]}}, *({"name": p["name"], "type": p["type"]} for p in passed(known[m].args, set(), at, 1))])  # noqa: E731
+
+    def declared(m: str) -> bool:
+        names: list = []
+        passed(known[m].args, set(), at, 1, names)
+        return not names
+
+    # A method that takes something without a declared type is never part of the calls before.
+    steps = [step(m) for m in known if declared(m)]
     calls = {
         "name": "calls", "annotation": None, "mutable": True,
-        "type": {"t": "list", "of": {"t": "union", "of": [step(m) for m in known]}},
+        "type": {"t": "list", "of": {"t": "union", "of": steps} if steps else {"t": "null"}},
         "after": {"t": "list", "of": record(shown_by(at, cls))},
     }
-    untyped: list = []
-    found = scope.find(dotted(own.returns)) if own.returns is not None and dotted(own.returns) else None
-    # A method that gives the object back for the next call gives nothing new.
-    same = own.returns is not None and (last_name(scope, own.returns) == "Self" or isinstance(found, tuple) and found[1] is cls or isinstance(own.returns, ast.Constant) and own.returns.value == cls.name)
-    returns = {"t": "null"} if same else convert(own.returns, untyped, "<return>", at._replace(returned=True))
+    params = passed(own.args, mutated_names(own), at, 1, untyped)
+    returns = result_of(at, cls, own, untyped)
     return {
-        "unit": unit, "params": [*made, calls, *typed(own.args, mutated_names(own), at, 1)], "returns": returns,
+        "unit": unit, "params": [*made, calls, *params], "returns": returns,
         "untyped": untyped, "unsupported": [], "calls": len(made),
     }
+
+
+def class_signature(root: str, rel: str, owner: str) -> dict:
+    """The constructor of a class and its public methods, each as `signature` gives a function."""
+    file, scope, cls = found_class(root, rel, owner)
+    known, _ = methods_of(scope, cls)
+    at = Place(scope)
+    names: list = []
+    made = constructor(at, cls, untyped=names)
+    whole = lambda name, params, returns, untyped: {"unit": {"file": file, "symbol": f"{owner}.{name}"}, "params": params, "returns": returns, "untyped": untyped, "unsupported": []}  # noqa: E731
+    methods = {}
+    for name in known:
+        s = method_signature({"file": file, "symbol": f"{owner}.{name}"}, scope, cls, name)
+        own = s["params"][s["calls"] + 1:]
+        methods[name] = whole(name, own, s["returns"], [n for n in s["untyped"] if not n.startswith("new ")])
+    return {"made": whole("", made, ANY, names), "methods": methods}
+
+
+def found_class(root: str, rel: str, owner: str) -> tuple:
+    """(file, scope, class) with the hints of the stub file beside the file, when it declares the class."""
+    path = resolve_file(root, rel)
+    file = rel.replace("\\", "/")
+    try:
+        tree = parse_file(path)
+    except SyntaxError as e:
+        raise RequestError(f"{rel} does not parse: {e}") from None
+    cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner), None)
+    if cls is None:
+        raise RequestError(f"{rel} has no top-level class {owner}")
+    return file, declared_scope(root, file, tree, cls), cls
+
+
+def declared_scope(root: str, rel: str, tree: ast.Module, cls: ast.ClassDef) -> Scope:
+    """What the names in the hints of a class stand for: in the stub beside the file when it declares the class, else in the file."""
+    return Scope(root, rel, stub_class(os.path.join(root, *rel.split("/")) + "i", cls) or tree)
+
+
+def every_parameter(a: ast.arguments) -> list:
+    return [*getattr(a, "posonlyargs", []), *a.args, *a.kwonlyargs]
+
+
+def hinted(fn, stub) -> None:
+    """Gives a function the hints of its stub."""
+    hints = {p.arg: p.annotation for p in every_parameter(stub.args)}
+    for p in every_parameter(fn.args):
+        p.annotation = hints.get(p.arg)
+    fn.returns = stub.returns
+
+
+def stub_class(path: str, cls: ast.ClassDef):
+    """Gives a class the hints that its stub file declares, for its methods and what it shows; the tree of that file, or None."""
+    try:
+        tree = parse_file(path)
+    except (SyntaxError, ValueError, OSError):
+        return None
+    stub = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls.name), None)
+    if stub is None:
+        return None
+    declared = {n.name: n for n in stub.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for n in cls.body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in declared:
+            hinted(n, declared[n.name])
+    cls.body += [n for n in stub.body if isinstance(n, ast.AnnAssign)]
+    # The name of the class in a hint is the class itself.
+    tree.body[tree.body.index(stub)] = cls
+    return tree
 
 
 def stub_types(path: str, fn):
@@ -888,11 +971,7 @@ def stub_types(path: str, fn):
     stub = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == fn.name), None)
     if stub is None:
         return None
-    every = lambda a: [*getattr(a, "posonlyargs", []), *a.args, *a.kwonlyargs]  # noqa: E731
-    hints = {p.arg: p.annotation for p in every(stub.args)}
-    for p in every(fn.args):
-        p.annotation = hints.get(p.arg)
-    fn.returns = stub.returns
+    hinted(fn, stub)
     return tree
 
 
@@ -907,8 +986,8 @@ def signature(root: str, rel: str, symbol: str) -> dict:
     owner, _, method = symbol.partition(".")
     cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner), None) if method else None
     if cls is not None:
-        file = rel.replace("\\", "/")
-        return method_signature({"file": file, "symbol": symbol}, Scope(root, file, tree), cls, method)
+        file, scope, cls = found_class(root, rel, owner)
+        return method_signature({"file": file, "symbol": symbol}, scope, cls, method)
     fn = next(
         (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == symbol),
         None,
@@ -944,6 +1023,8 @@ def main(argv: list) -> int:
             out = left_out(os.path.abspath(argv[2]), methods)
         elif len(argv) == 5 and argv[1] == "signature":
             out = signature(os.path.abspath(argv[2]), argv[3], argv[4])
+        elif len(argv) == 5 and argv[1] == "class":
+            out = class_signature(os.path.abspath(argv[2]), argv[3], argv[4])
         else:
             raise RequestError("usage: twinport_signature.py discover <root> | signature <root> <file> <symbol>")
     except (RequestError, OSError, ValueError) as e:

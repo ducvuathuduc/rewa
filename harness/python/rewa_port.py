@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 import twinport_runner as _r  # noqa: E402  (pins stdout and the clock before the program is imported)
 
 import base64 as _b64  # noqa: E402
+import collections as _collections  # noqa: E402
 import collections.abc as _abc  # noqa: E402
 import decimal as _decimal  # noqa: E402
 import enum as _enum  # noqa: E402
@@ -160,6 +161,13 @@ def members(c: dict) -> list:
     return [m for entry in c["v"] for m in entry] if c["t"] == "map" else c["v"]
 
 
+def alike(c: dict) -> str:
+    """One text for all values that `kept` may take for the same: a number by its value, whatever its kind."""
+    if c["t"] in ("int", "float"):
+        return _r._float_text(_r._float(c["v"]) + 0.0)  # -0.0 is 0 as well
+    return f"{c['t']}[{','.join(map(alike, members(c)))}]" if c["t"] in ("list", "map") else _json.dumps(c)
+
+
 def as_given(x: dict, w: dict) -> dict:
     """An argument after the call, with every part the call left alone or moved written as it was given."""
     if kept(x, w):
@@ -167,11 +175,20 @@ def as_given(x: dict, w: dict) -> dict:
     if x["t"] != w["t"] or x["t"] not in ("list", "set", "map"):
         return x
     was, now = members(w), []
-    left = list(range(len(was)))  # in order, so what moved together is told apart: 3.0 and 3 in one list
+    places: dict = _collections.defaultdict(list)
+    for j, m in enumerate(was):
+        places[alike(m)].append(j)
+    left = {key: _collections.deque(at) for key, at in places.items()}  # in order, so what moved together is told apart: 3.0 and 3 in one list
+    used = [False] * len(was)
     for i, m in enumerate(members(x)):
-        at = next((j for j in [*(j for j in left if j == i), *left, *range(len(was))] if kept(m, was[j])), None)
-        if at in left:
-            left.remove(at)
+        key = alike(m)
+        same = left.get(key, ())
+        while same and used[same[0]]:
+            same.popleft()
+        own = [i] if i < len(was) and not used[i] else []
+        at = next((j for some in (own, (j for j in same if not used[j]), places.get(key, ())) for j in some if kept(m, was[j])), None)
+        if at is not None:
+            used[at] = True
         now.append(was[at] if at is not None else as_given(m, was[i]) if i < len(was) else m)
     return {**x, "v": [now[i : i + 2] for i in range(0, len(now), 2)] if x["t"] == "map" else now}
 

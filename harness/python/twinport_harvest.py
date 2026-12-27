@@ -1,6 +1,7 @@
 """Twinport Python Real_Input harvester (task 12.2; Requirement 3.4).
 
 Usage: python twinport_harvest.py <root> <file> <symbol> <max_args>
+       python twinport_harvest.py objects <root> <file> <class>
 
 Reads the project's pytest and unittest files with ``ast`` (nothing is imported or
 run) and returns each call to the Unit whose arguments are all literals of a
@@ -347,7 +348,7 @@ def calls_in(body: list, rows: list, wanted) -> list:
         blocks = [getattr(node, name, []) for name in ("body", "orelse", "finalbody")] + [h.body for h in getattr(node, "handlers", [])]
         inside = {id(x) for block in blocks if isinstance(block, list) for s in block for x in ast.walk(s)}
         found = [n for n in ast.walk(node) if isinstance(n, ast.Call) and id(n) not in inside and wanted(n)]
-        out += [(call, r) for call in sorted(found, key=lambda n: (n.lineno, n.col_offset)) for r in rows]
+        out += [(call, r) for call in sorted(found, key=lambda n: (n.lineno, n.col_offset, n.end_lineno, n.end_col_offset)) for r in rows]
         for block in blocks:
             if isinstance(block, list):
                 out += calls_in(block, rows, wanted)
@@ -466,8 +467,101 @@ def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
     return {"cases": cases, "skipped": skipped, "files": files, "partial": partial}
 
 
+def object_class(node, scope) -> str | None:
+    """The class of the project that an expression makes an object of."""
+    for _ in range(8):
+        held = scope.value(node.id) if isinstance(node, ast.Name) else None
+        if held is None:
+            break
+        node, scope = held
+    name = dotted(node.func) if isinstance(node, ast.Call) else None
+    found = scope.find(name) if name else None
+    return found[1].name if isinstance(found, tuple) and isinstance(found[1], ast.ClassDef) else None
+
+
+def kept_objects(tree: ast.Module, makes) -> dict:
+    """What `self.cart` and the parameter `cart` of a test stand for: an object that setUp or a fixture makes."""
+    out: dict = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Assign) and makes(n.value) and isinstance(n.targets[0], ast.Attribute):
+            out.setdefault(dotted(n.targets[0]), n.value)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and any((dotted(d.func if isinstance(d, ast.Call) else d) or "").endswith("fixture") for d in n.decorator_list):
+            for r in ast.walk(n):
+                if isinstance(r, (ast.Return, ast.Yield)) and r.value is not None and makes(r.value):
+                    out.setdefault(n.name, r.value)
+    return out
+
+
+def every_file(root: str, own: str) -> list:
+    """The test files, then the files of the program."""
+    tests = test_files(root, own)
+    return [*tests, *(f for f in _sig.walk_py(root, SKIP_DIRS) if f not in tests)]
+
+
+def objects(root: str, rel: str, owner: str) -> dict:
+    """Every object that the tests and the program make of a class, with the calls on it."""
+    own = rel.replace("\\", "/")
+    unit_module = module_name(rel)
+    known = _sig.class_signature(root, own, owner)
+
+    def shape(s: dict) -> tuple:
+        """How many parameters go by position, and for each its name and whether a call may leave it out."""
+        left_out = lambda t: t["t"] == "union" and any(m["t"] == "undefined" for m in t["of"])  # noqa: E731
+        return len(s["params"]), [(p["name"], left_out(p["type"])) for p in s["params"]]
+
+    made_from, methods = shape(known["made"]), {m: shape(s) for m, s in known["methods"].items()}
+    rows, files = [], []
+    for file in every_file(root, own):
+        try:
+            with open(os.path.join(root, *file.split("/")), "rb") as fh:
+                tree = ast.parse(fh.read(), filename=file)
+        except (SyntaxError, ValueError, OSError):
+            continue
+        names, prefixes = ({owner}, set()) if file == own else bindings(tree, unit_module, owner)
+        if not names and not prefixes:
+            continue
+        makes = lambda n: isinstance(n, ast.Call) and is_unit_call(n, owner, names, prefixes)  # noqa: E731, B023
+        kept, past = kept_objects(tree, makes), {}
+        calls = calls_in(tree.body, [Names(_sig.Scope(root, file, tree))], lambda n: makes(n) or isinstance(n.func, ast.Attribute) and n.func.attr in methods)  # noqa: B023
+        for call, scope in calls:
+            if makes(call):
+                rows.append({"made": read(call, made_from, scope), "before": [], "args": []})
+                continue
+            node, at = call.func.value, scope
+            # cart.add(1).add(2): a method that gives the object back for the next call.
+            while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in methods:
+                node = node.func.value
+            while isinstance(node, ast.Name) and at.value(node.id) is not None:
+                node, at = at.value(node.id)
+            node = node if makes(node) else kept.get(dotted(node))
+            if node is None:
+                continue
+            made, args = read(node, made_from, at), read(call, methods[call.func.attr], scope)
+            key = id(node), json.dumps(made)
+            before = past.get(key, [])
+            of = {i: c for i, c in enumerate(object_class(a, scope) for a in call.args) if c is not None and (i >= len(args) or args[i] is None)}
+            rows.append({"made": made, "before": before, "name": call.func.attr, "args": args, **({"objects": of} if of else {})})
+            if node is not call.func.value and len(before) < 20:
+                past[key] = [*before, {"name": call.func.attr, "args": args}]
+        if calls:
+            files.append(file)
+    return {"rows": list({json.dumps(r): r for r in rows}.values())[:2000], "files": files}
+
+
+def read(call: ast.Call, shape: tuple, scope) -> list:
+    """The arguments of a call with None for each that is not written out."""
+    count, params = shape
+    try:
+        return arguments(call, count, params, scope)
+    except NotLiteral:
+        return [None] * len(params)
+
+
 def main(argv: list) -> int:
     try:
+        if len(argv) == 5 and argv[1] == "objects":
+            sys.stdout.write(json.dumps(objects(os.path.abspath(argv[2]), argv[3], argv[4]), ensure_ascii=True, separators=(",", ":")) + "\n")
+            return 0
         if len(argv) != 5:
             raise RequestError("usage: twinport_harvest.py <root> <file> <symbol> <max_args>")
         try:

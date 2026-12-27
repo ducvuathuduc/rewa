@@ -52,8 +52,11 @@ export interface ReportInput {
   fuzz?: FuzzSummary;
   oneAnswer?: true;
   untried?: Untried[];
+  otherTypes?: ParityReport["otherTypes"];
   outcomes?: ParityReport["outcomes"];
   pastTheEnd?: ParityReport["pastTheEnd"];
+  longInputs?: ParityReport["longInputs"];
+  unanswered?: ParityReport["unanswered"];
   calls?: number;
   /** "" when no Trace_File was written. */
   traceDigest: string;
@@ -122,8 +125,11 @@ export function buildParityReport(input: ReportInput): ParityReport {
     ...(input.fuzz === undefined ? {} : { fuzz: { ...input.fuzz } }),
     ...(input.oneAnswer === undefined ? {} : { oneAnswer: input.oneAnswer }),
     ...(input.untried === undefined ? {} : { untried: input.untried }),
+    ...(input.otherTypes === undefined ? {} : { otherTypes: input.otherTypes }),
     ...(input.outcomes === undefined ? {} : { outcomes: input.outcomes }),
     ...(input.pastTheEnd === undefined ? {} : { pastTheEnd: input.pastTheEnd }),
+    ...(input.longInputs === undefined ? {} : { longInputs: input.longInputs }),
+    ...(input.unanswered === undefined ? {} : { unanswered: input.unanswered }),
     ...(input.calls === undefined ? {} : { calls: input.calls }),
     traceDigest: input.traceDigest,
     skippedRealInputs: input.skippedRealInputs,

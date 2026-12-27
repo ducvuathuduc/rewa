@@ -97,14 +97,21 @@ export function bodyOf(code: string, symbol: string): string | undefined {
   const name = symbol.replace(/[^\w]/g, "\\$&");
   const lines = code.split(/\r?\n/);
   // `return parse(x)` has the look of a typed definition, `double parse(x)`.
-  const defines = new RegExp(`(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:\\([^)]*\\)\\s*)?(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
+  const defines = new RegExp(`^\\s*(?:(?:async|static|get|set)\\s+|\\*\\s*)*${name}\\s*\\([^;{}]*\\)\\s*\\{|(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:\\([^)]*\\)\\s*)?(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
   const deep = (l: string): number => l.length - l.trimStart().length;
-  const bodies = lines.flatMap((line, at) => {
-    if (!defines.test(line)) return [];
-    const end = lines.findIndex((l, i) => i > at && l.trim() !== "" && deep(l) <= deep(line) && !/^\s*[)\]}]/.test(l));
-    return [lines.slice(at, end < 0 ? undefined : end).join("\n")];
-  });
-  return bodies.length === 0 ? undefined : bodies.join("\n");
+  const blockAt = (at: number): string => {
+    const end = lines.findIndex((l, i) => i > at && l.trim() !== "" && deep(l) <= deep(lines[at]!) && !/^\s*[)\]}]/.test(l));
+    return lines.slice(at, end < 0 ? undefined : end).join("\n");
+  };
+  const bodies = lines.flatMap((line, at) => (defines.test(line) ? [blockAt(at)] : []));
+  if (bodies.length > 0) return bodies.join("\n");
+  // `new Range(x)` and `Range(x)` run the constructor, which a class may take from another one.
+  const at = lines.findIndex((l) => new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:[\\w.]+\\s*=\\s*)?class\\s+${name}\\b`).test(l));
+  if (at < 0) return undefined;
+  const cls = blockAt(at);
+  const base = /\bextends\s+([\w$]+)|^\s*class\s+\w+\(\s*(\w+)/.exec(lines[at]!);
+  const from = base?.[1] ?? base?.[2];
+  return bodyOf(cls.slice(lines[at]!.length), /\b__init__\b/.test(cls) ? "__init__" : "constructor") ?? (from === undefined || from === symbol ? undefined : bodyOf(code, from));
 }
 
 /** What stands before the text of a pattern in the languages REWA reads. */

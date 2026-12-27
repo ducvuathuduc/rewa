@@ -39,7 +39,7 @@
 import type { CaseEnv, SourceAdapter, TargetAdapter } from "../adapters/types.js";
 import type { AuditLog } from "../audit.js";
 import { type Canonical, hasHoles, hasUndefinedElement } from "./canonical.js";
-import { type CaseComparison, type DifferOptions, compareCases, noTextFor, pastTheEnd } from "./differ.js";
+import { type CaseComparison, type DifferOptions, compareCases, notForPort, pastTheEnd } from "./differ.js";
 import { combinations } from "./pinned-env.js";
 import { type NondeterminismSignal, caseBatch, observationDiff, observePairs } from "./recorder.js";
 import { unitId } from "./run-config.js";
@@ -138,8 +138,8 @@ export type ReplayResult =
       orderMatters?: true;
       /** Entries that count neither for nor against the port (`pastTheEnd`); not in `comparisons`. */
       pastTheEnd?: { stops: CaseComparison[]; goesOn: CaseComparison[] };
-      /** How many entries the port's own type could not be given (`noTextFor`); not in `comparisons` either. */
-      noTextFor?: number;
+      /** Entries that the port could not be given (`notForPort`); not in `comparisons` either. */
+      notForPort?: { noText: number; anotherType: CaseComparison[] };
     };
 
 // ---------------------------------------------------------------------------
@@ -338,7 +338,14 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
   // 5. Differ.
   const comparisons: CaseComparison[] = [];
   const apart = { stops: [] as CaseComparison[], goesOn: [] as CaseComparison[] };
-  const given = all.filter((c) => !noTextFor(c));
+  const given: CaseComparison[] = [];
+  const refused = { noText: 0, anotherType: [] as CaseComparison[] };
+  for (const c of all) {
+    const why = notForPort(c, opts.differ);
+    if (why === undefined) given.push(c);
+    else if (why === "no text") refused.noText++;
+    else if (why === "another type") refused.anotherType.push(c);
+  }
   for (const c of given) {
     const end = pastTheEnd(c, opts.differ);
     (end === undefined ? comparisons : end === "stops" ? apart.stops : apart.goesOn).push(c);
@@ -373,7 +380,7 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
     byCombo,
     ...(orderMatters ? { orderMatters } : {}),
     ...(comparisons.length === given.length ? {} : { pastTheEnd: apart }),
-    ...(given.length === all.length ? {} : { noTextFor: all.length - given.length }),
+    ...(given.length === all.length ? {} : { notForPort: refused }),
   };
 }
 

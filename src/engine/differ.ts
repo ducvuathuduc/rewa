@@ -45,6 +45,8 @@ export interface DifferOptions {
   utf8Text?: true;
   /** `AdapterPair.endlessInts`. */
   endlessInts?: true;
+  /** Nothing declares the type of at least one parameter (`UnitSignature.inferred`). */
+  undeclared?: true;
 }
 
 /** Differ options for one Unit from its Adapter_Pair and the run configuration. */
@@ -203,12 +205,27 @@ export function pastTheEnd(c: CaseComparison, opts: DifferOptions): "stops" | "g
   return difference(c, opts) === undefined ? undefined : stops ? "stops" : "goes on";
 }
 
-/** A type of the port that reads its values as JSON never meets NaN or an infinity. */
-export const noTextFor = (c: CaseComparison): boolean => c.origin === "generated" && c.target.kind === "missing" && / reads JSON, which has no text for this /.test(c.target.reason);
+/** How a runner names a call made on the object before the one that counts. */
+export const EARLIER_CALL = "a call before it";
+
+/**
+ * Why the port could not be given an input that REWA made up, when that says
+ * nothing against it. "no text": its type reads JSON, which has no NaN and no
+ * infinity. "another type": nobody declared what the function takes, and what
+ * REWA found out by calling the original is wider than what the port takes.
+ * "no step": a method called before the one that counts is not in the port, or
+ * cannot be called there. That method has a result of its own.
+ */
+export function notForPort(c: CaseComparison, opts: DifferOptions): "no text" | "another type" | "no step" | undefined {
+  if (c.origin !== "generated" || c.target.kind !== "missing" || !c.target.reason.startsWith("input cannot be built")) return undefined;
+  if (c.target.reason.startsWith(`input cannot be built: ${EARLIER_CALL}`)) return "no step";
+  if (/ reads JSON, which has no text for this /.test(c.target.reason)) return "no text";
+  return opts.undeclared === true ? "another type" : undefined;
+}
 
 /** Compare one Case. Returns its one Divergence, or undefined when the Observations agree. */
 export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence | undefined {
-  return pastTheEnd(c, opts) === undefined && !noTextFor(c) ? difference(c, opts) : undefined;
+  return pastTheEnd(c, opts) === undefined && notForPort(c, opts) === undefined ? difference(c, opts) : undefined;
 }
 
 function difference(c: CaseComparison, opts: DifferOptions): Divergence | undefined {

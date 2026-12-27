@@ -9,6 +9,7 @@ import type { CaseEnv } from "../../src/adapters/types.js";
 import {
   CASE_TIME_LIMIT_MS,
   KILL_GRACE_MS,
+  asLarge,
   childEnv,
   runCaseInChild,
   mayStartAgain,
@@ -17,6 +18,7 @@ import {
   timeoutObservation,
   type ChildCommand,
 } from "../../src/engine/child-runner.js";
+import { type Canonical, float, int, str } from "../../src/engine/canonical.js";
 import { STDOUT_CAP_BYTES, stdoutLimitReason } from "../../src/engine/harness-protocol.js";
 import type { Case, UnitSignature } from "../../src/engine/types.js";
 
@@ -238,5 +240,25 @@ describe("several Cases in one child", () => {
   it("goes on after children that ended, but not after 40 of them or 15 seconds of hanging", async () => {
     expect(await ask("exit", "exit", "exit", "exit", "a", "b")).toEqual([undefined, undefined, undefined, undefined, "a0", "b1"]);
     expect([mayStartAgain(39, 0), mayStartAgain(40, 0), mayStartAgain(5, 12_500), mayStartAgain(6, 15_000)]).toEqual([true, false, true, false]);
+  });
+
+  it("leaves out the Cases that are as large as one that hung", () => {
+    const large = (args: Canonical[], ...slow: Canonical[]): boolean => asLarge(args, slow);
+    expect([large([float(41)], float(40)), large([float(Infinity)], float(40)), large([float(39)], float(40)), large([float(-41)], float(40)), large([float(-41)], float(-40))]).toEqual([true, true, false, false, true]);
+    // The number decides, not the text beside it. The same number again may be quick with another text.
+    expect([large([str("x"), int(9)], str("long"), int(8)), large([str("x"), int(8)], str("long"), int(8)), large([str("xx")], str("x")), large([float(2)], float(1))]).toEqual([true, false, false, false]);
+  });
+
+  it("ends a list of Cases after the time for all of them, and does not count the start of a program for a Case that is slow", async () => {
+    // Every start takes 0.6 s, longer than an answer may.
+    const child = node(`setTimeout(()=>{let left=require("fs").readFileSync(0,"utf8").trim().split("\\n").map((l)=>JSON.parse(l).args[0].v);
+const next=()=>{const s=left.shift();if(s===undefined)return process.exit(0);if(s==="hang")return setInterval(()=>{},1000);const say=()=>process.stdout.write(JSON.stringify({v:1,kind:"return",value:{t:"str",v:s},stdout:"",mutated:[]})+"\\n",next);s==="slow"?setTimeout(say,300):say();};next();},600)`);
+    const text: UnitSignature = { ...sig, params: [{ name: "s", type: { t: "str" } }] };
+    const run = async (limits: CaseEnv["limits"], ...texts: string[]): Promise<unknown[]> => (await runCasesInChild(child, text, texts.map((s): Case => ({ origin: "generated", args: [str(s)] })), { ...env, limits }, { toolchainVars: [] })).map((o) => (o?.kind === "return" ? (o.value as { v: string }).v : undefined));
+    expect(await run({ answerMs: 500, lostMs: 2_000 }, "a", "hang", "b", "hang", "c")).toEqual(["a", undefined, "b", undefined, "c"]);
+    expect(await run({ answerMs: 500, lostMs: 1 }, "a", "hang", "b")).toEqual(["a", undefined, undefined]);
+    const some = await run({ answerMs: 500, lostMs: 2_000, totalMs: 1_700 }, "a", ...Array.from({ length: 20 }, () => "slow"));
+    expect(some[0]).toBe("a");
+    expect(some.at(-1)).toBeUndefined();
   });
 });

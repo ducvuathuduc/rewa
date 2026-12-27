@@ -607,8 +607,20 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
     gen.pool = undefined;
     return args;
   };
-  const add = (kind: PlannedKind, args: Canonical[], param?: number, seed = opts.seed): void => {
+  /** The arguments as a call can pass them: one that is left out in front of a given one gets a value, or the later ones are left out too. */
+  const passable = (args: Canonical[], param: number | undefined, rng: Prng): Canonical[] => {
+    for (const [i, { leavesOutTo: last, type }] of params.entries()) {
+      const later = last === undefined || args[i]?.t !== "undefined" ? [] : [...args.keys()].filter((k) => k > i && k <= last && args[k]!.t !== "undefined");
+      if (later.length === 0) continue;
+      const given = type.t === "union" ? { ...type, of: type.of.filter((m) => m.t !== "undefined") } : type;
+      if (param !== i && (later.includes(param ?? -1) || rng.nextBool())) args[i] = gen.value(given, rng);
+      else for (const k of later) args[k] = undef;
+    }
+    return args;
+  };
+  const add = (kind: PlannedKind, made: Canonical[], param?: number, seed = opts.seed): void => {
     const index = planned.length;
+    const args = params.some((p) => p.leavesOutTo !== undefined) ? passable([...made], param, root.derive(2_000_003 + index)) : made;
     const pc: PlannedCase = { index, kind, ...(param === undefined ? {} : { param }), case: { origin: "generated", seed, args } };
     const u = unrepresentableInput(args, signature, opts.typeMap);
     if (u !== undefined) pc.unrepresentable = u;

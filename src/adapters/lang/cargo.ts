@@ -33,6 +33,21 @@ export function manifestOfCopy(manifest: string, dir: string): string {
     .join("");
 }
 
+/** A manifest without the programs whose file is not there yet: Cargo refuses the whole crate because of one. `has`: whether the crate has this file. */
+export function withoutMissingPrograms(manifest: string, has: (path: string) => boolean): string {
+  const field = (text: string, name: string): string | undefined => new RegExp(`^\\s*${name}\\s*=\\s*["']([^"']+)["']`, "m").exec(text)?.[1];
+  const all = tables(manifest);
+  const placeOf = (name: string): string | undefined => {
+    const own = all.find((t) => t.name === "bin" && field(t.text, "name") === name);
+    const path = own === undefined ? undefined : field(own.text, "path");
+    return (path !== undefined ? [path] : [`src/bin/${name}.rs`, `src/bin/${name}/main.rs`, "src/main.rs"]).find(has);
+  };
+  const first = (t: { name: string; text: string }): string | undefined => (t.name === "package" ? field(t.text, "default-run") : undefined);
+  const missing = (name: string | undefined): boolean => name !== undefined && placeOf(name) === undefined;
+  if (!all.some((t) => missing(first(t)) || (t.name === "bin" && missing(field(t.text, "name") ?? "")))) return manifest;
+  return all.filter((t) => t.name !== "bin" || !missing(field(t.text, "name") ?? "")).map((t) => (missing(first(t)) ? t.text.replace(/^\s*default-run\s*=.*$/m, "") : t.text)).join("");
+}
+
 /** The tables that the crates of the workspace around `dir` take values from; empty outside a workspace. */
 export function workspaceTables(dir: string): string {
   for (let at = resolve(dir); ; at = dirname(at)) {

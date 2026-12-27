@@ -44,10 +44,11 @@ describe("CommonJS files as originals", () => {
     ["a function without a name", "module.exports = (s) => s.trim()\n", ["default"]],
     ["an object filled first", "const api = {}\napi.first = function (xs) { return xs[0] }\napi.last = (xs) => xs[xs.length - 1]\nmodule.exports = api\n", ["first", "last"]],
     ["the output of a compiler", 'Object.defineProperty(exports, "__esModule", { value: true });\nexports.round = void 0;\nconst round = (x) => Math.round(x);\nexports.round = round;\nexports.default = round;\n', ["default", "round"]],
+    ["a file that reads a JSON file beside it", "const limits = require('./limits.json')\nexports.cap = (n) => { const most = limits.most; return Math.min(n, most) }\n", ["cap"]],
     ["a list, a class and another module", "class Box { get() { return 1 } }\nmodule.exports = { Box, list: [1, 2], other: require('./other') }\n", []],
   ];
   it.each(forms)("finds the functions of %s", async (_, code, names) => {
-    const root = project({ "a.js": code, "other.js": "module.exports = 1\n" });
+    const root = project({ "a.js": code, "other.js": "module.exports = 1\n", "limits.json": '{"most": 9}\n' });
     expect((await source.discoverUnits(root)).map((u) => u.symbol)).toEqual(names);
     for (const symbol of names) expect(() => scanNodeUnit(root, { file: "a.js", symbol })).not.toThrow();
   });

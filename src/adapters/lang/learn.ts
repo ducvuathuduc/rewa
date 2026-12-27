@@ -72,6 +72,8 @@ export interface Original {
   declareIn?: string;
   /** JavaScript: one kind of number, and records are objects however the code asks for a property. */
   script?: true;
+  /** How a user writes the call, where that is not the symbol: `new Range`. */
+  called?: string;
   run(signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]>;
 }
 
@@ -524,7 +526,7 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
       if (near.length === 0 || !(await improve(near.slice(0, TRIES)))) break;
     }
   }
-  const symbol = signature.unit.symbol;
+  const symbol = original.called ?? signature.unit.symbol;
   const notFound = (what: string, which: readonly number[] = guessed): NoTypeFound =>
     new NoTypeFound(`${where}: nothing declares what ${listed(which.map((i) => signature.params[i]!.name))} ${which.length === 1 ? "is" : "are"}, and ${what}. Declare the types${original.declareIn === undefined ? "" : ` in ${original.declareIn}`}, or call ${symbol} with ${which.length === 1 ? "a real value" : "real values"} in a test. Then run the same command again`);
   if (top.score < 0.1) throw notFound(`${symbol} failed with everything REWA passed`);
@@ -534,7 +536,8 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   if (blind.length > 0) {
     const pairs = blind.flatMap((i) => [...Array(TURNS).keys()].map((turn) => [i, argsOf(top.picks, turn), argsOf(top.picks, turn).map((v, k) => (k === i ? valueOf(choices[i]!, top.picks, turn + i + 1) : v))] as const));
     const seen = await original.run(free, pairs.flatMap(([, a, b]) => [a, b]).map((args): Case => ({ origin: "generated", args })), ENV);
-    const said = (o: ObservationView | undefined): string => JSON.stringify(o === undefined || o.kind === "missing" ? null : [o.kind === "return" ? o.value : o.error.kind, o.stdout]);
+    // A method may answer nothing and leave its object with something else.
+    const said = (o: ObservationView | undefined): string => JSON.stringify(o === undefined || o.kind === "missing" ? null : [o.kind === "return" ? o.value : o.error.kind, o.stdout, o.mutated.find((m) => m.position === signature.calls)?.value]);
     const idle = blind.filter((i) => pairs.every(([k], n) => k !== i || said(seen[2 * n]) === said(seen[2 * n + 1])));
     const needed = idle.filter((i) => !mayBeLeftOut(declared.params[i]!.type));
     if (needed.length > 0) throw notFound(`no value REWA tried changes what ${symbol} gives`, needed);
@@ -593,6 +596,261 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   return { ...found, returns: oneNumberType(typeShown(answers, closed(OPEN)) ?? closed(found.returns)) };
 }
 
+/** An object of a class in the program or its tests, with a call on it. A value that is not written out is undefined. */
+export interface ObjectRow {
+  made: Row;
+  before: readonly { name: string; args: Row }[];
+  /** Without it the object is only made. */
+  name?: string;
+  args: Row;
+  /** The class of an object that stands where a value of `args` is not written out, by its place. */
+  objects?: Readonly<Record<number, string>>;
+}
+
+/** A class whose types nobody declares. */
+export interface ClassOriginal extends Pick<Original, "declareIn" | "script" | "run"> {
+  owner: string;
+  /** The name of the constructor in the text of the class. */
+  constructorName: string;
+  /** The object alone, as the symbol `Range.`: the parameters of the constructor, and as the result what the object shows and answers. */
+  made: UnitSignature;
+  /** Each method with its own parameters. */
+  methods: ReadonlyMap<string, UnitSignature>;
+  rows: readonly ObjectRow[];
+  /** The text of a method, or of the constructor, and then of everything it uses. */
+  text(method?: string): string;
+}
+
+export interface LearnedClass {
+  methods: Map<string, UnitSignature>;
+  /** Why REWA cannot call the others. */
+  lost: Map<string, string>;
+}
+
+/** The error of a runner for a result that holds an object of a class. */
+export const NO_FORM = "RewaNoForm";
+/** What a runner tells of an object beside its values while types are looked up: a digest of all it holds, and the names of values without a form. */
+const DIGEST = "";
+const FORMLESS = "-";
+/** Methods that take away what others put in: they do not prepare an object. */
+const TAKES_AWAY = /^(?:delete|remove|clear|reset|pop|shift|close|end|stop|dispose|destroy|discard)/i;
+const OBJECTS = 24;
+
+/** Whether a type is a table with fractions as its keys, which no other language can look up. */
+const byNumber = (t: CanonicalType): boolean => (t.t === "union" ? t.of.some(byNumber) : t.t === "map" && t.object !== true && (t.key.t === "union" ? t.key.of : [t.key]).some((k) => k.t === "float"));
+/** At most `most` of a list, taken from all parts of it: tests of one kind stand together. */
+const evenly = <T>(all: readonly T[], most: number): T[] => (all.length <= most ? [...all] : [...Array(most).keys()].map((i) => all[Math.floor((i * all.length) / most)]!));
+/** Null, or a list that was always empty. */
+const givesNothing = (t: CanonicalType): boolean => (t.t === "union" ? t.of.every(givesNothing) : t.t === "null" || t.t === "undefined" || (t.t === "list" && JSON.stringify(t.of) === JSON.stringify(closed(OPEN))));
+const fieldsType = (fields: ObjectField[]): CanonicalType => ({ t: "map", key: { t: "str" }, value: fields.length === 0 ? { t: "null" } : oneOf(fields.map((f) => f.type)), object: true, fields });
+/** A call before the one that counts: `{ ".": "add", item: ... }`. */
+export const stepType = (name: string, params: readonly { name: string; type: CanonicalType }[]): CanonicalType => fieldsType([{ name: ".", type: { t: "str", values: [name] } }, ...params.map((p) => ({ name: p.name, type: p.type }))]);
+/** The arguments of a row, with every one that the call leaves out. */
+export const padded = (args: Row, count: number): Row => [...Array(count).keys()].map((i) => (i < args.length ? args[i] : undef));
+
+/** Calls that are borrowed for one method. */
+const BORROWED = 40;
+
+/**
+ * The rows with calls for the methods that no test calls: a parameter gets the values that tests pass under the same
+ * name to the constructor or to another method. What `new Range(range)` takes is right for `parse(range)` as well.
+ */
+export function withBorrowed(rows: readonly ObjectRow[], made: readonly string[], methods: ReadonlyMap<string, readonly string[]>): ObjectRow[] {
+  const named = new Map<string, Map<string, Canonical>>();
+  const note = (params: readonly string[], args: Row): void => args.forEach((v, i) => {
+    if (v !== undefined && !isLeftOut(v) && v.t !== "null" && params[i] !== undefined) named.set(params[i], (named.get(params[i]) ?? new Map<string, Canonical>()).set(JSON.stringify(v), v));
+  });
+  for (const r of rows) {
+    note(made, r.made);
+    for (const c of [...r.before, ...(r.name === undefined ? [] : [{ name: r.name, args: r.args }])]) note(methods.get(c.name) ?? [], c.args);
+  }
+  const objects = [...new Map(rows.filter((r) => !r.made.includes(undefined)).map((r) => [JSON.stringify(r.made), r.made])).values()];
+  return [...rows, ...[...methods].flatMap(([name, params]): ObjectRow[] => {
+    const values = params.map((p) => [...(named.get(p)?.values() ?? [])]);
+    if (params.length === 0 || objects.length === 0 || values.some((v) => v.length === 0) || rows.some((r) => r.name === name && r.args.length > 0)) return [];
+    return [...Array(Math.min(BORROWED, Math.max(objects.length, ...values.map((v) => v.length)))).keys()].map((k) => ({ made: objects[k % objects.length]!, before: [], name, args: values.map((v) => v[k % v.length]!) }));
+  })];
+}
+
+/** Calls on objects of the tests that REWA puts together from several tests. */
+const MIXED = 120;
+
+/**
+ * Real_Inputs of a method, from the objects and calls in the tests: each as it stands there, and then objects of one
+ * test with the calls of others before the one that counts. Most random values make no object of a class that checks
+ * what it gets, and a mistake may show only after several calls.
+ */
+export function objectCases(rows: readonly ObjectRow[], signature: UnitSignature): { cases: Case[]; skipped: number } {
+  const at = signature.calls!;
+  const [, method] = signature.unit.symbol.split(".");
+  const [made, own] = [signature.params.slice(0, at), signature.params.slice(at + 1)];
+  const before = signature.params[at]!.type;
+  const steps = new Map((before.t === "list" && before.of.t === "union" ? before.of.of : []).flatMap((s) => (s.t === "map" && s.fields?.[0]?.type.t === "str" ? [[s.fields[0].type.values![0]!, s.fields.slice(1)] as const] : [])));
+  const fit = (args: Row, params: readonly { type: CanonicalType }[]): Canonical[] | undefined => {
+    const given = args.length > params.length ? [undefined] : padded(args, params.length).map((v, i) => (v === undefined ? undefined : fitted(v, params[i]!.type)));
+    return given.includes(undefined) ? undefined : (given as Canonical[]);
+  };
+  const cases = new Map<string, Case>();
+  const add = (args: Canonical[]): void => void cases.set(JSON.stringify(args), { origin: "real", args });
+  const [objects, calls, given] = [new Map<string, Canonical[]>(), new Map<string, ObjectRow["before"][number]>(), new Map<string, Canonical[]>()];
+  let skipped = 0;
+  for (const r of rows) {
+    const [object, args] = [fit(r.made, made), fit(r.args, own)];
+    if (object !== undefined) objects.set(JSON.stringify(object), object);
+    if (r.name !== undefined && steps.has(r.name)) calls.set(JSON.stringify([r.name, r.args]), { name: r.name, args: r.args });
+    // An object that is only made is one more to call a method without arguments on.
+    if ((r.name ?? method) !== method) continue;
+    if (args !== undefined) given.set(JSON.stringify(args), args);
+    if (object !== undefined && args !== undefined) add([...object, stepsOf(r.before, steps), ...args]);
+    else if (r.name === method) skipped++;
+  }
+  const [everyObject, everyCall, everyArgs] = [[...objects.values()], [...calls.values()], [...given.values()]];
+  const rng = new Prng(29);
+  const one = <T>(xs: readonly T[]): T => xs[rng.intIn(0, xs.length - 1)]!;
+  if (everyObject.length > 0 && everyArgs.length > 0) {
+    for (let n = 0; n < MIXED; n++) add([...one(everyObject), stepsOf(everyCall.length === 0 ? [] : [...Array(rng.intIn(0, 4)).keys()].map(() => one(everyCall)), steps), ...one(everyArgs)]);
+  }
+  return { cases: [...cases.values()], skipped };
+}
+
+/** The calls before, as far as they are written out and REWA can make them. */
+export function stepsOf(before: ObjectRow["before"], known: ReadonlyMap<string, readonly { name: string; type: CanonicalType }[]>): Canonical {
+  return list(before.flatMap(({ name, args }): Canonical[] => {
+    const params = known.get(name);
+    const given = params === undefined ? [] : padded(args, params.length).map((v, i) => (v === undefined ? undefined : fitted(v, params[i]!.type)));
+    if (params === undefined || args.length > params.length || given.includes(undefined)) return [];
+    return [object([[".", str(name)], ...params.map((p, i): [string, Canonical] => [p.name, given[i]!])])];
+  }));
+}
+
+/**
+ * The methods of a class with a type for every open place. First what makes an object, from the calls in the tests and
+ * by trying; then each method on such objects. A method that answers nothing on a new object is tried again on one that
+ * others have filled. What the object showed on the way are the types of what it shows.
+ */
+export function learnedClass(o: ClassOriginal): Promise<LearnedClass> {
+  // Several adapters of one command ask for the same class at the same time.
+  const key = createHash("sha256").update(JSON.stringify([o.owner, o.made, [...o.methods], o.rows, o.text()])).digest("hex");
+  const known = classes.get(key) ?? learnClass(o);
+  classes.set(key, known);
+  return known;
+}
+const classes = new Map<string, Promise<LearnedClass>>();
+
+async function learnClass(o: ClassOriginal): Promise<LearnedClass> {
+  const [methods, lost] = [new Map<string, UnitSignature>(), new Map<string, string>()];
+  const at = o.made.params.length;
+  const states: Extract<Canonical, { t: "map" }>[] = [];
+  /** What a new object shows: a property that only a method fills is part of how the class works inside. */
+  const own = new Set<string>();
+  const withObjects = new Set<string>();
+  const formless = new Set<string>();
+  /** Keeps what a run shows of its objects, and tells the class of an object that a method gave back. */
+  const watch = (gives: { object?: string }): Original["run"] => async (s, cases, env) => {
+    const seen = await o.run(s, cases, env);
+    for (const x of seen) {
+      if (x === undefined || x.kind === "missing") continue;
+      if (x.kind === "throw" && x.error.kind === NO_FORM) gives.object ??= x.error.message;
+      const after = x.mutated.find((m) => m.position === at)?.value;
+      const shown = s.params.length === at ? (x.kind === "return" ? x.value : undefined) : after?.t === "list" ? after.v[0] : undefined;
+      if (shown?.t !== "map" || !shown.v.some(([k]) => k.t === "str" && k.v === DIGEST)) continue;
+      for (const [k, v] of shown.v) if (k.t === "str" && k.v === FORMLESS && v.t === "list") for (const n of v.v) formless.add((n as { v: string }).v);
+      states.push(shown);
+      if (s.params.length === at) for (const [k] of shown.v) own.add((k as { v: string }).v);
+    }
+    return seen;
+  };
+  const how = { ...(o.declareIn === undefined ? {} : { declareIn: o.declareIn }), ...(o.script === undefined ? {} : { script: o.script }) };
+  const madeRows = o.rows.filter((r) => r.made.length <= at).map((r) => padded(r.made, at));
+  const none = (reason: string): LearnedClass => ({ methods, lost: new Map([...o.methods.keys()].map((name) => [name, `REWA cannot make an object of ${o.owner}: ${reason}`])) });
+  let made: UnitSignature;
+  try {
+    made = await learn(o.made, { ...how, text: o.text(), name: o.constructorName, called: `new ${o.owner}`, calls: madeRows, run: watch({}) });
+  } catch (e) {
+    if (!(e instanceof NoTypeFound)) throw e;
+    return none(e.message.replace(/^[^:]*: /, ""));
+  }
+  const tried = evenly([...new Map([...madeRows.filter((r): r is Canonical[] => !r.includes(undefined)), ...(at === 0 ? [[]] : planCases(made, { seed: 7, caseBudget: 40 }).cases.map((c) => [...c.args]))].map((args) => [JSON.stringify(args), args])).values()], MOST_ROWS);
+  // What the tries with other types left in an object says nothing about it.
+  states.length = 0;
+  own.clear();
+  const worked = await watch({})(made, tried.map((args): Case => ({ origin: "generated", args })), ENV);
+  const working = tried.filter((_, i) => worked[i]?.kind === "return");
+  const objects = evenly(working, OBJECTS);
+  if (objects.length === 0) return none(`everything REWA tried ended in an error. Write new ${o.owner}(...) with real values in a test. Then run the same command again`);
+
+  const params = made.params.map((p) => ({ ...p, name: `new ${p.name}` }));
+  const known = (): Map<string, UnitSignature["params"]> => new Map([...methods].map(([name, s]) => [name, s.params.slice(at + 1)]));
+  const signatureOf = (name: string, own: UnitSignature): UnitSignature => {
+    const steps = [...known()].map(([step, ps]) => stepType(step, ps));
+    return { ...own, unit: { file: o.made.unit.file, symbol: `${o.owner}.${name}` }, params: [...params, { name: "calls", type: { t: "list", of: steps.length === 0 ? { t: "null" } : { t: "union", of: steps } }, mutable: true }, ...own.params], calls: at };
+  };
+  for (let round = 0; round < 2; round++) {
+    // Values that other parameters get as well, so that a look-up finds one.
+    const filled = [...known()].filter(([name, ps]) => ps.length > 0 && !TAKES_AWAY.test(name)).flatMap(([name, ps]) => [0, 1, 2, 3, 4].map((turn) => ({ name, args: ps.map((p, i) => sampleOf(whenGiven(p.type), turn + i)) })));
+    if (round > 0 && filled.length === 0) break;
+    const putThere = (param: string): Canonical[] => filled.flatMap(({ name, args }) => known().get(name)!.flatMap((p, i) => (p.name === param ? [args[i]!] : [])));
+    for (const [name, own] of o.methods) {
+      // A method that gave nothing on a new object may find something in a filled one.
+      const before = methods.get(name);
+      if (withObjects.has(name)) continue;
+      if (before !== undefined && !(round > 0 && givesNothing(before.returns))) continue;
+      const rows = o.rows.filter((r) => r.name === name && r.args.length <= own.params.length && r.made.length <= at);
+      const objectAt = own.params.map((_, i) => rows.find((r) => r.objects?.[i] !== undefined)?.objects![i]);
+      const only = own.params.findIndex((_, i) => objectAt[i] !== undefined && !rows.some((r) => r.args[i] !== undefined && !isLeftOut(r.args[i])));
+      if (only >= 0) {
+        withObjects.add(name);
+        lost.set(name, `it takes an object of the class ${objectAt[only]} as ${own.params[only]!.name}, and REWA passes only plain values. Compare it in a test of the port`);
+        continue;
+      }
+      const past = stepsOf(filled, known());
+      const calls = [...rows.map((r) => [...padded(r.made, at), stepsOf(r.before, known()), ...padded(r.args, own.params.length)]), ...objects.flatMap((made, k): Row[] => [
+        ...(k % 2 === 1 || round === 0 ? [[...made, list([]), ...own.params.map(() => undefined)]] : []),
+        // In a filled object, what a parameter of the same name put there.
+        ...(round === 0 ? [] : [[...made, past, ...own.params.map((p) => putThere(p.name)[k % 5])]]),
+      ])];
+      const gives: { object?: string } = {};
+      try {
+        const found = await learn(signatureOf(name, own), { ...how, text: o.text(name), name, calls, run: watch(gives) });
+        if (gives.object === undefined) {
+          const omitted = [...(found.omitted ?? []), ...objectAt.flatMap((of, i) => (of === undefined ? [] : [`${own.params[i]!.name} as ${of}`]))];
+          methods.set(name, { ...found, ...(omitted.length > 0 ? { omitted } : {}) });
+          lost.delete(name);
+        }
+      } catch (e) {
+        if (!(e instanceof NoTypeFound)) throw e;
+        if (before === undefined) lost.set(name, e.message.replace(/^[^:]*: /, ""));
+      }
+      if (gives.object === undefined) continue;
+      withObjects.add(name);
+      methods.delete(name);
+      lost.set(name, `it gives back an object of the class ${gives.object}, and REWA compares only plain values. Compare it in a test of the port`);
+    }
+  }
+  states.splice(working.length);
+  for (const [name, s] of methods) {
+    const sig = signatureOf(name, { ...s, params: s.params.slice(at + 1) });
+    const random = planCases(sig, { seed: 7, caseBudget: 20 }).cases.slice(-40).map((c, k): Case => ({ ...c, args: [...objects[k % objects.length]!, ...c.args.slice(at)] }));
+    await watch({})(sig, [...evenly(objectCases(o.rows, sig).cases, 60), ...random], ENV);
+  }
+  const seen = new Map<string, Canonical[]>();
+  for (const s of states) for (const [k, v] of s.v) if (k.t === "str" && k.v !== DIGEST && k.v !== FORMLESS && !k.v.endsWith("()")) seen.set(k.v, [...(seen.get(k.v) ?? []), o.script === true ? oneNumber(v) : v]);
+  // An object often keeps the options it was made with: every property that a test gives them belongs to their type.
+  made.params.forEach((p, i) => {
+    const values = seen.get(p.name);
+    if (values?.some((v) => v.t === "map" && v.object === true)) seen.set(p.name, [...values, ...madeRows.flatMap((r) => (r[i]?.t === "map" ? [r[i]] : []))]);
+  });
+  const shown = [...seen].filter(([name]) => own.has(name) && !formless.has(name)).map(([name, values]): ObjectField => ({ name, type: oneNumberType(typeShown(values, closed(OPEN)) ?? { t: "list", of: closed(OPEN) }) }))
+    .filter((f) => !byNumber(f.type));
+  const inferred = (made.inferred ?? []).map((name) => `new ${name}`);
+  for (const [name, s] of methods) {
+    const all = signatureOf(name, { ...s, params: s.params.slice(at + 1) });
+    const names = [...inferred, ...(s.inferred ?? [])];
+    methods.set(name, { ...all, params: all.params.map((p, i) => (i === at ? { ...p, after: { t: "list", of: fieldsType(shown) } } : p)), ...(names.length > 0 ? { inferred: names } : {}) });
+  }
+  return { methods, lost };
+}
+
 const NO_PROPERTIES: CanonicalType = { t: "map", key: { t: "str" }, value: { t: "null" }, object: true, fields: [] };
 
 /** A value of a test as its learned type takes it: without properties that the code never reads; undefined when it is of a kind that the original refuses. */
@@ -601,7 +859,7 @@ export function fitted(v: Canonical, type: CanonicalType): Canonical | undefined
   if (t?.t !== v.t) return (v.t === "int" || v.t === "float") && (type.t === "union" ? type.of : [type]).some((m) => m.t === "int" || m.t === "float") ? v : undefined;
   if (v.t !== "map" || t.t !== "map" || t.fields === undefined) return v;
   const known = new Map(t.fields.map((f) => [f.name, f.type]));
-  return { ...v, v: v.v.flatMap(([k, x]): [Canonical, Canonical][] => ((of) => (of === undefined ? [] : [[k, fitted(x, of) ?? x]]))(k.t === "str" ? known.get(k.v) : undefined)) };
+  return { ...v, v: v.v.flatMap(([k, x]): [Canonical, Canonical][] => ((of) => (of === undefined || (isLeftOut(x) && !mayBeLeftOut(of)) ? [] : [[k, fitted(x, of) ?? x]]))(k.t === "str" ? known.get(k.v) : undefined)) };
 }
 
 /** A result that is sometimes 0 and sometimes 0.5 is one number, not one of two types. */
@@ -614,7 +872,7 @@ function oneNumberType(t: CanonicalType): CanonicalType {
     }
     case "list": return { ...t, of: oneNumberType(t.of) };
     case "set": return { t: "set", of: oneNumberType(t.of) };
-    case "map": return { ...t, value: oneNumberType(t.value), ...(t.fields === undefined ? {} : { fields: t.fields.map((f) => ({ ...f, type: oneNumberType(f.type) })) }) };
+    case "map": return { ...t, key: oneNumberType(t.key), value: oneNumberType(t.value), ...(t.fields === undefined ? {} : { fields: t.fields.map((f) => ({ ...f, type: oneNumberType(f.type) })) }) };
     default: return t;
   }
 }

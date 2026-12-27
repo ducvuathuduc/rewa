@@ -24,6 +24,7 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import type { CaseEnv } from "../adapters/types.js";
 import { KEY_ENV_NAMES } from "../config.js";
+import { type Canonical, parseFloatText } from "./canonical.js";
 import {
   STDOUT_CAP_BYTES,
   buildCaseLine,
@@ -144,8 +145,8 @@ export interface ChildCommand {
 }
 
 export interface RunChildOptions {
-  /** Text written to stdin, which is then closed. */
-  stdin: string;
+  /** Text or bytes written to stdin, which is then closed. */
+  stdin: string | Uint8Array;
   env: Record<string, string>;
   timeoutMs?: number;
   /**
@@ -155,6 +156,10 @@ export interface RunChildOptions {
    * gets the full limit in a child of its own.
    */
   limitPerOutput?: boolean;
+  /** In place of `LATER_OUTPUT_MS`. */
+  laterOutputMs?: number;
+  /** The time for all answers together. */
+  totalMs?: number;
   /** Raw stdout bytes after which the child is stopped. */
   rawStdoutLimitBytes?: number;
   /** Raw stderr bytes to keep, the last ones. Default: 64 KiB, enough for a reason. */
@@ -219,6 +224,7 @@ export function runChild(cmd: ChildCommand, opts: RunChildOptions): Promise<Chil
       if (settled) return;
       settled = true;
       clearTimeout(wallTimer);
+      clearTimeout(totalTimer);
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       resolve(r);
     };
@@ -239,12 +245,13 @@ export function runChild(cmd: ChildCommand, opts: RunChildOptions): Promise<Chil
     };
 
     let wallTimer = setTimeout(() => stop("timeout"), opts.limitPerOutput ? Math.min(timeoutMs, FIRST_OUTPUT_MS) : timeoutMs);
+    const totalTimer = opts.totalMs === undefined ? undefined : setTimeout(() => stop("timeout"), opts.totalMs);
     const restart = (): void => {
       if (!opts.limitPerOutput || stopped !== undefined) return;
       if (outBytes > 0) wallTimer.refresh();
       else {
         clearTimeout(wallTimer);
-        wallTimer = setTimeout(() => stop("timeout"), Math.min(timeoutMs, LATER_OUTPUT_MS));
+        wallTimer = setTimeout(() => stop("timeout"), opts.laterOutputMs ?? Math.min(timeoutMs, LATER_OUTPUT_MS));
       }
     };
 
@@ -316,7 +323,7 @@ export async function runCaseInChild(
   env: CaseEnv,
   opts: RunCaseOptions,
 ): Promise<ObservationView> {
-  const timeoutMs = opts.timeoutMs ?? CASE_TIME_LIMIT_MS;
+  const timeoutMs = env.limits?.answerMs ?? opts.timeoutMs ?? CASE_TIME_LIMIT_MS;
   const cap = opts.stdoutCapBytes ?? STDOUT_CAP_BYTES;
   const request = buildCaseLine(signature, cs, env);
   const run = await runChild(cmd, {
@@ -354,14 +361,24 @@ const FIRST_OUTPUT_MS = 5_000;
 const LATER_OUTPUT_MS = 2_500;
 
 /** Says whether one more child may be started for a list of Cases, after `starts` of them of which some hung for `lostMs` together. */
-export const mayStartAgain = (starts: number, lostMs: number): boolean => starts < 40 && lostMs < 15_000;
+export const mayStartAgain = (starts: number, lostMs: number, mostMs = 15_000): boolean => starts < 40 && lostMs < mostMs;
+
+const numberOf = (c: Canonical | undefined): number | undefined => (c?.t === "float" ? parseFloatText(c.v) : c?.t === "int" ? Number(c.v) : undefined);
+
+/** Whether each number of a call is at least as far from zero as in one that took too long: what counts up to its argument takes even longer there. */
+export function asLarge(args: readonly Canonical[], slow: readonly Canonical[]): boolean {
+  const numbers = slow.flatMap((c, i) => ((n) => (n === undefined ? [] : [[n, numberOf(args[i])] as const]))(numberOf(c)));
+  return numbers.some(([n, own]) => Math.abs(n) > 1 && own !== n) && numbers.every(([n, own]) => own !== undefined && (n > 0 ? own >= n : n < 0 ? own <= n : true));
+}
+
 /** Raw stdout of a child that runs a list of Cases. */
 export const BATCH_STDOUT_BYTES = 64 * 1024 * 1024;
 
 /**
  * Runs Cases of one Unit in one child, in order, under one zone and locale. An
  * entry is undefined when that Case needs a child of its own: this one ended,
- * hung or gave no valid answer at it. The Cases after it go to a new child.
+ * hung or gave no valid answer at it. The Cases after it go to a new child,
+ * without those that are as large as one that hung.
  */
 export async function runCasesInChild(
   cmd: ChildCommand,
@@ -372,27 +389,40 @@ export async function runCasesInChild(
 ): Promise<(ObservationView | undefined)[]> {
   const out: (ObservationView | undefined)[] = cases.map(() => undefined);
   const requests = cases.map((cs) => buildCaseLine(signature, cs, env));
-  let at = 0;
+  let left = [...cases.keys()];
   let lostMs = 0;
-  for (let starts = 0; at < cases.length && mayStartAgain(starts, lostMs); starts++) {
+  /** A Case that got an answer goes first in the next child, so that the start of the program does not count for the one behind it. */
+  let known: number[] = [];
+  const end = Date.now() + (env.limits?.totalMs ?? Infinity);
+  for (let starts = 0; left.length > 0 && Date.now() < end && mayStartAgain(starts, lostMs, env.limits?.lostMs); starts++) {
+    const sent = [...known, ...left];
     const run = await runChild(cmd, {
-      stdin: requests.slice(at).map((r) => `${encodeCaseLine(r)}\n`).join(""),
+      stdin: sent.map((i) => `${encodeCaseLine(requests[i])}\n`).join(""),
       env: childEnv({ toolchainVars: opts.toolchainVars, vars: env.vars, parentEnv: opts.parentEnv, keyValues: opts.keyValues, platform: opts.platform }),
       timeoutMs: opts.timeoutMs ?? CASE_TIME_LIMIT_MS,
       limitPerOutput: true,
+      laterOutputMs: env.limits?.answerMs,
+      ...(env.limits?.totalMs === undefined ? {} : { totalMs: end - Date.now() }),
       rawStdoutLimitBytes: BATCH_STDOUT_BYTES,
       platform: opts.platform,
     });
     if (run.kind !== "exited" && run.kind !== "timeout") break;
     const lines = run.stdout.toString("utf-8").split("\n").slice(0, -1);
-    if (run.kind === "timeout") lostMs += lines.length > 0 ? LATER_OUTPUT_MS : FIRST_OUTPUT_MS;
+    if (run.kind === "timeout") lostMs += lines.length > 0 ? (env.limits?.answerMs ?? LATER_OUTPUT_MS) : FIRST_OUTPUT_MS;
+    let done = 0;
     for (const line of lines) {
-      const parsed = at < cases.length ? parseObservationLine(line.replace(/\r$/, "")) : undefined;
+      const parsed = done < sent.length ? parseObservationLine(line.replace(/\r$/, "")) : undefined;
       if (parsed === undefined || !parsed.ok) break;
-      out[at] = observationFromLine(parsed.line, requests[at], opts.stdoutCapBytes ?? STDOUT_CAP_BYTES);
-      at++;
+      if (done >= known.length) out[sent[done]] = observationFromLine(parsed.line, requests[sent[done]], opts.stdoutCapBytes ?? STDOUT_CAP_BYTES);
+      done++;
     }
-    at++; // the Case it stopped at
+    if (done < known.length) {
+      known = [];
+      continue;
+    }
+    const slow = run.kind === "timeout" ? cases[sent[done]]?.args : undefined;
+    left = sent.slice(done + 1).filter((i) => slow === undefined || !asLarge(cases[i].args, slow)); // without the Case it stopped at
+    if (env.limits !== undefined && done > known.length) known = [sent[done - 1]];
   }
   return out;
 }

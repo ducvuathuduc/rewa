@@ -48,7 +48,7 @@ import { untriedForms } from "./untried.js";
 import { currentKeyValues } from "../config.js";
 import { type CostEntry, SIE_CAPABILITIES, type SieCapability, formatUsd6, parseUsd6, readCostEntries } from "../cost.js";
 import { renderParityPatchArtifact } from "../patch.js";
-import { type DifferOptions, compareCase, differOptions, utf8Observation } from "./differ.js";
+import { type CaseComparison, type DifferOptions, compareCase, differOptions, utf8Observation } from "./differ.js";
 import { LAST_DIGITS } from "./numeric-policy.js";
 import { authoredMessages } from "../adapters/authored.js";
 import { cannotHold } from "../adapters/limits.js";
@@ -57,6 +57,7 @@ import { fixtureEvidence } from "./fixture-file.js";
 import { type FuzzPlan, planForSource, unrepresentableDivergences } from "./fuzzer.js";
 import { GATE_ENGINE, type GateDecision, type GateInput, decideVerdict, stubCheck } from "./parity-gate.js";
 import { buildParityReport, parityReportJson, parityReportSummary, renderParityReportMarkdown } from "./parity-report.js";
+import { type LongInputs, compareLongInputs } from "./long-inputs.js";
 import { combinations } from "./pinned-env.js";
 import { caseBatch, record } from "./recorder.js";
 import { type Scanner, fromRun, fromScan, mustRefuse, refuse } from "./refuse.js";
@@ -280,6 +281,12 @@ function listFiles(root: string, dir = root): string[] {
   return out.sort();
 }
 
+/** The calls that the port could not be given, with the shortest as the example. */
+function otherTypesOf(calls: readonly CaseComparison[]): NonNullable<ParityReport["otherTypes"]> {
+  const [first] = [...calls].sort((a, b) => JSON.stringify(a.case).length - JSON.stringify(b.case).length);
+  return { calls: calls.length, args: first!.case, reason: first!.target.kind === "missing" ? first!.target.reason.replace(/^input cannot be built: /, "") : "" };
+}
+
 /** The calls that `pastTheEnd` took out, with the shortest as the example. */
 function endOf({ stops, goesOn }: NonNullable<Extract<ReplayResult, { status: "replayed" }>["pastTheEnd"]>): NonNullable<ParityReport["pastTheEnd"]> {
   const [first] = [...(goesOn.length > 0 ? goesOn : stops)].sort((a, b) => JSON.stringify(a.case).length - JSON.stringify(b.case).length);
@@ -353,8 +360,10 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
 
   const evidence = opts.fixture === undefined ? undefined : fixtureEvidence(opts.fixture.text);
   const signature: UnitSignature = await opts.source.readSignature(opts.repoRoot, opts.unit, evidence, true);
+  if ((signature.inferred?.length ?? 0) > 0) differ.undeclared = true;
 
-  if (differ.policy.tolerance === undefined && (await opts.source.harvestDictionary?.(opts.repoRoot, signature))?.near?.approximate === true) {
+  const dictionary = await opts.source.harvestDictionary?.(opts.repoRoot, signature);
+  if (differ.policy.tolerance === undefined && dictionary?.near?.approximate === true) {
     differ.policy = { ...differ.policy, tolerance: LAST_DIGITS };
     policy = { kind: LAST_DIGITS.kind, tolerance: String(LAST_DIGITS.value), reason: "the original uses powers or functions such as sin, and every language rounds the last digit of those its own way" };
   }
@@ -366,6 +375,8 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
   let traceText: string | undefined;
   let tracePath: string | undefined;
   let orderMatters = false;
+  let longInputs: LongInputs | undefined;
+  let unanswered: ParityReport["unanswered"];
 
   // ---- finish: audit, cost, report, patch --------------------------------
   const finish = async (
@@ -401,7 +412,10 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       ...(signature.calls === undefined ? {} : { calls: signature.calls }),
       ...((untried) => (untried.length === 0 ? {} : { untried }))(untriedForms(signature.params.map((p) => p.name), final?.entries ?? [])),
       ...(final === undefined ? {} : { outcomes: sourceOutcomes(final.entries) }),
+      ...(rr?.status !== "replayed" || (rr.notForPort?.anotherType.length ?? 0) === 0 ? {} : { otherTypes: otherTypesOf(rr.notForPort!.anotherType) }),
       ...(rr?.status !== "replayed" || rr.pastTheEnd === undefined ? {} : { pastTheEnd: endOf(rr.pastTheEnd) }),
+      ...(longInputs === undefined ? {} : { longInputs: { compared: longInputs.compared, slow: longInputs.slow } }),
+      ...(unanswered === undefined ? {} : { unanswered }),
       traceDigest: final?.digest ?? "",
       entries: final?.entries ?? [],
       combos,
@@ -552,6 +566,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
     skippedRealInputs = rec.skippedRealInputs;
     duplicateRealInputs = rec.duplicateRealInputs;
     orderMatters = rec.orderMatters === true;
+    if (rec.unansweredGenerated > 0) unanswered = { inputs: rec.unansweredGenerated, of: rec.unansweredGenerated + rec.oversizedGenerated + (rec.status === "recorded" ? rec.entries.length : 0) };
     if (rec.unansweredGenerated > 0) notes.push(`${rec.unansweredGenerated} run(s) of generated inputs are left out: the original itself ran out of time, stack or memory, or the number is larger than its language takes there`);
     if (rec.oversizedGenerated > 0) notes.push(`${rec.oversizedGenerated} run(s) of generated inputs are left out: the original's answer is larger than ${TRACE_LIMITS.lineBytes / 2048} KB`);
     switch (rec.status) {
@@ -639,7 +654,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
     return finish(gate.verdict, gate, { plan, replayRes, stubHits: hits, buildExitCode: replayRes.buildExitCode, buildTail: replayRes.buildTail });
   }
 
-  if (replayRes.noTextFor !== undefined) notes.push(`${replayRes.noTextFor} input(s) made by REWA are left out: a type of the port reads JSON, which has no text for NaN or an infinity`);
+  if (replayRes.notForPort !== undefined && replayRes.notForPort.noText > 0) notes.push(`${replayRes.notForPort.noText} input(s) made by REWA are left out: a type of the port reads JSON, which has no text for NaN or an infinity`);
 
   // ---- 4b. the same calls in one process, when an answer depends on earlier calls
   let inOrder: Divergence[] = [];
@@ -695,6 +710,13 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       if (sr.record?.status === "recorded") traceText = sr.record.text;
       else if (sr.record !== undefined) notes.push(`shrunk Case not recorded into the Trace_File: ${sr.record.message}`);
     }
+  }
+
+  // ---- 5b. long inputs, once everything else matches -----------------------
+  if (!traceOnly && divergences.length === 0 && replayRes.nondeterminism.length === 0 && !orderMatters && !replayRes.orderMatters) {
+    const env = combinations(replayRes.meta.env)[0]!;
+    longInputs = await compareLongInputs({ signature, source: opts.source, repoRoot: opts.repoRoot, target: opts.target, portDir, comparisons: replayRes.comparisons, dictionary, env, differ });
+    divergences.push(...(longInputs?.divergences ?? []));
   }
 
   // ---- 6. gate --------------------------------------------------------------

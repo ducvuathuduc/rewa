@@ -246,6 +246,8 @@ export interface PairOptions<J> {
   orderMatters?: () => void;
 }
 
+/** An input that REWA made up is worth no more time of the original, and the port then has ten times as long. A call of a test that needs longer still gets it, in a process of its own. */
+const GENERATED_LIMITS = { answerMs: 1_000, lostMs: 10_000, totalMs: 15_000 };
 /** Below this many jobs, a process for each costs less than the check of a shared one. */
 const MIN_TOGETHER = 10;
 /** Jobs repeated in processes of their own to confirm the shared ones. */
@@ -270,15 +272,20 @@ async function observeTogether<J extends CaseRun>(
     const key = `${job.env.zone}|${job.env.locale}`;
     groups.set(key, [...(groups.get(key) ?? []), i]);
   });
-  const orders = [...groups.values()].flatMap((ids) => {
-    const back = [...ids].reverse();
-    // One extra call when the count is odd: no job may keep the parity of its position, or a toggle would look stable.
-    return [{ ids, extra: false }, { ids: back.length % 2 === 1 ? [back[0], ...back] : back, extra: back.length % 2 === 1 }];
-  });
-  const answers = await inParallel(orders, ({ ids }) => together(ids.map((i) => jobs[i])));
   const seen: (ObservationView | undefined)[][] = jobs.map(() => []);
-  orders.forEach(({ ids, extra }, n) => ids.forEach((i, k) => {
-    if (!(extra && k === 0)) seen[i].push(answers[n][k]);
+  const ask = async (orders: readonly { ids: number[]; extra: boolean }[]): Promise<void> => {
+    const answers = await inParallel(orders, ({ ids }) => together(ids.map((i) => jobs[i])));
+    orders.forEach(({ ids, extra }, n) => ids.forEach((i, k) => {
+      if (!(extra && k === 0)) seen[i].push(answers[n][k]);
+    }));
+  };
+  await ask([...groups.values()].map((ids) => ({ ids, extra: false })));
+  await ask([...groups.values()].flatMap((ids) => {
+    // Without the jobs that got no answer: a job that hangs would cost its time again.
+    const back = ids.filter((i) => seen[i][0] !== undefined).reverse();
+    // One extra call when the count is odd: no job may keep the parity of its position, or a toggle would look stable.
+    const extra = back.length % 2 === 1;
+    return back.length === 0 ? [] : [{ ids: extra ? [back[0], ...back] : back, extra }];
   }));
 
   const pairs: (ObservedPair | undefined)[] = jobs.map(() => undefined);
@@ -369,9 +376,9 @@ export async function observePairs<J extends CaseRun>(
 }
 
 /** The adapter's `runCases` for jobs that share a zone and a locale; undefined when it has none. */
-export function caseBatch(adapter: Pick<SourceAdapter, "runCases">, root: string, signature: UnitSignature): RunTogether<CaseRun> | undefined {
+export function caseBatch(adapter: Pick<SourceAdapter, "runCases">, root: string, signature: UnitSignature, limits?: CaseEnv["limits"]): RunTogether<CaseRun> | undefined {
   if (adapter.runCases === undefined) return undefined;
-  return (jobs) => adapter.runCases!(root, signature, jobs.map((j) => j.cs), jobs[0].env);
+  return (jobs) => adapter.runCases!(root, signature, jobs.map((j) => j.cs), limits === undefined ? jobs[0].env : { ...jobs[0].env, limits });
 }
 
 /** The Trace entry of one Case under one (zone, locale), or the Nondeterminism_Signal when its two runs differ. */
@@ -454,7 +461,7 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   let bytes = 0;
   const jobs = [...real.cases, ...generated].flatMap((cs) => combos.map((env, ci) => ({ cs, env, ci })));
   const pairs = await observePairs(jobs, ({ cs, env }) => opts.adapter.runCase(opts.repoRoot, signature, cs, env), {
-    together: caseBatch(opts.adapter, opts.repoRoot, signature),
+    together: caseBatch(opts.adapter, opts.repoRoot, signature, GENERATED_LIMITS),
     untilUnstable: true,
     optional: ({ cs }) => cs.origin === "generated",
     orderMatters: () => (summary.orderMatters = true),

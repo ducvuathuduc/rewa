@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
+import { EARLIER_CALL } from "../../engine/differ.js";
 import type { CanonicalType, ObjectField } from "../../engine/types.js";
 import { editionOf, manifestOfCopy, needsCrates, workspaceTables } from "./cargo.js";
 import { type LanguageKit, KitBuildError, type Shell, findTool, harnessDir } from "./kit.js";
@@ -260,7 +261,7 @@ interface Program {
   /** `Trait Type` for each `impl Trait for Type`. */
   traits: Set<string>;
   /** Places of `mod` items without `pub`, to be opened to the added code. */
-  closed: { file: string; at: number }[];
+  closed: { file: string; at: number; cut: number }[];
 }
 
 const isTest = (attributes: string): boolean => /\bcfg\s*\(\s*(?:test\b|all\s*\(\s*test\b)|#\[\s*(?:\w+::)*test\b/.test(attributes);
@@ -349,7 +350,8 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
           const f = functionOf(item, code, module);
           if (f !== undefined) p.functions.push(f);
         } else if (item.name === "ModItem") {
-          if (vis === null) p.closed.push({ file: module.file, at: item.from });
+          // Also `pub(super) mod`: what REWA adds at the root of the crate reaches into every module.
+          if (!pub) p.closed.push({ file: module.file, at: item.from, cut: vis === null ? 0 : vis.to - item.from });
           const path = [...module.path, bare(name)];
           const block = item.getChild("DeclarationList");
           if (block !== null) walk(block, code, { path, file: module.file, end: block.to - 1, open: module.open && pub });
@@ -702,18 +704,26 @@ class Added {
         const err = `{ use ${W}::{NameFault as _, NamePair as _, NameDebug as _, NameAny as _, SaysDisplay as _, SaysPair as _, SaysFault as _, SaysDebug as _, SaysAny as _}; let w = ${W}::Of(&e); ${W}::threw((&&&w).name(), (&&&&w).says()) }`;
         const fallible = made.returns.k === "path" && made.returns.name === "Result";
         const build = `${W}::call(move || ${owner}::new(${made.params.map((_, i) => `v${i}`).join(", ")}))`;
-        const steps = this.add(made.module, `#[doc(hidden)] pub fn __rewa_step_$ID(me: &mut ${owner}, name: &str, a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${methods.map((f) => `if ${W}::same(name, ${text(bare(f.name))}) { ${this.body(f, new Map())} }`).join(" ")} ${RESULT}::Err(::std::format!("${owner} has no method for {}", name)) }`, { fn: made });
+        const step = (more: string, body: string): string => `#[doc(hidden)] pub fn __rewa_step_$ID(me: &mut ${owner}, ${more}a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${body} }`;
+        // One function for each method, so that one the compiler refuses does not take the others with it.
+        const each = methods.map((f) => ({ name: text(bare(f.name)), id: this.add(f.module, step("", this.body(f, new Map())), { fn: f }) }));
+        const steps = this.add(made.module, step("name: &str, ", `${each.map((s) => onlyWith(s.id, `if ${W}::same(name, ${s.name}) { return ${this.at(s.id)}::__rewa_step_${s.id}(me, a); }`)).join(" ")} ${RESULT}::Err(::std::format!("${owner} has no method for {}", name))`), { fn: made });
         const shows = methods.filter((f) => f.shared === true && f.params.length === 0 && !(f.returns.k === "tuple" && f.returns.of.length === 0));
         for (const f of shows) this.reach(f.returns, f.module, writes);
         for (const f of methods) {
           const n = made.params.length;
-          const code = `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${n + 1 + f.params.length})?; ${made.params.map((p, i) => `let v${i} = ${W}::arg(a, ${i}, ${text(p.name)})?;`).join(" ")} let mut me = match ${build} { ${RESULT}::Err(p) => return ${RESULT}::Ok(p.without(${n})), ${fallible ? `${RESULT}::Ok(${RESULT}::Err(e)) => return ${RESULT}::Ok(${err}.without(${n})), ${RESULT}::Ok(${RESULT}::Ok(x)) => x` : `${RESULT}::Ok(x) => x`} }; for (name, given) in ${W}::steps(&a[${n}])? { __rewa_step_${steps}(&mut me, &name, &given)?; } let mut ran = __rewa_step_${steps}(&mut me, ${text(bare(f.name))}, &a[${n + 1}..])?; ran.changed_text(${n}, ${W}::state(|w| { ${shows.map((s) => `w.put(${text(bare(s.name))}, &me.${s.name}());`).join(" ")} })); ${RESULT}::Ok(ran) }`;
+          const code = `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${n + 1 + f.params.length})?; ${made.params.map((p, i) => `let v${i} = ${W}::arg(a, ${i}, ${text(p.name)})?;`).join(" ")} let mut me = match ${build} { ${RESULT}::Err(p) => return ${RESULT}::Ok(p.without(${n})), ${fallible ? `${RESULT}::Ok(${RESULT}::Err(e)) => return ${RESULT}::Ok(${err}.without(${n})), ${RESULT}::Ok(${RESULT}::Ok(x)) => x` : `${RESULT}::Ok(x) => x`} }; for (name, given) in ${W}::steps(&a[${n}])? { ${this.at(steps)}::__rewa_step_${steps}(&mut me, &name, &given).map_err(|e| ::std::format!("${EARLIER_CALL}, {}: {}", name, e))?; } let mut ran = ${this.at(steps)}::__rewa_step_${steps}(&mut me, ${text(bare(f.name))}, &a[${n + 1}..])?; ran.changed_text(${n}, ${W}::state(|w| { ${shows.map((s) => `w.put(${text(bare(s.name))}, &me.${s.name}());`).join(" ")} })); ${RESULT}::Ok(ran) }`;
           this.wrappers.push({ fn: f, made, symbol: `${[...f.module.path, owner, f.name].join("::")} after calls`, chunks: [this.add(f.module, code, { fn: f })], env: new Map() });
         }
       } catch (e) {
         if (!(e instanceof Cannot)) throw e;
       }
     }
+  }
+
+  /** The path of the module in which a piece of code stands. */
+  private at(id: number): string {
+    return ["crate", ...this.chunks[id]!.module.path].join("::");
   }
 
   /** How to get the object of a method that needs none in particular, or undefined. */
@@ -902,7 +912,11 @@ const rawName = (s: string): string => (RUST_WORDS.has(s) ? `r#${s}` : s);
 /** As in the release build people ship: a call inside `debug_assert!` does not run. Overflow still panics instead of giving a wrong number. */
 export const RUST_CHECKS = ["-Cdebug-assertions=off", "-Coverflow-checks=on"];
 const RUST_ENV = ["RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_HOME", "LIB", "LIBPATH", "INCLUDE", "SDKROOT"];
-const MAX_ROUNDS = 8;
+const MAX_ROUNDS = 24;
+
+/** A part of a piece of code that goes when the compiler refuses another piece. */
+const onlyWith = (id: number, code: string): string => `\u0001${id}|${code}\u0002`;
+const ONLY_WITH = /\u0001(\d+)\|(.*?)\u0002/g;
 
 const rustc = (): string => findTool("rustc");
 
@@ -915,9 +929,10 @@ export function rustRoot(files: readonly string[]): string {
   return at;
 }
 
-function insert(code: string, at: readonly { at: number; text: string }[]): string {
+/** `cut`: how many characters at that place the text takes the place of. */
+function insert(code: string, at: readonly { at: number; text: string; cut?: number }[]): string {
   let out = code;
-  for (const x of [...at].sort((a, b) => b.at - a.at)) out = out.slice(0, x.at) + x.text + out.slice(x.at);
+  for (const x of [...at].sort((a, b) => b.at - a.at)) out = out.slice(0, x.at) + x.text + out.slice(x.at + (x.cut ?? 0));
   return out;
 }
 
@@ -977,14 +992,14 @@ async function prepare({ root, out, files, sh }: { root: string; out: string; fi
     }
   };
   for (let round = 0; ; round++) {
-    const inserts = new Map<string, { at: number; text: string }[]>([...sources.keys()].map((f) => [f, []]));
-    for (const c of program.closed) inserts.get(c.file)!.push({ at: c.at, text: "pub(crate) " });
+    const inserts = new Map<string, { at: number; text: string; cut?: number }[]>([...sources.keys()].map((f) => [f, []]));
+    for (const c of program.closed) inserts.get(c.file)!.push({ at: c.at, cut: c.cut, text: c.cut === 0 ? "pub(crate) " : "pub(crate)" });
     const ends = new Map<string, { module: Module; code: string[] }>();
     for (const c of added.chunks) {
       if (dropped.has(c.id)) continue;
       const key = `${c.module.file}:${c.module.end}`;
       const at = ends.get(key) ?? { module: c.module, code: [] };
-      at.code.push(`${c.code} //rewa:${c.id}`);
+      at.code.push(`${c.code.replace(ONLY_WITH, (_, id: string, code: string) => (dropped.has(Number(id)) ? "" : code))} //rewa:${c.id}`);
       ends.set(key, at);
     }
     for (const { module, code } of ends.values()) inserts.get(module.file)!.push({ at: module.end, text: `\n${code.join("\n")}\n` });

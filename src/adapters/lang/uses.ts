@@ -368,6 +368,8 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
   for (const m of scope.matchAll(new RegExp(`(?:^|[\\s;{(])(?:const|let|var|my)?\\s*(\\$?[A-Za-z_]\\w*)\\s*:?=\\s*(?:(?:list|sorted|tuple|dict|copy|deepcopy|reversed|Array|array_values)\\(\\s*)?${E}\\s*(?=$|;|\\)|\\bor\\b|\\|\\||\\?\\?|\\?:|\\.(?:dup|copy\\(\\)|slice\\(\\)|clone)\\b)`, "gm"))) {
     if (m[1] !== expr) also({ expr: m[1]!, scope });
   }
+  // What a constructor keeps for the methods: `this.name = name`, `self.name = name or ""`.
+  for (const m of scope.matchAll(new RegExp(`(?<![\\w$.])((?:this|self)\\.[A-Za-z_$][\\w$]*)\\s*(?::[^=\\n]*)?=\\s*${E}\\s*(?=$|;|\\bor\\b|\\|\\||\\?\\?)`, "gm"))) also({ expr: m[1]!, scope: program.text });
   if (use.items.length > 0) sign("list", 1);
   // [].concat(...x) makes one list of many.
   use.members.list += 2 * count(scope, `\\bconcat(?:\\(\\s*\\.\\.\\.|\\.apply\\([^,\\n]*,\\s*)${E}`);

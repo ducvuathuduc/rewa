@@ -195,7 +195,11 @@ export function gateJson(r: PackageGateResult, f: Pick<GateFacts, "pair" | "ms">
 }
 
 function markdown(r: PackageGateResult, f: GateFacts): string {
-  const code = (s: string): string => `\`${s.replaceAll("`", "'")}\``;
+  // Longer borders keep a backtick inside, so that every call can be copied as it ran.
+  const code = (s: string): string => {
+    const border = "`".repeat(Math.max(0, ...[...s.matchAll(/`+/g)].map(([run]) => run.length)) + 1);
+    return border === "`" ? `\`${s}\`` : `${border} ${s} ${border}`;
+  };
   const out = [`# ${headline(r)[1].replace(/^\S+ /, "")}`, "", `${f.pair}, ${count(casesOf(r), "case")}, ${(f.ms / 1000).toFixed(1)} s, port ${f.portDir}`];
   if (r.reason !== undefined) out.push("", "```text", r.reason, "```");
   if (r.build !== undefined) out.push("", "Compiler output: build.txt");

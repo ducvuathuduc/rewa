@@ -2,15 +2,49 @@
 
 ## 0.3.0-beta.2 (unreleased)
 
+### Added
+
+- **Methods of classes are compared.** For TypeScript and Python originals with a Rust port, REWA makes an object, calls other methods first, and compares the answer and what the object shows. A difference comes with the shortest calls that lead to it.
+- **`rewa rewrite` names what nobody recorded.** The final check reads the routes, commands and options of the original. It is incomplete until each one is recorded or taken out with a reason: `rewa rewrite note --skip "POST /orders" --why "<reason>"`.
+- **Large projects folder by folder.** `rewa rewrite start --only <folder>` on an open rewrite adds the folder and keeps what is written and checked. A system of several services gets one program for each service, so one can take the place of the old one while the others stay.
+- **`rewa rewrite map` shows how the parts of a system work together.** It finds requests to routes, started programs, shared files, C functions, database tables and services of a Compose file. Each brief names the links of its files.
+- **`rewa http shadow` compares both versions on live requests.** The original answers your users, and the port gets a copy afterwards. The report holds no data of your users.
+- **`rewa http` compares what a server asks of other services.** Name them under `outgoing` in `rewa.http.json`. After the first recording, both versions get the stored answers.
+- `headers` in `rewa.http.json` goes with every request, for example the key of an API.
+- A second `rewa rewrite check --all` takes over the results of packages that have not changed. `--fresh` compares everything again.
+- `rewa rewrite note --for <package> "<sentence>"` tells the writers of the packages that use this one what its declarations do not show.
+- When several packages have the same mistake, `rewa rewrite next` proposes one rule for all writers.
+- The brief for a Rust port names the settings and habits that keep it exact and fast. For 146 libraries of npm and PyPI it names a crate that does the same, and where the two differ.
+- An input that a port failed once is tried again in every later check of that function.
+- More inputs: days that date code gets wrong, words outside ASCII with a width that fits them exactly, and a number next to its own text.
+
 ### Fixed
 
-- **A wrong port of a Python function could pass.** REWA never used a default value or a keyword-only parameter, and did not say so. Now it calls each function with and without them. `rewa plan` prints them as optional parameters.
-- **A wrong port of a Rust original could pass** when only one variant of an enum was wrong and that variant has named fields. REWA could not make such a value. Now it tries every variant.
-- Methods of a Rust type that REWA cannot create are named as not checked.
+- **A wrong port could pass because REWA never left out an argument.** Now it calls each function of a Python, PHP, Ruby, C# or Kotlin original with and without its default values. `rewa plan` prints them as optional parameters.
+- **A port that ignores its input could pass** when the original gave the same answer to every input. Such a function is now named as not checked.
+- **A wrong port of a Rust original could pass** when only one variant of an enum was wrong and that variant has named fields.
+- **Four wrong ports in our comparison with other tools passed**: three with a mistake in dates, one that counts bytes instead of characters. All four are stopped now.
+- **`rewa http check` said `PASSED` when every request ended with an error.** It is now incomplete and says what to change.
+- **`rewa rewrite check --all` said that nothing is left to repair** for a library whose functions REWA cannot call. It now says that nothing was compared, and how to compare it with a small program.
+- **A right port of a Python or Ruby function was refused** because whole numbers there have no limit. A port that stops with an error at 64 bits is right.
+- **`rewa app` refused right ports because of stack traces.** It leaves the traces of eight languages out on both sides and says so.
+- Right Go ports of Python functions were refused for the form of an error. A returned or thrown `ErrValue`, a type `ValueError` and a plain error with the same text all pass.
+- A right Rust port was refused when an `Option` field was `None` and the original had no such property.
+- A whole float reached an enum with `Int` and `Number` as `Int`. Now `2.0` is a `Number`.
+- A Go type with its own `UnmarshalJSON` gets its value as JSON. A pointer to a pointer tells null from a missing field.
 - When no input of one form could be used, such as one kind of object, the result names that form and is incomplete instead of passed.
+- `rewa http check` could refuse a right port by chance when the original sends two items in an open order, or when the port pauses once for some seconds.
 - `rewa rewrite` planned a project twice when a `lib` folder held the compiled form of `src`. It now leaves out compiled files and files that Git ignores.
-- Calls with keyword arguments in the tests of a Python original are used as inputs.
+- Functions of a Go module, a crate or a Dart package in a subfolder were never compared.
+- A Rust port that uses crates was not built with Cargo when its first crate stood directly under `[dependencies]`. The same holds for values that a crate takes from its workspace.
+- A Rust port that embeds a file with `include_str!` did not build in the check.
+- On Windows, REWA uses an installed Rust toolchain that links when the default one does not.
+- Calls in the tests of a Python, PHP, Ruby, C# or Kotlin original that name arguments or leave them out are used as inputs.
+- A JavaScript option without a default, such as `b` in `function f({ a = 1, b } = {})`, was never given and not named.
+- Functions that read `this` are named as not checked.
+- Methods of a Rust type that REWA cannot create are named as not checked.
 - A port of a Python original in TypeScript or Go can use the usual error names of its language for ten more kinds of errors.
+- When both sides show the same text for an error, the result says under which name the port gives it.
 
 ## 0.3.0-beta.1
 

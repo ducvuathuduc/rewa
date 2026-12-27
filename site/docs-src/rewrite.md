@@ -86,6 +86,31 @@ A writer that is stuck names the reason, and the others go on:
 rewa rewrite block round --why "needs the exchange rates of the bank"
 ```
 
+## Record everything the original offers
+
+The final check compares what you recorded. REWA reads which routes, commands and options the original has, and names the ones without a record.
+
+```bash
+rewa rewrite status
+```
+
+```text
+The finished program:
+  routes (service): rewa.http.json, compared by rewa rewrite check --all --approve
+    1 of 3 routes recorded
+    Not recorded: GET /tax, POST /orders
+```
+
+Add a request for each route, and a case for each command and option. While one is missing, the final check ends with exit code `3` and names it with its file and line. A request that the original answers with 404 does not count.
+
+Take out what nobody needs any more. The report keeps your reason:
+
+```bash
+rewa rewrite note --skip "POST /orders" --why "the shop takes no orders any more"
+```
+
+REWA finds routes in the source of common web frameworks for JavaScript, TypeScript, Python, Go, Java, Kotlin, Ruby, PHP and C#. It also reads OpenAPI files. A route that the program puts together while it runs is not in the list.
+
 ## Check the finished project
 
 ```bash
@@ -104,6 +129,39 @@ The finished program:
 
 The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not.
 
+A second check takes over the results of packages that have not changed. In this project it takes 0.9 s instead of 9.4 s. End your work with one check of everything:
+
+```bash
+rewa rewrite check --all --fresh --approve
+```
+
+## Compare a library that REWA cannot call
+
+Some functions take a callback or another value that REWA cannot make. When nothing else is compared, the final check says so:
+
+```text
+! INCOMPLETE   walk in Go compiles, but nothing of it was compared
+```
+
+Write a small program that calls the library and prints what it gets, once in each language. Then compare both programs with [`rewa app`](../apps/). The check prints an example of the configuration.
+
+## Pass on what a writer learned
+
+The declarations of a package do not show everything. One sentence reaches the writers of all packages that use it:
+
+```bash
+rewa rewrite note --for round "Cents rounds halves up, also for negative amounts"
+```
+
+`rewa rewrite note "<decision>"` tells every later writer what you decided for the whole project.
+
+When several packages have the same mistake, `rewa rewrite next` starts with one rule for all of them:
+
+```text
+The same mistake in 3 packages (cart, tax, fees): a number is rounded another way.
+  `Math.round(-2.5)` gives -2. In the port, `math.Round(-2.5)` gives -3. Use `math.Floor(x)`, plus 1 when the rest is at least 0.5, then `math.Copysign(r, x)`.
+```
+
 ## Backend and frontend
 
 You can rewrite the server and keep the pages. Name the folder of the server:
@@ -114,14 +172,11 @@ rewa rewrite start --to go --only server
 
 Then compare its answers with [`rewa http`](../http/), and open the same pages with [`rewa web`](../web/). The pages must show the same with the new server.
 
-## Large projects
+## Stop and go on
 
-- Begin with one folder: `--only packages/core`.
-- Close the computer when you like. `rewa rewrite status` shows the progress, and `rewa rewrite next` goes on.
-- A part whose writer is gone is free again after two hours.
-- `rewa rewrite note "<decision>"` tells every later writer what you decided.
+Close the computer when you like. `rewa rewrite status` shows the progress, and `rewa rewrite next` goes on. A part whose writer is gone is free again after two hours. Progress is stored in `.rewa/rewrite/` inside the project.
 
-Progress is stored in `.rewa/rewrite/` inside the project.
+[Large and mixed systems](../systems/) shows how to rewrite one folder or one service at a time.
 
 ## What a pass means
 

@@ -15,7 +15,7 @@ import type { ProgressLine } from "../toolkit-cli/gate-progress.js";
 import { checkToolchains, loadRunConfigFile, openRunSandbox, reportFiles, requireWrites, sourceCommit } from "../toolkit-cli/shared.js";
 import { lacks } from "./libraries.js";
 import { inModules } from "./modules.js";
-import type { PlannedPackage, Rewrite } from "./state.js";
+import { HOME, type PlannedPackage, type Rewrite } from "./state.js";
 import { TARGETS, plainBuild } from "./targets.js";
 import { type Declared, NO_ANSWER } from "./units.js";
 
@@ -74,6 +74,7 @@ export async function compareFunctions(ctx: CommandContext, r: Rewrite, pair: Ad
       config: (unit) => loadRunConfigFile(undefined, unit, keyValues, {}),
       sandbox: (unit) => (unit === first.unit ? first.sandbox : open(unit)),
       onProgress: line.tell,
+      memory: join(r.root, HOME, "failed"),
     },
     { units: [...apiNames(call)].map(([d, api]) => ({ api, unit: d.unit })), notChecked: [] },
   );

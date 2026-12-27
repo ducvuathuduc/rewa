@@ -9,7 +9,7 @@ import { parser } from "@lezer/rust";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, posix } from "node:path";
+import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import type { CanonicalType, ObjectField } from "../../engine/types.js";
 import { editionOf, manifestOfCopy, needsCrates, workspaceTables } from "./cargo.js";
 import { type LanguageKit, KitBuildError, type Shell, findTool, harnessDir } from "./kit.js";
@@ -921,6 +921,16 @@ function insert(code: string, at: readonly { at: number; text: string }[]): stri
   return out;
 }
 
+/** The code of one file with the places of what it embeds written out: the copy that is compiled has only the .rs files beside it. */
+function embedding(code: string, file: string, root: string): string {
+  const at = (path: string): string => join(root, path).replaceAll("\\", "/");
+  return code
+    .replace(/\b(include(?:_str|_bytes)?!\s*\(\s*)"([^"\\]+)"/g, (all, head: string, path: string) => (isAbsolute(path) ? all : `${head}"${at(posix.join(posix.dirname(file), path))}"`))
+    .replace(/(#\[folder\s*=\s*)"([^"$]+)"/g, (all, head: string, path: string) => (isAbsolute(path) ? all : `${head}"${at(path)}"`))
+    .replace(/\benv!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)/g, () => `"${at(".")}"`)
+    .replaceAll("$CARGO_MANIFEST_DIR", at("."));
+}
+
 async function prepare({ root, out, files, sh }: { root: string; out: string; files: string[]; sh: Shell }): Promise<{ command: string; args: string[]; cwd: string }> {
   const start = rustRoot(files);
   const manifest = files.includes("Cargo.toml") ? readFileSync(join(root, "Cargo.toml"), "utf8") : undefined;
@@ -981,7 +991,7 @@ async function prepare({ root, out, files, sh }: { root: string; out: string; fi
     inserts.get(start)!.push({ at: sources.get(start)!.length, text: "\n#[doc(hidden)] pub mod __rewa;\n" });
     const lines = new Map<string, string[]>();
     for (const [f, code] of sources) {
-      const made = insert(code, inserts.get(f)!);
+      const made = embedding(insert(code, inserts.get(f)!), f, root);
       writeFileSync(join(copy, f), made);
       lines.set(f, made.split("\n"));
     }

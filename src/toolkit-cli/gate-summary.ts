@@ -185,6 +185,8 @@ function savedLine(r: PackageGateResult, bad: readonly GateRow[]): string {
 }
 
 const LAST = ".rewa/last";
+/** Where a check in this folder keeps the inputs that a port failed. */
+export const FAILED_BEFORE = ".rewa/failed";
 export const GATE_SCHEMA = "rewa.gate/1";
 
 /** The full result as one JSON value. `calls` limits the differing calls per function. */

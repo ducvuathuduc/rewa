@@ -19,7 +19,8 @@ REWA checks by running tests. A pass means that no difference was found on the i
 
 REWA names these in the result, and the exit code is `3`.
 
-- Methods of a class whose constructor needs arguments.
+- Methods of a class, unless the original is TypeScript or Python and the port is Rust.
+- Functions that gave the same answer to every input. A port that ignores its input would match too.
 - Exports that are not functions.
 - Commands of the package. Check them with [`rewa app`](../apps/).
 - Functions that reject every input REWA tried. Add one test to the original with a valid call.
@@ -29,6 +30,7 @@ Cover them with tests in the port, and tell your reviewer about them.
 ## Can still be missed
 
 - A difference that shows only on an input REWA did not try.
+- A port that is right and becomes very slow for long input.
 - A difference that appears only after thousands of calls.
 - Behavior that depends on the time, the network or another service.
 

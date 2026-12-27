@@ -282,6 +282,7 @@ Each command reads `rewa.http.json` in the current folder. `--config` names anot
 | `rewa http check` | Builds the port, sends the same requests and compares. It records the original when no record exists. |
 | `rewa http capture` | Writes what your app sends to a requests file. |
 | `rewa http import --openapi <file>` | Writes requests from an OpenAPI or Swagger file. |
+| `rewa http shadow` | Lets the original answer your users, sends a copy of each request to the port and reports the differences. |
 | `rewa http verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |
 
 ## Web applications
@@ -386,13 +387,15 @@ rewa rewrite start --to go
 
 | Command | What it does |
 | --- | --- |
-| `rewa rewrite start --to <language>` | Plans the rewrite and creates the empty project. `--only <folder>` takes one part of a large project, and `--out <folder>` names the new folder. |
+| `rewa rewrite start --to <language>` | Plans the rewrite and creates the empty project. `--only <folder>` takes one part of a large project. On an open rewrite it adds the folder. `--out <folder>` names the new folder. |
+| `rewa rewrite map` | Shows the links between the parts of the project that no import shows. |
 | `rewa rewrite next` | Prints the packages that can be written now, with one command for each writer. `--count 10` prints more. |
 | `rewa rewrite brief <package>` | Prints the files, the declarations, the rules and the calls that behave differently. The package then belongs to whoever ran it. |
 | `rewa rewrite check <package> --approve` | Compiles the package and compares its functions with the original. |
-| `rewa rewrite check --all --approve` | Compares every function and the finished program, and writes `.rewa/rewrite/report.md`. |
-| `rewa rewrite status` | Shows what is done, in work, waiting and blocked. |
-| `rewa rewrite note "<decision>"` | Adds a decision to every later brief. |
+| `rewa rewrite check --all --approve` | Compares every function and the finished program, and writes `.rewa/rewrite/report.md`. It takes over the results of packages that have not changed. `--fresh` compares everything again. |
+| `rewa rewrite status` | Shows what is done, in work, waiting and blocked, and which routes, commands and options have no record. |
+| `rewa rewrite note "<decision>"` | Adds a decision to every later brief. `--for <package>` tells only the writers of the packages that use this one. |
+| `rewa rewrite note --skip "<route or option>" --why "<reason>"` | Takes a route, a command or an option out of the final check. The report keeps the reason. |
 | `rewa rewrite block <package> --why "<reason>"` | Sets a package aside. |
 
 Each command prints the next one to run. `--json` prints data for a script, and `--repo` names a project in another folder. The progress is stored in `.rewa/rewrite/`.

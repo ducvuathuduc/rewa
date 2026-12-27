@@ -14,6 +14,7 @@
 // directory and need `--approve`; without it the Guard gates them (G-GATE-7)
 // and the command stops before any adapter or toolchain runs.
 
+import { join } from "node:path";
 import { detectPair } from "../../adapters/detect.js";
 import { runEngine } from "../../engine/engine-run.js";
 import { traceFileName } from "../../engine/recorder.js";
@@ -28,7 +29,7 @@ import { terminalOf } from "../../tui/terminal.js";
 import { paint } from "../../ui.js";
 import type { CommandContext, CommandSpec } from "../command.js";
 import { type ProgressLine, progressLine } from "../gate-progress.js";
-import { type GateFacts, gateAfter, gateJson, gateText, saveGateResult } from "../gate-summary.js";
+import { FAILED_BEFORE, type GateFacts, gateAfter, gateJson, gateText, saveGateResult } from "../gate-summary.js";
 import {
   CliStop,
   checkToolchains,
@@ -185,6 +186,7 @@ async function gateWholePackage(flags: Readonly<Record<string, unknown>>, ctx: C
         }),
       sandbox: (unit) => (unit === first.unit ? first.sandbox : open(unit)),
       onProgress: line.tell,
+      memory: join(ctx.cwd, FAILED_BEFORE),
     },
     found,
   ).finally(line.end));

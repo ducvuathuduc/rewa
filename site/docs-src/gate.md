@@ -78,16 +78,33 @@ Exit code `3`. Nothing differs, but REWA could not compare everything. Each miss
 ## What is compared
 
 - The returned value.
+- For a method of a class in a Rust port: what the object shows after the call, through its getters and public fields.
 - The thrown error: its closest class in the other language, and its text when the original wrote that text itself.
 - Arguments that the function changes in place.
 - Text printed to stdout.
 - Answers that depend on earlier calls. REWA then also runs both sides in one process, in order.
+
+## Methods of a class
+
+REWA compares classes of TypeScript and Python originals with Rust ports. It makes an object, calls other methods first, and then compares the method:
+
+```text
+✗ LruCache.keys   9 of 659 cases differ
+    new LruCache().put("", 0.0).put("a", 1.0).get("").keys()   original returns ["a", ""], port returns ["", "a"]
+```
+
+The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.
+
+## Numbers beyond 64 bits
+
+Whole numbers of Python and Ruby have no limit, those of most other languages do. A port that stops with an error at that point is right. A port that goes on with a wrong number for ordinary input is not.
 
 ## Where the inputs come from
 
 - Calls found in the tests of the original.
 - Edge values for each parameter type.
 - Numbers and texts written in the source, and the values one below and one above each number.
+- Days that date code gets wrong, such as `1900-02-29`, when the function reads dates.
 - Equal values and swapped parts of known texts.
 - Random values from a fixed seed. A second run on the same files uses the same inputs.
 

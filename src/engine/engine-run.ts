@@ -52,7 +52,7 @@ import { type DifferOptions, compareCase, differOptions, utf8Observation } from 
 import { LAST_DIGITS } from "./numeric-policy.js";
 import { authoredMessages } from "../adapters/authored.js";
 import { cannotHold } from "../adapters/limits.js";
-import { canonicalEquals } from "./canonical.js";
+import { type Canonical, canonicalEquals } from "./canonical.js";
 import { fixtureEvidence } from "./fixture-file.js";
 import { type FuzzPlan, planForSource, unrepresentableDivergences } from "./fuzzer.js";
 import { GATE_ENGINE, type GateDecision, type GateInput, decideVerdict, stubCheck } from "./parity-gate.js";
@@ -66,6 +66,7 @@ import { GuardBlockedError, type Sandbox } from "./sandbox.js";
 import { shortenCalls, shrinkAndRecord } from "./shrinker.js";
 import { type Toolchain, TRACE_LIMITS, parseTrace } from "./trace-codec.js";
 import type {
+  Case,
   Divergence,
   NondeterminismRecord,
   Observation,
@@ -127,6 +128,8 @@ export interface EngineRunOptions {
    * status "error".
    */
   beforeReplay?: (ctx: BeforeReplayContext) => Promise<BeforeReplayResult>;
+  /** More generated inputs, next to those of the plan, such as the ones that a port failed before. */
+  alsoTry?: readonly (readonly Canonical[])[];
 }
 
 export interface BeforeReplayContext {
@@ -302,6 +305,13 @@ export function sourceOutcomes(entries: readonly TraceEntry[]): { returned: numb
     else threw++;
   }
   return { returned, threw };
+}
+
+/** The planned Cases and those of `more` that are not among them. */
+function withMore(planned: readonly Case[], more: readonly (readonly Canonical[])[]): readonly Case[] {
+  if (more.length === 0) return planned;
+  const known = new Set(planned.map((c) => JSON.stringify(c.args)));
+  return [...planned, ...more.filter((args) => !known.has(JSON.stringify(args))).map((args): Case => ({ origin: "generated", args: [...args] }))];
 }
 
 /** Whether many different inputs all gave one answer and changed nothing. */
@@ -534,7 +544,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       commit: opts.commit,
       toolchain: opts.toolchain,
       sandbox,
-      generated: plan?.cases ?? [],
+      generated: withMore(plan?.cases ?? [], opts.alsoTry ?? []),
       sortedTables: opts.pair.sortedTables,
       ...(opts.fixture === undefined ? {} : { fixture: opts.fixture }),
       keyValues,

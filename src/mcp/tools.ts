@@ -64,7 +64,7 @@ import { runVerify } from "../rewa/verify.js";
 import { oneObligationContract } from "../toolkit-cli/commands/check.js";
 import { type EvidenceGroups, evidencePage } from "../toolkit-cli/commands/evidence.js";
 import { planText } from "../toolkit-cli/commands/plan.js";
-import { type GateFacts, gateJson, gateText, saveGateResult } from "../toolkit-cli/gate-summary.js";
+import { FAILED_BEFORE, type GateFacts, gateJson, gateText, saveGateResult } from "../toolkit-cli/gate-summary.js";
 import { CliStop, resolveUnit } from "../toolkit-cli/shared.js";
 import type { Style } from "../ui.js";
 import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText } from "../setup/doctor.js";
@@ -135,10 +135,14 @@ export const TOOL_SCHEMAS = {
     shape: {
       action: z.enum(["start", "next", "brief", "check", "status", "note", "block"]),
       to: str("start: the new language, for example rust or go.").optional(),
-      only: str("start: one folder of the project, for example one part of a large one.").optional(),
+      only: str("start: one folder, for example a part of a large project. An open rewrite gets it added.").optional(),
       package: str("brief, check, block: a package as next names it.").optional(),
       all: z.boolean().describe("check: the whole new project and the finished program.").optional(),
+      fresh: z.boolean().describe("check with all: also what has not changed since its last check.").optional(),
       text: str("note: a decision that every writer has to follow. block: what is in the way.").optional(),
+      for: str("note: a package. Only the writers who use it get the text.").optional(),
+      skip: str("note: a route, command or option that nobody has to compare.").optional(),
+      why: str("note with skip: the reason, for the report.").optional(),
       again: z.boolean().describe("brief: a package that somebody has begun. start: plan anew.").optional(),
       repoRoot: str("The project. Default: the server's working directory.").optional(),
     },
@@ -1078,6 +1082,7 @@ const gateTool: Handler<"gate"> = async (call, args) => {
       config: (u) => loadConfig(call, args.configPath, u, seed === undefined ? {} : { fuzzSeed: seed }),
       sandbox: (u) => (u === first.unit ? first.sandbox : open(u)),
       onProgress: sendProgress,
+      memory: join(call.ctx.cwd, FAILED_BEFORE),
     },
     found,
   ));

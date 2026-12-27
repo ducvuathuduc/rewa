@@ -266,6 +266,7 @@ export const DOC_PAGES: readonly DocPage[] = [
   { slug: "getting-started", nav: "Getting started" },
   { slug: "install", nav: "Install" },
   { slug: "rewrite", nav: "Rewrite a whole project" },
+  { slug: "systems", nav: "Large and mixed systems" },
   { slug: "plan", nav: "Plan a port" },
   { slug: "gate", nav: "Check a port" },
   { slug: "apps", nav: "Programs in any language" },
@@ -342,7 +343,7 @@ export function pageUrl(baseUrl: string, slug: string): string {
  */
 export const NAV_GROUPS: ReadonlyArray<{ label: string | null; slugs: readonly string[] }> = [
   { label: null, slugs: ["getting-started", "install"] },
-  { label: "Rewrite", slugs: ["rewrite", "plan", "gate"] },
+  { label: "Rewrite", slugs: ["rewrite", "systems", "plan", "gate"] },
   { label: "Compare", slugs: ["apps", "http", "web", "measure"] },
   { label: "Your agent", slugs: ["skills-and-agents", "mcp"] },
   { label: "Reference", slugs: ["language-pairs", "exit-codes", "upgrade"] },

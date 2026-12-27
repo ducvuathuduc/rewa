@@ -208,6 +208,27 @@ describe.skipIf(!links)("Rust kit", () => {
     expect(await value("evens", [NUM], NUM, [float(-1)])).toContain("-1 does not fit u32");
   });
 
+  it("builds a port that embeds files which lie beside its code", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rewa-embed-"));
+    mkdirSync(join(dir, "src", "data"), { recursive: true });
+    mkdirSync(join(dir, "fonts"));
+    writeFileSync(join(dir, "Cargo.toml"), '[package]\nname = "embed"\nversion = "0.1.0"\nedition = "2021"\n');
+    writeFileSync(join(dir, "src", "data", "hello.txt"), "hello");
+    writeFileSync(join(dir, "fonts", "big.txt"), "BIG");
+    writeFileSync(join(dir, "src", "lib.rs"), 'mod data;\npub fn word(big: bool) -> String { if big { include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/big.txt")).into() } else { data::hello() } }\n');
+    writeFileSync(join(dir, "src", "data", "mod.rs"), 'pub fn hello() -> String { String::from_utf8(include_bytes!("hello.txt").to_vec()).unwrap() }\n');
+    const t = createKitTarget(rust);
+    try {
+      expect(await t.build(dir)).toMatchObject({ exitCode: 0 });
+      const sig: UnitSignature = { unit: { file: "embed.ts", symbol: "word" }, params: [{ name: "big", type: { t: "bool" } }], returns: STR };
+      const seen = await t.runCases!(dir, sig, [true, false].map((b) => ({ origin: "generated" as const, args: [bool(b)] })), env);
+      expect(seen.map((o) => (o?.kind === "return" ? o.value : o))).toEqual([str("BIG"), str("hello")]);
+    } finally {
+      t.dispose?.();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("gives the compiler's own words for a port that does not compile", async () => {
     const broken = write(mkdtempSync(join(dir, "broken-")), { "port.rs": "pub fn f(x: i64) -> String { x }\npub fn g() {}\n" });
     const built = await target.build(broken);

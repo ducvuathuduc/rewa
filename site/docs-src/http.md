@@ -58,6 +58,14 @@ Write one request per line in `requests.jsonl`:
 - `restart` starts the server again on the same data before the request. This finds a port that keeps its data only in memory.
 - `session` gives requests with the same name a server and data of their own.
 
+When every request needs the same header, write it once into `rewa.http.json`:
+
+```json
+"headers": { "x-api-key": "test-key" }
+```
+
+REWA also tries requests without the key and with a wrong one. Use a test key, because the file is part of your project.
+
 ## Record and check
 
 Record the original once. Then check the port as often as you need.
@@ -106,6 +114,8 @@ The extra requests come from yours: a missing field, an unknown id, broken JSON 
 
 The answer shows up to five differences. Find all of them in `.rewa/last/http.json`.
 
+The check is incomplete, with exit code `3`, when every request ended with an error. Then no right answer was compared.
+
 ## Let REWA write the requests
 
 You do not have to write them by hand:
@@ -118,6 +128,42 @@ rewa http import --openapi openapi.json --out requests.jsonl
 `rewa http capture` stands between your app and the original. Use your app or run its tests with `http://127.0.0.1:4000`, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.
 
 `rewa http import` writes one valid request for each operation of an OpenAPI or Swagger file.
+
+## Compare calls to other services
+
+A server often asks other services, such as a price service or a bank. REWA can compare these calls too. Name each service with its real address, and write `{outgoing:<name>}` where your server reads that address:
+
+```json
+{
+  "source": {
+    "run": ["node", "server.mjs"],
+    "env": { "PORT": "{port}", "PRICES": "{outgoing:prices}" }
+  },
+  "candidate": {
+    "run": ["./port/server"],
+    "env": { "PORT": "{port}", "PRICES": "{outgoing:prices}" }
+  },
+  "outgoing": { "prices": "http://127.0.0.1:5000" }
+}
+```
+
+Start the services, then record the original. REWA asks the real services once. After that, both versions get the stored answers, so you can stop the services.
+
+This port sends a query with another name:
+
+```text
+✗ 2 of 2 requests differ   1.0 s
+
+✗ total   GET /total?sku=mug
+    call 1 to prices /query/sku   original "sku", port "SKU"   (the key has another name)
+    the same in order
+```
+
+- REWA compares the method, path, query, headers and body of each call.
+- The order of query keys means nothing. The same holds for calls that were sent at the same time.
+- A call that nobody recorded gets the status 404 in both versions.
+- The check is incomplete when no request made the original ask a named service.
+- REWA compares calls over HTTP. It does not see what a server sends to a database.
 
 ## Leave parts out
 
@@ -146,6 +192,8 @@ REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Serv
 
 | Key | What it does |
 | --- | --- |
+| `headers` | Headers that go with every request. A request can name its own value. |
+| `outgoing` | Other services that both servers ask, each with its real address. |
 | `passEnv` | Names variables of your shell that both servers get. Without it, they get `PATH` and a few others only. |
 | `ready` | The path that REWA asks until a server answers. Default: `/`. |
 | `port`, for one side | The port of a server that cannot take another one. |
@@ -164,4 +212,5 @@ Each command reads `rewa.http.json` in the current folder. `--config` names anot
 | `rewa http check` | Builds the port, sends the same requests and compares. It records the original when no record exists. |
 | `rewa http capture` | Writes what your app sends to a requests file. |
 | `rewa http import --openapi <file>` | Writes requests from an OpenAPI or Swagger file. |
+| `rewa http shadow` | Lets the original answer your users, sends a copy of each request to the port and reports the differences. See [Large and mixed systems](../systems/#compare-live-requests). |
 | `rewa http verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |

@@ -17,7 +17,8 @@ import type { RunConfig } from "../engine/run-config.js";
 import { LAST_DIGITS } from "../engine/numeric-policy.js";
 import type { Sandbox } from "../engine/sandbox.js";
 import type { Toolchain } from "../engine/trace-codec.js";
-import type { Divergence, ObservationView, ParityReport, UnitRef } from "../engine/types.js";
+import type { Divergence, ObservationView, ParityReport, UnitRef, UnitSignature } from "../engine/types.js";
+import { failedBefore } from "./failed-before.js";
 import { ExactNumber, parseExact, sameExact } from "../rewa/exact-json.js";
 
 /** Cases of different Units run in child processes of their own; more than this only queues on the CPU. */
@@ -36,6 +37,8 @@ export interface PackageGateOptions {
   /** A sandbox of its own for each Unit, its writes already approved. */
   sandbox: (unit: UnitRef) => Sandbox;
   onProgress?: (p: GateProgress) => void;
+  /** Folder of the inputs that a port failed before (`failed-before.ts`); none are kept without it. */
+  memory?: string;
 }
 
 /** Where a gate run is: it runs the original, builds the port once, then compares function by function. */
@@ -564,6 +567,7 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
   const runs = new Map<string, UnitRun>();
   const queue = [...units];
   const tracker = trackGate(units.length, o.onProgress);
+  const memory = o.memory === undefined ? undefined : failedBefore(o.memory, o.pair.pair);
   const worker = async (): Promise<void> => {
     // One pair of adapters per worker: they keep the transpiled source and the compiled port library.
     const source = o.pair.source();
@@ -572,9 +576,10 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     try {
       for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
         const { api, unit } = next;
+        let sig: UnitSignature;
         try {
-          const { omitted } = await source.readSignature(o.repoRoot, unit, undefined, true);
-          if (omitted !== undefined) notes.push(neverGiven(api, omitted));
+          sig = await source.readSignature(o.repoRoot, unit, undefined, true);
+          if (sig.omitted !== undefined) notes.push(neverGiven(api, sig.omitted));
         } catch (e) {
           notChecked.push({ api, reason: (e as Error).message });
           tracker.compared(undefined);
@@ -594,7 +599,9 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
           ...(o.pair.scanner === undefined ? {} : { scanner: o.pair.scanner }),
           keyValues: o.keyValues,
           shrink: false,
+          ...(memory === undefined ? {} : { alsoTry: memory.inputs(sig) }),
         });
+        if (run.status === "verdict") memory?.keep(sig, run.report.divergences);
         runs.set(api, { api, unit, run, ...(build === undefined ? {} : { build }) });
         tracker.compared(run);
       }

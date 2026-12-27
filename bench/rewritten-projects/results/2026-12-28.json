@@ -1,0 +1,1964 @@
+{
+ "schema": "rewa.bench.projects/1",
+ "date": "2026-12-28",
+ "rewa": "0.3.0-beta.2",
+ "target": "rust",
+ "computer": "12th Gen Intel(R) Core(TM) i7-12700H, 20 threads, 16 GB memory, Windows 11",
+ "projects": [
+  {
+   "name": "json-server",
+   "version": "0.17.4",
+   "language": "JavaScript",
+   "what": "REST server with a command line",
+   "license": "MIT",
+   "source": "https://github.com/typicode/json-server",
+   "lines": {
+    "original": 1216,
+    "rust": 6516
+   },
+   "wholeCheck": "passed",
+   "functions": 8,
+   "calls": 3427,
+   "functionsThatDiffer": 0,
+   "knownDifferences": [
+    "a JSON body with some thousand nested lists: 500 from the original, 201 from the port (3,000 levels in a probe; 1,000 are equal)",
+    "a middleware that replaces res.send or res.jsonp does not change the answers of json-server itself",
+    "localeCompare, toLocaleString, Buffer and URL in seed and middleware scripts, and the words of a syntax error in such a script",
+    "?hasOwnProperty_ne=1 gives no rows, and If-Unmodified-Since: 0 gives 200 and not 412"
+   ],
+   "programs": [
+    {
+     "config": "rewa.app.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 44,
+     "extra": 60,
+     "notCounted": 12
+    },
+    {
+     "config": "rewa.http.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 110,
+     "extra": 69,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.options.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 23,
+     "extra": 60,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.scripts.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 14,
+     "extra": 60,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 28,
+   "measured": {
+    "command": {
+     "config": "rewa.app.json",
+     "otherPrograms": 0.2,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 5794.106600000003,
+        "low": 5507.807999999961,
+        "high": 6080.799800000008,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 534.9504499999875,
+        "low": 511.7543999999907,
+        "high": 547.7125000000087,
+        "runs": 10
+       },
+       "said": "11x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, source-with-a-name-that-windows-refuses)",
+       "unit": "ms",
+       "original": {
+        "median": 262.70020000000295,
+        "low": 256.4482999999964,
+        "high": 300.38560000000143,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 23.090549999993527,
+        "low": 22.688200000004144,
+        "high": 24.37109999999666,
+        "runs": 10
+       },
+       "said": "11x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 72835072,
+        "low": 71901184,
+        "high": 73793536,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 15560704,
+        "low": 12468224,
+        "high": 62517248,
+        "runs": 5
+       },
+       "said": "4.7x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 92198025,
+        "low": 92198025,
+        "high": 92198025,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 23049586,
+        "low": 23049586,
+        "high": 23049586,
+        "runs": 1
+       },
+       "said": "4.0x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 44 cases were measured, evenly chosen."
+     ]
+    },
+    "server": {
+     "config": "rewa.http.json",
+     "otherPrograms": 0.25,
+     "metrics": [
+      {
+       "id": "requests",
+       "name": "Time, 110 requests in order",
+       "unit": "ms",
+       "original": {
+        "median": 2692.3960999999763,
+        "low": 2655.017999999982,
+        "high": 2781.092900000025,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 351.51640000005864,
+        "low": 342.5505000000703,
+        "high": 359.5002000000968,
+        "runs": 10
+       },
+       "said": "mostly waiting"
+      },
+      {
+       "id": "start",
+       "name": "Start to first answer",
+       "unit": "ms",
+       "original": {
+        "median": 356.4681000000128,
+        "low": 329.5993999999919,
+        "high": 459.28059999999823,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 33.05025000000023,
+        "low": 30.81130000000121,
+        "high": 33.59749999997439,
+        "runs": 10
+       },
+       "said": "11x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 142161920,
+        "low": 133529600,
+        "high": 144084992,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 37009408,
+        "low": 36798464,
+        "high": 37347328,
+        "runs": 10
+       },
+       "said": "3.8x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 92198025,
+        "low": 92198025,
+        "high": 92198025,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 23052686,
+        "low": 23052686,
+        "high": 23052686,
+        "runs": 1
+       },
+       "said": "4.0x smaller"
+      },
+      {
+       "id": "rate1",
+       "name": "Requests/s, 1 connection",
+       "unit": "per second",
+       "original": {
+        "median": 45.97788574960641,
+        "low": 45.51751434791318,
+        "high": 47.90081389230952,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 450.8054788919254,
+        "low": 439.8195860058211,
+        "high": 481.7702919248083,
+        "runs": 10
+       },
+       "said": "mostly waiting"
+      },
+      {
+       "id": "half1",
+       "name": "  half within (p50)",
+       "unit": "ms",
+       "original": {
+        "median": 30.758200000003853,
+        "low": 30.63870000001043,
+        "high": 30.907199999986915,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 2.056399999994028,
+        "low": 1.9125000000058208,
+        "high": 2.076099999998405,
+        "runs": 10
+       },
+       "said": "mostly waiting"
+      },
+      {
+       "id": "rate32",
+       "name": "Requests/s, 32 connections",
+       "unit": "per second",
+       "original": {
+        "median": 2080.8914204775874,
+        "low": 1830.7298497607453,
+        "high": 2177.179502200147,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 6569.060598473952,
+        "low": 6114.414504623098,
+        "high": 6901.044070790028,
+        "runs": 10
+       },
+       "said": "3.2x more"
+      },
+      {
+       "id": "half32",
+       "name": "  half within (p50)",
+       "unit": "ms",
+       "original": {
+        "median": 14.417599999986123,
+        "low": 12.328999999997905,
+        "high": 16.07060000000638,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 4.4755500000028405,
+        "low": 4.285700000007637,
+        "high": 4.740799999999581,
+        "runs": 10
+       },
+       "said": "3.2x faster"
+      },
+      {
+       "id": "most32",
+       "name": "  99 of 100 within (p99)",
+       "unit": "ms",
+       "original": {
+        "median": 34.127699999997276,
+        "low": 33.470799999980954,
+        "high": 35.48709999999846,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 23.518499999998312,
+        "low": 23.329699999994773,
+        "high": 23.93959999998333,
+        "runs": 10
+       },
+       "said": "1.5x faster"
+      }
+     ],
+     "notes": [
+      "Over 1 connection the original waits 99 % of the time, for example for a timer, a disk or another service. These numbers show how long it waits and not how fast either program works."
+     ]
+    }
+   }
+  },
+  {
+   "name": "http-server",
+   "version": "14.1.1",
+   "language": "JavaScript",
+   "what": "static file server",
+   "license": "MIT",
+   "source": "https://github.com/http-party/http-server",
+   "lines": {
+    "original": 1344,
+    "rust": 3920
+   },
+   "wholeCheck": "failed",
+   "functions": 0,
+   "calls": 0,
+   "functionsThatDiffer": 6,
+   "knownDifferences": [],
+   "programs": [
+    {
+     "config": "rewa.app.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 25,
+     "extra": 60,
+     "notCounted": 2
+    },
+    {
+     "config": "rewa.app.sessions.json",
+     "kind": "command",
+     "decision": "failed",
+     "recorded": 89,
+     "extra": 60,
+     "notCounted": 0,
+     "differs": [
+      "capital-exponent-password+21 (capital-exponent-password with --username empty): stdout line 1: \"GET /a.txt -> ECONNRESET\" (original) vs \"GET /a.txt -> 401, 13 bytes\" (port)",
+      "timeout-separate+13 (timeout-separate with -p as 1E3): stdout line 16: \"  http://<address>:1E3\" (original) vs \"  http://<address>:1000\" (port)"
+     ]
+    },
+    {
+     "config": "rewa.http.auth-env.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 15,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.auth.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 15,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.compression.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 80,
+     "extra": 300,
+     "notCounted": 7
+    },
+    {
+     "config": "rewa.http.cors-plain.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 19,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.cors.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 19,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.ext-true.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 17,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.ext.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 17,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.gzip.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 80,
+     "extra": 300,
+     "notCounted": 5
+    },
+    {
+     "config": "rewa.http.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 143,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.no-folders.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 17,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.no-index.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 17,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.no-listing.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 17,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.proxy-follow.json",
+     "kind": "server",
+     "decision": "failed",
+     "recorded": 33,
+     "extra": 300,
+     "notCounted": 0,
+     "differs": [
+      "missing with ?x=\"y\": body /url: original \"/nope.txt?x=\\\"y\\\"\", port \"/nope.txt?x=%22y%22\""
+     ]
+    },
+    {
+     "config": "rewa.http.proxy-options.json",
+     "kind": "server",
+     "decision": "failed",
+     "recorded": 33,
+     "extra": 300,
+     "notCounted": 0,
+     "differs": [
+      "missing with ?x=<b>: body /url: original \"/base?k=v/nope.txt?x=<b>\", port \"/base?k=v/nope.txt?x=%3Cb%3E\""
+     ]
+    },
+    {
+     "config": "rewa.http.proxy.json",
+     "kind": "server",
+     "decision": "failed",
+     "recorded": 33,
+     "extra": 300,
+     "notCounted": 0,
+     "differs": [
+      "missing without extension with ?x=<b>: body /url: original \"/nope?x=<b>\", port \"/nope?x=%3Cb%3E\""
+     ]
+    },
+    {
+     "config": "rewa.http.site.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 98,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.tls.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 17,
+     "extra": 300,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.types.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 1070,
+     "extra": 300,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 29,
+   "measured": {
+    "command": {
+     "config": "rewa.app.json",
+     "otherPrograms": 0.16,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 3371.092599999989,
+        "low": 2741.293899999997,
+        "high": 3597.5011000000086,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 519.5164499999773,
+        "low": 436.35739999999714,
+        "high": 538.3865999999907,
+        "runs": 10
+       },
+       "said": "6.5x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, short-version)",
+       "unit": "ms",
+       "original": {
+        "median": 160.59609999999884,
+        "low": 121.43389999999636,
+        "high": 176.50860000000102,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 23.95744999999806,
+        "low": 19.1733000000022,
+        "high": 27.72320000000036,
+        "runs": 10
+       },
+       "said": "6.7x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 61485056,
+        "low": 60297216,
+        "high": 62099456,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 10289152,
+        "low": 5361664,
+        "high": 12996608,
+        "runs": 5
+       },
+       "said": "6.0x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 90564010,
+        "low": 90564010,
+        "high": 90564010,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 6461440,
+        "low": 6461440,
+        "high": 6461440,
+        "runs": 1
+       },
+       "said": "14x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 25 cases were measured, evenly chosen."
+     ]
+    },
+    "server": {
+     "config": "rewa.http.json",
+     "otherPrograms": 0.23,
+     "metrics": [
+      {
+       "id": "requests",
+       "name": "Time, 143 requests in order",
+       "unit": "ms",
+       "original": {
+        "median": 159.74000000000888,
+        "low": 154.0106999999698,
+        "high": 177.4853999999723,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 84.46370000000388,
+        "low": 78.43949999998586,
+        "high": 91.04900000001362,
+        "runs": 10
+       },
+       "said": "1.9x faster"
+      },
+      {
+       "id": "start",
+       "name": "Start to first answer",
+       "unit": "ms",
+       "original": {
+        "median": 210.6302999999998,
+        "low": 201.88579999999638,
+        "high": 236.15009999999893,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 41.177200000000084,
+        "low": 37.686799999995856,
+        "high": 47.422599999998056,
+        "runs": 10
+       },
+       "said": "5.1x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 115042304,
+        "low": 114610176,
+        "high": 116883456,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 29599744,
+        "low": 23404544,
+        "high": 30609408,
+        "runs": 10
+       },
+       "said": "3.9x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 90564010,
+        "low": 90564010,
+        "high": 90564010,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 6464707,
+        "low": 6464707,
+        "high": 6464707,
+        "runs": 1
+       },
+       "said": "14x smaller"
+      },
+      {
+       "id": "rate1",
+       "name": "Requests/s, 1 connection",
+       "unit": "per second",
+       "original": {
+        "median": 1502.2265889812506,
+        "low": 1467.24172947419,
+        "high": 1567.3119500539287,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 2493.208214909002,
+        "low": 2275.7810698610797,
+        "high": 2561.0375620841833,
+        "runs": 10
+       },
+       "said": "1.7x more"
+      },
+      {
+       "id": "half1",
+       "name": "  half within (p50)",
+       "unit": "ms",
+       "original": {
+        "median": 0.625899999999092,
+        "low": 0.6062000000019907,
+        "high": 0.646999999997206,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 0.38069999999788706,
+        "low": 0.36490000000048894,
+        "high": 0.39350000000194996,
+        "runs": 10
+       },
+       "said": "1.6x faster"
+      },
+      {
+       "id": "most1",
+       "name": "  99 of 100 within (p99)",
+       "unit": "ms",
+       "original": {
+        "median": 1.2597500000010768,
+        "low": 1.1479999999992287,
+        "high": 1.5770999999986088,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 0.7386999999980617,
+        "low": 0.6071999999985565,
+        "high": 1.0733999999974912,
+        "runs": 10
+       },
+       "said": "1.7x faster"
+      },
+      {
+       "id": "rate32",
+       "name": "Requests/s, 32 connections",
+       "unit": "per second",
+       "original": {
+        "median": 2080.7687573631424,
+        "low": 1996.5616286956324,
+        "high": 2154.853028521446,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 8723.512132416268,
+        "low": 8254.054714920023,
+        "high": 8837.074049949933,
+        "runs": 10
+       },
+       "said": "4.2x more"
+      },
+      {
+       "id": "half32",
+       "name": "  half within (p50)",
+       "unit": "ms",
+       "original": {
+        "median": 14.081600000001345,
+        "low": 13.328300000001036,
+        "high": 15.031700000003184,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 4.29214999999931,
+        "low": 3.8378000000011525,
+        "high": 4.469600000000355,
+        "runs": 10
+       },
+       "said": "3.3x faster"
+      },
+      {
+       "id": "most32",
+       "name": "  99 of 100 within (p99)",
+       "unit": "ms",
+       "original": {
+        "median": 28.6617499999993,
+        "low": 27.073100000001432,
+        "high": 31.156600000000253,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 7.111300000000483,
+        "low": 6.867099999999482,
+        "high": 7.9593000000022585,
+        "runs": 10
+       },
+       "said": "4.0x faster"
+      }
+     ],
+     "notes": []
+    }
+   }
+  },
+  {
+   "name": "semver",
+   "version": "7.7.3",
+   "language": "JavaScript",
+   "what": "version numbers of npm",
+   "license": "ISC",
+   "source": "https://github.com/npm/node-semver",
+   "lines": {
+    "original": 2560,
+    "rust": 3959
+   },
+   "wholeCheck": "failed",
+   "functions": 28,
+   "calls": 25890,
+   "functionsThatDiffer": 9,
+   "knownDifferences": [
+    "The trace lines on stderr with NODE_DEBUG=semver have a shorter text than those of the original",
+    "Range.test and satisfies with a number other than 0 or with true as the version and a range that takes any version, such as *: both throw a TypeError, but its text differs"
+   ],
+   "programs": [
+    {
+     "config": "rewa.app.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 175,
+     "extra": 121,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 9,
+   "measured": {
+    "command": {
+     "config": "rewa.app.json",
+     "otherPrograms": 0.32,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 2240.331200000006,
+        "low": 2198.3317000000025,
+        "high": 2264.6794000000154,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 506.4283500000038,
+        "low": 496.3168000000005,
+        "high": 518.7779000000082,
+        "runs": 10
+       },
+       "said": "4.4x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, coerce_nonsemver)",
+       "unit": "ms",
+       "original": {
+        "median": 101.06424999999945,
+        "low": 99.33950000000186,
+        "high": 106.30789999999979,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 24.064699999997174,
+        "low": 22.807999999997264,
+        "high": 25.538300000000163,
+        "runs": 10
+       },
+       "said": "4.2x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 60567552,
+        "low": 59908096,
+        "high": 61669376,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 4861952,
+        "low": 4853760,
+        "high": 11988992,
+        "runs": 5
+       },
+       "said": "12x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 87178777,
+        "low": 87178777,
+        "high": 87178777,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 1582462,
+        "low": 1582462,
+        "high": 1582462,
+        "runs": 1
+       },
+       "said": "55x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 175 cases were measured, evenly chosen."
+     ]
+    }
+   }
+  },
+  {
+   "name": "mustache.js",
+   "version": "4.2.0",
+   "language": "JavaScript",
+   "what": "templates",
+   "license": "MIT",
+   "source": "https://github.com/janl/mustache.js",
+   "lines": {
+    "original": 764,
+    "rust": 2815
+   },
+   "wholeCheck": "failed",
+   "functions": 3,
+   "calls": 1049,
+   "functionsThatDiffer": 6,
+   "knownDifferences": [
+    "a view script that uses Node.js itself, such as console, process or require('path'), ends with an error and exit code 1",
+    "dates in a view script: new Date('Jan 5, 2024') and new Date('2024/03/04') are invalid, and the text of a date has no name of the time zone and another offset for old dates",
+    "toLocaleString, localeCompare, toLocaleLowerCase and Intl in a view script",
+    "the last digits of some Math functions in a view script, such as Math.pow(2.5, 3.7) and Math.asinh(1)",
+    "the words of an error that the JavaScript engine finds in a view script, such as null.x or a syntax error; exit code and name are the same",
+    "a view script that throws an object which is no error: { a: 1 } prints over three lines",
+    "a view script with a rejected promise that nothing handles: the original ends with exit code 1, the port renders",
+    "a Proxy around an array as a section renders once and not once for each item",
+    "iterator helpers such as values().map and structuredClone in a view script are missing, and the text of a regular expression or a class differs",
+    "the two halves of a character above U+FFFF that two tags print one after the other, {{e.0}}{{e.1}}, become two replacement characters",
+    "for users of the library: Mustache.tags and Mustache.escape cannot be changed for all calls, they are passed in Config; sections and partials nest 250 levels unless Writer::max_depth is set; values of Rust inherit no names such as toString"
+   ],
+   "programs": [
+    {
+     "config": "rewa.app.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 183,
+     "extra": 67,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 20,
+   "measured": {
+    "command": {
+     "config": "rewa.app.json",
+     "otherPrograms": 0.32,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 1601.6942499999932,
+        "low": 1413.223699999995,
+        "high": 1680.2992000000086,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 535.9778499999957,
+        "low": 479.02879999999277,
+        "high": 561.063500000033,
+        "runs": 10
+       },
+       "said": "3.0x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, no-args)",
+       "unit": "ms",
+       "original": {
+        "median": 68.14674999999988,
+        "low": 60.25089999999909,
+        "high": 73.15980000000854,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 20.682099999998172,
+        "low": 18.297899999990477,
+        "high": 30.032899999998335,
+        "runs": 10
+       },
+       "said": "3.3x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 59260928,
+        "low": 53948416,
+        "high": 62562304,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 13750272,
+        "low": 10297344,
+        "high": 15364096,
+        "runs": 5
+       },
+       "said": "4.3x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 87134126,
+        "low": 87134126,
+        "high": 87134126,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 20402890,
+        "low": 20402890,
+        "high": 20402890,
+        "runs": 1
+       },
+       "said": "4.3x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 183 cases were measured, evenly chosen."
+     ]
+    }
+   }
+  },
+  {
+   "name": "js-yaml",
+   "version": "4.1.1",
+   "language": "JavaScript",
+   "what": "YAML reader and writer",
+   "license": "MIT",
+   "source": "https://github.com/nodeca/js-yaml",
+   "lines": {
+    "original": 4312,
+    "rust": 4289
+   },
+   "wholeCheck": "failed",
+   "functions": 1,
+   "calls": 325,
+   "functionsThatDiffer": 4,
+   "knownDifferences": [
+    "a date as a key of a mapping (? 2001-12-14) lacks the name of the time zone, which JavaScript writes in brackets after GMT+0700"
+   ],
+   "programs": [
+    {
+     "config": "rewa.app.json",
+     "kind": "command",
+     "decision": "failed",
+     "recorded": 518,
+     "extra": 123,
+     "notCounted": 0,
+     "differs": [
+      "yaml-key-date: stdout line 2: \"  \\\"Fri Dec 14 2001 07:00:00 GMT+0700 (Giờ Đông Dương)\\\": 1,\" (original) vs \"  \\\"Fri Dec 14 2001 07:00:00 GMT+0700\\\": 1,\" (port)",
+      "file-compact-good+25 (file-compact-good with --compact=cases/sample.yml): stderr line 2: \"js-yaml: error: argument -c/--compact: ignored explicit argument 'cases/sample.y…\" (original) vs \"js-yaml: error: argument -c/--compact: ignored explicit argument 'ases/sample.ym…\" (port)"
+     ]
+    },
+    {
+     "config": "rewa.app.library.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 177,
+     "extra": 113,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.measure.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 3,
+     "extra": 44,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": null,
+   "measured": {
+    "command": {
+     "config": "rewa.app.measure.json",
+     "otherPrograms": 0.27,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 3 cases",
+       "unit": "ms",
+       "original": {
+        "median": 539.2162500000004,
+        "low": 418.33729999999923,
+        "high": 597.3135999999995,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 158.2465999999995,
+        "low": 142.2448000000004,
+        "high": 187.72309999999743,
+        "runs": 10
+       },
+       "said": "3.4x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, sample.yml)",
+       "unit": "ms",
+       "original": {
+        "median": 128.69344999999976,
+        "low": 97.70319999999992,
+        "high": 173.13940000000002,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 28.16879999999992,
+        "low": 25.173000000000684,
+        "high": 36.81679999999869,
+        "runs": 10
+       },
+       "said": "4.6x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 71823360,
+        "low": 70651904,
+        "high": 73936896,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 18194432,
+        "low": 18046976,
+        "high": 3699294208,
+        "runs": 5
+       },
+       "said": "no clear difference"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 87647635,
+        "low": 87647635,
+        "high": 87647635,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 2188330,
+        "low": 2188330,
+        "high": 2188330,
+        "runs": 1
+       },
+       "said": "40x smaller"
+      }
+     ],
+     "notes": []
+    }
+   }
+  },
+  {
+   "name": "tabulate",
+   "version": "0.9.0",
+   "language": "Python",
+   "what": "tables as text",
+   "license": "MIT",
+   "source": "https://github.com/astanin/python-tabulate",
+   "lines": {
+    "original": 2836,
+    "rust": 5624
+   },
+   "wholeCheck": "failed",
+   "functions": 2,
+   "calls": 1929,
+   "functionsThatDiffer": 1,
+   "knownDifferences": [
+    "\\N{NAME} in the pattern of --sep, for example \\N{COMMA}",
+    "whole numbers beyond 128 bits as cells of the library",
+    "the FutureWarning lines that Python prints to standard error for some patterns of --sep"
+   ],
+   "programs": [
+    {
+     "config": "rewa.app.init.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 279,
+     "extra": 136,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.tabulate.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 475,
+     "extra": 128,
+     "notCounted": 2
+    }
+   ],
+   "foundBySecondAgents": 17,
+   "measured": {
+    "command": {
+     "config": "rewa.app.tabulate.json",
+     "otherPrograms": 0.26,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 1956.2602499999994,
+        "low": 1840.910299999996,
+        "high": 2039.2775999999976,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 493.2619499999928,
+        "low": 455.0210999999763,
+        "high": 524.5655999999944,
+        "runs": 10
+       },
+       "said": "4.0x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, help-takes-no-value)",
+       "unit": "ms",
+       "original": {
+        "median": 88.18355000000156,
+        "low": 80.49760000000242,
+        "high": 102.2641999999978,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 20.92359999999826,
+        "low": 18.572199999998702,
+        "high": 27.06489999999758,
+        "runs": 10
+       },
+       "said": "4.2x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 25587712,
+        "low": 23306240,
+        "high": 26468352,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 5271552,
+        "low": 5263360,
+        "high": 11096064,
+        "runs": 5
+       },
+       "said": "4.9x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 44314123,
+        "low": 44314123,
+        "high": 44314123,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 1267200,
+        "low": 1267200,
+        "high": 1267200,
+        "runs": 1
+       },
+       "said": "35x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 475 cases were measured, evenly chosen."
+     ]
+    }
+   }
+  },
+  {
+   "name": "markdown2",
+   "version": "2.5.4",
+   "language": "Python",
+   "what": "Markdown to HTML",
+   "license": "MIT",
+   "source": "https://github.com/trentm/python-markdown2",
+   "lines": {
+    "original": 4259,
+    "rust": 6513
+   },
+   "wholeCheck": "failed",
+   "functions": 3,
+   "calls": 752,
+   "functionsThatDiffer": 3,
+   "knownDifferences": [
+    "200 nested quotes: the original ends with RecursionError and exit 1, the port converts them",
+    "U+10FF80 to U+10FFFF in a text: the port writes them as single bytes, or ends with UnicodeEncodeError in code and HTML",
+    "demote-headers with a number beyond 64 bits gives another header level",
+    "The option --self-test: the original prints failed doctests, the port prints nothing",
+    "The option --encoding with utf-7: the original converts, the port ends with unknown encoding and exit 1"
+   ],
+   "programs": [
+    {
+     "config": "rewa.app.found.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 47,
+     "extra": 60,
+     "notCounted": 1
+    },
+    {
+     "config": "rewa.app.markdown2.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 376,
+     "extra": 60,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.mixed.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 75,
+     "extra": 60,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 21,
+   "measured": {
+    "command": {
+     "config": "rewa.app.markdown2.json",
+     "otherPrograms": 0.3,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 3464.6019499999966,
+        "low": 3244.4568,
+        "high": 3552.640100000008,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 576.6230000000069,
+        "low": 559.3682999999874,
+        "high": 594.6538999999902,
+        "runs": 10
+       },
+       "said": "6.0x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, tm-escape_html_comments_safe_mode)",
+       "unit": "ms",
+       "original": {
+        "median": 158.38085000000137,
+        "low": 155.45440000000235,
+        "high": 161.890199999998,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 28.634249999999156,
+        "low": 24.902299999994284,
+        "high": 33.605600000002596,
+        "runs": 10
+       },
+       "said": "5.5x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 38375424,
+        "low": 38182912,
+        "high": 38498304,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 7172096,
+        "low": 6901760,
+        "high": 14811136,
+        "runs": 5
+       },
+       "said": "5.4x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 44386996,
+        "low": 44386996,
+        "high": 44386996,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 2868736,
+        "low": 2868736,
+        "high": 2868736,
+        "runs": 1
+       },
+       "said": "15x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 376 cases were measured, evenly chosen."
+     ]
+    }
+   }
+  },
+  {
+   "name": "pyfiglet",
+   "version": "1.0.4",
+   "language": "Python",
+   "what": "text drawn with FIGlet fonts",
+   "license": "MIT",
+   "source": "https://github.com/pwaller/pyfiglet",
+   "lines": {
+    "original": 1175,
+    "rust": 3041
+   },
+   "wholeCheck": "failed",
+   "functions": 0,
+   "calls": 0,
+   "functionsThatDiffer": 0,
+   "knownDifferences": [],
+   "programs": [
+    {
+     "config": "rewa.app.edges.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 61,
+     "extra": 60,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.hunt.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 54,
+     "extra": 51,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.init.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 5,
+     "extra": 45,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.install.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 34,
+     "extra": 30,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.library.json",
+     "kind": "command",
+     "decision": "failed",
+     "recorded": 212,
+     "extra": 60,
+     "notCounted": 0,
+     "differs": [
+      "ansi-72+1 (ansi-72 with argument 1 empty): stdout line 1: \"error: ''\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "print-color-1+3 (print-color-1 with argument 1 as 1E3): stdout line 1: \"error: '1E3'\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "ansi-69+8 (ansi-69 with argument 1 as ñ \"a\" & <b>): stdout line 1: \"error: 'ñ \\\"a\\\" & <b>'\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "parse-82+2 (parse-82 with argument 1 blank): stdout line 1: \"error: ' '\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "ansi-69+10 (ansi-69 with argument 1 of 100 letters é): stdout line 1: \"error: 'éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé…\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "format-lines+63 (format-lines with -1 too): stdout line 1: \"error: layout() takes 3 positional arguments but 4 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "format-3x5+63 (format-3x5 with -1 too): stdout line 1: \"error: layout() takes 3 positional arguments but 4 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "format-negative+51 (format-negative with -1 twice): stdout line 1: \"error: layout() takes 3 positional arguments but 4 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "valid-142+29 (valid-142 with the missing file rewa/fixtures/no-such-file.flf): stdout line 1: \"error: <projects>/pyfiglet\\\\rewa\\\\pyfiglet/pyfi…\" (original) vs \"error: [Errno 2] No such file or directory: 'rewa/fixtures/no-such-file.flf'\" (port)",
+      "valid-144+28 (valid-144 with a folder named rewa/fixtures/latin.flf): stdout line 1: \"error: <projects>/pyfiglet\\\\rewa\\\\pyfiglet/pyfi…\" (original) vs \"error: [Errno 2] No such file or directory: 'rewa/fixtures/latin.flf'\" (port)",
+      "normalize-units+21 (normalize-units with --rewa-unknown): stdout line 1: \"error: <lambda>() takes 1 positional argument but 2 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "format-auto-right+55 (format-auto-right with argument 6 as 0x10): stdout line 1: \"error: invalid literal for int() with base 10: '0x10'\" (original) vs \"error: invalid digit found in string\" (port)",
+      "format-empty+51 (format-empty with argument 6 blank): stdout line 1: \"error: invalid literal for int() with base 10: ' '\" (original) vs \"error: invalid digit found in string\" (port)",
+      "print-letters+62 (print-letters with argument 7 blank): stdout line 1: \"error: invalid literal for int() with base 10: ' '\" (original) vs \"error: invalid digit found in string\" (port)",
+      "format-auto-right+63 (format-auto-right with -1 too): stdout line 1: \"error: layout() takes 3 positional arguments but 4 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "format-left-to-right-auto+63 (format-left-to-right-auto with -1 too): stdout line 1: \"error: layout() takes 3 positional arguments but 4 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "valid-145+29 (valid-145 with the missing file rewa/fixtures/no-such-file.tlf): stdout line 1: \"error: <projects>/pyfiglet\\\\rewa\\\\pyfiglet/pyfi…\" (original) vs \"error: [Errno 2] No such file or directory: 'rewa/fixtures/no-such-file.tlf'\" (port)",
+      "valid-143+28 (valid-143 with a folder named rewa/fixtures/zipped.flf): stdout line 1: \"error: <projects>/pyfiglet\\\\rewa\\\\pyfiglet/pyfi…\" (original) vs \"error: [Errno 2] No such file or directory: 'rewa/fixtures/zipped.flf'\" (port)",
+      "ansi-67+31 (ansi-67 with --rewa-unknown): stdout line 1: \"error: <lambda>() takes 2 positional arguments but 3 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)",
+      "format-broken-font+51 (format-broken-font with argument 6 empty): stdout line 1: \"error: invalid literal for int() with base 10: ''\" (original) vs \"error: cannot parse integer from empty string\" (port)",
+      "figlet-183+45 (figlet-183 with argument 5 as 0x10): stdout line 1: \"error: invalid literal for int() with base 10: '0x10'\" (original) vs \"error: invalid digit found in string\" (port)",
+      "format-broken-font+63 (format-broken-font with -1 too): stdout line 1: \"error: layout() takes 3 positional arguments but 4 were given\" (original) vs \"error: no such function, or a wrong number of arguments\" (port)"
+     ]
+    },
+    {
+     "config": "rewa.app.pyfiglet.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 994,
+     "extra": 60,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.test.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 9,
+     "extra": 60,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 37,
+   "measured": {
+    "command": {
+     "config": "rewa.app.pyfiglet.json",
+     "otherPrograms": 0.28,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 3047.8328499999843,
+        "low": 2972.556399999972,
+        "high": 3139.1964000000007,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 522.3509000000049,
+        "low": 494.75480000002426,
+        "high": 545.6598999999915,
+        "runs": 10
+       },
+       "said": "5.8x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, version)",
+       "unit": "ms",
+       "original": {
+        "median": 130.01974999999948,
+        "low": 123.16719999999623,
+        "high": 139.7514999999985,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 21.806649999998626,
+        "low": 20.753799999991315,
+        "high": 24.7786000000051,
+        "runs": 10
+       },
+       "said": "6.0x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 29958144,
+        "low": 29442048,
+        "high": 30683136,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 7577600,
+        "low": 7573504,
+        "high": 15646720,
+        "runs": 5
+       },
+       "said": "4.0x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 53800255,
+        "low": 53800255,
+        "high": 53800255,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 9976251,
+        "low": 9976251,
+        "high": 9976251,
+        "runs": 1
+       },
+       "said": "5.4x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 994 cases were measured, evenly chosen."
+     ]
+    }
+   }
+  },
+  {
+   "name": "httpbin",
+   "version": "0.9.2",
+   "language": "Python",
+   "what": "server for testing HTTP clients",
+   "license": "ISC",
+   "source": "https://github.com/postmanlabs/httpbin",
+   "lines": {
+    "original": 3524,
+    "rust": 5932
+   },
+   "wholeCheck": "passed",
+   "functions": 33,
+   "calls": 22818,
+   "functionsThatDiffer": 0,
+   "knownDifferences": [],
+   "programs": [
+    {
+     "config": "rewa.app.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 42,
+     "extra": 34,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.http.json",
+     "kind": "server",
+     "decision": "passed",
+     "recorded": 1312,
+     "extra": 300,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 44,
+   "measured": {
+    "command": {
+     "config": "rewa.app.json",
+     "otherPrograms": 0.34,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 15422.77915,
+        "low": 13076.786499999871,
+        "high": 18590.30439999998,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 587.1851499999902,
+        "low": 536.398099999984,
+        "high": 752.4141999999556,
+        "runs": 10
+       },
+       "said": "26x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, c38-second-look)",
+       "unit": "ms",
+       "original": {
+        "median": 694.6069499999976,
+        "low": 642.7595000000147,
+        "high": 940.7336000000068,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 31.403250000003027,
+        "low": 25.94079999999667,
+        "high": 36.08879999999772,
+        "runs": 10
+       },
+       "said": "22x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 61214720,
+        "low": 60841984,
+        "high": 61767680,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 9129984,
+        "low": 5332992,
+        "high": 10780672,
+        "runs": 5
+       },
+       "said": "6.7x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 66625823,
+        "low": 66625823,
+        "high": 66625823,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 13217404,
+        "low": 13217404,
+        "high": 13217404,
+        "runs": 1
+       },
+       "said": "5.0x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 42 cases were measured, evenly chosen."
+     ]
+    },
+    "server": {
+     "config": "rewa.http.json",
+     "otherPrograms": 0.32,
+     "metrics": [
+      {
+       "id": "requests",
+       "name": "Time, 1312 requests in order",
+       "unit": "ms",
+       "original": {
+        "median": 11141.976950000186,
+        "low": 10501.157899999002,
+        "high": 11549.015199998976,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 8359.509350000168,
+        "low": 8012.495099999069,
+        "high": 9535.119999999704,
+        "runs": 10
+       },
+       "said": "1.3x faster"
+      },
+      {
+       "id": "start",
+       "name": "Start to first answer",
+       "unit": "ms",
+       "original": {
+        "median": 654.777700000006,
+        "low": 479.6616999999969,
+        "high": 952.539000000048,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 36.16995000001043,
+        "low": 29.86119999998482,
+        "high": 51.211299999966286,
+        "runs": 10
+       },
+       "said": "18x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 244975616,
+        "low": 242728960,
+        "high": 253042688,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 27904000,
+        "low": 27807744,
+        "high": 31084544,
+        "runs": 10
+       },
+       "said": "8.8x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 64512611,
+        "low": 64512611,
+        "high": 64512611,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 13217404,
+        "low": 13217404,
+        "high": 13217404,
+        "runs": 1
+       },
+       "said": "4.9x smaller"
+      },
+      {
+       "id": "rate32",
+       "name": "Requests/s, 32 connections",
+       "unit": "per second",
+       "original": {
+        "median": 579.6835274347927,
+        "low": 509.755217683289,
+        "high": 665.3166587431806,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 1906.5143931604116,
+        "low": 1005.8534813272066,
+        "high": 2525.9827367460266,
+        "runs": 10
+       },
+       "said": "at least 3.3x more"
+      },
+      {
+       "id": "half32",
+       "name": "  half within (p50)",
+       "unit": "ms",
+       "original": {
+        "median": 54.167550000027404,
+        "low": 49.10770000005141,
+        "high": 60.87909999999101,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 16.320850000003702,
+        "low": 12.521500000031665,
+        "high": 32.72090000001481,
+        "runs": 10
+       },
+       "said": "at least 3.3x faster"
+      },
+      {
+       "id": "most32",
+       "name": "  99 of 100 within (p99)",
+       "unit": "ms",
+       "original": {
+        "median": 62.425199999983306,
+        "low": 53.6989000000176,
+        "high": 84.31119999999646,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 23.988549999994575,
+        "low": 17.458800000022165,
+        "high": 39.37699999997858,
+        "runs": 10
+       },
+       "said": "at least 2.6x faster"
+      }
+     ],
+     "notes": [
+      "Over 32 connections the load client had little time left, so the port can do more than the numbers show.",
+      "Speed under load was not measured in full: the original gave wrong answers then (the connection ended). When it limits the number of requests, turn that off for the measurement."
+     ]
+    }
+   }
+  },
+  {
+   "name": "sqlparse",
+   "version": "0.5.4",
+   "language": "Python",
+   "what": "SQL formatter and parser",
+   "license": "BSD-3-Clause",
+   "source": "https://github.com/andialbrecht/sqlparse",
+   "lines": {
+    "original": 4126,
+    "rust": 11136
+   },
+   "wholeCheck": "failed",
+   "functions": 5,
+   "calls": 2066,
+   "functionsThatDiffer": 4,
+   "knownDifferences": [],
+   "programs": [
+    {
+     "config": "rewa.app.sqlformat.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 995,
+     "extra": 60,
+     "notCounted": 0
+    },
+    {
+     "config": "rewa.app.sqlparse.json",
+     "kind": "command",
+     "decision": "passed",
+     "recorded": 148,
+     "extra": 77,
+     "notCounted": 0
+    }
+   ],
+   "foundBySecondAgents": 14,
+   "measured": {
+    "command": {
+     "config": "rewa.app.sqlformat.json",
+     "otherPrograms": 0.35,
+     "metrics": [
+      {
+       "id": "time",
+       "name": "Time, 20 cases",
+       "unit": "ms",
+       "original": {
+        "median": 2529.584149999988,
+        "low": 2434.6293000000005,
+        "high": 2824.1287000000157,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 660.7368500000011,
+        "low": 632.1144000000131,
+        "high": 746.1735999999801,
+        "runs": 10
+       },
+       "said": "3.8x faster"
+      },
+      {
+       "id": "shortest",
+       "name": "Start (shortest case, cli-outfile-bad-options)",
+       "unit": "ms",
+       "original": {
+        "median": 116.30040000000372,
+        "low": 104.42779999999766,
+        "high": 140.62609999999404,
+        "runs": 10
+       },
+       "candidate": {
+        "median": 22.9317499999961,
+        "low": 21.545100000003004,
+        "high": 36.73170000000391,
+        "runs": 10
+       },
+       "said": "5.1x faster"
+      },
+      {
+       "id": "memory",
+       "name": "Peak memory",
+       "unit": "bytes",
+       "original": {
+        "median": 24588288,
+        "low": 23429120,
+        "high": 24764416,
+        "runs": 5
+       },
+       "candidate": {
+        "median": 14077952,
+        "low": 10289152,
+        "high": 16179200,
+        "runs": 5
+       },
+       "said": "1.7x less"
+      },
+      {
+       "id": "size",
+       "name": "Size to ship",
+       "unit": "bytes",
+       "original": {
+        "median": 44356224,
+        "low": 44356224,
+        "high": 44356224,
+        "runs": 1
+       },
+       "candidate": {
+        "median": 3241946,
+        "low": 3241946,
+        "high": 3241946,
+        "runs": 1
+       },
+       "said": "14x smaller"
+      }
+     ],
+     "notes": [
+      "20 of the 995 cases were measured, evenly chosen."
+     ]
+    }
+   }
+  }
+ ]
+}

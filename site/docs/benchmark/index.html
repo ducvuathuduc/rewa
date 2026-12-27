@@ -38,6 +38,8 @@
 <details class="toc-mobile">
 <summary>On this page</summary>
 <ul class="toc-list">
+<li class="toc-h2"><a href="#ten-real-projects-rewritten-in-rust">Ten real projects, rewritten in Rust</a></li>
+<li class="toc-h2"><a href="#realistic-mistakes">Realistic mistakes</a></li>
 <li class="toc-h2"><a href="#language-matrix">Language matrix</a></li>
 <li class="toc-h2"><a href="#gate-accuracy">Gate accuracy</a></li>
 <li class="toc-h2"><a href="#small-changes-to-a-real-port">Small changes to a real port</a></li>
@@ -52,6 +54,42 @@
     <p class="lede">How often the check stops a wrong port and accepts a right one, how it was measured and what the numbers do not show.</p>
     <div class="prose">
 <p>The numbers on this page come from result files in the <a href="https://github.com/ducvuathuduc/twinport/tree/HEAD/bench">repository</a>. Each part names its folder and its limits.</p>
+<h2 id="ten-real-projects-rewritten-in-rust">Ten real projects, rewritten in Rust</h2>
+<p>A coding agent rewrote ten open-source programs in JavaScript and Python with REWA. They have between 764 and 4,312 lines.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Project</th><th scope="col" class="num">Set-ups that match</th><th scope="col">Whole check</th><th scope="col" class="num">Time of the command</th><th scope="col" class="num">Peak memory</th></tr></thead>
+<tbody>
+<tr><td>json-server</td><td class="num">4 of 4</td><td>passed</td><td class="num">11x faster</td><td class="num">4.7x less</td></tr>
+<tr><td>httpbin</td><td class="num">2 of 2</td><td>passed</td><td class="num">26x faster</td><td class="num">6.7x less</td></tr>
+<tr><td>semver</td><td class="num">1 of 1</td><td>differs</td><td class="num">4.4x faster</td><td class="num">12x less</td></tr>
+<tr><td>mustache.js</td><td class="num">1 of 1</td><td>differs</td><td class="num">3.0x faster</td><td class="num">4.3x less</td></tr>
+<tr><td>tabulate</td><td class="num">2 of 2</td><td>differs</td><td class="num">4.0x faster</td><td class="num">4.9x less</td></tr>
+<tr><td>markdown2</td><td class="num">3 of 3</td><td>differs</td><td class="num">6.0x faster</td><td class="num">5.4x less</td></tr>
+<tr><td>sqlparse</td><td class="num">2 of 2</td><td>differs</td><td class="num">3.8x faster</td><td class="num">1.7x less</td></tr>
+<tr><td>js-yaml</td><td class="num">2 of 3</td><td>differs</td><td class="num">3.4x faster</td><td class="num">no clear difference</td></tr>
+<tr><td>pyfiglet</td><td class="num">6 of 7</td><td>differs</td><td class="num">5.8x faster</td><td class="num">4.0x less</td></tr>
+<tr><td>http-server</td><td class="num">16 of 20</td><td>differs</td><td class="num">6.5x faster</td><td class="num">6.0x less</td></tr>
+</tbody>
+</table>
+</div>
+<p>A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. It differs where the port has another result, or a shape that REWA cannot call yet.</p>
+<p>After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and the check now tries many of them by itself.</p>
+<p>Limits: everything ran on one Windows laptop, and the same kind of agent wrote and searched.</p>
+<p>Folder: <code>bench/rewritten-projects</code>, with the desktop app that was rewritten too.</p>
+<h2 id="realistic-mistakes">Realistic mistakes</h2>
+<p>We wrote twelve functions of the kind that real programs have, and 72 ports of them.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Measure</th><th scope="col" class="num">First run</th><th scope="col" class="num">After the repairs</th></tr></thead>
+<tbody>
+<tr><td>Wrong ports that were stopped</td><td class="num">50 of 54</td><td class="num">54 of 54</td></tr>
+<tr><td>Right ports that passed</td><td class="num">15 of 18</td><td class="num">18 of 18</td></tr>
+</tbody>
+</table>
+</div>
+<p>Limits: we wrote the functions and the mistakes. The first run shows more about new code than the second one.</p>
+<p>Folder: <code>bench/realistic-mistakes</code>, with the same ports in other tools.</p>
 <h2 id="language-matrix">Language matrix</h2>
 <p>We wrote a sample library of nine functions by hand in each language. A second copy of each port has one planted mistake per function. The mistakes are ones that language models make when they port such code.</p>
 <div class="table-wrap">
@@ -113,8 +151,7 @@
 <h2 id="what-these-numbers-do-not-show">What these numbers do not show</h2>
 <ul>
 <li>They do not show that a port that passed is free of differences. The check tries a limited number of inputs.</li>
-<li>They do not compare REWA with other tools.</li>
-<li>They say nothing about the speed of the port.</li>
+<li>They come from Windows computers. The tests of REWA also run on Linux and macOS.</li>
 </ul>
 <p><a href="../limits/">What the check does not cover</a></p>
     </div>
@@ -169,6 +206,8 @@
             <ul class="nav-list">
             <li><a href="../benchmark/" aria-current="page">Benchmarks</a>
               <ul class="nav-toc">
+                <li class="toc-h2"><a href="#ten-real-projects-rewritten-in-rust">Ten real projects, rewritten in Rust</a></li>
+                <li class="toc-h2"><a href="#realistic-mistakes">Realistic mistakes</a></li>
                 <li class="toc-h2"><a href="#language-matrix">Language matrix</a></li>
                 <li class="toc-h2"><a href="#gate-accuracy">Gate accuracy</a></li>
                 <li class="toc-h2"><a href="#small-changes-to-a-real-port">Small changes to a real port</a></li>
@@ -235,6 +274,8 @@
             <ul class="nav-list">
             <li><a href="../benchmark/" aria-current="page">Benchmarks</a>
               <ul class="nav-toc">
+                <li class="toc-h2"><a href="#ten-real-projects-rewritten-in-rust">Ten real projects, rewritten in Rust</a></li>
+                <li class="toc-h2"><a href="#realistic-mistakes">Realistic mistakes</a></li>
                 <li class="toc-h2"><a href="#language-matrix">Language matrix</a></li>
                 <li class="toc-h2"><a href="#gate-accuracy">Gate accuracy</a></li>
                 <li class="toc-h2"><a href="#small-changes-to-a-real-port">Small changes to a real port</a></li>

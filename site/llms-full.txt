@@ -1784,6 +1784,44 @@ https://preview.twinport.pages.dev/docs/benchmark/
 
 The numbers on this page come from result files in the [repository](https://github.com/ducvuathuduc/twinport/tree/HEAD/bench). Each part names its folder and its limits.
 
+## Ten real projects, rewritten in Rust
+
+A coding agent rewrote ten open-source programs in JavaScript and Python with REWA. They have between 764 and 4,312 lines.
+
+| Project | Set-ups that match | Whole check | Time of the command | Peak memory |
+| --- | ---: | --- | ---: | ---: |
+| json-server | 4 of 4 | passed | 11x faster | 4.7x less |
+| httpbin | 2 of 2 | passed | 26x faster | 6.7x less |
+| semver | 1 of 1 | differs | 4.4x faster | 12x less |
+| mustache.js | 1 of 1 | differs | 3.0x faster | 4.3x less |
+| tabulate | 2 of 2 | differs | 4.0x faster | 4.9x less |
+| markdown2 | 3 of 3 | differs | 6.0x faster | 5.4x less |
+| sqlparse | 2 of 2 | differs | 3.8x faster | 1.7x less |
+| js-yaml | 2 of 3 | differs | 3.4x faster | no clear difference |
+| pyfiglet | 6 of 7 | differs | 5.8x faster | 4.0x less |
+| http-server | 16 of 20 | differs | 6.5x faster | 6.0x less |
+
+A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. It differs where the port has another result, or a shape that REWA cannot call yet.
+
+After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and the check now tries many of them by itself.
+
+Limits: everything ran on one Windows laptop, and the same kind of agent wrote and searched.
+
+Folder: `bench/rewritten-projects`, with the desktop app that was rewritten too.
+
+## Realistic mistakes
+
+We wrote twelve functions of the kind that real programs have, and 72 ports of them.
+
+| Measure | First run | After the repairs |
+| --- | ---: | ---: |
+| Wrong ports that were stopped | 50 of 54 | 54 of 54 |
+| Right ports that passed | 15 of 18 | 18 of 18 |
+
+Limits: we wrote the functions and the mistakes. The first run shows more about new code than the second one.
+
+Folder: `bench/realistic-mistakes`, with the same ports in other tools.
+
 ## Language matrix
 
 We wrote a sample library of nine functions by hand in each language. A second copy of each port has one planted mistake per function. The mistakes are ones that language models make when they port such code.
@@ -1850,8 +1888,7 @@ Folder: `bench/agent-ab`.
 ## What these numbers do not show
 
 - They do not show that a port that passed is free of differences. The check tries a limited number of inputs.
-- They do not compare REWA with other tools.
-- They say nothing about the speed of the port.
+- They come from Windows computers. The tests of REWA also run on Linux and macOS.
 
 [What the check does not cover](https://preview.twinport.pages.dev/docs/limits/)
 

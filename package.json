@@ -59,6 +59,7 @@
     "bench/gate-accuracy/README.md",
     "bench/language-matrix/README.md",
     "bench/realistic-mistakes/README.md",
+    "bench/rewritten-projects/README.md",
     "bench/rust-mutants/README.md",
     "docs/parity-with-upstream.md",
     "THIRD_PARTY_NOTICES.md",

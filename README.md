@@ -151,6 +151,21 @@ Three more checks work without a row in this table:
 
 These numbers come from the benchmarks in this repository. Each page has the method, the result files and the limits.
 
+### Ten real projects, rewritten in Rust
+
+A coding agent rewrote ten open-source programs with REWA: json-server, http-server, semver, mustache.js, js-yaml, tabulate, markdown2, pyfiglet, httpbin and sqlparse.
+
+| Measure | Result |
+| --- | ---: |
+| Ways to start or call the programs that match in every compared case | 39 of 45 |
+| Projects that pass the whole check, with all functions of the library | 2 of 10 |
+| Time of the command, compared with the original | 3.0 to 26 times faster |
+| Size to ship | 4 to 55 times smaller |
+
+After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and REWA now tries many of them by itself. The desktop part of OpenCode was rewritten too.
+
+Limits: one Windows laptop, and the same kind of agent wrote and searched. [All results, with what still differs](bench/rewritten-projects/README.md)
+
 ### Language matrix
 
 A library of nine functions, written by hand in each language. Each pair gets a right port and a port with nine planted mistakes.

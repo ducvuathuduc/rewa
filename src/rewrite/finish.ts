@@ -8,7 +8,7 @@ import { join, posix } from "node:path";
 import { currentKeyValues } from "../config.js";
 import type { GateRow, PackageGateResult } from "../port-project/package-gate.js";
 import { redact, redactValue } from "../redact.js";
-import { replayApp } from "../rewa/app/replay.js";
+import { replayApp, withExtraCases } from "../rewa/app/replay.js";
 import { checkWeb } from "../rewa/web/check.js";
 import type { CommandContext } from "../toolkit-cli/command.js";
 import type { ProgressLine } from "../toolkit-cli/gate-progress.js";
@@ -19,7 +19,7 @@ import { paint } from "../ui.js";
 import { type Answer, briefCommand, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
 import { type Found, buildStage, failedBuild, filesNamed, judge, notCompared, pairOf, readableOutput, settle } from "./check.js";
 import { apiNames, compareFunctions, unwritten } from "./compare.js";
-import { type Offer, type Offered, isOpen, offersOf, openShare, share } from "./offers.js";
+import { LIBRARY, type Offer, type Offered, isOpen, libraryOf, offersOf, openShare, share } from "./offers.js";
 import { type CheckKind, checkFiles, howToWrite, partChecks } from "./parts.js";
 import { type Stage, type Staged, dropEmptyLists, goodFiles, leaveStage, linked, ownership, planned, portFiles, settings, takeStage, writeModuleLists } from "./port.js";
 import { standings } from "./progress.js";
@@ -219,7 +219,7 @@ async function checkParts(ctx: CommandContext, r: Rewrite, line: ProgressLine): 
   const runsDir = join(r.dir, "runs");
   mkdirSync(runsDir, { recursive: true });
   const checks: Record<CheckKind, ProgramCheck | undefined> = {
-    app: (configPath, o) => replayApp({ configPath, ...o }),
+    app: async (configPath, o) => withExtraCases(await replayApp({ configPath, ...o })),
     web: (configPath, o) => checkWeb({ configPath, ...o }),
     http: ctx.services[HTTP_SERVICE] as ProgramCheck | undefined,
   };
@@ -277,7 +277,12 @@ interface Sum {
   unchecked: Uncalled[];
   /** Routes, commands and options that nothing recorded reaches. */
   missing: Offer[];
+  /** Why the original is also a library, when none of its functions was compared and nobody took it out. */
+  library?: string;
 }
+
+/** A program that somebody wrote for the comparison calls the library: its configuration belongs to no part of the project. */
+const triedBy = (w: Whole): boolean => w.parts.some((x) => x.kind === "app" && x.name === x.file && x.decision === "passed");
 
 function sumUp(r: Rewrite, w: Whole): Sum {
   const code = r.plan.packages.filter((p) => p.part === "code");
@@ -288,15 +293,19 @@ function sumUp(r: Rewrite, w: Whole): Sum {
   const done = rest.filter((p) => /^(?:passed|built)$/.test(status(p)));
   const open = rest.filter((p) => !done.includes(p));
   const found = [...w.results.values()];
-  const functions = found.flatMap((f) => f.gate.units);
+  // One that the port does not have was never called.
+  const functions = found.flatMap((f) => f.gate.units).filter((u) => u.cases > 0 && !/ port has no public function for /.test(u.examples?.[0]?.port ?? u.reason ?? ""));
   const unchecked = found.flatMap((f) => f.unchecked);
   const failed = w.build !== undefined || differ.length > 0 || blocked.some((p) => w.state[p.id]!.differs.length > 0) || w.parts.some((x) => x.decision === "failed");
   const missing = w.offered.flatMap((o) => o.offers).filter(isOpen);
+  const own = libraryOf(r);
+  const library = own === undefined || own.skipped !== undefined || functions.length > 0 || w.parts.length === 0 || triedBy(w) ? undefined : own.why;
   // Only a check of the finished program covers what no call compared, and only what somebody recorded for it.
-  const covered = missing.length > 0 ? false : w.parts.length > 0 ? w.parts.every((x) => x.decision === "passed") : functions.length > 0 && unchecked.length === 0 && w.unread.size === 0;
+  const covered = missing.length > 0 || library !== undefined ? false : w.parts.length > 0 ? w.parts.every((x) => x.decision === "passed") : functions.length > 0 && unchecked.length === 0 && w.unread.size === 0;
   return {
     decision: failed ? "failed" : covered && blocked.length === 0 && open.length === 0 ? "passed" : "incomplete",
     packages: code.length, done, differ, blocked, open, onlyBuilt: done.filter((p) => status(p) === "built"), functions, calls: functions.reduce((n, u) => n + u.cases, 0), unchecked, missing,
+    ...(library === undefined ? {} : { library }),
   };
 }
 
@@ -364,6 +373,7 @@ function whatNext(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum): string {
   const gap = w.offered.find((o) => o.offers.some(isOpen));
   if (gap !== undefined) return `add ${gap.check === "http" ? "a request" : "a case"} for each to ${gap.inputs.length === 0 ? "the file with them" : few(gap.inputs)}, then ${again}\n  One that nobody needs: ${command(ctx, r.root, `note --skip ${JSON.stringify(gap.offers.find(isOpen)!.name)} --why "<reason>"`)}`;
   if (s.decision === "passed") return "the port is ready. Tell the user what was compared, and what was not";
+  if (s.library !== undefined) return `write a small program that calls the library and prints what it gets, once in each language. Compare both with a file of its own, such as rewa.app.library.json, then ${again}\n  When no other program calls the library: ${command(ctx, r.root, `note --skip ${JSON.stringify(LIBRARY)} --why "<reason>"`)}`;
   if (w.unread.size > 0) return `solve why REWA cannot read the functions of the original, then ${again}`;
   // What REWA cannot call itself, a program can: its output is compared.
   if (w.parts.length === 0) return `write a small program that calls ${s.functions.length === 0 ? "the library" : "what REWA cannot call"} and prints what it gets, once in ${languageName(r.plan.languages[0]!.id)} and once in ${languageName(r.plan.to)}. REWA compares both programs.\n  Write ${howToWrite(ctx, r, "app", "rewa.app.json").join("\n  ")}\n  Then ${again}`;
@@ -410,6 +420,8 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
       // Programs of one folder share what is read from its source.
       ...w.offered.filter((o) => o.parts[0] === x.name).flatMap((o) => reach(o, full ? Infinity : 12)),
     ])],
+    s.library === undefined ? [] : [`Other programs can call this project as a library (${s.library}), and none of its functions was compared.`],
+    ((taken) => (taken === undefined || s.functions.length > 0 ? [] : [`Taken out: ${LIBRARY}: ${taken}`]))(libraryOf(r)?.skipped),
     [...[...w.unread].map(([language, why]) => `REWA cannot read the ${languageName(language)} functions: ${why}`), ...notCompared(s.unchecked, full ? Infinity : 6)],
   ];
 }
@@ -419,7 +431,7 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
   const s = sumUp(r, w);
   const next = whatNext(ctx, r, w, s);
   const said = TITLES[s.decision];
-  const title = nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`) : "The whole port does not build, so nothing was compared";
+  const title = nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : s.library !== undefined && s.decision === "incomplete" && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed") ? "INCOMPLETE   nothing differs, but no function of the library was compared" : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`) : "The whole port does not build, so nothing was compared";
   const keys = currentKeyValues();
   const json = {
     schema: "rewa.rewrite-report/1", name: plan.name, to: plan.to, decision: s.decision, ms: w.ms, functions: s.functions.length, calls: s.calls,
@@ -427,7 +439,7 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
       const { status, functions, cases, differs, unchecked, reason } = w.state[p.id]!;
       return { package: p.id, status, files: p.files.map((f) => f.to), functions, cases, differs, unchecked, ...(reason === undefined ? {} : { reason }) };
     }),
-    blocked: s.blocked.map((p) => p.id), open: s.open.map((p) => p.id), onlyCompiled: s.onlyBuilt.map((p) => p.id), unchanged: w.unchanged, unused: w.unused, unread: [...w.unread].map(([language, why]) => ({ language, why })), parts: w.parts, offers: w.offered.flatMap((o) => o.offers.map((x) => ({ ...x, part: o.parts[0] }))), next,
+    blocked: s.blocked.map((p) => p.id), open: s.open.map((p) => p.id), onlyCompiled: s.onlyBuilt.map((p) => p.id), unchanged: w.unchanged, unused: w.unused, unread: [...w.unread].map(([language, why]) => ({ language, why })), parts: w.parts, offers: w.offered.flatMap((o) => o.offers.map((x) => ({ ...x, part: o.parts[0] }))), ...(s.library === undefined ? {} : { library: s.library }), next,
   };
   replaceFile(join(r.dir, "report.md"), redact(markdown(title, findings(ctx, r, w, s, true), s, w), keys));
   writeJson(join(r.dir, "report.json"), redactValue(json, keys));

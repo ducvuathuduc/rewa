@@ -43,6 +43,13 @@ export interface Found {
   modules: Map<string, string>;
 }
 
+/** The nearest folder at or above `dir` that is no Python package: from inside of one, nothing sees its `__init__.py`. */
+function abovePackage(root: string, dir: string): string {
+  let at = dir;
+  while (at !== "" && at !== "." && existsSync(join(root, at, "__init__.py"))) at = posix.dirname(at);
+  return at === "." ? "" : at;
+}
+
 /**
  * The functions of these packages, as far as REWA can read their languages here. `from`: the folder that holds
  * their files, for languages that are read file by file. `whole`: read a language of one program from the project first.
@@ -73,7 +80,7 @@ export async function findUnits(registry: DefaultRegistry, root: string, to: str
       return all;
     };
     const byFile = BY_FILE.has(language);
-    const modules = byFile ? [{ dirs: [o.from ?? ""], packages: own }] : modulesOf(root, language, own, o.among ?? packages, o.whole !== false);
+    const modules = byFile ? [{ dirs: [language === "python" ? abovePackage(root, o.from ?? "") : (o.from ?? "")], packages: own }] : modulesOf(root, language, own, o.among ?? packages, o.whole !== false);
     try {
       const failed = await eachModule(modules, async (dir, of) => {
         const { units, uncalled } = await list(dir);
@@ -246,7 +253,7 @@ const ACTS = new RegExp(
     String.raw`\b(?:db|database|conn|connection|cur|cursor|session|tx|trx|pool|client|pdo|mysqli|stmt|statement|knex)\s*(?:\.|->)\s*(?:${either("exec|execute|query|run|commit|add|insert|update|delete|merge|flush|save")})\w*\s*\(`,
     String.raw`\.(?:save|destroy|commit|(?:insert|update|delete)(?:One|Many)|find(?:One|ById)And\w+|bulkWrite|bulk_(?:create|update)|(?:get|update)_or_create|executemany|executescript|executeUpdate|ExecuteNonQuery|SaveChanges\w*|saveAll)\s*\(|\.(?:save|create|update|destroy)!|\.(?:delete|update|destroy)_all\b`,
     // Programs and other computers.
-    String.raw`\bchild_process\b|(?<![.\w])(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork|system|popen|shell_exec|passthru|proc_open)\s*\((?![^()]*\)[^;{}]*\{)|(?<![.\w"'])system\s+["']|\bsubprocess\b|ProcessBuilder|getRuntime\(\)\.exec|\bProcess\.(?:${either("start|run")})|\bexec\.Command|\bCommand::new`,
+    String.raw`\bchild_process\b|(?<![.\w])(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork|system|popen|shell_exec|passthru|proc_open)\s*\((?![^()]*\)[^;{}]*\{)|(?<![.\w"'])system\s+["']|\bsubprocess\b|\.(?:spawn|spawnSync|execSync|execFile|execFileSync)\s*\(|\bexeca\w*\s*\(|\bshell\.open(?:External|Path)\b|\bwebbrowser\.open|\bos\.startfile\b|ProcessBuilder|getRuntime\(\)\.exec|\bProcess\.(?:${either("start|run")})|\bexec\.Command|\bCommand::new`,
     String.raw`(?<![.\w])fetch\s*\(\s*[^)\s]|\baxios\b|XMLHttpRequest|WebSocket|\bhttps?\.(?:${either("get|request|post|put|createServer|listenAndServe")})|\brequests\.(?:get|post|put|patch|delete|head|request|Session)\b|\burllib|\bhttpx\b|\baiohttp\b|HttpClient|HttpURLConnection|\bsocket\.|\bnet\.(?:Dial|Listen|connect|createConnection|createServer)|\breqwest\b|\bcurl_|Net::HTTP|\.listen\s*\(|\bsmtplib\b|\b(?:sendMail|send_mail)\b`,
   ].join("|"),
 );
@@ -259,7 +266,8 @@ export async function declarations(pair: AdapterPair, r: Rewrite, p: PlannedPack
   const path = join(r.dir, "briefs", `${p.id}.json`);
   const kept = new Map((existsSync(path) ? readJson<Declared[]>(path) : []).filter((d) => !run || d.undeclared === undefined).map((d) => [`${d.unit.file}#${d.unit.symbol}`, d]));
   const units = p.units ?? [];
-  if (units.every((u) => kept.has(`${u.file}#${u.symbol}`))) return [...kept.values()];
+  // Only of these: a function that a person took out is still in the file.
+  if (units.every((u) => kept.has(`${u.file}#${u.symbol}`))) return units.map((u) => kept.get(`${u.file}#${u.symbol}`)!);
   const source = inModules(pair.source(), r.plan, p.language);
   let near: Source[] | undefined;
   const others = (): Source[] => (near ??= around(r, p));
@@ -287,7 +295,7 @@ export function asksToRun(r: Rewrite, p: PlannedPackage): boolean {
   if (p.part === "outline") return r.plan.packages.some((q) => q.uses.includes(p.id) && asksToRun(r, q));
   const path = join(r.dir, "briefs", `${p.id}.json`);
   const kept = existsSync(path) ? readJson<Declared[]>(path) : [];
-  return kept.some((d) => d.undeclared !== undefined) || (kept.length !== p.units?.length && RUNS.has(p.language));
+  return kept.some((d) => d.undeclared !== undefined) || ((p.units === undefined || p.units.length > kept.length) && RUNS.has(p.language));
 }
 
 /** A declaration that is still to be written: what the function takes and gives, and whether it throws. */

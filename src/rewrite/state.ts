@@ -110,7 +110,30 @@ function loadRewrite(root: string, cli: string): Rewrite {
     const found = readJson<Record<string, Pick<PlannedPackage, "units" | "uncalled">>>(later);
     for (const p of plan.packages) Object.assign(p, found[p.id]);
   }
+  const taken = join(dir, SKIPPED);
+  if (existsSync(taken)) leaveOut(plan, readJson<Skipped[]>(taken));
   return { root, dir, port: join(root, plan.out), plan };
+}
+
+/** What a person took out of the final check, with the reason. */
+export interface Skipped {
+  name: string;
+  why: string;
+}
+export const SKIPPED = "skipped.json";
+/** How the reason of a function begins that a person took out. */
+export const TAKEN = "taken out: ";
+/** Whether somebody means this function: by its name, or with its file in front. */
+export const meansUnit = (u: PlannedUnit, said: string): boolean => [u.name, u.symbol, `${u.file}#${u.symbol}`, `${u.file}#${u.name}`].includes(said);
+
+/** Functions that a person took out are not called any more. Every brief, check and report names them with the reason. */
+function leaveOut(plan: Plan, taken: readonly Skipped[]): void {
+  for (const p of plan.packages) {
+    const out = (p.units ?? []).flatMap((u) => ((t) => (t === undefined ? [] : [{ u, why: t.why }]))(taken.find((t) => meansUnit(u, t.name))));
+    if (out.length === 0) continue;
+    p.units = p.units!.filter((u) => !out.some((o) => o.u === u));
+    p.uncalled = [...(p.uncalled ?? []), ...out.map(({ u, why }) => ({ name: u.name ?? u.symbol, reason: `${TAKEN}${why}` }))];
+  }
 }
 
 /** The package called `id`, or exit 2 with the nearest name. */

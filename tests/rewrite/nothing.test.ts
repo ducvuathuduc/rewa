@@ -53,3 +53,24 @@ describe("a port of which nothing was compared", () => {
     expect(right.text).toContain("not compared: each: show is a function");
   });
 });
+
+describe("a command that other programs also call as a library", () => {
+  const CLI = 'const { each } = require("./walk");\neach(process.argv.slice(2).map(Number), (n) => console.log(n));\n';
+
+  it("is not ready while only the command was compared, unless a person takes the library out", async () => {
+    const at = place({ "package.json": '{"name":"walk","main":"walk.js","bin":{"walk":"cli.js"}}', "walk.js": "/** @param {number[]} list @param {(n: number) => void} show */\nexports.each = (list, show) => {\n  for (const n of list) show(n * 2);\n};\n", "cli.js": CLI });
+    await at.rewa("start", { to: "typescript" });
+    at.write("typescript/src/walk.ts", "export const each = (list: number[], show: (n: number) => void): void => {\n  for (const n of list) show(n * 2);\n};\n");
+    at.write("typescript/src/cli.ts", 'import { each } from "./walk.js";\ndeclare const process: { argv: string[] };\neach(process.argv.slice(2).map(Number), (n) => console.log(n));\n');
+    at.write("rewa.app.json", JSON.stringify({ schema: "rewa.app/1", source: { run: ["node", "cli.js"] }, candidate: { build: ["node", TSC, "-p", "typescript"], run: ["node", "typescript/dist/cli.js"] }, fresh: [], cases: "cases.jsonl" }));
+    at.write("cases.jsonl", '{"name":"two","args":["1","2"],"stdin":""}\n');
+    const a = await all(at);
+    expect([a.exitCode, a.text]).toEqual([3, expect.stringContaining("INCOMPLETE   nothing differs, but no function of the library was compared")]);
+    expect(a.text).toMatch(/Other programs can call this project as a library \(package\.json names an entry\), and none of its functions was compared\./);
+    expect(last(a)).toContain('rewa rewrite note --skip "the library" --why "<reason>"');
+    expect((await at.rewa("note", { skip: "the library", why: "only the command is used" })).exitCode).toBe(0);
+    const after = await all(at);
+    expect(after.exitCode, after.text).toBe(0);
+    expect(after.text).toContain("Taken out: the library: only the command is used");
+  });
+});

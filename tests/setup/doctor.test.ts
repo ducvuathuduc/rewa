@@ -59,7 +59,7 @@ describe("doctorReport", () => {
     const text = doctorText(report, (_, s) => s);
     expect(text).toContain(`✓ node    ${process.versions.node}`);
     expect(text).toMatch(/^✓ go      1\.27\.4/m);
-    expect(text).toContain("! rustc   1.100.1\n    It cannot link: the Microsoft linker is missing or does not work.\n    stable-x86_64-pc-windows-gnu is installed and links. Select it with: $env:RUSTUP_TOOLCHAIN = \"stable-x86_64-pc-windows-gnu\"\n");
+    expect(text).toContain("! rustc   1.100.1\n    It cannot link: the Microsoft linker is missing or does not work.\n    stable-x86_64-pc-windows-gnu is installed and links. Select it with: $env:RUSTUP_TOOLCHAIN = \"stable-x86_64-pc-windows-gnu\"\n    Crates such as tokio also need dlltool.exe: winget install --id BrechtSanders.WinLibs.POSIX.UCRT\n");
     expect(text).toContain("- python  not found   only needed for Python: winget install Python.Python.3.12\n");
     expect(text.trimEnd().split("\n").at(-1)).toBe("Ready for: Go, JavaScript, TypeScript");
     // A compiler that is here and broken needs attention; one that is not here does not.

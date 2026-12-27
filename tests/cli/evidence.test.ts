@@ -39,7 +39,7 @@ it("prints five short lines and the command for the next page", async () => {
   const cases = lines.filter((l) => l.startsWith("  ("));
   expect(cases).toHaveLength(5);
   // The two answers differ only in their last letter, which stays visible.
-  for (const l of cases) expect(l).toMatch(/^ {2}\("\d\\na+\.\.\. {3}original returns \.\.\.a+x", port returns \.\.\.a+y"$/);
+  for (const l of cases) expect(l).toMatch(/^ {2}\("\d\\na+ \.\.\. a+\.\.\. {3}original returns \.\.\.a+ \.\.\. a+x" \(10,003 characters\), port returns \.\.\.a+ \.\.\. a+y" \(10,003 characters\)$/);
   expect(out.length).toBeLessThan(2_000);
   expect(out).toContain(`Next page: rewa evidence show ${ID} --page 2\n`);
   expect(out).toContain("Whole values: add --json, or read runs/check-1/groups.json\n");

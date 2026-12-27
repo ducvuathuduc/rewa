@@ -10,6 +10,7 @@ import { join, relative, resolve } from "node:path";
 import { analyze, hasEntry, snapshot } from "./analyze.js";
 import { runPort } from "./run.js";
 import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/types.js";
+import { TIMEOUT_KIND } from "../engine/child-runner.js";
 import { utf8Observation } from "../engine/differ.js";
 import { type EngineRunResult, runEngine } from "../engine/engine-run.js";
 import type { Canonical } from "../engine/canonical.js";
@@ -143,6 +144,17 @@ const oneAnswer = (api: string, cases: number): NotChecked =>
   ({ api, cases, oneAnswer: true, reason: `all ${cases} inputs gave the same answer in the original, so a port that ignores its input would match too` });
 const lastDigitsNote = (names: readonly string[]): string[] =>
   names.length === 0 ? [] : [`${names.join(", ")}: numbers are compared to ${LAST_DIGITS.value} significant digits, because every language rounds powers and functions such as sin its own way`];
+/** Functions whose original does not answer long input in a moment, so nothing says whether the port still answers it. */
+const slowForLongNote = (found: readonly { name: string; report: ParityReport }[]): string[] => {
+  const names = found.filter(({ report: { longInputs: l } }) => l !== undefined && l.compared === 0 && l.slow > 0).map((f) => f.name);
+  return names.length === 0 ? [] : [`${names.join(", ")}: the original itself needs more than a second for long texts and lists, so REWA did not try them on the port`];
+};
+/** Nobody declared what a function takes, and the port cannot take all of what REWA found out. */
+const otherTypesNote = (pair: AdapterPair, found: readonly { name: string; report: ParityReport }[]): string[] => found.flatMap(({ name, report: { otherTypes, counts, calls } }) =>
+  otherTypes === undefined || otherTypes.calls > counts.replayed ? [] : [`${name}: the port cannot take ${otherTypes.calls} of ${otherTypes.calls + counts.replayed} inputs, for example ${callText(name.replace(/^.*[/#]/, ""), otherTypes.args, pair.sourceLang.endsWith("script"), calls)}. Nothing declares what the function takes, so they do not count`]);
+/** Functions that count up to their argument, for example: most inputs would keep the original itself busy for minutes. */
+const mostTooSlowNote = (found: readonly { name: string; report: ParityReport }[]): string[] => found.flatMap(({ name, report: { unanswered: u } }) =>
+  u === undefined || u.inputs * 2 <= u.of ? [] : [`${name}: ${u.inputs} of ${u.of} inputs are left out, because the original itself took too long for them or ran out of stack or memory. Add calls that it answers quickly to its tests`]);
 /** A function behind a strict check: most made-up calls end at its first lines, and a mistake further down may not show. */
 const fewAnswersNote = (found: readonly { name: string; report: ParityReport }[]): string[] => found.flatMap(({ name, report: { outcomes } }) => {
   const all = (outcomes?.returned ?? 0) + (outcomes?.threw ?? 0);
@@ -415,6 +427,21 @@ function simplestFirst(calls: readonly (GateExample & { real?: boolean })[]): Ga
 
 const signOnly = (c: GateExample): boolean => c.original !== c.port && c.original.replace(/-0(?![\d.])/g, "0") === c.port.replace(/-0(?![\d.])/g, "0");
 
+const counted = (n: number, what: string): string => `${n.toLocaleString("en-US")} ${what}`;
+
+/** The piece that a text repeats from its first to its last character. */
+function pieceOf(text: string): string | undefined {
+  // The start of the text comes again where the second piece begins.
+  const length = text.indexOf(text.slice(0, 200), 1);
+  return length > 0 && text.length % length === 0 && text.slice(0, length).repeat(text.length / length) === text ? text.slice(0, length) : undefined;
+}
+
+/** A text too long to print: what it repeats, or its start and its end. */
+function longText(text: string): string {
+  const piece = pieceOf(text);
+  return piece === undefined ? `${JSON.stringify(`${text.slice(0, 60)} ... ${text.slice(-20)}`)} (${counted(text.length, "characters")})` : `${JSON.stringify(piece)} repeated ${counted(text.length / piece.length, "times")}`;
+}
+
 /** A recorded value as code. `js` marks what only JavaScript tells apart: a bigint from a number, a Map from an object. It has one kind of number, where the others tell 2 from 2.0. */
 function valueText(c: Canonical, js: boolean): string {
   const each = (v: readonly Canonical[]): string => v.map((x) => valueText(x, js)).join(", ");
@@ -427,10 +454,14 @@ function valueText(c: Canonical, js: boolean): string {
     case "float":
       return { nan: "NaN", inf: "Infinity", "-inf": "-Infinity" }[c.v] ?? (js || !/^-?\d+$/.test(c.v) ? c.v : `${c.v}.0`);
     case "str":
-      return JSON.stringify(c.v);
+      return c.v.length > TEXT_MAX ? longText(c.v) : JSON.stringify(c.v);
     case "bytes":
       return `bytes[${[...Buffer.from(c.v, "base64")].join(", ")}]`;
     case "list":
+      if (c.v.length > TEXT_MAX && c.holes === undefined) {
+        const text = JSON.stringify(c.v[0]);
+        return c.v.every((x) => JSON.stringify(x) === text) ? `[${valueText(c.v[0]!, js)}] repeated ${counted(c.v.length, "times")}` : `[${each(c.v.slice(0, 3))}, ... ${valueText(c.v.at(-1)!, js)}] (${counted(c.v.length, "items")})`;
+      }
       return `[${c.v.map((x, i) => (c.holes?.includes(i) ? "" : valueText(x, js))).join(", ")}]`;
     case "set":
       return `Set{${each(c.v)}}`;
@@ -482,6 +513,7 @@ function outcome(o: ObservationView, fields: readonly string[], js: boolean, at?
 }
 
 const NUMBERS = new Set(["int", "float", "decimal"]);
+const seconds = (ms: number): string => `${Number((ms / 1000).toFixed(ms < 1000 ? 2 : ms < 10_000 ? 1 : 0))} s`;
 
 export function example(name: string, d: Divergence, js: boolean, combos: number, at?: number): GateExample & { real: boolean } {
   const unsent = d.detail?.unrepresentable;
@@ -496,6 +528,11 @@ export function example(name: string, d: Divergence, js: boolean, combos: number
   // The same text on both sides hides what differs: the name under which a port gives its error.
   const e = d.detail?.error;
   if (original === port && e !== undefined && d.target.kind === "throw") port += `, as ${e.targetKind} and not as ${e.expectedTargetKind}`;
+  const long = d.detail?.long;
+  if (long !== undefined && (d.target.kind === "missing" || (d.target.kind === "throw" && d.target.error.kind === TIMEOUT_KIND))) {
+    original = `answers in ${seconds(long.sourceMs)}`;
+    port = d.target.kind === "missing" ? `stopped without an answer: ${d.target.reason.replace(/\s+/g, " ")}` : `did not answer in ${seconds(long.limitMs)}`;
+  }
   [original, port] = nearDifference(original, port, TEXT_MAX);
   const call = callText(name, d.case, js, at);
   if (at !== undefined) return { call, original, port, real: d.shrunkFrom !== undefined || d.origin === "real" };
@@ -519,10 +556,14 @@ function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): Ga
   const cases = rep.counts.replayed + rep.divergences.filter((d) => d.kind === "unrepresentable").length;
   const files = { report, ...(run.tracePath === undefined ? {} : { trace: run.tracePath }) };
   if (run.verdict === "parity" && rep.oneAnswer === true) return { ...oneAnswer(api, cases), report };
+  if (rep.divergenceCount === 0 && rep.otherTypes !== undefined && rep.otherTypes.calls > cases && run.failingCheck !== "build") {
+    return { api, cases, reason: `the port takes other types than REWA found out: it cannot be given ${rep.otherTypes.calls} of ${rep.otherTypes.calls + cases} inputs (${rep.otherTypes.reason}). Declare the types of the original in a file beside it`, report };
+  }
   if (run.verdict === "parity") return { api, verdict: "parity", cases, ...files, ...(run.files.patch === undefined ? {} : { patch: run.files.patch.patchPath }) };
   if (run.verdict !== "failed" || run.failingCheck === "no cases") {
     const threw = rep.reason.startsWith("every recorded Case threw");
-    return { api, reason: threw ? allFailed(name, rep.skippedRealInputs) : rep.reason, cases, ...(threw ? { allFailed: true as const } : {}), report };
+    const none = rep.reason.endsWith("no recordable cases");
+    return { api, reason: threw ? allFailed(name, rep.skippedRealInputs) : none ? `no call of the original gave an answer that REWA can compare. It may return a function or an object of a library, or take too long${rep.unrecordable[0] === undefined ? "" : `: ${rep.unrecordable[0].reason}`}` : rep.reason, cases, ...(threw ? { allFailed: true as const } : {}), report };
   }
   return {
     api,
@@ -601,7 +642,8 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
           shrink: false,
           ...(memory === undefined ? {} : { alsoTry: memory.inputs(sig) }),
         });
-        if (run.status === "verdict") memory?.keep(sig, run.report.divergences);
+        // A long input comes again in every check anyway.
+        if (run.status === "verdict") memory?.keep(sig, run.report.divergences.filter((d) => d.detail?.long === undefined));
         runs.set(api, { api, unit, run, ...(build === undefined ? {} : { build }) });
         tracker.compared(run);
       }
@@ -622,7 +664,10 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     return run?.status === "verdict" ? [{ name: api, report: run.report }] : [];
   });
   notes.push(
+    ...otherTypesNote(o.pair, reports),
     ...fewAnswersNote(reports),
+    ...mostTooSlowNote(reports),
+    ...slowForLongNote(reports),
     ...lastDigitsNote(reports.filter((r) => r.report.numericPolicy.kind === "digits").map((r) => r.name)),
     ...pastTheEndNote(o.pair, reports.filter((r) => r.report.pastTheEnd !== undefined)),
   );

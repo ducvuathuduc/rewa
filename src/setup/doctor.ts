@@ -147,7 +147,9 @@ export async function doctorReport(options: DoctorOptions): Promise<DoctorReport
   /** What to do about a rustc that does not link. */
   const linkFix = (reason: string): string => {
     const other = options.linkingToolchain === undefined ? linkingToolchain(env) : options.linkingToolchain();
-    if (other !== undefined) return `${other} is installed and links. Select it with: ${setVariable("RUSTUP_TOOLCHAIN", other, options.env, options.platform)}`;
+    // Current versions of `windows-sys`, and with it `tokio`, are built with this tool, and the toolchain has no working one.
+    const more = other?.endsWith("-gnu") && at("dlltool").path === undefined ? "\n    Crates such as tokio also need dlltool.exe: winget install --id BrechtSanders.WinLibs.POSIX.UCRT" : "";
+    if (other !== undefined) return `${other} is installed and links. Select it with: ${setVariable("RUSTUP_TOOLCHAIN", other, options.env, options.platform)}${more}`;
     return reason.includes("MSVC") ? reason : reason + "; " + install("rustc-link", options.platform);
   };
   if (options.task === undefined) return every();

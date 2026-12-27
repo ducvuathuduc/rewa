@@ -15,10 +15,10 @@ import { count, few } from "./answer.js";
 import { type Choice, choicesIn, choicesOfHelp, isHelp } from "./options.js";
 import { type CheckKind, checkFiles, partChecks } from "./parts.js";
 import { type Route, matcher, plainPath, routesIn, routesOfOpenApi } from "./routes.js";
-import { type Rewrite, locked, readJson, steady, writeJson } from "./state.js";
+import { type Rewrite, SKIPPED, type Skipped, TAKEN, locked, meansUnit, readJson, steady, writeJson } from "./state.js";
 
 export interface Offer {
-  kind: "route" | "command" | "option";
+  kind: "route" | "command" | "option" | "library" | "function";
   /** `GET /posts/:id`, `add`, `--force, -f`. */
   name: string;
   /** Where the original says so. */
@@ -194,14 +194,14 @@ function joined(found: readonly Choice[]): Choice[] {
 function uses(args: readonly string[], name: string): boolean {
   if (!name.startsWith("-")) return args.includes(name);
   const word = name.replace(/^-+/, "");
-  return args.some((a) => (word.length === 1 ? new RegExp(`^-[A-Za-z]*${word.replace("?", "\\?")}`).test(a) : a.startsWith("-") && a.replace(/^-+/, "").split(/[=:]/)[0] === word));
+  // `--proxy-options.secure false` sets one part of `--proxy-options`.
+  return args.some((a) => (word.length === 1 ? new RegExp(`^-[A-Za-z]*${word.replace("?", "\\?")}`).test(a) : a.startsWith("-") && ((given) => given === word || given.startsWith(`${word}.`))(a.replace(/^-+/, "").split(/[=:]/)[0]!)));
 }
 
 // ---------------------------------------------------------------------------
 // What a person took out
 
-interface Skipped { name: string; why: string }
-const skippedFile = (r: Rewrite): string => join(r.dir, "skipped.json");
+const skippedFile = (r: Rewrite): string => join(r.dir, SKIPPED);
 const readSkipped = (r: Rewrite): Skipped[] => (existsSync(skippedFile(r)) ? readJson<Skipped[]>(skippedFile(r)) : []);
 
 /** Whether somebody means this offer: by its name, by one of its names, or by the file that declares it. */
@@ -212,13 +212,34 @@ function names(o: Offer, said: string): boolean {
   return `${method.toUpperCase()} ${plainPath(path)}` === `${o.name.split(" ")[0]} ${plainPath(o.name.split(" ")[1]!)}`;
 }
 
+/** The functions that other programs call, when a person takes them out together. */
+export const LIBRARY = "the library";
+/** The library that the original is, with the reason when somebody took it out. */
+export function libraryOf(r: Rewrite): { why: string; skipped?: string } | undefined {
+  const part = r.plan.parts.find((p) => p.kind === "library");
+  const skipped = readSkipped(r).find((s) => s.name === LIBRARY)?.why;
+  return part === undefined ? undefined : { why: part.why, ...(skipped === undefined ? {} : { skipped }) };
+}
+
 /** Takes an offer out of the comparison and keeps the reason. */
 export async function skipOffer(r: Rewrite, name: string, why: string): Promise<Offer[]> {
+  const library = /^(?:the )?library$/i.test(name.trim()) ? libraryOf(r) : undefined;
+  if (library !== undefined) {
+    await locked(r.dir, () => writeJson(skippedFile(r), [...readSkipped(r).filter((s) => s.name !== LIBRARY), { name: LIBRARY, why }]));
+    return [{ kind: "library", name: LIBRARY, at: library.why, reached: false, skipped: why }];
+  }
+  // A function that the new program does not need, because a library of the new language does its work.
+  const units = r.plan.packages.flatMap((p) => p.units ?? []).filter((u) => meansUnit(u, name));
+  const before = r.plan.packages.flatMap((p) => p.uncalled ?? []).filter((u) => u.reason.startsWith(TAKEN) && u.name === name);
+  if (units.length + before.length > 0) {
+    await locked(r.dir, () => writeJson(skippedFile(r), [...readSkipped(r).filter((s) => s.name !== name), { name, why }]));
+    return [...units.map((u): Offer => ({ kind: "function", name: u.name ?? u.symbol, at: u.file, reached: false, skipped: why })), ...before.map((u): Offer => ({ kind: "function", name: u.name, at: "", reached: false, skipped: why }))];
+  }
   const known = offersOf(r).flatMap((o) => o.offers);
   const meant = known.filter((o) => names(o, name));
   if (meant.length === 0) {
     const near = closest(name, known.flatMap((o) => (o.kind === "route" ? [o.name] : o.name.split(", "))));
-    throw new CliStop(2, `the original has no route, command or option ${JSON.stringify(name)}.${near === undefined ? known.length === 0 ? "" : ` REWA knows ${few(known.map((o) => o.name), 12)}.` : ` Did you mean ${near}?`}`);
+    throw new CliStop(2, `the original has no route, command, option or compared function ${JSON.stringify(name)}.${near === undefined ? known.length === 0 ? "" : ` REWA knows ${few(known.map((o) => o.name), 12)}.` : ` Did you mean ${near}?`}`);
   }
   await locked(r.dir, () => writeJson(skippedFile(r), [...readSkipped(r).filter((s) => s.name !== name), { name, why }]));
   return meant;

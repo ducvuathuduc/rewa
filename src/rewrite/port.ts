@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
+import { withoutMissingPrograms } from "../adapters/lang/cargo.js";
 import { removeTemp } from "../temp.js";
 import { type PackageState, type PlannedPackage, type Rewrite, type State, lock, readJson, replaceFile, steady, unlock, writeJson } from "./state.js";
 
@@ -235,6 +236,12 @@ export function fillStage(r: Rewrite, stage: Stage, files: ReadonlyMap<string, s
     const from = files.get(list);
     const text = r.plan.to === "rust" ? withModules(from === undefined ? "" : steady(() => readFileSync(from, "utf8")), modules, true) : "";
     put(list, createHash("sha256").update(text).digest("hex"), (path) => writeFileSync(path, text));
+  }
+  const manifest = r.plan.to === "rust" ? files.get("Cargo.toml") : undefined;
+  if (manifest !== undefined) {
+    // The program may belong to a package that comes later.
+    const text = withoutMissingPrograms(steady(() => readFileSync(manifest, "utf8")), (path) => files.has(path));
+    put("Cargo.toml", createHash("sha256").update(text).digest("hex"), (path) => writeFileSync(path, text));
   }
   const copies = [...files].filter(([f]) => now[f] === undefined).map(([f, from]) => ({ f, from, stamp: stampOf(from) }));
   for (const { f, from, stamp } of copies) put(f, `${stamp} ${from}`, (path) => steady(() => copyFileSync(from, path)));

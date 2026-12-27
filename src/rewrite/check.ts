@@ -303,19 +303,25 @@ function failure(f: Found, facts: GateFacts, report: string | undefined, next: s
   return paragraphs(
     holes.length === 0 ? [] : [`${paint("bad", "✗")} ${count(holes.length, "place is", "places are")} not finished: ${few(holes, 12)}`],
     said === "" ? [] : [said],
+    f.compiles ? notCompared(f.unchecked) : [],
     more,
     [`Next: ${next}`, ...(report === undefined || match ? [] : [paint("dim", f.compiles ? `Every differing call: ${report}/report.md` : `All of the output: ${report}/build.txt`)])],
   );
 }
 
 /** What the writer does after a failed check. The more of them there were, the bigger the step. */
+/** How a language says that the port does not have a function. */
+const NOT_THERE = / port has no public function for | does not export \S+ as the /;
+
 function nextRepair(ctx: CommandContext, r: Rewrite, p: PlannedPackage, f: Found, failing: readonly GateRow[], s: PackageState, facts: GateFacts): string {
   const where = failing.length > 0 ? few(failing.map((u) => u.api), 4) : "the part with these errors";
   if (f.unwritten.length > 0) return `finish ${f.unwritten.length === 1 ? "it" : "them"}${failing.length > 0 ? `, repair ${where}` : ""}, then ${facts.again}`;
   if (s.tries >= GIVE_UP) return `${count(s.tries, "check")} failed. Block the package and stop, so that others go on: ${command(ctx, r.root, `block ${p.id} --why "<what is in the way>"`)}`;
   if (s.tries >= WRITE_ANEW) return `write ${where} again from the original instead of repairing ${failing.length > 1 ? "them" : "it"}, then ${facts.again}`;
   const install = !f.compiles && r.plan.to === "typescript" && !existsSync(join(r.port, "node_modules")) && existsSync(join(r.port, "package.json")) ? `run \`npm install\` in ${here(ctx, r, r.plan.out)} if it was not run yet, ` : "";
-  return !f.compiles ? `${install}fix these errors in ${here(ctx, r, r.plan.out)}, then ${facts.again}` : `fix ${where}${failing.length > 1 ? " (several may share one cause)" : ""}, then ${facts.again}`;
+  const absent = failing.find((u) => [u.reason, u.build, ...(u.examples ?? []).map((e) => e.port)].some((t) => t !== undefined && NOT_THERE.test(t)));
+  const needless = absent === undefined ? "" : `\n  When the new program does not need ${absent.api}: ${command(ctx, r.root, `note --skip ${JSON.stringify(absent.api)} --why "<what does its work>"`)}`;
+  return !f.compiles ? `${install}fix these errors in ${here(ctx, r, r.plan.out)}, then ${facts.again}` : `fix ${where}${failing.length > 1 ? " (several may share one cause)" : ""}, then ${facts.again}${needless}`;
 }
 
 /** Writes the full result into `checks/<package>/` and gives its path as seen from the current folder. */

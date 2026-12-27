@@ -74,6 +74,7 @@ export interface StoredCase {
   name: string;
   args: string[];
   stdin?: string;
+  stdinBase64?: string;
   exit: string;
   stdout: { sha256: string; size: number };
   stderr: { sha256: string; size: number };
@@ -103,6 +104,8 @@ export interface RecordFile {
   limits: AppConfig["limits"];
   cases: { name: string; sha256: string }[];
   casesSha256: string;
+  /** Milliseconds of each case. They say how many extra cases a replay runs. */
+  times?: Record<string, number>;
   unstable: Unstable[];
   refused: { case: string; reason: string }[];
 }
@@ -140,6 +143,7 @@ function storeCase(dir: string, c: AppCase, o: Observation): StoredCase {
     name: c.name,
     args: c.args,
     ...(c.stdin === undefined ? {} : { stdin: c.stdin }),
+    ...(c.stdinBase64 === undefined ? {} : { stdinBase64: c.stdinBase64 }),
     exit: o.exit,
     stdout: { sha256: sha256Hex(o.stdout), size: o.stdout.length },
     stderr: { sha256: sha256Hex(o.stderr), size: o.stderr.length },
@@ -253,6 +257,7 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
   const stored: { name: string; sha256: string }[] = [];
   const unstable: Unstable[] = [];
   const refused: { case: string; reason: string }[] = [];
+  const times: Record<string, number> = {};
   for (const [i, runs] of (await withProgram(source.argv, (argv) => runTwice(config, argv, cases))).entries()) {
     const c = cases[i];
     if ("refusal" in runs) {
@@ -277,6 +282,7 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
     }
     const s = storeCase(out, c, a);
     stored.push({ name: c.name, sha256: canonicalDigest(s) });
+    times[c.name] = Math.min(one.ms, two.ms);
     log(`${c.name}: recorded`);
   }
   const status = unstable.length === 0 && refused.length === 0 ? "complete" : "incomplete";
@@ -292,6 +298,7 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
     limits: config.limits,
     cases: stored,
     casesSha256: canonicalDigest(stored),
+    times,
     unstable,
     refused,
   };
@@ -309,6 +316,9 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
     ms: Date.now() - started,
   };
 }
+
+/** The case as it was recorded, for one that the cases file no longer has. */
+export const caseOf = ({ name, args, stdin, stdinBase64 }: StoredCase): AppCase => ({ name, args, ...(stdin === undefined ? {} : { stdin }), ...(stdinBase64 === undefined ? {} : { stdinBase64 }) });
 
 /** A recorded case as the comparison reads it. Throws AppRefusal when a record file changed. */
 export function loadStoredCase(dir: string, name: string, sha256: string): { stored: StoredCase; expected: Comparable } {

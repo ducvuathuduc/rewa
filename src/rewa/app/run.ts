@@ -3,14 +3,15 @@
 
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, extname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { currentKeyValues } from "../../config.js";
 import { childEnv, runChild } from "../../engine/child-runner.js";
 import { removeTemp } from "../../temp.js";
 import type { AppCase, AppConfig, Normalizer } from "./config.js";
-import { AppUsageError } from "./config.js";
+import { AppUsageError, inputOf } from "./config.js";
+import type { OtherFiles } from "./extra.js";
 import { type Redaction, normalizeBytes, pathForms } from "./normalize.js";
 import { withoutTraces } from "./traces.js";
 import { AppRefusal, type FileEffects, type FileState, type Sandbox, diffTrees, makeSandbox, walkTree } from "./snapshot.js";
@@ -123,12 +124,25 @@ export async function withProgram<T>(argv: readonly string[], f: (argv: string[]
   }
 }
 
-/** What a program sees in its sandbox. Go, Rust and .NET do not read TZ on Windows, Node and Python do: there all of them get the zone of the computer. */
+/** The folders for settings and data that every Windows program expects, inside of the home folder of the run. */
+const windowsFolders = (home: string): Record<string, string> => {
+  const at = (name: string): string => {
+    const dir = join(home, "AppData", name);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  return { APPDATA: at("Roaming"), LOCALAPPDATA: at("Local") };
+};
+
+/**
+ * What a program sees in its sandbox. Go, Rust and .NET do not read TZ on Windows, Node and Python do: there all of
+ * them get the zone of the computer. Python must not write its compiled files next to the fresh ones: they hold a time.
+ */
 export const programEnv = (box: Sandbox): Record<string, string> =>
   childEnv({
     toolchainVars: RUN_ENV_VARS,
     keyValues: currentKeyValues(),
-    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home },
+    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home, ...(process.platform === "win32" ? windowsFolders(box.home) : {}), PYTHONDONTWRITEBYTECODE: "1" },
   });
 
 /** What one run produced, after redaction and the configured normalizers. */
@@ -172,14 +186,29 @@ export function observe(raw: RawRun, normalizers: readonly Normalizer[]): Observ
   };
 }
 
+/** Puts other files in the place of the copied ones. */
+function putFiles(box: Sandbox, files: OtherFiles): void {
+  for (const [path, what] of Object.entries(files)) {
+    const at = join(box.cwd, ...path.split("/"));
+    try {
+      rmSync(at, { recursive: true, force: true });
+      mkdirSync(what === "folder" ? at : dirname(at), { recursive: true });
+      if (what !== "folder") writeFileSync(at, what);
+    } catch (e) {
+      throw new AppRefusal(`${path} cannot be written: ${(e as Error).message}`);
+    }
+  }
+}
+
 /** Runs `argv` with the case's arguments in a new sandbox. Throws AppRefusal when the run cannot be captured. */
-export async function runCase(config: AppConfig, argv: readonly string[], c: AppCase, cwdRel = ""): Promise<RawRun> {
+export async function runCase(config: AppConfig, argv: readonly string[], c: AppCase & { files?: OtherFiles }, cwdRel = ""): Promise<RawRun> {
   const box = makeSandbox(config);
   try {
+    putFiles(box, c.files ?? {});
     const before = walkTree(box.cwd, config.limits.fileBytes);
     const cwd = cwdRel === "" ? box.cwd : join(box.cwd, ...cwdRel.split("/"));
     const r = await runChild({ command: argv[0], args: [...argv.slice(1), ...c.args], cwd }, {
-      stdin: c.stdin ?? "",
+      stdin: inputOf(c),
       env: programEnv(box),
       timeoutMs: config.limits.timeoutMs,
       rawStdoutLimitBytes: OUTPUT_LIMIT,

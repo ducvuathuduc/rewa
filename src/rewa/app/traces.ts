@@ -13,6 +13,8 @@ const FRAME = new RegExp(
     String.raw`^\s{3}at [\w.<>\x60+[\],]+\(.*\)(?: in .*:line \d+)?$`, // .NET
     String.raw`^\s+from .+:\d+:in .*$`, // Ruby
     String.raw`^#\d+ .*(?:\(\d+\): .*|\{main\})$`, // PHP
+    String.raw`^\s+\.\.\. \d+ lines matching cause stack trace \.\.\.$`,
+    String.raw`^\(Use \x60node --trace-(?:uncaught|warnings|deprecation) .*\)$`,
     String.raw`^Node\.js v\d+\.\d+\.\d+$`,
   ].join("|"),
 );
@@ -21,6 +23,9 @@ const EXCERPT = new RegExp(String.raw`^${PLACE}.*:\d+$`);
 /** An error with its properties, as Node.js prints one that has no trace. With a trace they stand behind its last frame. */
 const WITH_PROPERTIES = /^(.*\b\w*Error\b.*?)\s\{$/;
 const PROPERTY = /^\s+\[?['\w$]+\]?: /;
+/** Python prints the error that was handled first, then this sentence, then the one that ended the program. */
+const CHAINED = /^(?:During handling of the above exception, another exception occurred|The above exception was the direct cause of the following exception):$/;
+const ERROR = /^[\w.]*(?:Error|Exception|Exit|Interrupt|Iteration)\b/;
 const PYTHON = /^\s*Traceback \(most recent call last\):$/;
 const GO = /^goroutine \d+ \[[^\]]*\]:$/;
 
@@ -50,11 +55,23 @@ export function withoutTraces(text: string): string {
   const lines = text.split("\n");
   const out: string[] = [];
   let at = 0;
+  /** Where the message of the last Python error begins in `out`. */
+  let message: number | undefined;
   /** The line at `i` without the `\r` of Windows. */
   const line = (i: number): string => (lines[i] ?? "").replace(/\r$/, "");
   while (at < lines.length) {
     const l = line(at);
+    if (CHAINED.test(l)) {
+      while (isBlank(out.at(-1)) && out.length > 0) out.pop();
+      // A port that prints the same words has no trace above them: its error is one of the last lines.
+      const back = out.slice(-5).reverse().findIndex((x) => ERROR.test(x));
+      out.length = message ?? Math.max(0, out.length - 1 - Math.max(0, back));
+      at++;
+      while (at < lines.length && isBlank(line(at))) at++;
+      continue;
+    }
     if (PYTHON.test(l)) {
+      message = out.length;
       at++;
       while (at < lines.length && /^\s+\S/.test(line(at))) at++;
       continue;

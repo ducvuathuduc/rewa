@@ -76,7 +76,7 @@ async function appReplay(root: string, name: string, candidate: string) {
   const config = appProject(root, name, candidate);
   const rec = await recordApp({ configPath: config });
   if (rec.exitCode !== 0) return { decision: "record " + rec.status, receipt: undefined, witness: undefined };
-  const r = await replayApp({ configPath: config, runsDir: join(root, "runs"), runId: name });
+  const r = await replayApp({ configPath: config, runsDir: join(root, "runs"), runId: name, extra: 0 });
   return { decision: r.decision, receipt: r.receiptFile, witness: r.cases[0]?.differences[0]?.witness };
 }
 

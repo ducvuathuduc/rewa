@@ -83,6 +83,7 @@ const configShape = z
     fresh: z.array(z.string().min(1)).max(32),
     cases: z.string().min(1),
     normalize: z.array(z.enum(NORMALIZERS)).max(NORMALIZERS.length).optional(),
+    ignore: z.object({ extra: z.array(z.string()).max(100).optional() }).strict().optional(),
     limits: z
       .object({
         files: z.number().int().min(1).max(10_000).optional(),
@@ -99,10 +100,15 @@ const caseShape = z
     name: z.string().regex(CASE_NAME, "letters, digits, '.', '_' or '-', at most 64, starting with a letter or digit"),
     args: z.array(z.string()).max(256),
     stdin: z.string().max(1_048_576).optional(),
+    stdinBase64: z.string().max(1_398_104).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, "has to be base64").optional(),
   })
-  .strict();
+  .strict()
+  .refine((c) => c.stdin === undefined || c.stdinBase64 === undefined, { path: ["stdinBase64"], message: "give stdin or stdinBase64, not both" });
 
 export type AppCase = z.infer<typeof caseShape>;
+
+/** What a program gets on standard input in this case. */
+export const inputOf = (c: Pick<AppCase, "stdin" | "stdinBase64">): Buffer => (c.stdinBase64 === undefined ? Buffer.from(c.stdin ?? "", "utf8") : Buffer.from(c.stdinBase64, "base64"));
 
 export interface AppConfig {
   /** Absolute path of the configuration file. */
@@ -118,6 +124,8 @@ export interface AppConfig {
   /** Cases file, absolute. */
   casesFile: string;
   normalize: Normalizer[];
+  /** What a person leaves out: kinds of extra cases. */
+  ignore: { extra: string[] };
   limits: Limits;
 }
 
@@ -206,6 +214,7 @@ export function loadAppConfig(path: string): AppConfig {
     fresh,
     casesFile,
     normalize,
+    ignore: { extra: c.ignore?.extra ?? [] },
     limits: { ...DEFAULT_LIMITS, ...(c.limits ?? {}) },
   };
 }

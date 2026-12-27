@@ -33,6 +33,7 @@ const receiptShape = z
     candidate: z.object({ run: z.array(z.string()), build: z.array(z.string()).optional(), files: z.record(hex) }).strict(),
     cases: z.record(z.enum(["passed", "failed"])),
     counts: z.object({ total: z.number().int(), passed: z.number().int(), failed: z.number().int() }).strict(),
+    extra: z.object({ asked: z.number().int(), compared: z.number().int(), differing: z.number().int() }).strict().optional(),
     report: z.object({ file: z.string(), sha256: hex }).strict(),
     seal: hex,
   })
@@ -100,7 +101,7 @@ export async function verifyAppReceipt(receiptPath: string, log?: (line: string)
   same("record.inputsSha256", r.record.inputsSha256, String(record.inputsSha256));
   const counted = Object.values(r.cases);
   same("counts", JSON.stringify(r.counts), JSON.stringify({ total: counted.length, passed: counted.filter((s) => s === "passed").length, failed: counted.filter((s) => s === "failed").length }));
-  if (r.decision === "passed") same("decision", "passed", counted.length > 0 && counted.every((s) => s === "passed") ? "passed" : "failed");
+  if (r.decision === "passed") same("decision", "passed", counted.length > 0 && counted.every((s) => s === "passed") && (r.extra?.differing ?? 0) === 0 ? "passed" : "failed");
   try {
     const config = loadAppConfig(r.config.file);
     const source = resolveCommand(config.dir, config.source.run, "source.run");
@@ -123,7 +124,7 @@ export async function verifyAppReceipt(receiptPath: string, log?: (line: string)
   const { replayApp } = await import("./replay.js");
   const runsDir = mkdtempSync(join(tmpdir(), "rewa-app-verify-"));
   try {
-    const again = await replayApp({ configPath: r.config.file, recorded: r.record.dir, runsDir, runId: "verify", skipBuild: true, log });
+    const again = await replayApp({ configPath: r.config.file, recorded: r.record.dir, runsDir, runId: "verify", skipBuild: true, extra: r.extra?.asked ?? 0, log });
     const rerun = { decision: again.decision, passed: again.passed, total: again.total };
     if (again.decision === "passed") return { ...base, decision: "passed", exitCode: 0, invalid: [], reason: "Every digest matches and an independent replay passed.", rerun };
     return { ...base, decision: again.decision, exitCode: again.exitCode, invalid: [], reason: "The digests match, but the independent replay " + again.decision + (again.reason ? ": " + again.reason : "."), rerun };

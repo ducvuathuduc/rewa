@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { canonicalDigest } from "../canonical.js";
 import { type AppField, type Difference, compareObservations } from "./compare.js";
 import { loadAppConfig, loadCases } from "./config.js";
-import { RECORD_SCHEMA, type RecordFile, defaultRecordDir, inputsDigest, loadStoredCase } from "./record.js";
+import { RECORD_SCHEMA, type RecordFile, caseOf, defaultRecordDir, inputsDigest, loadStoredCase } from "./record.js";
 import { type BuildResult, observe, resolveCommand, runBuild, runCase, withProgram } from "./run.js";
 import { AppRefusal } from "./snapshot.js";
 
@@ -122,7 +122,7 @@ export async function driftApp(o: DriftOptions): Promise<DriftOutcome> {
       if (!(e instanceof AppRefusal)) throw e;
       return { ...base, decision: "incomplete", exitCode: 3, reason: e.message, stale, cases: record.cases.length, changed, failing, candidateChecked: candidate !== undefined, ...(build ? { build } : {}), ms: Date.now() - started };
     }
-    const c = cases.find((x) => x.name === entry.name) ?? { name: entry.name, args: stored.stored.args, ...(stored.stored.stdin === undefined ? {} : { stdin: stored.stored.stdin }) };
+    const c = cases.find((x) => x.name === entry.name) ?? caseOf(stored.stored);
     const src = await run(sourceArgv, c, stored.expected, "source");
     const cand = candidateArgv === undefined ? undefined : await run(candidateArgv, c, stored.expected, "candidate");
     if (src.length > 0) {

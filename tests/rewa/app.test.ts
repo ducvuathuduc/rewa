@@ -215,6 +215,19 @@ cases line 5: /args: Required
 A complete line: {"name":"help","args":["--help"],"stdin":""}`);
   });
 
+  it("gives a case bytes on standard input that are no text", async () => {
+    const config = project({ source: { run: ["node", "hex.mjs"] }, candidate: { run: ["node", "hex-text.mjs"] }, fresh: [], cases: "bytes.jsonl" });
+    const dir = join(config, "..");
+    writeFileSync(join(dir, "hex.mjs"), 'import { readFileSync } from "node:fs";\nconsole.log(readFileSync(0).toString("hex"));\n');
+    writeFileSync(join(dir, "hex-text.mjs"), 'import { readFileSync } from "node:fs";\nconsole.log(Buffer.from(readFileSync(0, "utf8")).toString("hex"));\n');
+    writeFileSync(join(dir, "bytes.jsonl"), `${JSON.stringify({ name: "latin1", args: [], stdinBase64: Buffer.from([0x63, 0xe9, 0x0a]).toString("base64") })}\n`);
+    const r = await replay(config);
+    expect(r.cases[0].differences.map((d) => d.witness)).toEqual(['stdout line 1: "63e90a" (source) vs "63efbfbd0a" (candidate)']);
+    writeFileSync(join(dir, "bytes.jsonl"), '{"name":"both","args":[],"stdin":"a","stdinBase64":"YQ=="}\n{"name":"no-base64","args":[],"stdinBase64":"caf\u00e9"}\n');
+    expect(() => loadCases(loadAppConfig(config))).toThrow(`cases line 1: /stdinBase64: give stdin or stdinBase64, not both
+cases line 2: /stdinBase64: has to be base64`);
+  });
+
   it("starts its example in the language of the project", () => {
     const run = (files: Record<string, string>): unknown => {
       const dir = mkdtempSync(join(work, "example-"));
@@ -344,7 +357,8 @@ func main() {
 	fmt.Println(offset)
 }
 `);
-    const r = await replay(config);
+    // The port takes a bad number for 0, and the original does not: only the zone matters here.
+    const r = await replayApp({ configPath: config, runsDir: runs, runId: "r" + ++n, extra: 0 });
     expect(r.build?.ok, r.build?.output).toBe(true);
     expect(r).toMatchObject({ decision: "passed", total: 2 });
     expect((await verifyAppReceipt(r.receiptFile!)).decision).toBe("passed");

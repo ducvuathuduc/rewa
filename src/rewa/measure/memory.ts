@@ -18,7 +18,7 @@ export interface Program {
   argv: readonly string[];
   cwd: string;
   env: Record<string, string>;
-  stdin: string;
+  stdin: string | Buffer;
   timeoutMs: number;
 }
 

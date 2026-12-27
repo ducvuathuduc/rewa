@@ -70,7 +70,7 @@ import type { Style } from "../ui.js";
 import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText } from "../setup/doctor.js";
 import { runSelftest } from "../rewa/selftest.js";
 import { AppUsageError, EXAMPLE_CONFIG } from "../rewa/app/config.js";
-import { replayApp } from "../rewa/app/replay.js";
+import { replayApp, withExtraCases } from "../rewa/app/replay.js";
 import { AppRefusal } from "../rewa/app/snapshot.js";
 import { checkWeb } from "../rewa/web/check.js";
 import { WebUsageError } from "../rewa/web/config.js";
@@ -1459,7 +1459,7 @@ const appReplayTool: Handler<"app_replay"> = async (call, args) => {
   const config = scopedPath(call, "config", args.config, [base], "file");
   const recorded = args.recorded === undefined ? undefined : scopedPath(call, "recorded", args.recorded, [base], "dir");
   try {
-    const r = await replayApp({ configPath: config, ...(recorded === undefined ? {} : { recorded }), runsDir: parent, runId: call.ctx.nextRunId() });
+    const r = withExtraCases(await replayApp({ configPath: config, ...(recorded === undefined ? {} : { recorded }), runsDir: parent, runId: call.ctx.nextRunId() }));
     const failed = r.cases.filter((c) => c.status === "failed");
     return {
       status: "ok",

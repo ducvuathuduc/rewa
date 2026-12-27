@@ -1,0 +1,9 @@
+{"name":"input","args":[],"stdin":"a bb ccc\nd e\n"}
+{"name":"width","args":["--width","9"],"stdin":"a bb ccc\nd e\n"}
+{"name":"narrow","args":["--width","4"],"stdin":"a bb ccc\n"}
+{"name":"comma","args":["--sep",","],"stdin":"a b,c\nd,e\n"}
+{"name":"dash","args":["--sep","-"],"stdin":"a-b\n"}
+{"name":"upper","args":["--upper"],"stdin":"a b\n"}
+{"name":"file","args":["data/in.txt"]}
+{"name":"save","args":["--out","out.txt","data/in.txt"]}
+{"name":"bad-width","args":["--width","wide"]}

@@ -1,0 +1,1 @@
+{"schema":"rewa.app/1","source":{"run":["node","cols.mjs"]},"candidate":{"run":["python","cols.py"]},"fresh":["data"],"normalize":["crlf"],"cases":"cases.jsonl"}

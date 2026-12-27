@@ -33,12 +33,20 @@
       "items": { "type": "string", "minLength": 1 },
       "description": "Folders copied into each case's sandbox. Only real folders and regular, unlinked files."
     },
-    "cases": { "type": "string", "minLength": 1, "description": "JSONL file: one {\"name\", \"args\", \"stdin\"?} object per line." },
+    "cases": { "type": "string", "minLength": 1, "description": "JSONL file: one {\"name\", \"args\", \"stdin\"?} object per line. \"stdinBase64\" stands in place of \"stdin\" for bytes that are no text." },
     "normalize": {
       "type": "array",
       "uniqueItems": true,
       "items": { "enum": ["timestamps", "uuids", "crlf"] },
       "description": "Text replacements applied to output and file text of both programs before the comparison."
+    },
+    "ignore": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the comparison leaves out. Every result names it.",
+      "properties": {
+        "extra": { "type": "array", "maxItems": 100, "items": { "type": "string" }, "description": "Kinds of extra cases that REWA does not make, such as \"an unknown option\"." }
+      }
     },
     "limits": {
       "type": "object",

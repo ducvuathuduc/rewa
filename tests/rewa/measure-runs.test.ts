@@ -216,7 +216,7 @@ describe("a server", () => {
     expect(said(r)).toMatchObject({ rate1: "same", half1: "same", requests: "same", rate32: "better" });
     expect(r.metrics.find((m) => m.id === "rate1")!.said).toBe("mostly waiting");
     expect(r.notes.join("\n")).toMatch(/^Over 1 connection the original waits \d\d % of the time, for example for a timer, a disk or another service\./);
-    expect(measureText(r, { paint: (_, t) => t, saved: false })).toMatch(/^✓ Measured: \S+x more requests per second/);
+    expect(measureText(r, { paint: (_, t) => t, saved: false })).toMatch(/^✓ Measured: (?:at least )?\S+x more requests per second/);
   });
 
   it("leaves out the requests that differ", async () => {

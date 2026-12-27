@@ -5,6 +5,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { EXAMPLE_CONFIG } from "../rewa/app/config.js";
 import { EXAMPLE_HTTP_CONFIG, EXAMPLE_REQUEST } from "../rewa/http/config.js";
+import type { CommandContext } from "../toolkit-cli/command.js";
 import { slug } from "./plan.js";
 import type { Part } from "./scan.js";
 import type { Rewrite } from "./state.js";
@@ -21,14 +22,14 @@ const EXAMPLES: Readonly<Record<CheckKind, string>> = {
   web: '{"schema":"rewa.web/1","source":{"serve":{"name":"original","run":["npm","start"],"ready":"http://localhost:3000/"}},"candidate":{"serve":{"name":"port","run":["npm","start","--prefix","port"],"ready":"http://localhost:3001/"}},"flows":"flows.json"}, with the flows in flows.json: {"schema":"rewa.web-flows/1","flows":[{"name":"start","steps":[{"goto":"/"},{"snapshot":"start"}]}]}',
 };
 /** How to make a missing file and use it. */
-export function howToWrite(r: Pick<Rewrite, "plan">, kind: CheckKind, file: string): string[] {
+export function howToWrite(ctx: CommandContext, r: Pick<Rewrite, "plan">, kind: CheckKind, file: string): string[] {
   const [main] = r.plan.programs;
   const port = main === undefined ? undefined : TARGETS[r.plan.to]!.starts?.({ out: r.plan.out, name: r.plan.name, main });
   return [
     `${file}, for example: ${EXAMPLES[kind]}`,
     `"source" is the original, "candidate" the port${port === undefined ? "." : `: ${JSON.stringify(port).slice(1, -1)}.`}`,
     ...(kind === "app" ? ['"fresh" names folders that the program reads or changes: each run gets a copy. "normalize":["crlf"] makes both kinds of line ends equal.'] : []),
-    `Record the original with it: rewa ${kind} record --config ${file}`,
+    `Record the original with it: ${ctx.product.cliName} ${kind} record --config ${file}`,
   ];
 }
 

@@ -140,6 +140,7 @@ export const TARGETS: Readonly<Record<string, Target>> = {
     rules: [
       "REWA creates the __init__.py files. Import other files of the project as `from .file import name` or `from ..folder.file import name`.",
       "Loading a file must start nothing: a program starts under `if __name__ == \"__main__\":`. List every library in requirements.txt and install it with pip.",
+      "A function that does nothing on purpose has the body `return`: with only `pass` or `...` it counts as not written.",
     ],
   },
   java: {

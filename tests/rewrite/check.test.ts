@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Answer } from "../../src/rewrite/answer.js";
+import { plainPaths } from "../../src/rewrite/check.js";
 import { HOME } from "../../src/rewrite/state.js";
 import { type Place, place, written } from "./run.js";
 
@@ -24,6 +25,26 @@ async function started(): Promise<Place> {
 }
 const check = (at: Place, id: string): Promise<Answer> => at.rewa("check", { package: id, approve: true });
 
+describe("the output of a compiler", () => {
+  const copy = String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port`;
+
+  it.each([
+    [String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port\src\a.ts(2,3): error TS1`, "ts/src/a.ts(2,3): error TS1"],
+    [String.raw`at file:///C:/Users/me/My Projects/shop/.rewa/rewrite/stage/3/port/src/a.js:7`, "at ts/src/a.js:7"],
+    [String.raw`\\?\C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port\src\a.rs`, "ts/src/a.rs"],
+    // From the folder that `go` runs in, and with the short name of a folder.
+    [String.raw`..\..\..\me\My Projects\shop\.rewa\rewrite\stage\3\port\ab\ab.go:4:2: package x/a is not in std (C:\go\src\x\a)`, String.raw`ts/ab/ab.go:4:2: package x/a is not in std (C:\go\src\x\a)`],
+    [String.raw`..\stage\3\x and .rewa\rewrite\stage\3\port\ab.go:1`, String.raw`..\stage\3\x and ts/ab.go:1`],
+    [String.raw`(C:\Users\ME~1\MYPROJ~1\shop\.rewa\rewrite\stage\3\port\a.cs)`, "(ts/a.cs)"],
+    [String.raw`in C:\Users\me\My Projects\shop\.rewa\rewrite\stage\3\port.`, "in ts."],
+    // The copy of another check, and a folder that only begins like this one.
+    [String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\33\port\a.ts`, String.raw`C:\Users\me\My Projects\shop\.rewa\rewrite\stage\33\port\a.ts`],
+    [String.raw`.rewa\rewrite\stage\3\portable\a.ts`, String.raw`.rewa\rewrite\stage\3\portable\a.ts`],
+  ])("names files of the port in %s", (said, plain) => {
+    expect(plainPaths(said, copy, "ts")).toBe(plain);
+  });
+});
+
 describe("the check of a package that cannot be compared", () => {
   it("is not done while the original does not run, and says what it lacks", async () => {
     const at = place({ "a.js": 'const { double } = require("double-it");\n/** @param {number} n @returns {number} */\nexports.twice = (n) => double(n);\n' });
@@ -40,6 +61,7 @@ describe("the check of a package", () => {
 
   it("says what is missing before anything is built", async () => {
     at = await started();
+    expect(await at.rewa("check")).toMatchObject({ exitCode: 2, text: expect.stringContaining("name a package, for example rewa rewrite check round --approve, or check the whole port: rewa rewrite check --all --approve") });
     expect(await check(at, "round")).toMatchObject({ exitCode: 3, text: expect.stringContaining(`round is not written yet: ${ROUND} is missing. What to write: rewa rewrite brief round --approve`) });
     written(at, "tiny-typescript", "round");
     expect(await at.rewa("check", { package: "round" })).toMatchObject({ exitCode: 3, text: expect.stringContaining("this check runs 1 function of the original and of the port on this computer. Allow it: rewa rewrite check round --approve") });
@@ -80,8 +102,9 @@ describe("the check of a package", () => {
     at.write(ROUND, round('throw new Error("not implemented");'));
     const a = await check(at, "round");
     expect(a.exitCode).toBe(1);
-    expect(a.text).toContain(`1 place has no body yet: ${ROUND}:2`);
-    expect(at.state().round).toMatchObject({ status: "differs", tries: 0, reason: "1 place without a body" });
+    expect(a.text).toContain(`1 place is not finished: ${ROUND}:2 (throw new Error("not implemented"))`);
+    expect(a.text).toContain("Next: finish it, then run rewa rewrite check round --approve again");
+    expect(at.state().round).toMatchObject({ status: "differs", tries: 0, reason: "1 unfinished place" });
     expect(json(a).unwritten).toMatchObject([{ file: "src/money/round.ts", line: 2 }]);
   });
 

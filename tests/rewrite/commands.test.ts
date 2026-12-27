@@ -1,184 +1,18 @@
-// What the commands say and store before anything is built. `check` has tests of its own.
+// What `next`, `brief`, `status`, `note` and `block` say and store. `start` and `check` have tests of their own.
 
-import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type DefaultRegistry, createDefaultRegistry } from "../../src/adapters/index.js";
-import { ToolchainMissingError } from "../../src/adapters/registry.js";
 import { REWA } from "../../src/product.js";
 import type { Answer } from "../../src/rewrite/answer.js";
 import { HOME } from "../../src/rewrite/state.js";
 import { REWRITE_COMMANDS } from "../../src/toolkit-cli/commands/rewrite.js";
 import { run } from "../../src/toolkit-cli.js";
-import { pythonAvailable } from "../helpers/toolchains.js";
 import { lines } from "./project.js";
-import { type Place, context, place } from "./run.js";
+import { QUICK, context, opened, place } from "./run.js";
 
 type Json = Record<string, any>;
 const json = (a: Answer): Json => a.json as Json;
 const ago = (hours: number): string => new Date(Date.now() - hours * 60 * 60_000).toISOString();
-const ADD = "export function add(a: number, b: number): number {\n  return a + b;\n}\n";
-
-/** The default registry with other answers to some questions. */
-const registry = (other: Partial<Record<keyof DefaultRegistry, unknown>>) => ({ registry: () => Object.assign(Object.create(createDefaultRegistry()), other) as DefaultRegistry });
-/** No question to a compiler, so a start takes no time and gives the same everywhere. */
-const QUICK = registry({ checkToolchains: async () => [{ adapter: "target", version: "tool 9.8.7" }] });
-
-/** A project whose rewrite is open. */
-async function opened(files: Record<string, string> | string, to = "rust"): Promise<Place> {
-  const at = place(files);
-  const { exitCode, text } = await at.rewa("start", { to }, QUICK);
-  expect(exitCode, text).toBe(0);
-  return at;
-}
-const below = (at: Place, dir: string): string[] => (existsSync(join(at.root, dir)) ? readdirSync(join(at.root, dir), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(at.root.length + 1).replaceAll("\\", "/")).sort() : []);
-
-describe("start", () => {
-  it("plans the project, makes the empty new one and says what comes next", async () => {
-    const at = place("shop");
-    const a = await at.rewa("start", { to: "rust" }, QUICK);
-    expect(a.exitCode).toBe(0);
-    expect(a.text).toContain("shop in Rust: 5 packages in 4 waves.");
-    expect(a.text).toContain("TypeScript 6 files, 57 lines");
-    expect(a.text).toContain("REWA found 8 functions and compares each of them with the port.");
-    expect(a.text).toContain("2 packages have no function to call");
-    // How the finished program is compared: the file to write, and how the port is started in it.
-    expect(a.text).toContain("shop (command): rewa.app.json is missing");
-    expect(a.text).toContain('"build":["cargo","build","--release","--manifest-path","rust/Cargo.toml"]');
-    expect(a.text).toContain("rewa app record --config rewa.app.json");
-    expect(a.text.trimEnd().split("\n").at(-1)).toBe("Next: rewa rewrite next");
-    // No source file of the port: a stub would look like something written.
-    expect(below(at, "rust")).toEqual(["rust/Cargo.toml"]);
-    expect(at.read(".rewa/.gitignore")).toBe("*\n");
-    const plan = JSON.parse(at.read(`${HOME}/plan.json`)) as Json;
-    expect(plan.packages.map((p: Json) => [p.id, p.wave, p.units.map((u: Json) => u.symbol).join(" ")])).toEqual([["round", 1, "cents money"], ["labels", 1, ""], ["cart", 2, expect.stringContaining("total")], ["report", 3, expect.any(String)], ["main", 4, ""]]);
-    expect(Object.values(at.state()).every((s) => s.status === "open" && s.tries === 0)).toBe(true);
-    expect(json(a)).toMatchObject({ schema: "rewa.rewrite-start/1", packages: 5, waves: 4, functions: 8, created: ["rust/Cargo.toml"], next: "rewa rewrite next", parts: [{ name: "shop", check: "app", file: "rewa.app.json", exists: false }] });
-  });
-
-  it.each([
-    ["rust", { "Cargo.toml": /name = "my-shop"[\s\S]*edition = "2021"/ }],
-    ["go", { "go.mod": /^module my-shop\n\ngo 9\.8\n$/ }],
-    ["typescript", { "package.json": /"name": "my-shop"[\s\S]*"start": "node dist\/cli\.js"/, "tsconfig.json": /"strict": true/ }],
-    ["csharp", { "MyShop.csproj": /<OutputType>Exe<[\s\S]*net9\.8</ }],
-    ["php", { "composer.json": /"MyShop\\\\": "src\/"/ }],
-    ["dart", { "pubspec.yaml": /^name: my_shop\n[\s\S]*sdk: \^9\.8\.0/ }],
-    ["python", {}],
-    ["java", {}],
-    ["kotlin", {}],
-    ["ruby", {}],
-    ["cpp", {}],
-  ] as [string, Record<string, RegExp>][])("creates for %s only what its build needs", async (to, wanted) => {
-    const at = place({ "package.json": '{"name":"@me/my-shop","version":"1.0.0","bin":"cli.js"}', "cli.js": 'console.log(require("./lib/add.js")(1, 2));\n', "lib/add.js": "module.exports = (a, b) => a + b;\n" });
-    const a = await at.rewa("start", { to, out: "new" }, QUICK);
-    expect(a.exitCode, a.text).toBe(0);
-    expect(below(at, "new")).toEqual(Object.keys(wanted).map((f) => `new/${f}`));
-    for (const [file, text] of Object.entries(wanted)) expect(at.read(`new/${file}`)).toMatch(text);
-  });
-
-  it("refuses what cannot work, says why and leaves nothing behind", async () => {
-    const at = place({ "a.ts": ADD });
-    const no = async (args: Json): Promise<string> => {
-      const a = await at.rewa("start", args as { to: string }, QUICK);
-      expect(a.exitCode).toBe(2);
-      return a.text;
-    };
-    expect(await no({ to: "rst" })).toMatch(/cannot write a project in "rst"\. Did you mean rust\? It can write: .*\bgo\b.*\brust\b/);
-    expect(await no({ to: "cobol" })).not.toContain("Did you mean");
-    expect(await no({ to: "go", out: "." })).toContain("a folder of its own");
-    expect(await no({ to: "go", only: "src" })).toContain("--only has to be a folder of the project: src");
-    expect(await no({ to: "go", repo: "nowhere" })).toContain("there is no folder");
-    expect(existsSync(join(at.root, ".rewa")) || existsSync(join(at.root, "go"))).toBe(false);
-  });
-
-  it("says when there is nothing to rewrite, and why", async () => {
-    const no = async (files: Record<string, string>, to: string): Promise<string> => {
-      const a = await place(files).rewa("start", { to }, QUICK);
-      expect(a.exitCode).toBe(2);
-      return a.text;
-    };
-    expect(await no({ "README.md": "# Notes\n" }, "go")).toContain("there is no source file to rewrite in");
-    expect(await no({ "go.mod": "module x\n", "main.go": "package main\n\nfunc main() {}\n" }, "go")).toContain("there is nothing to rewrite in Go: main.go (1 file) already go");
-    expect(await no({ "package.json": '{"name":"site","dependencies":{"react":"19.0.0"}}', "src/App.tsx": "export const App = () => <p>Hello</p>;\n" }, "rust")).toContain("--pages rewrites pages too.");
-  });
-
-  it("does not mix with other files in its folder, unless it is told to", async () => {
-    const at = place({ "a.ts": ADD, "go/old/thing.go": "package old\n" });
-    const no = await at.rewa("start", { to: "go" }, QUICK);
-    expect([no.exitCode, no.text]).toEqual([2, expect.stringContaining("go holds files that are not part of this rewrite: old/thing.go. Choose another folder with --out, or keep them there with --continue.")]);
-    expect((await at.rewa("start", { to: "go", continue: true }, QUICK)).exitCode).toBe(0);
-    expect(below(at, "go")).toEqual(["go/go.mod", "go/old/thing.go"]);
-  });
-
-  it("keeps an open rewrite, and starts over with --again without touching what is written", async () => {
-    const at = await opened("shop");
-    at.write("rust/src/names/labels.rs", "// mine\n");
-    at.state((s) => Object.assign(s.labels!, { status: "built" }));
-    const no = await at.rewa("start", { to: "go" }, QUICK);
-    expect([no.exitCode, no.text]).toEqual([2, expect.stringMatching(/a rewrite in Rust is open here already, 1 of 5 packages done\. Go on with it: rewa rewrite status\. .*--again/)]);
-    expect((await at.rewa("start", { to: "rust", again: true }, QUICK)).exitCode).toBe(0);
-    expect(at.read("rust/src/names/labels.rs")).toBe("// mine\n");
-    expect(at.state().labels!.status).toBe("open");
-    // The brief says that there is something to begin with.
-    expect((await at.rewa("brief", { package: "labels" })).text).toContain("rust/src/names/labels.rs (there already: read it first)");
-  });
-
-  it("also starts when the compilers are missing, and reads the functions later", async () => {
-    const at = place({ "a.ts": ADD });
-    const real = createDefaultRegistry();
-    const missing = registry({
-      checkToolchains: async () => {
-        throw new ToolchainMissingError([{ adapter: "target", language: "rust", toolchain: "rustc", detail: "not found", installHint: "Install Rust from rustup.rs." } as never]);
-      },
-      get: (pair: string) => ({ ...real.get(pair), source: () => ({ discoverUnits: async () => Promise.reject(new Error("reading a.ts\na.ts:1: error: package tax does not exist\n")) }) }),
-    });
-    const a = await at.rewa("start", { to: "rust" }, missing);
-    expect(a.exitCode).toBe(0);
-    expect(a.text).toContain("Missing on this computer: rustc. Install Rust from rustup.rs.");
-    expect(a.text).toContain("REWA cannot read the TypeScript functions now: a.ts:1: error: package tax does not exist");
-    expect(json(await at.rewa("next")).packages).toMatchObject([{ package: "a", functions: null }]);
-    expect((await at.rewa("brief", { package: "a" }, missing)).text).toContain("REWA cannot read the TypeScript functions now: a.ts:1: error: package tax does not exist.");
-    const later = await at.rewa("brief", { package: "a", again: true });
-    expect(later.text).toContain("pub fn add(a: f64, b: f64) -> f64");
-    // The plan stays as it is: what was found later is beside it.
-    expect(JSON.parse(at.read(`${HOME}/plan.json`)).packages[0].units).toBeUndefined();
-    expect(JSON.parse(at.read(`${HOME}/units.json`)).a.units).toEqual([{ file: "a.ts", symbol: "add" }]);
-  });
-
-  it("names the libraries the original lacks, and reads it again once they are there", async () => {
-    const at = place({ "package.json": '{"name":"x","main":"a.js"}', "a.js": 'const { double } = require("double-it");\nexports.twice = (n) => double(n);\n' });
-    const a = await at.rewa("start", { to: "typescript" }, QUICK);
-    expect(a.text).toContain("Not installed: double-it. REWA runs the original to compare it, so install its libraries before the first brief: `npm install`");
-    // Each command is a process of its own: one process remembers for good what it found out about a function.
-    const brief = () => at.apart("brief", { package: "a", by: "me", approve: true });
-    expect((await brief()).text).toContain("  twice: the original does not run without double-it, which is not installed\nInstall the libraries with `npm install`, and this brief shows what REWA compares: rewa rewrite brief a --again --approve\n");
-    at.write("node_modules/double-it/index.js", "exports.double = (n) => n * 2;\n");
-    expect((await brief()).text).toContain("export function twice(n: number): number");
-    expect(json(await at.rewa("start", { to: "typescript", again: true }, QUICK)).notInstalled).toEqual([]);
-  });
-
-  it.runIf(pythonAvailable())("asks Python which of its libraries are there", async () => {
-    const at = place({ "shop/__init__.py": "", "shop/price.py": "import decimal\nimport no_such_library\nfrom shop.tax import tax\n", "shop/tax.py": "def tax(x: float) -> float:\n    return x * 0.2\n" });
-    expect((await at.rewa("start", { to: "go" }, QUICK)).text).toContain("Not installed: no_such_library. REWA runs the original to compare it, so install its libraries before the first brief: `python -m pip install <name>`");
-  });
-
-  it("recommends one part of a project that is many days of work", async () => {
-    const at = place({
-      "package.json": '{"name":"big","workspaces":["packages/*"]}',
-      "packages/core/package.json": '{"name":"@big/core"}',
-      "packages/core/src/a.ts": lines(25_000, ADD),
-      "packages/app/package.json": '{"name":"@big/app"}',
-      "packages/app/src/b.ts": lines(40_000, 'import { add } from "../../core/src/a";\nexport const sum = (a: number): number => add(a, a);'),
-    });
-    const a = await at.rewa("start", { to: "go" }, QUICK);
-    expect(a.text).toContain("many days of work for coding agents");
-    expect(a.text).toMatch(/ {2}packages\/app {3}[\d,]+ lines, uses 1 other part\n {2}packages\/core {3}[\d,]+ lines, uses no other part/);
-    expect(a.text.trimEnd().split("\n").at(-1)).toBe("Next: rewa rewrite start --to go --only packages/core --again");
-    const part = await at.rewa("start", { to: "go", only: "packages/core", again: true }, QUICK);
-    expect(part.text).toContain("core-app in Go: 1 package.");
-    expect(json(part)).toMatchObject({ functions: 1, next: "rewa rewrite next" });
-  });
-});
 
 describe("next, brief and status", () => {
   it("offers what can be written now, in the order of work", async () => {
@@ -255,6 +89,11 @@ describe("next, brief and status", () => {
     expect(text).toContain("In work: labels: taken 5 hours ago by slow, 2 failed checks (does not build), last one 60 minutes ago");
     expect((await at.rewa("brief", { package: "round", by: "new" })).exitCode).toBe(0);
     expect(at.state().round).toMatchObject({ status: "taken", by: "new", tries: 0 });
+    // Both are in somebody's hands now. After a break nobody may be there any more.
+    expect((await at.rewa("status")).text).toContain("Next: wait until one of them is done, then rewa rewrite next. When nobody works on one any more, take it over: rewa rewrite brief <package> --again");
+    expect((await at.rewa("brief", { package: "labels", by: "new" })).exitCode).toBe(3);
+    expect((await at.rewa("brief", { package: "labels", by: "new", again: true })).exitCode).toBe(0);
+    expect(at.state().labels).toMatchObject({ status: "differs", by: "new", tries: 2 });
   });
 
   it("tells a new session how far everything is and what comes next", async () => {
@@ -304,6 +143,15 @@ describe("next, brief and status", () => {
     expect(text).toContain("round is in work and has not seen it.");
     expect(text).toContain("1 package is done already.");
     expect(at.read(`${HOME}/notes.md`)).toBe("- Use anyhow\n");
+  });
+
+  it("calls REWA what it is called here, so that an agent can run every command it reads", async () => {
+    const at = place("shop");
+    const product = { ...REWA, cliName: "npx -y rewa-agents" };
+    const said = [(await at.rewa("next", {}, { product })).text, (await at.rewa("start", { to: "rust" }, { ...QUICK, product })).text];
+    for (const [action, args] of [["next", {}], ["brief", { package: "round" }], ["brief", { package: "cart" }], ["brief", { package: "none" }], ["check", { package: "round" }], ["check", { all: true }], ["note", {}], ["block", { package: "labels" }], ["status", {}]] as const) said.push((await at.rewa(action, args, { product })).text);
+    expect(said.join("")).toContain("npx -y rewa-agents rewrite brief round");
+    expect(said.join("").match(/^.*\brewa (?:rewrite|app|http|web) .*$/gm)).toBeNull();
   });
 
   it("logs every command with its result", async () => {

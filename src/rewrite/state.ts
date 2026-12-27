@@ -85,18 +85,18 @@ export interface Rewrite {
   plan: Plan;
 }
 
-/** The rewrite of the project in `repo`, or in the nearest folder at or above `cwd` that has one. */
-export function openRewrite(cwd: string, repo?: string): Rewrite {
+/** The rewrite of the project in `repo`, or in the nearest folder at or above `cwd` that has one. `cli`: what starts REWA here. */
+export function openRewrite(cwd: string, repo?: string, cli = "rewa"): Rewrite {
   for (let root = resolve(cwd, repo ?? "."); ; root = dirname(root)) {
-    if (existsSync(join(root, HOME, "plan.json"))) return loadRewrite(root);
-    if (repo !== undefined || dirname(root) === root) throw new CliStop(3, `no rewrite is open in ${repo ?? cwd}. Start one in the folder of the project: rewa rewrite start --to <language>`);
+    if (existsSync(join(root, HOME, "plan.json"))) return loadRewrite(root, cli);
+    if (repo !== undefined || dirname(root) === root) throw new CliStop(3, `no rewrite is open in ${repo ?? cwd}. Start one in the folder of the project: ${cli} rewrite start --to <language>`);
   }
 }
 
-function loadRewrite(root: string): Rewrite {
+function loadRewrite(root: string, cli: string): Rewrite {
   const dir = join(root, HOME);
   const plan = readJson<Plan>(join(dir, "plan.json"));
-  if (plan.schema !== "rewa.rewrite/1") throw new CliStop(3, `another version of REWA made the plan in ${dir}. Make it again: rewa rewrite start --to ${plan.to} --again`);
+  if (plan.schema !== "rewa.rewrite/1") throw new CliStop(3, `another version of REWA made the plan in ${dir}. Make it again: ${cli} rewrite start --to ${plan.to} --again`);
   // Functions that a check found, because the original could not be read before.
   const later = join(dir, "units.json");
   if (existsSync(later)) {
@@ -110,9 +110,9 @@ function loadRewrite(root: string): Rewrite {
 export function packageOf(r: Rewrite, id: string): PlannedPackage {
   const found = r.plan.packages.find((p) => p.id === id);
   if (found !== undefined) return found;
-  if (id === "") throw new CliStop(2, `name a package of this rewrite, for example ${r.plan.packages[0]!.id}. "rewa rewrite status --json" lists all of them.`);
+  if (id === "") throw new CliStop(2, `name a package of this rewrite, for example ${r.plan.packages[0]!.id}. "rewrite status --json" lists all of them.`);
   const near = closest(id, r.plan.packages.map((p) => p.id));
-  throw new CliStop(2, `this rewrite has no package ${JSON.stringify(id)}.${near === undefined ? ' "rewa rewrite status --json" lists all of them.' : ` Did you mean ${near}?`}`);
+  throw new CliStop(2, `this rewrite has no package ${JSON.stringify(id)}.${near === undefined ? ' "rewrite status --json" lists all of them.' : ` Did you mean ${near}?`}`);
 }
 
 // ---------------------------------------------------------------------------

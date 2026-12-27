@@ -78,7 +78,7 @@ function afterwards(ctx: CommandContext, r: Rewrite, rows: readonly Row[]): stri
   const [first] = of(rows, "changed");
   const [given] = of(rows, "blocked");
   if (first !== undefined) return checkCommand(ctx, r, first.p);
-  if (of(rows, "working").length > 0) return `wait until one of them is done, then ${command(ctx, r.root, "next")}`;
+  if (of(rows, "working").length > 0) return `wait until one of them is done, then ${command(ctx, r.root, "next")}. When nobody works on one any more, take it over: ${command(ctx, r.root, "brief <package> --again")}`;
   const last = lastReport(r, rows);
   if (last !== undefined) return last.next;
   const whole = command(ctx, r.root, "check --all --approve");

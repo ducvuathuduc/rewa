@@ -6,8 +6,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll } from "vitest";
-import { createDefaultRegistry } from "../../src/adapters/index.js";
+import { afterAll, expect } from "vitest";
+import { type DefaultRegistry, createDefaultRegistry } from "../../src/adapters/index.js";
 import { REWA } from "../../src/product.js";
 import type { Answer } from "../../src/rewrite/answer.js";
 import { HOME, type State, writeJson } from "../../src/rewrite/state.js";
@@ -94,6 +94,19 @@ export function place(files: Record<string, string> | string): Place {
       return state;
     },
   };
+}
+
+/** The default registry with other answers to some questions. */
+export const answering = (other: Partial<Record<keyof DefaultRegistry, unknown>>) => ({ registry: () => Object.assign(Object.create(registry), other) as DefaultRegistry });
+/** No question to a compiler, so a start takes no time and gives the same everywhere. */
+export const QUICK = answering({ checkToolchains: async () => [{ adapter: "target", version: "tool 9.8.7" }] });
+
+/** A project whose rewrite is open. */
+export async function opened(files: Record<string, string> | string, to = "rust"): Promise<Place> {
+  const at = place(files);
+  const { exitCode, text } = await at.rewa("start", { to }, QUICK);
+  expect(exitCode, text).toBe(0);
+  return at;
 }
 
 /** What a writer does: puts the files of a package from a right port in place. */

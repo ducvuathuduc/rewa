@@ -37,13 +37,14 @@ export interface Found {
   status: "passed" | "built" | "differs";
   gate: PackageGateResult;
   unchecked: Uncalled[];
-  /** Places without a body. While there are some, a failed check is no failed try. */
+  /** Places that nobody has finished. While there are some, a failed check is no failed try. */
   unwritten: StubHit[];
   compiles: boolean;
 }
 
 export async function check(ctx: CommandContext, r: Rewrite, args: { package?: string; approve?: boolean }, line: ProgressLine): Promise<Answer> {
-  const p = packageOf(r, args.package ?? "");
+  if (args.package === undefined) throw new CliStop(2, `name a package, for example ${checkCommand(ctx, r, r.plan.packages[0]!)}, or check the whole port: ${command(ctx, r.root, "check --all --approve")}`);
+  const p = packageOf(r, args.package);
   const began = new Date().toISOString();
   const missing = planned(r, p).filter((f) => !existsSync(join(r.port, f)));
   if (missing.length > 0) throw new CliStop(3, `${p.id} is not written yet: ${few(missing.map((f) => here(ctx, r, posix.join(r.plan.out, f))))} ${missing.length === 1 ? "is" : "are"} missing. What to write: ${briefCommand(ctx, r, p)}`);
@@ -136,16 +137,25 @@ export function filesNamed(r: Rewrite, output: string, files: ReadonlyMap<string
   return [...new Set(said.map((w) => w.replace(/^[./]+/, "")))].filter((f) => code.has(posix.extname(f)) && files.has(f));
 }
 
-/** Output in which the paths of the copy are those of the port, as `place` calls it. */
+/**
+ * Output in which the paths of the copy are those of the port, as `place` calls it: nobody should repair the copy.
+ * A compiler may name a file from the folder it runs in, or a folder above by its short Windows name.
+ */
 export function plainPaths(output: string, copy: string, place: string): string {
-  const path = copy.split(/[\\/]+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(String.raw`[\\/]+`);
-  return output.replace(new RegExp(String.raw`(?:file:/+|[\\/]{2}\?[\\/])?${path}(?:[\\/]+([^\s:"'()]*))?`, process.platform === "win32" ? "gi" : "g"), (_, rest?: string) => (rest === undefined ? place || "." : posix.join(place, rest.replaceAll("\\", "/"))));
+  const parts = copy.split(/[\\/]+/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // The whole path, or its end: `.rewa/rewrite/stage/1/port` at least.
+  const ends = parts.slice(0, -4).map((_, i) => parts.slice(i).join(String.raw`[\\/]+`)).join("|");
+  const before = String.raw`(?:file:/+|[\\/]{2}\?[\\/])?(?:[A-Za-z]:)?(?:[^\s:"'()<>|?*,;=[\]]{0,300}[\\/])?`;
+  return output.replace(new RegExp(String.raw`${before}(?:${ends})(?:[\\/]+([^\s:"'()]*)|(?![\w-]))`, process.platform === "win32" ? "gi" : "g"), (_, rest?: string) => (rest === undefined ? place || "." : posix.join(place, rest.replaceAll("\\", "/"))));
 }
 export function readableOutput(ctx: CommandContext, r: Rewrite, stage: Stage, output: string): string {
   const out = here(ctx, r, r.plan.out);
   // Most compilers name a file from the folder they run in.
   return plainPaths(output, stage.port, out).replace(/(?<![\w./\\:@-])[\w.-]+(?:[\\/]+[\w.-]+)*\.\w+(?=[:(\s]|$)/gm, (file) => (existsSync(join(stage.port, file)) ? posix.join(out, file.replaceAll("\\", "/")) : file));
 }
+
+/** Whether a function failed only because it, or one that it calls, has no body yet. */
+const answersNothing = (u: GateRow): boolean => u.examples !== undefined && u.examples.length > 0 && u.examples.every((e) => /not ?(?:yet )?implemented|unimplemented/i.test(e.port));
 
 /** What the results say about the package. */
 export function judge(r: Rewrite, p: PlannedPackage, state: State, gate: PackageGateResult, declared: readonly Declared[], holes: StubHit[], unknown: string | undefined, compiles: boolean): Found {
@@ -158,9 +168,9 @@ export function judge(r: Rewrite, p: PlannedPackage, state: State, gate: Package
   ];
   // The bodies of a circle are written side by side: one that calls an empty body of another can only wait for it.
   const others = r.plan.packages.filter((q) => q !== p && q.part === "code" && !/^(?:passed|built)$/.test(state[q.id]!.status) && q.uses.some((u) => p.uses.includes(u) && r.plan.packages.some((o) => o.id === u && o.part === "outline")));
-  const waits = (u: GateRow): boolean => others.length > 0 && holes.length === 0 && u.examples !== undefined && u.examples.length > 0 && u.examples.every((e) => /not (?:yet )?implemented|not written/i.test(e.port));
-  const rows = gate.units.filter((u) => u.verdict === "parity" || !waits(u));
-  for (const u of gate.units) if (!rows.includes(u)) unchecked.push({ name: u.api, reason: `it calls a function that has no body yet. Check ${p.id} again when ${few(others.map((q) => q.id))} ${others.length === 1 ? "is" : "are"} done` });
+  // A place of its own that has no body is named by its line, so nothing more is said about the functions that need it.
+  const rows = gate.units.filter((u) => u.verdict === "parity" || !(holes.length > 0 || others.length > 0) || !answersNothing(u));
+  if (holes.length === 0) for (const u of gate.units) if (!rows.includes(u)) unchecked.push({ name: u.api, reason: `it calls a function that has no body yet. Check ${p.id} again when ${few(others.map((q) => q.id))} ${others.length === 1 ? "is" : "are"} done` });
   const failed = rows.some((u) => u.verdict !== "parity") || !compiles || gate.reason !== undefined || holes.length > 0;
   return { status: failed ? "differs" : rows.length > 0 ? "passed" : "built", gate: { ...gate, units: rows, notChecked: [] }, unchecked, unwritten: holes, compiles };
 }
@@ -235,7 +245,7 @@ const without = (left: readonly string[], p: PlannedPackage): string[] => (left.
 /** What the last check found, in a few words. */
 function shortly(f: Found, failing: readonly GateRow[]): string {
   if (!f.compiles) return "does not build";
-  if (f.unwritten.length > 0) return `${count(f.unwritten.length, "place")} without a body`;
+  if (f.unwritten.length > 0) return count(f.unwritten.length, "unfinished place");
   return failing.length > 0 ? `${failing.length} of ${count(f.gate.units.length, "function")} ${failing.length === 1 ? "differs" : "differ"}` : (f.gate.reason ?? "cannot be checked").split("\n")[0]!;
 }
 
@@ -262,12 +272,12 @@ function passed(p: PlannedPackage, f: Found, facts: GateFacts): string[] {
 
 function failure(f: Found, facts: GateFacts, report: string | undefined, next: string, more: readonly string[]): string {
   const { units } = f.gate;
-  const holes = f.unwritten.map((h) => `${fromHere(facts.cwd, join(facts.portDir, h.file))}:${h.line}`);
+  const holes = f.unwritten.map((h) => `${fromHere(facts.cwd, join(facts.portDir, h.file))}:${h.line} (${h.marker})`);
   const match = f.compiles && f.gate.reason === undefined && units.every((u) => u.verdict === "parity");
   // The gate has a next step of its own, which does not know how many checks failed before.
   const said = match ? (units.length === 0 ? "" : `${paint("good", "✓")} ${count(units.length, "function matches", "functions match")} already: ${few(units.map((u) => u.api), 12)}`) : gateText(f.gate, facts, paint).split("\nNext: ")[0]!.trimEnd();
   return paragraphs(
-    holes.length === 0 ? [] : [`${paint("bad", "✗")} ${count(holes.length, "place has", "places have")} no body yet: ${few(holes, 12)}`],
+    holes.length === 0 ? [] : [`${paint("bad", "✗")} ${count(holes.length, "place is", "places are")} not finished: ${few(holes, 12)}`],
     said === "" ? [] : [said],
     more,
     [`Next: ${next}`, ...(report === undefined || match ? [] : [paint("dim", f.compiles ? `Every differing call: ${report}/report.md` : `All of the output: ${report}/build.txt`)])],
@@ -277,7 +287,7 @@ function failure(f: Found, facts: GateFacts, report: string | undefined, next: s
 /** What the writer does after a failed check. The more of them there were, the bigger the step. */
 function nextRepair(ctx: CommandContext, r: Rewrite, p: PlannedPackage, f: Found, failing: readonly GateRow[], s: PackageState, facts: GateFacts): string {
   const where = failing.length > 0 ? few(failing.map((u) => u.api), 4) : "the part with these errors";
-  if (f.unwritten.length > 0) return `write ${f.unwritten.length === 1 ? "it" : "them"}${failing.length > 0 ? `, repair ${where}` : ""}, then ${facts.again}`;
+  if (f.unwritten.length > 0) return `finish ${f.unwritten.length === 1 ? "it" : "them"}${failing.length > 0 ? `, repair ${where}` : ""}, then ${facts.again}`;
   if (s.tries >= GIVE_UP) return `${count(s.tries, "check")} failed. Block the package and stop, so that others go on: ${command(ctx, r.root, `block ${p.id} --why "<what is in the way>"`)}`;
   if (s.tries >= WRITE_ANEW) return `write ${where} again from the original instead of repairing ${failing.length > 1 ? "them" : "it"}, then ${facts.again}`;
   const install = !f.compiles && r.plan.to === "typescript" && !existsSync(join(r.port, "node_modules")) && existsSync(join(r.port, "package.json")) ? `run \`npm install\` in ${here(ctx, r, r.plan.out)} if it was not run yet, ` : "";

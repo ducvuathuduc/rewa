@@ -10,7 +10,8 @@ import (
 
 // Cents rounds to two digits after the point, halves up.
 func Cents(amount float64) float64 {
-	hundred := amount * 100
+	// Without float64 a computer with an ARM processor joins this product and the subtraction below into one step.
+	hundred := float64(amount * 100)
 	down := math.Floor(hundred)
 	whole := down
 	if hundred-down >= 0.5 {

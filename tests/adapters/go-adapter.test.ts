@@ -194,6 +194,22 @@ describe("Go Target_Adapter against a built port", () => {
     }
   }, 180_000);
 
+  it("calls the only package of a module when it lies in a folder, as after the first part of a rewrite", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rewa-go-first-"));
+    mkdirSync(join(dir, "money"));
+    writeFileSync(join(dir, "go.mod"), "module shop\n\ngo 1.23\n");
+    writeFileSync(join(dir, "money", "round.go"), "package money\n\nfunc Double(n int) int { return 2 * n }\n");
+    const real = createGoTargetAdapter({ errorMap, goBin: findGo(), keyValues: () => [] });
+    try {
+      const r = await real.build(dir);
+      expect(r.exitCode, r.output).toBe(0);
+      expect(await real.runCase(dir, { ...sig("double", 1), unit: { file: "money/round.ts", symbol: "double" } }, { origin: "real", args: [int(4)] }, env)).toEqual(returns(int(8)));
+    } finally {
+      real.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 180_000);
+
   it("reads which files Go compiles on this computer", () => {
     const plain = "package p\n";
     expect([buildsHere("a_test_plan9.go", plain), buildsHere("a_wasm.go", plain), buildsHere("linux.go", plain), buildsHere("a_b.go", plain)]).toEqual([false, false, true, true]);

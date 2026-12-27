@@ -37,7 +37,7 @@ export async function rewriteTool(args: RewriteArgs, ctx: CommandContext): Promi
     answer = await run(args, ctx, line, (found) => (dir = found));
   } catch (error) {
     if (!(error instanceof CliStop)) throw error;
-    answer = { exitCode: error.exitCode, text: `rewa rewrite ${args.action}: ${error.message}\n`, json: { error: error.message } };
+    answer = { exitCode: error.exitCode, text: `${ctx.product.cliName} rewrite ${args.action}: ${error.message}\n`, json: { error: error.message } };
   } finally {
     line.end();
   }
@@ -49,7 +49,7 @@ export async function rewriteTool(args: RewriteArgs, ctx: CommandContext): Promi
 
 async function run(args: RewriteArgs, ctx: CommandContext, line: ProgressLine, opened: (dir: string) => void): Promise<Answer> {
   if (args.action === "start") return start(ctx, args as StartArgs, line);
-  const r = openRewrite(ctx.cwd, args.repo);
+  const r = openRewrite(ctx.cwd, args.repo, ctx.product.cliName);
   opened(r.dir);
   switch (args.action) {
     case "next":

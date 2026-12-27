@@ -431,7 +431,7 @@ export function resolveGoSymbol(symbol: string, functions: Iterable<string>): st
   return hits.length === 1 ? hits[0] : undefined;
 }
 
-/** The same for a port of several packages; two functions of one name are told apart by file and folder. Returns the problem as text when none or several fit. */
+/** The same for a port with a package in a folder; two functions of one name are told apart by file and folder. Returns the problem as text when none or several fit. */
 function inPackages(functions: ReadonlyMap<string, string>, unit: UnitRef): string {
   const all = [...functions].map(([symbol, file]) => ({ symbol, file, name: symbol.split(".").at(-1)!, owner: posix.basename(posix.dirname(file)), params: [] }));
   const hit = matchFunction(all, unit, 0, "Go");
@@ -507,7 +507,8 @@ export interface GoTargetAdapter extends TargetAdapter {
 interface BuiltPort {
   dir: string;
   exe: string;
-  packages: number;
+  /** A package lies in a folder, so the names of its functions begin with that folder. */
+  folders: boolean;
   functions: Map<string, string>;
 }
 
@@ -529,7 +530,7 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
     const portDir = resolve(portDirIn);
     const port = built.get(portDir);
     if (port === undefined) return { reason: `the Go port in ${portDir} is not built` };
-    const symbol = port.packages > 1 ? inPackages(port.functions, signature.unit) : resolveGoSymbol(signature.unit.symbol, port.functions.keys());
+    const symbol = port.folders ? inPackages(port.functions, signature.unit) : resolveGoSymbol(signature.unit.symbol, port.functions.keys());
     if (symbol === undefined) return { reason: `the Go port has no exported function for ${signature.unit.symbol}` };
     if (!port.functions.has(symbol)) return { reason: symbol };
     return { cmd: { command: port.exe, args: [], cwd: port.dir }, signature: { ...signature, unit: { file: port.functions.get(symbol)!, symbol } } };
@@ -591,7 +592,7 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
         removeTempDir(dir);
         return { exitCode: result.exitCode === 0 ? 1 : result.exitCode, output: lastLines(result.output, BUILD_LOG_LINES) };
       }
-      built.set(portDir, { dir, exe, packages: scan.packages.length, functions: scan.functions });
+      built.set(portDir, { dir, exe, folders: scan.packages.some((p) => p.dir !== ""), functions: scan.functions });
       return result;
     },
 

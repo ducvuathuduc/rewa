@@ -96,7 +96,7 @@ describe("the state of a rewrite", () => {
   it("names the nearest package for a wrong one", () => {
     expect(packageOf(open(), "cart").id).toBe("cart");
     expect(() => packageOf(open(), "carts")).toThrow('this rewrite has no package "carts". Did you mean cart?');
-    expect(() => packageOf(open(), "something")).toThrow('"rewa rewrite status --json" lists all of them.');
+    expect(() => packageOf(open(), "something")).toThrow('"rewrite status --json" lists all of them.');
   });
 
   it("adds the functions that a later command found", () => {

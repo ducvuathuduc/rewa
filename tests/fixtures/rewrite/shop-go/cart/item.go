@@ -39,5 +39,5 @@ func ParseItem(line string) (Item, error) {
 
 // LineTotal is the price of one line.
 func LineTotal(item Item) float64 {
-	return item.Price * item.Count * (1 - Discount(item.Count))
+	return float64(item.Price * item.Count * (1 - Discount(item.Count)))
 }

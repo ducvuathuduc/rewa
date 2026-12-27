@@ -221,7 +221,7 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
     checks.length === 0 ? [] : [
       `At the end REWA compares the finished program with the original.${missing.length === 0 ? "" : " Write the missing files and record the original now, before anybody changes it:"}`,
       ...checks.map(({ part, kind, file, exists }) => `  ${part.name} (${part.kind}): ${kind === undefined ? "REWA has no check for it, so try it by hand" : `${file} is ${exists ? "there" : "missing"}`}`),
-      ...missing.filter((c, i) => missing.findIndex((x) => x.kind === c.kind) === i).flatMap((c) => howToWrite(r, c.kind!, c.file!).map((l) => `  ${l}`)),
+      ...missing.filter((c, i) => missing.findIndex((x) => x.kind === c.kind) === i).flatMap((c) => howToWrite(ctx, r, c.kind!, c.file!).map((l) => `  ${l}`)),
     ],
     [...(f.created.length === 0 ? [] : [`Created: ${f.created.map((c) => here(ctx, r, c)).join(", ")}`]), ...(first === undefined ? [] : [first])],
     next,

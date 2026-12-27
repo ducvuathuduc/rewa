@@ -196,7 +196,7 @@ async function checkParts(ctx: CommandContext, r: Rewrite, line: ProgressLine): 
     line.say(`Comparing the finished program: ${file} ...`);
     const run = checks[kind];
     if (run === undefined) {
-      out.push({ ...base, decision: "incomplete", reason: `not checked: run "rewa ${kind} check --config ${file}"` });
+      out.push({ ...base, decision: "incomplete", reason: `not checked: run "${ctx.product.cliName} ${kind} check --config ${file}"` });
       continue;
     }
     try {
@@ -261,7 +261,7 @@ const failing = (f: Found): GateRow[] => f.gate.units.filter((u) => u.verdict !=
 function wrong(f: Found): string {
   if (!f.compiles) return "does not build";
   const bad = failing(f);
-  const said = [...(bad.length === 0 ? [] : [`${few(bad.map((u) => u.api), 6)} ${bad.length === 1 ? "differs" : "differ"}`]), ...(f.unwritten.length === 0 ? [] : [`${count(f.unwritten.length, "place")} without a body`])];
+  const said = [...(bad.length === 0 ? [] : [`${few(bad.map((u) => u.api), 6)} ${bad.length === 1 ? "differs" : "differ"}`]), ...(f.unwritten.length === 0 ? [] : [count(f.unwritten.length, "unfinished place")])];
   return said.length > 0 ? said.join(", ") : (f.gate.reason ?? "cannot be checked").split("\n")[0]!;
 }
 
@@ -297,7 +297,7 @@ function whatNext(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum): string {
   const failed = w.parts.find((x) => x.decision === "failed");
   if (failed !== undefined) return `repair what ${failed.name} shows${failed.reportFile === undefined ? "" : ` (${fromHere(ctx.cwd, failed.reportFile)})`}, then ${again}`;
   const missing = w.parts.find((x) => x.missing === true);
-  if (missing !== undefined) return `write ${howToWrite(r, missing.kind!, missing.file!).join("\n  ")}\n  Then ${again}`;
+  if (missing !== undefined) return `write ${howToWrite(ctx, r, missing.kind!, missing.file!).join("\n  ")}\n  Then ${again}`;
   const open = w.parts.find((x) => x.decision === "incomplete" && x.kind !== undefined);
   if (open !== undefined) return `solve what ${open.name} says, then ${again}`;
   return s.decision === "passed" ? "the port is ready. Tell the user what was compared, and what was not" : "nothing is left to repair. Tell the user what was not compared, and try that by hand";

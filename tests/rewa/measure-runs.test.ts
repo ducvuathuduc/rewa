@@ -156,11 +156,11 @@ createServer((q, s) => {
 
 describe("a server", () => {
   const measured = (name: string, port: string): Promise<MeasureResult> => {
-    put(`${name}/server.mjs`, SERVER(30));
+    put(`${name}/server.mjs`, SERVER(80));
     put(`${name}/port.mjs`, port);
     put(`${name}/requests.jsonl`, '{"name":"hello","path":"/hello"}\n{"name":"send","method":"POST","path":"/hello","json":{"a":1}}\n');
     const side = (file: string) => ({ run: ["node", file], env: { PORT: "{port}" } });
-    return measure(put(`${name}/rewa.http.json`, { schema: "rewa.http/1", source: side("server.mjs"), candidate: side("port.mjs"), fresh: [], requests: "requests.jsonl" }), { runs: 5, load: { warmUp: 100, window: 150 } });
+    return measure(put(`${name}/rewa.http.json`, { schema: "rewa.http/1", source: side("server.mjs"), candidate: side("port.mjs"), fresh: [], requests: "requests.jsonl" }), { runs: 5, load: { warmUp: 100, window: 400 } });
   };
 
   it("is measured with requests per second over one and over 32 connections", async () => {
@@ -171,7 +171,7 @@ describe("a server", () => {
     expect(said(r)).toMatchObject({ requests: "better", rate1: "better", half1: "better" });
     // With 32 connections at one time a small computer is the limit for both sides.
     expect(["better", "same"]).toContain(said(r).rate32);
-    expect(r.metrics.find((m) => m.id === "rate1")!.original.median).toBeLessThan(40);
+    expect(r.metrics.find((m) => m.id === "rate1")!.original.median).toBeLessThan(15);
   });
 
   it("fails a port that is right one by one and wrong under load", async () => {

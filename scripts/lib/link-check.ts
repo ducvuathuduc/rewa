@@ -364,6 +364,8 @@ function isTracked(path: string, tracked: Set<string>, trackedList: string[]): b
 // ---------------------------------------------------------------------------
 // External URLs
 
+const NO_ANSWER = /^(?:timed out|network error)/;
+
 /**
  * null when `url` ends at HTTP 200 within `timeoutMs` after at most
  * `maxRedirects` redirects; otherwise the reason it failed.
@@ -384,7 +386,7 @@ export async function checkExternalUrl(
     }, timeoutMs);
   });
 
-  const headers = { "user-agent": "inferathon-migration-agent-link-check" };
+  const headers = { "user-agent": "link-check" };
   const request = async (target: string, method: "HEAD" | "GET"): Promise<FetchResponseLike> => {
     const res = await doFetch(target, { method, redirect: "manual", signal: controller.signal, headers });
     await res.body?.cancel().catch(() => undefined);
@@ -506,9 +508,12 @@ export async function checkLinks(files: readonly string[], opts: LinkCheckOption
 
   if (external.length > 0) {
     const unique = [...new Set(external.map((e) => e.url))];
-    const reasons = await mapLimited(unique, opts.concurrency ?? DEFAULT_CONCURRENCY, (u) =>
-      checkExternalUrl(u, { fetch: opts.fetch, timeoutMs: opts.timeoutMs, maxRedirects: opts.maxRedirects }),
-    );
+    const check = (u: string): Promise<string | null> => checkExternalUrl(u, { fetch: opts.fetch, timeoutMs: opts.timeoutMs, maxRedirects: opts.maxRedirects });
+    // One slow or lost answer says nothing about the link: ask those once more.
+    const reasons = await mapLimited(unique, opts.concurrency ?? DEFAULT_CONCURRENCY, async (u) => {
+      const reason = await check(u);
+      return reason !== null && NO_ANSWER.test(reason) ? check(u) : reason;
+    });
     const byUrl = new Map(unique.map((u, i) => [u, reasons[i]]));
     for (const e of external) {
       const reason = byUrl.get(e.url);

@@ -219,4 +219,17 @@ describe("checkExternalUrl", () => {
     const fail: FetchLike = () => Promise.reject(new Error("getaddrinfo ENOTFOUND"));
     expect(await checkExternalUrl("https://x.invalid/", { fetch: fail })).toBe("network error: getaddrinfo ENOTFOUND");
   });
+
+  it("asks once more after a lost answer, and not after an answer that says no", async () => {
+    const asked: string[] = [];
+    const fetch: FetchLike = (url) => {
+      asked.push(url);
+      if (url === "https://gone.example/") return Promise.resolve(res(404));
+      return asked.filter((u) => u === url).length === 1 ? Promise.reject(new Error("socket hang up")) : Promise.resolve(res(200));
+    };
+    const readFile = (): string => "[a](https://slow.example/) [b](https://gone.example/)\n";
+    const r = await checkLinks(["x.md"], { fetch, readFile, trackedFiles: ["x.md"] });
+    expect(r.problems.map((p) => `${p.link} ${p.reason}`)).toEqual(["https://gone.example/ HTTP 404"]);
+    expect(asked.sort()).toEqual(["https://gone.example/", "https://slow.example/", "https://slow.example/"]);
+  });
 });

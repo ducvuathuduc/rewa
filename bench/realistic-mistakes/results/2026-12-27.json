@@ -1,0 +1,937 @@
+{
+ "schema": "rewa.bench.realistic/1",
+ "version": "0.3.0-beta.2",
+ "wrong": {
+  "ports": 54,
+  "stopped": 54,
+  "passed": 0,
+  "notDecided": 0
+ },
+ "right": {
+  "ports": 18,
+  "passed": 18,
+  "refused": 0,
+  "notDecided": 0
+ },
+ "medianSeconds": 8.3,
+ "rows": [
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "error-text",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.7,
+   "example": {
+    "call": "parseDuration(\"\")",
+    "original": "throws SyntaxError: \"empty duration\"",
+    "port": "throws SyntaxError: \"bad duration: \""
+   }
+  },
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "int32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.6,
+   "example": {
+    "call": "parseDuration(\"88d\")",
+    "original": "returns 7603200000",
+    "port": "returns -986734592"
+   }
+  },
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "m-before-ms",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 6.8,
+   "example": {
+    "call": "parseDuration(\"0ms\")",
+    "original": "returns 0",
+    "port": "throws SyntaxError: \"bad duration: 0ms\""
+   }
+  },
+  {
+   "target": "go",
+   "id": "js-duration",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 6.8
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "empty-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.4,
+   "example": {
+    "call": "applyPatch({\"name\": \"ΑΣ\", \"email\": null, \"age\": null}, {\"age\": 0})",
+    "original": "returns {\"age\": 0, \"email\": null, \"name\": \"ΑΣ\"}",
+    "port": "returns {\"name\": \"ΑΣ\", \"email\": null, \"age\": null}"
+   }
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "missing-clears",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.2,
+   "example": {
+    "call": "applyPatch({\"name\": \"Ann\", \"email\": null, \"age\": 3}, {})",
+    "original": "returns {\"age\": 3, \"email\": null, \"name\": \"Ann\"}",
+    "port": "returns {\"name\": \"Ann\", \"email\": null, \"age\": null}"
+   }
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "null-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.9,
+   "example": {
+    "call": "applyPatch({\"name\": \"age\", \"email\": null, \"age\": -0}, {\"age\": null})",
+    "original": "returns {\"age\": null, \"email\": null, \"name\": \"age\"}",
+    "port": "returns {\"name\": \"age\", \"email\": null, \"age\": -0}"
+   }
+  },
+  {
+   "target": "go",
+   "id": "js-patch",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 7.8
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "last-pay",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 6.6,
+   "example": {
+    "call": "split_bill(2, 3)",
+    "original": "returns [1, 1, 0]",
+    "port": "returns [0, 1, 1]"
+   }
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 6.3
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "truncated",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 6.4,
+   "example": {
+    "call": "split_bill(-5, 3)",
+    "original": "returns [-1, -2, -2]",
+    "port": "returns [-1, -1, -1]"
+   }
+  },
+  {
+   "target": "go",
+   "id": "py-split",
+   "port": "zero-people",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 6.3,
+   "example": {
+    "call": "split_bill(5, 0)",
+    "original": "throws ValueError: \"people must be between 1 and 50\"",
+    "port": "returns []"
+   }
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "bytes",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8,
+   "example": {
+    "call": "wrap_text(\"﻿ab﻿ab\", 10)",
+    "original": "returns [\"﻿ab ﻿ab\"]",
+    "port": "returns [\"﻿ab\", \"﻿ab\"]"
+   }
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "one-short",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.6,
+   "example": {
+    "call": "wrap_text(\"naïve 😀 café\", 7)",
+    "original": "returns [\"naïve 😀\", \"café\"]",
+    "port": "returns [\"naïve\", \"😀 café\"]"
+   }
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 9.5
+  },
+  {
+   "target": "go",
+   "id": "py-wrap",
+   "port": "width-zero",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 6.5,
+   "example": {
+    "call": "wrap_text(\"\", 0)",
+    "original": "throws ValueError: \"width must be at least 1\"",
+    "port": "returns []"
+   }
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "half-away",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7,
+   "example": {
+    "call": "orderTotal([{\"price\": 2, \"quantity\": 0.5}], -2.5)",
+    "original": "returns -1",
+    "port": "returns -2"
+   }
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "int32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.6,
+   "example": {
+    "call": "orderTotal([{\"price\": 0, \"quantity\": 3, \"discount\": NaN}], 3)",
+    "original": "returns NaN",
+    "port": "returns 0"
+   }
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.7,
+   "example": {
+    "call": "orderTotal([{\"price\": -32, \"quantity\": -32}], undefined)",
+    "original": "returns 1229",
+    "port": "returns 1024"
+   }
+  },
+  {
+   "target": "go",
+   "id": "ts-order",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 7.9
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "map-order",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 53.4,
+   "example": {
+    "call": "salesByProduct([{\"product\": \"book\", \"amount\": 12}, {\"product\": \"pen\", \"amount\": 3}, {\"product\": \"book\", \"amount\": 8}]) after 0 other calls in the same process",
+    "original": "returns [{\"product\": \"book\", \"count\": 2, \"total\": 20}, {\"product\": \"pen\", \"count\": 1, \"total\": 3}]",
+    "port": "returns [{\"product\": \"pen\", \"count\": 1, \"total\": 3}, {\"product\": \"book\", \"count\": 2, \"total\": 20}]"
+   }
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "no-trim",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 10.4,
+   "example": {
+    "call": "salesByProduct([{\"product\": \"﻿ab\", \"amount\": 1}])",
+    "original": "returns [{\"count\": 1, \"product\": \"ab\", \"total\": 1}]",
+    "port": "returns [{\"product\": \"﻿ab\", \"count\": 1, \"total\": 1}]"
+   }
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 17.7
+  },
+  {
+   "target": "go",
+   "id": "ts-sales",
+   "port": "whole-amounts",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 13.1,
+   "example": {
+    "call": "salesByProduct([{\"product\": \"\", \"amount\": 0.5}])",
+    "original": "returns [{\"count\": 1, \"product\": \"\", \"total\": 0.5}]",
+    "port": "returns [{\"product\": \"\", \"count\": 1, \"total\": 0}]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "columns-sorted",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.8,
+   "example": {
+    "call": "toCsv([{}], [\"42\", \"\"])",
+    "original": "returns \"42,\\n,\"",
+    "port": "returns \",42\\n,\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "line-break",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.7,
+   "example": {
+    "call": "toCsv([], [\"\\n\", \"\\\"\"])",
+    "original": "returns \"\\\"\\n\\\",\\\"\\\"\\\"\\\"\"",
+    "port": "returns \"\\n,\\\"\\\"\\\"\\\"\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "quote-once",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.8,
+   "example": {
+    "call": "toCsv([], [\"\\\"\\\"\"])",
+    "original": "returns \"\\\"\\\"\\\"\\\"\\\"\\\"\"",
+    "port": "returns \"\\\"\\\"\\\"\\\"\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-csv",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 10.7
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "error-text",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.5,
+   "example": {
+    "call": "parseDuration(\"\")",
+    "original": "throws SyntaxError: \"empty duration\"",
+    "port": "throws SyntaxError: \"bad duration: \""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "m-before-ms",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.5,
+   "example": {
+    "call": "parseDuration(\"0ms\")",
+    "original": "returns 0",
+    "port": "throws SyntaxError: \"bad duration: 0ms\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 7.5
+  },
+  {
+   "target": "rust",
+   "id": "js-duration",
+   "port": "u32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.2,
+   "example": {
+    "call": "parseDuration(\"88d\")",
+    "original": "returns 7603200000",
+    "port": "returns 3308232704"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "empty-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.8,
+   "example": {
+    "call": "applyPatch({\"name\": \"ΑΣ\", \"email\": null, \"age\": null}, {\"age\": 0})",
+    "original": "returns {\"age\": 0, \"email\": null, \"name\": \"ΑΣ\"}",
+    "port": "returns {\"name\": \"ΑΣ\", \"email\": null, \"age\": null}"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "missing-clears",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.7,
+   "example": {
+    "call": "applyPatch({\"name\": \"Ann\", \"email\": null, \"age\": 3}, {})",
+    "original": "returns {\"age\": 3, \"email\": null, \"name\": \"Ann\"}",
+    "port": "returns {\"name\": \"Ann\", \"email\": null, \"age\": null}"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "null-stays",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.6,
+   "example": {
+    "call": "applyPatch({\"name\": \"age\", \"email\": null, \"age\": -0}, {\"age\": null})",
+    "original": "returns {\"age\": null, \"email\": null, \"name\": \"age\"}",
+    "port": "returns {\"name\": \"age\", \"email\": null, \"age\": -0}"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-patch",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 9.1
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.9,
+   "example": {
+    "call": "slugify(\"a\" repeated 10,000 times, undefined)",
+    "original": "returns \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"",
+    "port": "returns \"a\" repeated 10,000 times"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 7.9
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "separator-at-end",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.6,
+   "example": {
+    "call": "slugify(\"a-b\", {\"separator\": \"_\", \"maxLength\": 2})",
+    "original": "returns \"a\"",
+    "port": "returns \"a_\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "js-slug",
+   "port": "unicode-letters",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.7,
+   "example": {
+    "call": "slugify(\"̽🦹מ\", {})",
+    "original": "returns \"\"",
+    "port": "returns \"מ\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "last-pay",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8,
+   "example": {
+    "call": "split_bill(2, 3)",
+    "original": "returns [1, 1, 0]",
+    "port": "returns [0, 1, 1]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 8.2
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "truncated",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.3,
+   "example": {
+    "call": "split_bill(-5, 3)",
+    "original": "returns [-1, -2, -2]",
+    "port": "returns [-1, -1, -1]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-split",
+   "port": "zero-people",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.2,
+   "example": {
+    "call": "split_bill(5, 0)",
+    "original": "throws ValueError: \"people must be between 1 and 50\"",
+    "port": "returns []"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "limit-first",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.6,
+   "example": {
+    "call": "top_customers([{\"customer\": \"ann\", \"amount\": 5}, {\"customer\": \"bob\", \"amount\": 9}, {\"customer\": \"cid\", \"amount\": 7}], 2)",
+    "original": "returns [\"bob\", \"cid\"]",
+    "port": "returns [\"bob\", \"ann\"]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "negative-limit",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.3,
+   "example": {
+    "call": "top_customers([{\"customer\": \"Zט\", \"amount\": -3990934179542157}, {\"customer\": \"丳qןȨ̻O謔mỘ\", \"amount\": -3990934179542157}], -1)",
+    "original": "returns [\"Zט\"]",
+    "port": "returns []"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 9.1
+  },
+  {
+   "target": "rust",
+   "id": "py-top",
+   "port": "ties-by-name",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.9,
+   "example": {
+    "call": "top_customers([{\"customer\": \"2x\", \"amount\": 10}, {\"customer\": \"\", \"amount\": 10}], undefined)",
+    "original": "returns [\"2x\", \"\"]",
+    "port": "returns [\"\", \"2x\"]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "calendar-year",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.1,
+   "example": {
+    "call": "iso_week(\"2024-12-30\")",
+    "original": "returns \"2025-W01\"",
+    "port": "returns \"2024-W01\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "february-30",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.1,
+   "example": {
+    "call": "iso_week(\"2023-02-30\")",
+    "original": "throws ValueError: \"not a date: 2023-02-30\"",
+    "port": "returns \"2023-W09\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "one-digit",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.2,
+   "example": {
+    "call": "iso_week(\"2023-02-02\")",
+    "original": "returns \"2023-W05\"",
+    "port": "returns \"2023-W5\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-week",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 9.2
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "bytes",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.5,
+   "example": {
+    "call": "wrap_text(\"﻿ab﻿ab\", 10)",
+    "original": "returns [\"﻿ab ﻿ab\"]",
+    "port": "returns [\"﻿ab\", \"﻿ab\"]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "one-short",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9.2,
+   "example": {
+    "call": "wrap_text(\"naïve 😀 café\", 7)",
+    "original": "returns [\"naïve 😀\", \"café\"]",
+    "port": "returns [\"naïve\", \"😀 café\"]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 9.3
+  },
+  {
+   "target": "rust",
+   "id": "py-wrap",
+   "port": "width-zero",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9,
+   "example": {
+    "call": "wrap_text(\"\", 0)",
+    "original": "throws ValueError: \"width must be at least 1\"",
+    "port": "returns []"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "bytes",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.7,
+   "example": {
+    "call": "initials(\"ß\")",
+    "original": "returns \"SS\"",
+    "port": "throws panic: \"end byte index 1 is not a char boundary; it is inside 'ß' (bytes 0..2 of string) at src/lib.rs:15\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.7,
+   "example": {
+    "call": "initials(\"\")",
+    "original": "returns \"?\"",
+    "port": "returns \"\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 8.2
+  },
+  {
+   "target": "rust",
+   "id": "ts-initials",
+   "port": "second-word",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 7.9,
+   "example": {
+    "call": "initials(\"a b c\")",
+    "original": "returns \"AC\"",
+    "port": "returns \"AB\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "century",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.7,
+   "example": {
+    "call": "addMonths(\"1900-01-31\", 1)",
+    "original": "returns \"1900-02-28\"",
+    "port": "returns \"1900-02-29\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 9.4
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "roll-over",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9,
+   "example": {
+    "call": "addMonths(\"2023-12-31\", 2)",
+    "original": "returns \"2024-02-29\"",
+    "port": "returns \"2024-03-02\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-months",
+   "port": "year-back",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 8.5,
+   "example": {
+    "call": "addMonths(\"2024-03-15\", -3)",
+    "original": "returns \"2023-12-15\"",
+    "port": "returns \"2024-12-15\""
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "half-away",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9.2,
+   "example": {
+    "call": "orderTotal([{\"price\": 2, \"quantity\": 0.5}], -2.5)",
+    "original": "returns -1",
+    "port": "returns -2"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "i32",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9.7,
+   "example": {
+    "call": "orderTotal([{\"price\": 0, \"quantity\": 3, \"discount\": NaN}], 3)",
+    "original": "returns NaN",
+    "port": "returns 0"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "no-default",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9.9,
+   "example": {
+    "call": "orderTotal([{\"price\": -32, \"quantity\": -32}], undefined)",
+    "original": "returns 1229",
+    "port": "returns 1024"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-order",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 10.4
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "no-trim",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9.9,
+   "example": {
+    "call": "salesByProduct([{\"product\": \"﻿ab\", \"amount\": 1}])",
+    "original": "returns [{\"count\": 1, \"product\": \"ab\", \"total\": 1}]",
+    "port": "returns [{\"product\": \"﻿ab\", \"count\": 1, \"total\": 1}]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "right",
+   "right": true,
+   "said": "passed",
+   "ok": true,
+   "seconds": 10.2
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "sorted",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9.4,
+   "example": {
+    "call": "salesByProduct([{\"product\": \"pen\", \"amount\": 10}, {\"product\": \"book\", \"amount\": 12.5}])",
+    "original": "returns [{\"count\": 1, \"product\": \"pen\", \"total\": 10}, {\"count\": 1, \"product\": \"book\", \"total\": 12.5}]",
+    "port": "returns [{\"product\": \"book\", \"count\": 1, \"total\": 12.5}, {\"product\": \"pen\", \"count\": 1, \"total\": 10}]"
+   }
+  },
+  {
+   "target": "rust",
+   "id": "ts-sales",
+   "port": "whole-amounts",
+   "right": false,
+   "said": "failed",
+   "ok": true,
+   "seconds": 9.5,
+   "example": {
+    "call": "salesByProduct([{\"product\": \"\", \"amount\": 0.5}])",
+    "original": "returns [{\"count\": 1, \"product\": \"\", \"total\": 0.5}]",
+    "port": "returns [{\"product\": \"\", \"count\": 1, \"total\": 0}]"
+   }
+  }
+ ]
+}

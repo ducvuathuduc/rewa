@@ -18,15 +18,13 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="../../" aria-label="REWA docs home">
-      <img class="brand-logo" src="../../assets/rewa.png" width="40" height="40" alt="">
-      <span class="rw-name">REWA</span>
+    <a class="brand" href="../../" aria-label="REWA, overview">
+      <img class="brand-logo" src="../../assets/rewa.png" width="36" height="36" alt="">
+      <svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg>
       <span class="brand-tag">Docs</span>
     </a>
     <div class="top-actions">
-      <a class="icon-btn github" href="https://github.com/ducvuathuduc/twinport" aria-label="REWA on GitHub">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.3.8-1.6-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0C17.3 4.8 18.3 5 18.3 5c.7 1.7.3 3 .1 3.3.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.5 5.8.5.4.9 1.1.9 2.2v3.3c0 .4.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></svg>
-      </a>
+      <a class="top-link" href="https://github.com/ducvuathuduc/twinport">GitHub</a>
       <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
         <svg class="icon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#search"></use></svg>
       </button>
@@ -37,13 +35,6 @@
     </div>
   </div>
 </header>
-
-<div class="page">
-  <main id="main" class="main">
-    <h1>Limits</h1>
-    <p class="lede">What a pass means, what is never compared and what to know before you let REWA run code.</p>
-    <div class="prose">
-<p>REWA checks by running tests. A pass means that no difference was found on the inputs it tried. It is not a proof.</p>
 <details class="toc-mobile">
 <summary>On this page</summary>
 <ul class="toc-list">
@@ -54,6 +45,12 @@
 <li class="toc-h2"><a href="#tested-on">Tested on</a></li>
 </ul>
 </details>
+<div class="page">
+  <main id="main" class="main">
+    <h1>Limits</h1>
+    <p class="lede">What a pass means, what is never compared and what to know before you let REWA run code.</p>
+    <div class="prose">
+<p>REWA checks by running tests. A pass means that no difference was found on the inputs it tried. It is not a proof.</p>
 <h2 id="never-compared">Never compared</h2>
 <ul>
 <li>The order of entries in a map.</li>
@@ -135,16 +132,6 @@
             </ul>
           </details>
     </nav>
-  <nav class="docs-toc" aria-label="On this page">
-<p class="toc-title">On this page</p>
-<ul class="toc-list">
-<li class="toc-h2"><a href="#never-compared">Never compared</a></li>
-<li class="toc-h2"><a href="#listed-as-not-checked">Listed as not checked</a></li>
-<li class="toc-h2"><a href="#can-still-be-missed">Can still be missed</a></li>
-<li class="toc-h2"><a href="#it-runs-your-code">It runs your code</a></li>
-<li class="toc-h2"><a href="#tested-on">Tested on</a></li>
-</ul>
-  </nav>
   </aside>
 </div>
 
@@ -210,8 +197,8 @@
 <footer class="site-footer">
   <div class="site-footer-inner">
     <div class="footer-brand">
-      <a class="brand" href="../../"><img class="brand-logo" src="../../assets/rewa.png" alt="" width="40" height="40"><span class="rw-name">REWA</span></a>
-      <p>Rewrite Anything</p>
+      <a class="brand" href="../../" aria-label="REWA, overview"><img class="brand-logo" src="../../assets/rewa.png" alt="REWA" width="36" height="36"><svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg></a>
+      <p>Rewrite Anything. Your agent writes the new code, REWA checks that it behaves like the old one.</p>
     </div>
     <div class="footer-col">
       <h2>Docs</h2>
@@ -240,8 +227,8 @@
     </div>
   </div>
   <div class="site-footer-bar">
-    <p>REWA docs, open source under the MIT license.</p>
-    <a href="#top">Top</a>
+    <p>Free and open source under the MIT license.</p>
+    <a href="#top">Back to top</a>
   </div>
 </footer>
 <p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>

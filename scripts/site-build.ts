@@ -15,6 +15,9 @@
  *    state) is left unchanged.
  * 2. Single values. Every `<span data-ev="ID">value</span><!--@ID-->` gets the
  *    `number` of the index entry ID as its value.
+ * 3. The list of pages. What stands between `<!--site:nav-->` and `<!--/site:nav-->`,
+ *    and between `<!--site:toc-->` and `<!--/site:toc-->`, is written from DOC_PAGES
+ *    and from the H2 headings of the page.
  *
  * Fails with exit 1 and writes nothing on: missing or duplicated region markers,
  * an anchor with no index entry, an anchor whose printed value differs from its
@@ -26,9 +29,8 @@
  * `title:` optional when the page has an H1, `summary:` required, at most 160
  * characters) is rendered with `site/templates/docs.html`: a sidebar navigation
  * of all pages (grouped as in NAV_GROUPS) marking the current one, with
- * that page's H2 and H3 headings nested under it, a `nav.docs-toc` copy of the
- * same headings, and a collapsed "On this page" `<details>` above the first H2 that the
- * stylesheet hides at 1024 px and wider. `llms.txt` is `site/templates/llms.md`
+ * that page's H2 and H3 headings nested under it, and a collapsed "On this page"
+ * `<details>` under the bar that the stylesheet hides above 1024 px. `llms.txt` is `site/templates/llms.md`
  * (what a coding agent needs first) followed by each built page once, with its
  * absolute URL and summary. Evidence_Index anchors in the sources are
  * checked like the homepage's. A missing docs-src folder only prints a message;
@@ -201,7 +203,7 @@ export function buildSite(html: string, entries: EvidenceEntry[], abTableMd: str
 
   const starts = html.split(RESULTS_START).length - 1;
   const ends = html.split(RESULTS_END).length - 1;
-  let out = html;
+  let out = homeNav(html);
   if (TWINPORT_HOME.test(html)) {
     if (starts !== 0 || ends !== 0) problems.push("markers: REWA cannot show legacy AB results");
   } else if (starts !== 1 || ends !== 1 || html.indexOf(RESULTS_START) > html.indexOf(RESULTS_END)) {
@@ -341,22 +343,23 @@ export const NAV_GROUPS: ReadonlyArray<{ label: string | null; slugs: readonly s
   { label: "Results", slugs: ["benchmark", "limits"] },
 ];
 
-function navItem(slug: string, current: string, toc: Heading[]): string {
-  const p = DOC_PAGES.find((d) => d.slug === slug)!;
-  if (p.slug !== current) return `            <li><a href="../${p.slug}/">${escHtml(p.nav)}</a></li>`;
+/** One entry of the list; the headings of the current page nest under it. */
+function navItem(href: string, label: string, current: boolean, toc: Heading[]): string {
+  if (!current) return `            <li><a href="${href}">${escHtml(label)}</a></li>`;
   const nested = toc.length
     ? `\n              <ul class="nav-toc">\n${toc.map((h) => `                <li class="toc-h${h.level}"><a href="#${h.id}">${h.text}</a></li>`).join("\n")}\n              </ul>\n            `
     : "";
-  return `            <li><a href="../${p.slug}/" aria-current="page">${escHtml(p.nav)}</a>${nested}</li>`;
+  return `            <li><a href="${href}" aria-current="page">${escHtml(label)}</a>${nested}</li>`;
 }
 
-/** Right sidebar: Homepage link, pages and groups; the current page's H2 and H3 nest under it. */
-function navHtml(current: string, toc: Heading[] = []): string {
+/** Right sidebar: Homepage link, pages and groups. `current` is null on the Homepage. */
+function navHtml(current: string | null, toc: Heading[] = []): string {
   const out: string[] = [];
+  const base = current === null ? "docs/" : "../";
   for (const g of NAV_GROUPS) {
-    const items = g.slugs.map((s) => navItem(s, current, toc));
+    const items = g.slugs.map((s) => navItem(`${base}${s}/`, DOC_PAGES.find((d) => d.slug === s)!.nav, s === current, toc));
     if (g.label === null) {
-      out.push('          <ul class="nav-list">', '            <li><a href="../../">Overview</a></li>', ...items, "          </ul>");
+      out.push('          <ul class="nav-list">', navItem(current === null ? "./" : "../../", "Overview", current === null, toc), ...items, "          </ul>");
     } else {
       out.push(
         '          <details class="nav-group" open>',
@@ -393,14 +396,15 @@ function pagerHtml(slug: string, summaries: ReadonlyMap<string, string> = new Ma
   return `    <nav class="pager" aria-label="Previous and next page">\n${links.join("\n")}\n    </nav>`;
 }
 
-/** Puts the collapsed "On this page" control right above the first H2 (or the first TOC heading). */
-export function insertMobileToc(html: string, toc: Heading[]): string {
-  if (toc.length === 0) return html;
-  const first = toc.find((h) => h.level === 2) ?? toc[0]!;
-  const tag = `<h${first.level} id="${first.id}">`;
-  const at = html.indexOf(tag);
-  const details = `<details class="toc-mobile">\n<summary>On this page</summary>\n${tocList(toc)}\n</details>\n`;
-  return at < 0 ? details + html : html.slice(0, at) + details + html.slice(at);
+/** The collapsed "On this page" control for narrow screens. */
+const mobileToc = (toc: Heading[]): string => (toc.length === 0 ? "" : `<details class="toc-mobile">\n<summary>On this page</summary>\n${tocList(toc)}\n</details>`);
+
+/** Writes the lists of pages and headings into the Homepage; a page without the markers stays as it is. */
+function homeNav(html: string): string {
+  const toc = [...html.matchAll(/<h2 id="([^"]+)">([^<]+)<\/h2>/g)].map((m): Heading => ({ level: 2, id: m[1]!, text: m[2]! }));
+  const fill = (page: string, name: string, body: string): string =>
+    page.replace(new RegExp(`(<!--site:${name}-->)[\\s\\S]*?(<!--/site:${name}-->)`, "g"), (_, open: string, close: string) => `${open}\n${body}\n${close}`);
+  return fill(fill(html, "nav", navHtml(null, toc)), "toc", mobileToc(toc));
 }
 
 /** Replaces each `{{key}}`; throws on a key the template lacks or an unknown key it has. */
@@ -503,9 +507,6 @@ export function buildDocs(
     problems.push(...anchorProblems(page.slug, src.markdown, opts.entries));
 
     const url = pageUrl(opts.baseUrl, page.slug);
-    const toc = r.toc.length
-      ? `  <nav class="docs-toc" aria-label="On this page">\n<p class="toc-title">On this page</p>\n${tocList(r.toc)}\n  </nav>`
-      : '  <nav class="docs-toc" aria-label="On this page"></nav>';
     let html: string;
     try {
       html = fillTemplate(template, {
@@ -514,9 +515,9 @@ export function buildDocs(
         canonical: escHtml(url),
         root: "../../",
         nav: navHtml(page.slug, r.toc),
-        content: insertMobileToc(body, r.toc),
+        content: body,
         pager: pagerHtml(page.slug, summaries),
-        toc,
+        toc: mobileToc(r.toc),
       });
     } catch (e) {
       problems.push(`docs: ${(e as Error).message}`);

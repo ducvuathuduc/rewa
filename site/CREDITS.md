@@ -9,8 +9,9 @@ The site check reads it, so add a row whenever you add such a file.
 | --- | --- | --- | --- | --- |
 | `fonts/inter-latin-var.woff2` | Inter 4.1, variable (`wght` 100 to 900, `opsz` 14 to 32) | The Inter Project Authors (Rasmus Andersson) | SIL Open Font License 1.1, text in `fonts/LICENSE-Inter.txt` | https://github.com/rsms/inter/releases/tag/v4.1, file `web/InterVariable.woff2` |
 | `fonts/jetbrains-mono-latin-var.woff2` | JetBrains Mono 2.304, variable (`wght` 100 to 800) | The JetBrains Mono Project Authors | SIL Open Font License 1.1, text in `fonts/LICENSE-JetBrainsMono.txt` | https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304, file `fonts/variable/JetBrainsMono[wght].ttf` |
+| `fonts/jetbrains-mono-terminal-var.woff2` | JetBrains Mono 2.304, variable (`wght` 100 to 800), the signs a terminal draws that the file above leaves out | The JetBrains Mono Project Authors | SIL Open Font License 1.1, text in `fonts/LICENSE-JetBrainsMono.txt` | the same file |
 
-Both files are subsets made with fontTools `pyftsubset` (Basic Latin, Latin-1 and common punctuation; JetBrains Mono also keeps box-drawing characters).
+All three files are subsets made with fontTools (Basic Latin, Latin-1 and common punctuation; JetBrains Mono also keeps box-drawing characters).
 Neither licence declares a Reserved Font Name, so the subsets keep the family names.
 Each licence file ships next to its font, as OFL 1.1 condition 2 requires.
 
@@ -22,7 +23,7 @@ Each licence file ships next to its font, as OFL 1.1 condition 2 requires.
 | `assets/logo-light.svg` | REWA logo for light backgrounds | REWA project | MIT, see `LICENSE` |
 | `assets/wordmark-dark.svg` | "REWA" pixel wordmark for dark backgrounds | REWA project | MIT, see `LICENSE` |
 | `assets/wordmark-light.svg` | "REWA" pixel wordmark for light backgrounds | REWA project | MIT, see `LICENSE` |
-| `assets/icons.svg` | Pixel icon sprite: sun, moon, menu, close, copy, search, check | REWA project | MIT, see `LICENSE` |
+| `assets/icons.svg` | Pixel icons (sun, moon, menu, close, copy, search, check, boxes, team, same, swap, bolt, code, plug, lock) and the REWA word mark | REWA project | MIT, see `LICENSE` |
 | `assets/mark.svg` | Earlier project mark, used as the old favicon | REWA project | MIT, see `LICENSE` |
 | `assets/header-dark.svg` | Earlier README header art, dark | REWA project | MIT, see `LICENSE` |
 | `assets/header-light.svg` | Earlier README header art, light | REWA project | MIT, see `LICENSE` |

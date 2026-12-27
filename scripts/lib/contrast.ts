@@ -9,7 +9,8 @@
  *   line (or the end of the comment). Each cell has the form
  *   `<fg-token> [#hex] on <bg-token> [#hex] <ratio>`; the left column is the dark
  *   theme and the right column, starting at the "Light" header, is the light theme.
- *   The rows under the "Large text, controls and focus" line use the 3:1 threshold.
+ *   The rows under the "Secondary text and links" line need 4.5:1 in both themes, and
+ *   those under the "Large text, controls and focus" line 3:1.
  * - `checkContrast` recomputes every declared pair from the token values with the
  *   WCAG 2.2 relative luminance formula (the hex and ratio written in the comment
  *   are documentation; the tokens decide) and fails a pair below its threshold:
@@ -29,8 +30,8 @@ export interface DeclaredPair {
   theme: Theme;
   fg: string;
   bg: string;
-  /** "body" uses 7:1 (dark) or 4.5:1 (light); "large" uses 3:1. */
-  kind: "body" | "large";
+  /** "body" uses 7:1 (dark) or 4.5:1 (light); "secondary" uses 4.5:1; "large" uses 3:1. */
+  kind: "body" | "secondary" | "large";
   /** Ratio written in the comment, for information only. */
   declared: number;
   /** 1-based line in the stylesheet. */
@@ -48,8 +49,8 @@ export interface ContrastResult {
 }
 
 export const THRESHOLDS: Record<Theme, Record<DeclaredPair["kind"], number>> = {
-  dark: { body: 7, large: 3 },
-  light: { body: 4.5, large: 3 },
+  dark: { body: 7, secondary: 4.5, large: 3 },
+  light: { body: 4.5, secondary: 4.5, large: 3 },
 };
 
 /** Parses `#rgb` or `#rrggbb` (case-insensitive); anything else returns null. */
@@ -118,6 +119,10 @@ export function parseDeclaredPairs(css: string): DeclaredPair[] {
     if (/\*\//.test(l) || /Logo and wordmark/i.test(l)) break;
     if (lightCol < 0 && /\bDark\b/.test(l) && /\bLight\b/.test(l)) {
       lightCol = l.search(/\bLight\b/);
+      continue;
+    }
+    if (/Secondary text and links/i.test(l)) {
+      kind = "secondary";
       continue;
     }
     if (/Large text|controls and focus/i.test(l)) {

@@ -1,11 +1,18 @@
 {
+  "languages": {
+    "from": "rewa pairs",
+    "originals": 12,
+    "ports": 11
+  },
   "languageMatrix": {
     "from": "bench/language-matrix/results/2026-12-27.json",
     "pairs": 110,
+    "cases": 583679,
     "right": {
       "passed": 110
     },
     "wrong": {
+      "passed": 0,
       "caught": 972,
       "functions": 981
     }

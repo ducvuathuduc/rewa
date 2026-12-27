@@ -2,6 +2,7 @@ import type * as ts from "typescript";
 import { compiler } from "../compiler.js";
 import { testCalls } from "../adapters/lang/test-rows.js";
 import { caseLetters, numberLiterals, stringLiterals } from "../adapters/lang/literals.js";
+import { cannotHold } from "../adapters/limits.js";
 import type { Said } from "../adapters/lang/near.js";
 import { conforms } from "../adapters/pairs/shared.js";
 import type { InputDictionary } from "../adapters/types.js";
@@ -340,7 +341,7 @@ function typedCalls(params: Param[], dictionary: InputDictionary, seed: number):
     return p.rest ? [maybe, maybe, maybe] : [p.optional ? maybe : p.form!];
   });
   const signature = { unit: { file: "", symbol: "" }, params: types.map((type, i) => ({ name: `arg${i}`, type })), returns: missing };
-  const { planned } = planCases(signature, { seed, caseBudget: RANDOM_CALLS, dictionary });
+  const { planned } = planCases(signature, { seed, caseBudget: RANDOM_CALLS, dictionary, cannotHold: cannotHold("typescript->go") });
   const calls = [...planned.filter((c) => c.kind !== "random"), ...planned.filter((c) => c.kind === "random")];
   return calls.flatMap(({ case: { args } }) => {
     let count = args.length;

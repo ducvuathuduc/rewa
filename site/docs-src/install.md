@@ -5,7 +5,7 @@ summary: One command adds the skill, the MCP server and the settings to the codi
 
 # Install
 
-You need [Node.js](https://nodejs.org/en/download) 22 or later. Open a terminal in your project and run:
+You need [Node.js](https://nodejs.org/en/download) 22<!--@rewa-npm-node--> or later. Open a terminal in your project and run:
 
 ```bash
 npx -y rewa-agents setup

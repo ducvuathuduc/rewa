@@ -64,6 +64,17 @@ describe("REWA homepage", () => {
     expect(result.html).not.toContain("legacy table");
   });
 
+  it("writes the list of pages and headings between the markers of the homepage", () => {
+    const html = '<!--site:toc--><!--/site:toc--><main data-twinport-home><h2 id="start">Start</h2></main><nav><!--site:nav-->old<!--/site:nav--></nav><nav><!--site:nav--><!--/site:nav--></nav>';
+    const r = buildSite(html, [], null);
+    expect(r.problems).toEqual([]);
+    expect(r.html).not.toContain("old");
+    for (const p of DOC_PAGES) expect(r.html.split(`<a href="docs/${p.slug}/">`)).toHaveLength(3);
+    expect(r.html.split('<a href="./" aria-current="page">Overview</a>')).toHaveLength(3);
+    expect(r.html.split('<a href="#start">Start</a>')).toHaveLength(4);
+    expect(buildSite(r.html, [], null).html).toBe(r.html);
+  });
+
   it("rejects legacy AB markers on the REWA homepage", () => {
     const result = buildSite(`<main data-twinport-home>${RESULTS_START}${RESULTS_END}</main>`, [], null);
     expect(result.problems).toHaveLength(1);
@@ -198,15 +209,15 @@ describe("buildDocs", () => {
     }
   });
 
-  it("puts a right TOC and a collapsed On this page control above the first H2", () => {
+  it("nests the headings under the current page and puts a collapsed On this page control under the bar", () => {
     const r = buildDocs(allPages(), TEMPLATE, opts);
     const html = r.pages[0]!.html;
-    const toc = /<nav class="docs-toc"[\s\S]*?<\/nav>/.exec(html)![0];
+    const toc = /<nav class="docs-nav"[\s\S]*?<\/nav>/.exec(html)![0];
     expect([...toc.matchAll(/href="#([^"]+)"/g)].map((m) => m[1])).toEqual(["overview", "details", "overview-1"]);
     expect(toc).toContain('<li class="toc-h3"><a href="#details">Details</a></li>');
     const details = html.indexOf('<details class="toc-mobile">');
-    expect(details).toBeGreaterThan(html.indexOf("<p>Intro text.</p>"));
-    expect(details).toBeLessThan(html.indexOf('<h2 id="overview">'));
+    expect(details).toBeGreaterThan(html.indexOf("</header>"));
+    expect(details).toBeLessThan(html.indexOf("<main "));
     expect(html).not.toMatch(/<details class="toc-mobile" open/);
     const mobile = /<details class="toc-mobile">[\s\S]*?<\/details>/.exec(html)![0];
     expect(mobile).toContain("<summary>On this page</summary>");

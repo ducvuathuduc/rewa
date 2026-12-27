@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>REWA · Check rewritten code against the original</title>
-<meta name="description" content="REWA runs a rewritten program and its original on the same inputs and shows every call that behaves differently. For coding agents, the command line and CI.">
+<title>REWA · Rewrite anything. Break nothing.</title>
+<meta name="description" content="REWA turns your coding agent into a rewrite team. Move a whole project to a faster language and keep the behavior your users know.">
 <link rel="canonical" href="https://preview.twinport.pages.dev/">
 <link rel="icon" href="assets/rewa-icon.png" type="image/png">
 <link rel="stylesheet" href="styles.css">
@@ -18,15 +18,13 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="./" aria-label="REWA docs home">
-      <img class="brand-logo" src="assets/rewa.png" width="40" height="40" alt="">
-      <span class="rw-name">REWA</span>
+    <a class="brand" href="./" aria-label="REWA, overview">
+      <img class="brand-logo" src="assets/rewa.png" width="36" height="36" alt="">
+      <svg class="wordmark" aria-hidden="true" focusable="false"><use href="assets/icons.svg#wordmark"></use></svg>
       <span class="brand-tag">Docs</span>
     </a>
     <div class="top-actions">
-      <a class="icon-btn github" href="https://github.com/ducvuathuduc/twinport" aria-label="REWA on GitHub">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.6.1.8-.3.8-.6v-2.3c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.7-1.3-1.7-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.3.8-1.6-2.6-.3-5.4-1.3-5.4-5.8 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.6.1-3.2 0 0 1-.3 3.3 1.2a11 11 0 0 1 6 0C17.3 4.8 18.3 5 18.3 5c.7 1.7.3 3 .1 3.3.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.5 5.8.5.4.9 1.1.9 2.2v3.3c0 .4.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></svg>
-      </a>
+      <a class="top-link" href="https://github.com/ducvuathuduc/twinport">GitHub</a>
       <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
         <svg class="icon" aria-hidden="true" focusable="false"><use href="assets/icons.svg#search"></use></svg>
       </button>
@@ -37,116 +35,159 @@
     </div>
   </div>
 </header>
+<!--site:toc-->
+<details class="toc-mobile">
+<summary>On this page</summary>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#start">Start</a></li>
+<li class="toc-h2"><a href="#features">Features</a></li>
+<li class="toc-h2"><a href="#results">Results</a></li>
+<li class="toc-h2"><a href="#how-it-works">How it works</a></li>
+<li class="toc-h2"><a href="#license">License</a></li>
+</ul>
+</details>
+<!--/site:toc-->
 
 <div class="page">
   <main id="main" class="main" data-twinport-home>
-    <h1>Check rewritten code against the original</h1>
-    <p class="lede">You or your coding agent rewrites code in another language. REWA runs both versions on the same inputs and shows every call that behaves differently.</p>
+    <h1>Rewrite anything. Break nothing.</h1>
+    <p class="lede">REWA turns your coding agent into a rewrite team. It moves a whole project to a faster language and checks that everything still works the way your users know it.</p>
     <div class="prose">
-      <div class="install"><code id="setup" data-command>npx -y rewa-agents setup</code><button class="copy" type="button" data-copy="setup" hidden>Copy</button></div>
-      <p class="install-note">Adds REWA to Claude Code, Codex, Cursor and other agents. Needs Node.js <span data-ev="rewa-npm-node">22</span><!--@rewa-npm-node--> or later. <a href="docs/install/">All agents</a></p>
-      <figure class="term">
-        <p class="term-cmd">rewa gate --port-dir rust-port --approve</p>
-        <pre><span class="t-bad">✗ 1 of 2 functions differs</span>   typescript -&gt; rust   570 cases   2.7 s
+      <div class="callout" role="note">
+        <p class="callout-title">Note</p>
+        <p>These pages are for you. Your coding agent has its own: <a href="llms.txt">llms.txt</a> and <a href="llms-full.txt">llms-full.txt</a>.</p>
+      </div>
+      <p>One command installs it. One sentence starts the work. REWA plans the rewrite, hands every part to an agent of its own, and runs old and new side by side until they agree.</p>
+      <!--screen-->
+      <figure class="screen">
+        <pre class="screen-wide" style="--cols:98"><span class="t-logo">  █▀▀▀▄ █▀▀▀▀ █     █ ▄▀▀▀▄      ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱     ╱╱╱      ╱╱╱
+  █▄▄▄▀ █▄▄▄  █  ▄  █ █▄▄▄█     ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱     ╱╱╱      ╱╱╱
+  █ ▀▄  █     █▄▀ ▀▄█ █   █    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱     ╱╱╱      ╱╱╱
+  ▀   ▀ ▀▀▀▀▀ ▀     ▀ ▀   ▀   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱     ╱╱╱      ╱╱╱
 
-<span class="t-bad">✗ cardTitle</span>   85 of 308 cases differ
-    cardTitle("Crème brûlée")   original returns "Crème brûlée", port returns "Crème brûlé…"
+  Rewrite in another language. Check that it behaves the same.                              0.3.0
+</span>
+  <span class="t-b">This folder </span><span class="t-line">────────────────────────────────   </span><span class="t-b">Ready on this computer </span><span class="t-line">─────────────────────────</span>
+  /home/you/json-server                          Go, Rust, JavaScript, TypeScript
+  JavaScript package, 42 files
 
-<span class="t-ok">✓ 1 matches:</span> joinTags
 
-<span class="t-dim">Next: fix cardTitle in rust-port/src/lib.rs, then run the same command again.
-Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json</span></pre>
-        <figcaption>Real output. The Rust port measured the title in bytes. An accented letter takes two bytes, so a short title looked too long.</figcaption>
+  <span class="t-line">╭─────────────────────────────────────────────────────────────────────────────────────────────╮</span>
+  <span class="t-line">│ </span><span class="t-pink">❯ </span>rewrite this in Rust                                                                      <span class="t-line">│</span>
+  <span class="t-line">╰─────────────────────────────────────────────────────────────────────────────────────────────╯</span>
+    <span class="t-pink">❯ /rewrite --to rust  </span>rewrite this project in Rust
+
+
+
+
+
+
+
+    ↑↓ <span class="t-dim">choose   </span>enter <span class="t-dim">run   </span>tab <span class="t-dim">complete   </span>esc <span class="t-dim">close</span></pre>
+        <pre class="screen-narrow" style="--cols:50"> <span class="t-pink t-b">REWA </span><span class="t-line">╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ </span><span class="t-dim">0.3.0</span>
+<span class="t-logo">
+ /home/you/json-server
+ JavaScript package, 42 files
+
+ Ready: Go, Rust, JavaScript, TypeScript
+
+ ╭──────────────────────────────────────────────╮</span>
+ <span class="t-line">│ </span><span class="t-pink">❯ </span>rewrite this in Rust                       <span class="t-line">│</span>
+ <span class="t-line">╰──────────────────────────────────────────────╯</span>
+   <span class="t-pink">❯ /rewrite --to rust  </span>rewrite this project in…
+
+
+
+
+
+
+
+
+
+   ↑↓ <span class="t-dim">choose   </span>enter <span class="t-dim">run   </span>tab <span class="t-dim">complete</span></pre>
       </figure>
+      <!--/screen-->
+      <h2 id="start">Start</h2>
+      <p>Install REWA once. It adds itself to every coding agent it finds on your computer.</p>
+      <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="setup" hidden>Copy</button></div><pre><code id="setup" data-command>npx -y rewa-agents setup</code></pre></div>
+      <p>Then open your project and tell your agent what you want:</p>
+      <div class="code-block"><div class="code-head"><span class="code-lang">prompt</span><button class="copy" type="button" data-copy="example-prompt" hidden>Copy</button></div><pre><code id="example-prompt">Use REWA to rewrite this project in Rust.</code></pre></div>
+      <p>That is all. Your original stays untouched, and the new version grows in its own folder. <a href="docs/getting-started/">Get started</a> or <a href="docs/install/">see every supported agent</a>.</p>
+      <h2 id="features">Features</h2>
+      <ul class="features">
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#boxes"></use></svg><div><h3>Whole projects</h3><p>REWA maps the project, splits it into parts and begins with the ones all others need.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#team"></use></svg><div><h3>A team of agents</h3><p>Each part gets an agent of its own, several at a time. Stop whenever you like: the work goes on where you left it.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#same"></use></svg><div><h3>Same behavior</h3><p>Old and new answer the same calls. When they disagree, the agent sees the exact call and repairs the cause.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#swap"></use></svg><div><h3>Front end and back end in step</h3><p>Real requests to the new server, real clicks on the new pages. Your interface stays the same.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#bolt"></use></svg><div><h3>Speed you can show</h3><p>One command measures time, throughput and memory of both versions, next to each other.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#code"></use></svg><div><h3>12<!--@rewa.languages.originals--> languages in, 11<!--@rewa.languages.ports--> out</h3><p>TypeScript, JavaScript, Python, Java, Kotlin, C#, PHP, Ruby, Rust, C++, Dart and Go.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#plug"></use></svg><div><h3>Works with your agent</h3><p>Claude Code, Codex, Cursor, Gemini CLI, OpenCode and more. Keep the tools you like.</p></div></li>
+        <li><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#lock"></use></svg><div><h3>Stays on your computer</h3><p>No account, no upload, no tracking. Your code is compared where it already is.</p></div></li>
+      </ul>
+      <h2 id="results">Results</h2>
+      <p>We gave REWA right and wrong rewrites in every language pair it supports. It knows which are which.</p>
+      <dl class="facts">
+        <div><dt>language pairs, each tested with a right and a wrong rewrite</dt><dd>110<!--@rewa.matrix.pairs--></dd></div>
+        <div><dt>right rewrites accepted, of 110<!--@rewa.matrix.pairs--></dt><dd>110<!--@rewa.matrix.right-passed--></dd></div>
+        <div><dt>planted mistakes found and named, of 981<!--@rewa.matrix.planted--></dt><dd>972<!--@rewa.matrix.caught--></dd></div>
+        <div><dt>wrong rewrites accepted</dt><dd>0<!--@rewa.matrix.wrong-passed--></dd></div>
+      </dl>
+      <p><a href="docs/benchmark/">See every result and how to repeat it</a></p>
       <h2 id="how-it-works">How it works</h2>
       <ol>
-        <li><strong>Plan.</strong> <code>rewa plan</code> prints what the port must declare and which calls in this source behave differently in the new language.</li>
-        <li><strong>Write.</strong> You or your agent writes the whole port in its own folder.</li>
-        <li><strong>Check.</strong> <code>rewa gate</code> calls every public function on both sides and lists each call that differs. Fix the cause and run it again.</li>
+        <li><strong>Plan.</strong> REWA reads the project and tells your agent what each part must offer, and which calls behave differently in the new language.</li>
+        <li><strong>Rewrite.</strong> Agents write the new version part by part, in a folder next to the original.</li>
+        <li><strong>Compare.</strong> REWA runs both versions on the same inputs. A part is done when the answers, the errors and the printed text are the same.</li>
+        <li><strong>Switch.</strong> When every part agrees, REWA compares the whole program, the server and the pages. Then you move over.</li>
       </ol>
-      <p>REWA compares returned values, thrown errors, changed arguments and printed text. The inputs come from the tests of the original, edge values, values in the source and random values.</p>
-      <p>With an agent, ask in your own words:</p>
-      <div class="code-block"><div class="code-head"><span class="code-lang">Prompt</span><button class="copy" type="button" data-copy="example-prompt" hidden>Copy</button></div><pre><code id="example-prompt">Port this package to Go with REWA. Put the port in go-port/ and leave the original unchanged. Tell me every function that was not checked.</code></pre></div>
-      <p><a href="docs/getting-started/">Get started</a> · <a href="docs/gate/">How to read the answer</a></p>
-      <h2 id="languages">Languages</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th scope="col">You want to</th><th scope="col">Supported</th></tr></thead>
-          <tbody>
-            <tr><td>Port from</td><td>TypeScript, JavaScript, Python, Java, Kotlin, C#, PHP, Ruby, Rust, C++, Dart, Go</td></tr>
-            <tr><td>Port to</td><td>TypeScript, Python, Java, Kotlin, C#, PHP, Ruby, Rust, C++, Dart, Go. Rattle is experimental</td></tr>
-            <tr><td>Compare whole programs</td><td>Any two languages, with <a href="docs/apps/"><code>rewa app</code></a></td></tr>
-            <tr><td>Compare web applications</td><td>In a browser, with <a href="docs/web/"><code>rewa web</code></a></td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>The compiler or runtime of both languages must be installed. <code>rewa doctor</code> says what is missing. <a href="docs/language-pairs/">Languages and pairs</a></p>
-      <h2 id="results">Results</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th scope="col">What was tested</th><th scope="col">Result</th><th scope="col">Limits</th></tr></thead>
-          <tbody>
-            <tr><td>Right and wrong ports in 110<!--@rewa.matrix.pairs--> language pairs</td><td>110<!--@rewa.matrix.right-passed--> of 110<!--@rewa.matrix.pairs--> right ports passed. 972<!--@rewa.matrix.caught--> of 981<!--@rewa.matrix.planted--> planted mistakes were named</td><td>Nine small functions, written by the authors of the tool. Windows only</td></tr>
-            <tr><td>85<!--@rewa.gate.items--> items collected while the tool was built</td><td>51<!--@rewa.gate.wrong-stopped--> of 53<!--@rewa.gate.wrong--> wrong ports were stopped. 29<!--@rewa.gate.right-passed--> of 29<!--@rewa.gate.right--> right ports passed</td><td>The tool was improved on these items</td></tr>
-            <tr><td>20<!--@rewa.mutants.total--> small changes to a Rust port of <code>compare-versions</code></td><td>19<!--@rewa.mutants.stopped--> were stopped</td><td>One package and one language pair</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>A pass means that no difference was found on the inputs that were tried. It is not a proof. <a href="docs/benchmark/">All results and how they were measured</a></p>
-      <h2 id="commands">Commands</h2>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
-          <tbody>
-            <tr><td><a href="docs/plan/"><code>rewa plan</code></a></td><td>Lists what the port must declare, before you write it</td></tr>
-            <tr><td><a href="docs/gate/"><code>rewa gate</code></a></td><td>Checks every public function of a port</td></tr>
-            <tr><td><a href="docs/apps/"><code>rewa app</code></a></td><td>Compares two command-line programs</td></tr>
-            <tr><td><a href="docs/web/"><code>rewa web</code></a></td><td>Compares two web applications in a browser</td></tr>
-            <tr><td><a href="docs/language-pairs/"><code>rewa pairs</code></a></td><td>Prints the language pairs</td></tr>
-            <tr><td><a href="docs/getting-started/#when-a-compiler-is-missing"><code>rewa doctor</code></a></td><td>Shows which compilers are ready here</td></tr>
-            <tr><td><a href="docs/mcp/"><code>rewa mcp</code></a></td><td>Offers the same checks to an agent over MCP</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <h2 id="not-checked">What it does not check</h2>
-      <ul>
-        <li>The order of map entries, what a function prints to stderr, files that a function writes, and speed.</li>
-        <li>Methods of a class whose constructor needs arguments. REWA lists them as not checked, and the result is incomplete.</li>
-        <li>Inputs that it did not try.</li>
-      </ul>
-      <p>REWA runs the original and the port on your computer. It is not a sandbox, so check only code you trust. <a href="docs/limits/">All limits</a></p>
-      <div class="callout" role="note">
-        <p class="callout-title">For coding agents</p>
-        <p>Read <a href="llms.txt">llms.txt</a>: the exact commands and the meaning of each answer. The <a href="llms-full.txt">full text</a> holds every page.</p>
-      </div>
+      <p>A pass means that no difference was found on everything REWA tried. <a href="docs/limits/">Know the limits</a> before you switch.</p>
+      <h2 id="license">License</h2>
+      <p>REWA is free and open source under the <a href="https://github.com/ducvuathuduc/twinport/blob/HEAD/LICENSE">MIT license</a>.</p>
     </div>
   </main>
 
   <aside class="side" aria-label="Site navigation">
     <nav class="docs-nav" aria-label="Docs pages">
+<!--site:nav-->
           <ul class="nav-list">
             <li><a href="./" aria-current="page">Overview</a>
-              <ul class="nav-toc"><li><a href="#how-it-works">How it works</a></li><li><a href="#languages">Languages</a></li><li><a href="#results">Results</a></li><li><a href="#commands">Commands</a></li><li><a href="#not-checked">What it does not check</a></li></ul>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#start">Start</a></li>
+                <li class="toc-h2"><a href="#features">Features</a></li>
+                <li class="toc-h2"><a href="#results">Results</a></li>
+                <li class="toc-h2"><a href="#how-it-works">How it works</a></li>
+                <li class="toc-h2"><a href="#license">License</a></li>
+              </ul>
             </li>
             <li><a href="docs/getting-started/">Getting started</a></li>
             <li><a href="docs/install/">Install</a></li>
           </ul>
-          <details class="nav-group" open><summary>Checks</summary><ul class="nav-list">
+          <details class="nav-group" open>
+            <summary>Checks</summary>
+            <ul class="nav-list">
             <li><a href="docs/gate/">Check a port</a></li>
             <li><a href="docs/plan/">Plan a port</a></li>
             <li><a href="docs/apps/">Programs in any language</a></li>
             <li><a href="docs/web/">Web applications</a></li>
-          </ul></details>
-          <details class="nav-group" open><summary>Reference</summary><ul class="nav-list">
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
             <li><a href="docs/language-pairs/">Languages and pairs</a></li>
             <li><a href="docs/mcp/">MCP server</a></li>
             <li><a href="docs/exit-codes/">Exit codes and CI</a></li>
             <li><a href="docs/upgrade/">Upgrade</a></li>
-          </ul></details>
-          <details class="nav-group" open><summary>Results</summary><ul class="nav-list">
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
             <li><a href="docs/benchmark/">Benchmarks</a></li>
             <li><a href="docs/limits/">Limits</a></li>
-          </ul></details>
+            </ul>
+          </details>
+<!--/site:nav-->
     </nav>
   </aside>
 </div>
@@ -159,29 +200,46 @@ Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json</span>
   </summary>
   <div class="menu-panel">
     <nav class="menu-nav" aria-label="Docs pages (menu)">
+<!--site:nav-->
           <ul class="nav-list">
             <li><a href="./" aria-current="page">Overview</a>
-              <ul class="nav-toc"><li><a href="#how-it-works">How it works</a></li><li><a href="#languages">Languages</a></li><li><a href="#results">Results</a></li><li><a href="#commands">Commands</a></li><li><a href="#not-checked">What it does not check</a></li></ul>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#start">Start</a></li>
+                <li class="toc-h2"><a href="#features">Features</a></li>
+                <li class="toc-h2"><a href="#results">Results</a></li>
+                <li class="toc-h2"><a href="#how-it-works">How it works</a></li>
+                <li class="toc-h2"><a href="#license">License</a></li>
+              </ul>
             </li>
             <li><a href="docs/getting-started/">Getting started</a></li>
             <li><a href="docs/install/">Install</a></li>
           </ul>
-          <details class="nav-group" open><summary>Checks</summary><ul class="nav-list">
+          <details class="nav-group" open>
+            <summary>Checks</summary>
+            <ul class="nav-list">
             <li><a href="docs/gate/">Check a port</a></li>
             <li><a href="docs/plan/">Plan a port</a></li>
             <li><a href="docs/apps/">Programs in any language</a></li>
             <li><a href="docs/web/">Web applications</a></li>
-          </ul></details>
-          <details class="nav-group" open><summary>Reference</summary><ul class="nav-list">
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
             <li><a href="docs/language-pairs/">Languages and pairs</a></li>
             <li><a href="docs/mcp/">MCP server</a></li>
             <li><a href="docs/exit-codes/">Exit codes and CI</a></li>
             <li><a href="docs/upgrade/">Upgrade</a></li>
-          </ul></details>
-          <details class="nav-group" open><summary>Results</summary><ul class="nav-list">
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
             <li><a href="docs/benchmark/">Benchmarks</a></li>
             <li><a href="docs/limits/">Limits</a></li>
-          </ul></details>
+            </ul>
+          </details>
+<!--/site:nav-->
     </nav>
   </div>
 </details>
@@ -198,8 +256,8 @@ Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json</span>
 <footer class="site-footer">
   <div class="site-footer-inner">
     <div class="footer-brand">
-      <a class="brand" href="./"><img class="brand-logo" src="assets/rewa.png" alt="" width="40" height="40"><span class="rw-name">REWA</span></a>
-      <p>Rewrite Anything</p>
+      <a class="brand" href="./" aria-label="REWA, overview"><img class="brand-logo" src="assets/rewa.png" alt="REWA" width="36" height="36"><svg class="wordmark" aria-hidden="true" focusable="false"><use href="assets/icons.svg#wordmark"></use></svg></a>
+      <p>Rewrite Anything. Your agent writes the new code, REWA checks that it behaves like the old one.</p>
     </div>
     <div class="footer-col">
       <h2>Docs</h2>
@@ -228,8 +286,8 @@ Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json</span>
     </div>
   </div>
   <div class="site-footer-bar">
-    <p>REWA docs, open source under the MIT license.</p>
-    <a href="#top">Top</a>
+    <p>Free and open source under the MIT license.</p>
+    <a href="#top">Back to top</a>
   </div>
 </footer>
 <p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>

@@ -36,6 +36,19 @@
     }, 2000);
   }
 
+  // Colour the program and the options of a shell command. The text stays the same.
+  Array.prototype.forEach.call(document.querySelectorAll("code.language-bash, code[data-command]"), function (code) {
+    var parts = code.textContent.split(/(^\s*[^\s#]+|\s--?[a-z][\w-]*)/m);
+    code.textContent = "";
+    parts.forEach(function (part) {
+      if (!/^\s*[^\s]+$/.test(part)) return code.appendChild(document.createTextNode(part));
+      var span = document.createElement("span");
+      span.className = /^\s-/.test(part) ? "tok-flag" : "tok-cmd";
+      span.textContent = part;
+      code.appendChild(span);
+    });
+  });
+
   var buttons = document.querySelectorAll("button[data-copy]");
   Array.prototype.forEach.call(buttons, function (btn) {
     var code = document.getElementById(btn.getAttribute("data-copy"));

@@ -84,7 +84,7 @@ https://preview.twinport.pages.dev/docs/install/
 
 # Install
 
-You need [Node.js](https://nodejs.org/en/download) 22 or later. Open a terminal in your project and run:
+You need [Node.js](https://nodejs.org/en/download) 22<!--@rewa-npm-node--> or later. Open a terminal in your project and run:
 
 ```bash
 npx -y rewa-agents setup
@@ -705,12 +705,12 @@ We wrote a sample library of nine functions by hand in each language. A second c
 
 | Measure | Result |
 | --- | ---: |
-| Language pairs | 110 |
-| Right ports that passed | 110 of 110 |
+| Language pairs | 110<!--@rewa.matrix.pairs--> |
+| Right ports that passed | 110<!--@rewa.matrix.right-passed--> of 110<!--@rewa.matrix.pairs--> |
 | Functions that matched in the right ports | 990 of 990 |
-| Wrong ports that passed | 0 |
-| Planted mistakes that were named | 972 of 981 |
-| Compared calls | 583,679 |
+| Wrong ports that passed | 0<!--@rewa.matrix.wrong-passed--> |
+| Planted mistakes that were named | 972<!--@rewa.matrix.caught--> of 981<!--@rewa.matrix.planted--> |
+| Compared calls | 583,679<!--@rewa.matrix.cases--> |
 | Median time for nine functions | 29.3 s |
 
 The runs used five checks at a time on a 20-core Windows laptop.
@@ -721,13 +721,13 @@ Folder: `bench/language-matrix`.
 
 ## Gate accuracy
 
-These 85 real items were collected while the tool was built. They include every wrong port that once passed.
+These 85<!--@rewa.gate.items--> real items were collected while the tool was built. They include every wrong port that once passed.
 
 | Measure | Result |
 | --- | ---: |
-| Wrong ports that were stopped | 51 of 53 |
+| Wrong ports that were stopped | 51<!--@rewa.gate.wrong-stopped--> of 53<!--@rewa.gate.wrong--> |
 | Wrong ports that passed | 0 |
-| Right ports that passed | 29 of 29 |
+| Right ports that passed | 29<!--@rewa.gate.right-passed--> of 29<!--@rewa.gate.right--> |
 | Right ports that were rejected | 0 |
 | Items without a decision | 2 |
 
@@ -737,7 +737,7 @@ Folder: `bench/gate-accuracy`.
 
 ## Small changes to a real port
 
-We made 20 small changes, one at a time, to a Rust port of the npm package `compare-versions`. The check stopped 19 of them.
+We made 20<!--@rewa.mutants.total--> small changes, one at a time, to a Rust port of the npm package `compare-versions`. The check stopped 19<!--@rewa.mutants.stopped--> of them.
 
 Limits: this is one package and one language pair.
 

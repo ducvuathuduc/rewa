@@ -46,7 +46,8 @@ function tape(ownHosts: string[] = []): { t: Tape; go(line: string, sent?: Sent,
     lines: () => t.requests().map(requestLine),
   };
 }
-const TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl";
+/** A made-up JSON web token: {"alg":"HS256"}, {"sub":"1"} and the word signature. */
+const TOKEN = ['{"alg":"HS256"}', '{"sub":"1"}', "signature"].map((part) => Buffer.from(part).toString("base64url")).join(".");
 
 describe("what an answer gave is named in later requests", () => {
   it("names a new id in paths, queries and bodies, each by the thing it belongs to", () => {

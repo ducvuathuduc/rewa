@@ -99,12 +99,14 @@ describe("Python Source_Adapter", () => {
     expect(h.cases).toEqual([
       { origin: "real", args: [int(1), int(2)] },
       { origin: "real", args: [int(-5), int(10)] },
+      // x = 3, then add(x, 1)
+      { origin: "real", args: [int(3), int(1)] },
       // add(a=1, b=2)
       { origin: "real", args: [int(1), int(2)] },
       { origin: "real", args: [int(0), int(0)] },
     ]);
-    // add(x, 1) and ops.add(2**3, 1).
-    expect(h.skipped).toBe(2);
+    // ops.add(2**3, 1).
+    expect(h.skipped).toBe(1);
     expect(h.files).toEqual(["tests/test_ops.py", "tests/test_unit.py"]);
 
     const greet = await py.readSignature(root, { file: OPS, symbol: "greet" });

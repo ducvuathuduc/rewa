@@ -17,14 +17,17 @@
 //     is listed in `inferred`;
 //   * the longest trailing run of optional parameters with no Canonical form
 //     (an `options?` object) is omitted: never passed, listed in `omitted`.
+//   A JavaScript function takes the types of a .d.ts file beside it, or of the
+//   "types" of its package, before anything that its code or its tests show.
 //   The Unit may be a named export (ESM or CommonJS `exports.x =`), a default
 //   export named after it (or an anonymous one), the target of CommonJS
 //   `module.exports = name`, or a top-level function the file does not export
 //   (only when the Unit names it; the run exposes it from the emitted copy).
 // - harvestRealInputs: calls to the Unit in test files (`*.test.*`, `*.spec.*`,
 //   `test.ts`, files under `test/`, `tests/`, `__tests__/`) whose arguments are
-//   all literals; any other call is counted as skipped. Calls through
-//   `require(...)` bindings and default imports are read too.
+//   all written out, in the call, in a table or in a file beside the test; any
+//   other call is counted as skipped. Calls through `require(...)` bindings and
+//   default imports are read too.
 // - runCase: the Unit's import closure is emitted to a temporary directory
 //   (relative specifiers are rewritten to the emitted files), then
 //   harness/node/runner.mjs runs the Case through runCaseInChild. ESM files
@@ -54,10 +57,10 @@ import { CANONICAL_TAGS, type Canonical, type CanonicalTag, entriesOf, floatText
 import { childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import { holdsFields } from "../../engine/fuzzer.js";
 import type { Case, CanonicalType, ObjectField, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
-import { OPEN, learned, needsLearning } from "./learn.js";
+import { OPEN, digestOf, fitted, kept, learned, needsLearning, orLeftOut } from "./learn.js";
 import { caseLetters, numberLiterals, stringsIn } from "./literals.js";
 import { saidOf } from "./near.js";
-import { testCalls } from "./test-rows.js";
+import { type OpenFile, type TestCall, testCalls } from "./test-rows.js";
 import type { BuildResult, CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 
 /** The Node runner harness, from `src/adapters/lang` or `dist/adapters/lang`. */
@@ -374,6 +377,8 @@ const growth = { levels: LEVELS, objects: 0 };
 let anyT: CanonicalType | undefined;
 /** What `any` stands for inside a type that was read from the use of an untyped value. */
 let anyInside: CanonicalType | undefined;
+/** The members of a union that REWA cannot pass, where the others are enough: `string | SemVer` is a text. */
+let withoutForm: string[] | undefined;
 /** Types that contain themselves, as far as they were followed. */
 const recursive = new WeakSet<ts.Type>();
 
@@ -525,9 +530,12 @@ function formOf(checker: ts.TypeChecker, type: ts.Type, where: string, depth: nu
         return [canonicalTypeOf(checker, m, where, depth + 1, below)];
       } catch (e) {
         if (e instanceof RecursiveType) return []; // the finite members of a tree type are enough
-        throw e;
+        if (withoutForm === undefined || !(e instanceof SignatureError)) throw e;
+        withoutForm.push(checker.typeToString(m));
+        return [];
       }
     });
+    if (members.length === 0 && withoutForm !== undefined && withoutForm.length > 0) fail("cannot be compared across languages");
     if (members.length === 0) throw new RecursiveType(`${where}: type ${checker.typeToString(type)} contains itself`);
     const all = unionOf(members);
     return all.t === "union" ? { ...all, ...selfOf(type) } : all;
@@ -603,6 +611,8 @@ function behind(checker: ts.TypeChecker, exported: ts.Symbol): ts.Symbol {
     }
     const d = declOf(sym);
     if (d === undefined) break;
+    // A whole file has nothing around it.
+    if (d.parent === undefined) break;
     const assigned = ts.isBinaryExpression(d.parent) && (d.parent.left as ts.Node) === d ? d.parent.right : ts.isPropertyAssignment(d) ? d.initializer : undefined;
     const value = assigned === undefined ? undefined : unwrap(assigned);
     const next = ts.isShorthandPropertyAssignment(d) ? checker.getShorthandAssignmentValueSymbol(d) : value !== undefined && ts.isIdentifier(value) ? checker.getSymbolAtLocation(value) : undefined;
@@ -620,7 +630,8 @@ export function offeredBy(checker: ts.TypeChecker, sf: ts.SourceFile): Offered[]
   const ts = compiler();
   const mod = checker.getSymbolAtLocation(sf) ?? (sf as { symbol?: ts.Symbol }).symbol;
   const out = new Map<string, Offered>();
-  if (mod === undefined) return [];
+  // A wrapper that only asks for `typeof exports` is no module to the compiler.
+  if (mod === undefined) return objectFunctions(checker, sf);
   const whole = mod.exports?.get(ts.InternalSymbolName.ExportEquals);
   const type = whole === undefined ? undefined : checker.getTypeOfSymbolAtLocation(behind(checker, whole), sf);
   for (const e of [...checker.getExportsOfModule(mod), ...(type === undefined || checker.isArrayLikeType(type) ? [] : type.getProperties())]) {
@@ -629,9 +640,64 @@ export function offeredBy(checker: ts.TypeChecker, sf: ts.SourceFile): Offered[]
     const sym = behind(checker, e);
     const decl = declOf(sym);
     // What a class has beside its instances belongs to the class.
-    if (decl !== undefined && !ts.isClassLike(decl.parent)) out.set(name, { name, sym, decl });
+    if (decl?.parent !== undefined && !ts.isClassLike(decl.parent)) out.set(name, { name, sym, decl });
   }
+  for (const o of objectFunctions(checker, sf)) if (!out.has(o.name)) out.set(o.name, o);
   return [...out.values()];
+}
+
+/** The function that a UMD wrapper calls to make the module: `(function (root, factory) { ... }(this, function () { ... }))`. */
+function factoryOf(sf: ts.SourceFile): ts.FunctionExpression | ts.ArrowFunction | undefined {
+  const ts = compiler();
+  for (const s of sf.statements) {
+    if (!ts.isExpressionStatement(s)) continue;
+    const e = unwrap(s.expression);
+    const call = ts.isPrefixUnaryExpression(e) ? unwrap(e.operand) : e;
+    if (!ts.isCallExpression(call) || !ts.isFunctionExpression(unwrap(call.expression)) || !/\bexports\b/.test(unwrap(call.expression).getText(sf))) continue;
+    const made = call.arguments.map(unwrap).find((a): a is ts.FunctionExpression | ts.ArrowFunction => ts.isFunctionExpression(a) || ts.isArrowFunction(a));
+    if (made !== undefined) return made;
+  }
+  return undefined;
+}
+
+/**
+ * The functions of the object that a file offers as a whole: `export default { parse }`, an object that gets them later
+ * by `engine.render = function ...`, and what the factory of a UMD wrapper returns or puts into `exports`.
+ */
+function objectFunctions(checker: ts.TypeChecker, sf: ts.SourceFile): Offered[] {
+  const ts = compiler();
+  const factory = factoryOf(sf);
+  const body = factory === undefined ? sf.statements : ts.isBlock(factory.body) ? factory.body.statements : undefined;
+  if (body === undefined) return [];
+  const [given] = factory?.parameters ?? [];
+  const back = [...body].reverse().find(ts.isReturnStatement)?.expression;
+  const standard = sf.statements.find((s): s is ts.ExportAssignment => ts.isExportAssignment(s));
+  const whole = factory === undefined ? (wholeValue(sf) ?? (standard === undefined ? undefined : unwrap(standard.expression))) : back === undefined ? given?.name : unwrap(back);
+  if (whole === undefined) return [];
+  const values = new Map<string, ts.Node>();
+  const fill = (o: ts.Expression | undefined): void => {
+    if (o === undefined || !ts.isObjectLiteralExpression(o)) return;
+    for (const p of o.properties) {
+      if (p.name === undefined || !(ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) continue;
+      if (ts.isMethodDeclaration(p)) values.set(p.name.text, p);
+      else if (ts.isPropertyAssignment(p)) values.set(p.name.text, unwrap(p.initializer));
+      else if (ts.isShorthandPropertyAssignment(p)) values.set(p.name.text, p);
+    }
+  };
+  if (ts.isIdentifier(whole)) {
+    for (const s of body) {
+      if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.name.text === whole.text && d.initializer !== undefined) fill(unwrap(d.initializer));
+      if (!ts.isExpressionStatement(s) || !ts.isBinaryExpression(s.expression)) continue;
+      const { left, operatorToken } = s.expression;
+      if (operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.expression) && left.expression.text === whole.text) values.set(left.name.text, lastAssigned(s.expression));
+    }
+  } else if (ts.isExpression(whole)) fill(whole);
+  return [...values].flatMap(([name, value]): Offered[] => {
+    const named = ts.isShorthandPropertyAssignment(value) ? checker.getShorthandAssignmentValueSymbol(value) : ts.isIdentifier(value) ? checker.getSymbolAtLocation(value) : (value as { symbol?: ts.Symbol }).symbol;
+    const sym = named === undefined ? undefined : behind(checker, named);
+    const decl = sym === undefined ? undefined : declOf(sym);
+    return sym === undefined || signatureDeclOf(decl) === undefined ? [] : [{ name, sym, decl: decl! }];
+  });
 }
 
 /** The value of `module.exports = value` or `export = value`: what the file is as a whole. */
@@ -825,6 +891,8 @@ export interface SignatureContext {
   evidence?: readonly Case[];
   /** The original may be called: a parameter that nothing declares is left open for learn.ts, which tries it out. */
   open?: true;
+  /** The JavaScript file whose types this file declares, and how that one offers the Unit. */
+  typesOf?: { file: string; access: UnitAccess };
 }
 
 /** The type that holds all the values, or undefined when they do not show one: only empty lists, for example, unless `empty` says what those hold. */
@@ -863,23 +931,21 @@ export function typeShown(values: readonly (Canonical | { t: "datetime" })[], em
   return types.length === 0 ? undefined : unionOf(types);
 }
 
-/** The Canonical types the evidence shows at each parameter position, when any value was seen. */
-function evidenceTypes(absFile: string, unit: UnitRef, access: UnitAccess, ctx: SignatureContext): Array<CanonicalType | undefined> {
-  const positions: Array<Array<Canonical | { t: "datetime" }>> = [];
-  const add = (args: readonly (Canonical | { t: "datetime" } | undefined)[]): void => {
-    args.forEach((v, i) => {
-      if (v !== undefined) (positions[i] ??= []).push(v);
-    });
-  };
-  for (const c of ctx.evidence ?? []) add(c.args);
-  if (ctx.repoRoot !== undefined) {
-    const root = resolve(ctx.repoRoot);
-    for (const file of walk(root)) {
-      if (!isTestPath(relative(root, file)) || resolve(file) === resolve(absFile)) continue;
-      for (const args of callArguments(file, readFileSync(file, "utf-8"), absFile, access)) add(args);
-    }
-  }
-  return positions.map((values) => typeShown(values));
+/** The arguments of every call that the tests of a checkout make, up to `count`; undefined where a value is not written out. */
+function callsInTests(root: string, absFile: string, access: UnitAccess, count: number): Shown[][] {
+  return walk(root)
+    .filter((file) => isTestPath(relative(root, file)) && resolve(file) !== resolve(absFile))
+    .flatMap((file) => callArguments(file, readFileSync(file, "utf-8"), absFile, access, count));
+}
+
+/** What the evidence shows of each of `count` parameters: the type of its values, and whether a call may leave it out. */
+function evidenceTypes(absFile: string, access: UnitAccess, ctx: SignatureContext, count: number): { type?: CanonicalType; leftOut: boolean }[] {
+  const calls: (readonly Shown[])[] = [...(ctx.evidence ?? []).map((c) => c.args), ...(ctx.repoRoot === undefined ? [] : callsInTests(resolve(ctx.repoRoot), absFile, access, count))];
+  return [...Array(count).keys()].map((i) => {
+    const values = calls.flatMap((args) => args[i] ?? []);
+    const type = typeShown(values.filter((v) => v.t !== "undefined"));
+    return { ...(type === undefined ? {} : { type }), leftOut: values.some((v) => v.t === "undefined") };
+  });
 }
 
 /** The names in `{ a = 1, b } = {}` that the type of the parameter lacks: the compiler leaves out b, which the empty object does not have. */
@@ -1048,15 +1114,17 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
     const anyUnknown: "any" | "unknown" | undefined = type.flags & ts.TypeFlags.Any ? "any" : type.flags & ts.TypeFlags.Unknown ? "unknown" : undefined;
     return { name, type, optional, anyUnknown, used, dropped: untypedJs && decl.initializer !== undefined ? droppedNames(checker, decl.name, type) : [] };
   });
-  const evidence = infos.some((i) => i.anyUnknown !== undefined || i.used) ? evidenceTypes(absFile, unit, access ?? { kind: "named", name: unit.symbol }, ctx) : [];
+  const evidence = infos.some((i) => i.anyUnknown !== undefined || i.used) ? evidenceTypes(ctx.typesOf?.file ?? absFile, ctx.typesOf?.access ?? access ?? { kind: "named", name: unit.symbol }, ctx, infos.length) : [];
   // What a member of an untyped value holds is a number or a text.
   const loose = JS_FILE.test(sf.fileName);
 
+  const leftForms: string[] = [];
   const computed = infos.map((p, i) => {
     let canonical: CanonicalType | undefined;
     let failure: SignatureError | undefined;
-    if (p.anyUnknown !== undefined || (p.used && evidence[i] !== undefined)) {
-      const shown = evidence[i];
+    withoutForm = ctx.typesOf === undefined ? undefined : [];
+    const shown = evidence[i]?.type;
+    if (p.anyUnknown !== undefined || (p.used && shown !== undefined)) {
       if (shown !== undefined) canonical = shown;
       else if (ctx.open === true) canonical = OPEN;
       else failure = new SignatureError(`${where}: nothing in the code or its tests shows what ${p.name} is; give it a type${JS_FILE.test(absFile) ? " with a JSDoc @param comment" : ""}`);
@@ -1075,9 +1143,13 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
         anyInside = undefined;
       }
     }
+    leftForms.push(...(withoutForm ?? []).map((form) => `${p.name} as ${form}`));
+    withoutForm = undefined;
     // A declared optional parameter also takes `undefined`; an inferred type is what the values show
-    // (an untyped JavaScript parameter counts as optional to the checker, which says nothing about its values).
-    if (canonical !== undefined && p.optional && p.anyUnknown === undefined) canonical = unionOf([canonical, { t: "undefined" }]);
+    // (an untyped JavaScript parameter counts as optional to the checker, which says nothing about its values),
+    // and a call that leaves such a parameter out shows that it may.
+    if (canonical !== undefined && (p.anyUnknown !== undefined || p.used) && evidence[i]?.leftOut === true) canonical = orLeftOut(canonical);
+    else if (canonical !== undefined && p.optional && p.anyUnknown === undefined) canonical = unionOf([canonical, { t: "undefined" }]);
     return { ...p, canonical, failure };
   });
 
@@ -1086,7 +1158,7 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
   while (trailing > 0 && computed[trailing - 1].optional && computed[trailing - 1].failure !== undefined) trailing--;
 
   const params: ParamSignature[] = [];
-  const omitted: string[] = [];
+  const omitted: string[] = leftForms;
   const inferred: string[] = [];
   for (let i = 0; i < computed.length; i++) {
     const p = computed[i];
@@ -1107,6 +1179,10 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
   let returns: CanonicalType;
   try {
     returns = says ? resultOf(checker, checker.getAwaitedType(ret) ?? ret, sig, `${where} return`) : OPEN;
+  } catch (e) {
+    // A class in a .d.ts file: what a call gives shows what it is made of.
+    if (!(e instanceof SignatureError) || ctx.typesOf === undefined || ctx.open !== true) throw e;
+    returns = OPEN;
   } finally {
     anyInside = undefined;
   }
@@ -1477,6 +1553,8 @@ function unitCallBindings(sf: ts.SourceFile, testFile: string, unitAbsFile: stri
         continue;
       }
       if (clause.name !== undefined && defaultDirect) direct.add(clause.name.text);
+      // The function may be a property of what the file exports as a whole.
+      else if (clause.name !== undefined) namespaces.set(clause.name.text, new Set([property]));
       const nb = clause.namedBindings;
       if (nb === undefined) continue;
       if (ts.isNamespaceImport(nb)) {
@@ -1503,6 +1581,27 @@ function reachesUnit(expr: ts.Expression, bindings: CallBindings): boolean {
   );
 }
 
+/** Test files as the compiler reads them: every function of a program asks for the same ones. */
+const PARSED = new Map<string, { text: string; sf: ts.SourceFile }>();
+function parsed(file: string, text: string): ts.SourceFile {
+  const known = PARSED.get(file);
+  if (known?.text === text) return known.sf;
+  const ts = compiler();
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  if (PARSED.size >= SOURCE_FILE_CACHE_SIZE) PARSED.clear();
+  PARSED.set(file, { text, sf });
+  return sf;
+}
+
+/** What a test may take its values from: a JSON file, or a file that does not offer the Unit. */
+const valuesBeside = (unitAbsFile: string, access: UnitAccess): OpenFile => (from, spec) => {
+  if (!spec.startsWith(".")) return undefined;
+  const base = resolve(dirname(from.fileName), spec);
+  const file = resolveRelative(from.fileName, spec) ?? [base, `${base}.json`].find((f) => f.endsWith(".json") && isFile(f));
+  if (file === undefined || (!file.endsWith(".json") && exportNamesOf(file, unitAbsFile, access.kind === "named" ? access.name : "default").size > 0)) return undefined;
+  return parsed(file, readFileSync(file, "utf-8"));
+};
+
 /** A `new Date(...)` argument with any arguments is datetime evidence; its value need not be literal. */
 function dateTypeHint(expr: ts.Expression): { t: "datetime" } | undefined {
   const ts = compiler();
@@ -1510,45 +1609,51 @@ function dateTypeHint(expr: ts.Expression): { t: "datetime" } | undefined {
   return ts.isNewExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === "Date" ? { t: "datetime" } : undefined;
 }
 
-/**
- * Type evidence from every call to the Unit in one test file: a literal's
- * Canonical value, a bare `{t:"datetime"}` hint for `new Date(...)`, or
- * `undefined` where an argument shows neither.
- */
-function callArguments(
-  testFile: string,
-  text: string,
-  unitAbsFile: string,
-  access: UnitAccess,
-): Array<Array<Canonical | { t: "datetime" } | undefined>> {
-  const ts = compiler();
-  const sf = ts.createSourceFile(testFile, text, ts.ScriptTarget.Latest, true);
-  const bindings = unitCallBindings(sf, testFile, unitAbsFile, access);
-  const out: Array<Array<Canonical | { t: "datetime" } | undefined>> = [];
-  if (bindings.direct.size === 0 && bindings.namespaces.size === 0) return out;
-  for (const call of testCalls(sf, (callee) => reachesUnit(callee, bindings))) {
-    for (const row of call.rows) out.push(row.map((a) => (ts.isSpreadElement(a) ? undefined : (literalCanonical(a, undefined) ?? dateTypeHint(a)))));
+/** The calls to a Unit in a test file. They are asked for several times: for types, for inputs and for the words in them. */
+const CALLS = new WeakMap<ts.SourceFile, Map<string, TestCall[]>>();
+function callsToUnit(testFile: string, text: string, unitAbsFile: string, access: UnitAccess): TestCall[] {
+  const sf = parsed(testFile, text);
+  const known = CALLS.get(sf) ?? new Map<string, TestCall[]>();
+  CALLS.set(sf, known);
+  const key = `${resolve(unitAbsFile)}\0${JSON.stringify(access)}`;
+  let calls = known.get(key);
+  if (calls === undefined) {
+    const bindings = unitCallBindings(sf, testFile, unitAbsFile, access);
+    calls = bindings.direct.size === 0 && bindings.namespaces.size === 0 ? [] : testCalls(sf, (callee) => reachesUnit(callee, bindings), valuesBeside(unitAbsFile, access));
+    known.set(key, calls);
   }
-  return out;
+  return calls;
+}
+
+/** A value that a test passes, the bare hint of a date that is not written out, or undefined for what shows neither. */
+type Shown = Canonical | { t: "datetime" } | undefined;
+
+/** The first `count` arguments of every call to the Unit in one test file; one that a call leaves out has the value `undefined`. */
+function callArguments(testFile: string, text: string, unitAbsFile: string, access: UnitAccess, count: number): Shown[][] {
+  const ts = compiler();
+  return callsToUnit(testFile, text, unitAbsFile, access).flatMap((call) =>
+    call.rows.map((row) => {
+      const spread = row.findIndex(ts.isSpreadElement);
+      return [...Array(count).keys()].map((i): Shown => (spread >= 0 && i >= spread ? undefined : row[i] === undefined ? { t: "undefined" } : (literalCanonical(row[i], undefined) ?? dateTypeHint(row[i]))));
+    }),
+  );
 }
 
 /** Real_Inputs from the calls to the Unit in one test file. */
 export function harvestFile(testFile: string, text: string, unitAbsFile: string, signature: UnitSignature, access?: UnitAccess): HarvestResult {
   const ts = compiler();
-  const sf = ts.createSourceFile(testFile, text, ts.ScriptTarget.Latest, true);
   const symbol = signature.unit.symbol;
   const acc: UnitAccess = access ?? (symbol === "default" ? { kind: "default" } : { kind: "named", name: symbol });
   const cases: Case[] = [];
   let skipped = 0;
   if (acc.kind === "hidden") return { cases, skipped };
-  const bindings = unitCallBindings(sf, testFile, unitAbsFile, acc);
-  if (bindings.direct.size === 0 && bindings.namespaces.size === 0) return { cases, skipped };
   const params = signature.params;
-  for (const call of testCalls(sf, (callee) => reachesUnit(callee, bindings))) {
+  for (const call of callsToUnit(testFile, text, unitAbsFile, acc)) {
     let unread = false;
     for (const row of call.rows) {
       const args: Canonical[] = [];
       let ok = row.length <= params.length;
+      let refused = false;
       for (let i = 0; ok && i < params.length; i++) {
         const a = row[i];
         if (a === undefined) {
@@ -1558,11 +1663,13 @@ export function harvestFile(testFile: string, text: string, unitAbsFile: string,
           continue;
         }
         const c = ts.isSpreadElement(a) ? undefined : literalCanonical(a, params[i].type);
-        if (c === undefined) ok = false;
-        else args.push(c);
+        const own = c === undefined || signature.inferred?.includes(params[i].name) !== true ? c : fitted(c, params[i].type);
+        refused ||= c !== undefined && own === undefined;
+        if (own === undefined) ok = false;
+        else args.push(own);
       }
       if (ok) cases.push({ origin: "real", args });
-      else unread = true;
+      else if (!refused) unread = true;
     }
     if (unread) skipped++;
   }
@@ -1595,7 +1702,7 @@ function relSpec(fromRel: string, toRel: string): string {
   return r.startsWith(".") ? r : `./${r}`;
 }
 
-/** True for a JavaScript file Node runs as CommonJS: `.cjs`, or no ESM syntax and a require/exports assignment. */
+/** True for a JavaScript file Node runs as CommonJS: `.cjs`, or no ESM syntax and a require, an exports assignment or a question for `typeof exports`. */
 function isCommonJsFile(abs: string, sf: ts.SourceFile): boolean {
   const ts = compiler();
   if (extname(abs) === ".cjs") return true;
@@ -1615,6 +1722,8 @@ function isCommonJsFile(abs: string, sf: ts.SourceFile): boolean {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require") {
       if (node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0])) cjs = true;
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && isCjsAssignTarget(node.left)) {
+      cjs = true;
+    } else if (ts.isTypeOfExpression(node) && ts.isIdentifier(node.expression) && (node.expression.text === "exports" || node.expression.text === "module")) {
       cjs = true;
     }
     ts.forEachChild(node, visit);
@@ -1788,6 +1897,30 @@ export interface DeclaredParameter {
   form?: CanonicalType;
 }
 
+/** The .d.ts files that may declare a JavaScript function, each with the names it can have there. */
+function typeFiles(abs: string, symbol: string, access: UnitAccess): { file: string; names: string[] }[] {
+  const own = access.kind === "named" ? access.name : "default";
+  const found = [".d.ts", ".d.mts", ".d.cts"].map((e) => abs.replace(JS_FILE, e)).filter(isFile).map((file) => ({ file, names: [own, symbol, "default"] }));
+  for (let dir = dirname(abs); ; dir = dirname(dir)) {
+    if (isFile(join(dir, "package.json"))) {
+      let pack: { main?: unknown; types?: unknown; typings?: unknown; exports?: Record<string, unknown> };
+      try {
+        pack = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8"));
+      } catch {
+        return found;
+      }
+      const root = pack.exports?.["."] as { types?: unknown } | undefined;
+      const types = [pack.types, pack.typings, root?.types].find((t): t is string => typeof t === "string");
+      const file = types === undefined ? undefined : [join(dir, types), join(dir, `${types}.d.ts`)].find(isFile);
+      const entry = resolveRelative(join(dir, "package.json"), `./${typeof pack.main === "string" ? pack.main : "index.js"}`);
+      // The package may offer the function under another name than its own file does.
+      const names = file === undefined || entry === undefined ? [] : [...exportNamesOf(entry, abs, own)];
+      return file === undefined || names.length === 0 ? found : [...found, { file, names: names.flatMap((n) => (n === "default" ? [n, symbol] : [n])) }];
+    }
+    if (dirname(dir) === dir) return found;
+  }
+}
+
 /** How many declarations a function can bring along, and how much text. */
 const NEAR_PARTS = 80;
 const NEAR_TEXT = 200_000;
@@ -1829,10 +1962,23 @@ export class SignatureCache {
     const key = `${abs}#${unit.symbol}#${ctx.open === true}#${ctx.evidence === undefined ? "" : JSON.stringify(ctx.evidence)}`;
     let s = this.reads.get(key);
     if (s === undefined) {
-      s = signatureFromProgram(this.program(abs), abs, unit, ctx);
+      s = this.declaredBeside(abs, unit, ctx) ?? signatureFromProgram(this.program(abs), abs, unit, ctx);
       this.reads.set(key, s);
     }
     return s;
+  }
+
+  /** The signature of a JavaScript function as a .d.ts file declares it: the one beside its file, or the types of its package. */
+  private declaredBeside(abs: string, unit: UnitRef, ctx: SignatureContext): UnitSignature | undefined {
+    const access = JS_FILE.test(abs) ? this.access(abs, unit.symbol) : undefined;
+    if (access === undefined || access.kind === "hidden" || unit.symbol.includes(".")) return undefined;
+    for (const { file, names } of typeFiles(abs, unit.symbol, access)) {
+      const program = this.program(file);
+      const sf = program.getSourceFile(file);
+      const name = sf === undefined ? undefined : names.find((n) => resolveUnit(program.getTypeChecker(), sf, n) !== undefined);
+      if (name !== undefined) return { ...signatureFromProgram(program, file, { file: unit.file, symbol: name }, { ...ctx, typesOf: { file: abs, access } }), unit: { file: unit.file, symbol: unit.symbol } };
+    }
+    return undefined;
   }
 
   /** How the file reaches `symbol`, or undefined when it does not name a function. */
@@ -2176,17 +2322,31 @@ export class NodeSourceAdapter implements SourceAdapter {
     return out;
   }
 
+  /** The files of a program do not change while one adapter reads them. */
+  private readonly digests = new Map<string, string>();
+
   async readSignature(repoRoot: string, unit: UnitRef, evidence?: readonly Case[], run = false): Promise<UnitSignature> {
     const root = resolve(repoRoot);
+    // Types that the code declares are read faster than they are looked up.
+    if (!run || !JS_FILE.test(unit.file)) return this.signatureOf(root, unit, evidence, run);
+    const digest = this.digests.get(root) ?? digestOf(root, /\.(?:[cm]?[jt]sx?|json)$/i);
+    this.digests.set(root, digest);
+    return kept(digest, [unit, evidence], () => this.signatureOf(root, unit, evidence, run));
+  }
+
+  private async signatureOf(root: string, unit: UnitRef, evidence: readonly Case[] | undefined, run: boolean): Promise<UnitSignature> {
     const abs = absUnitFile(root, unit.file);
     const read = this.sigs.read(abs, unit, { repoRoot: root, ...(evidence === undefined ? {} : { evidence }), ...(run ? { open: true } : {}) });
     const access = this.sigs.access(abs, unit.symbol)?.kind;
     const signature = access === undefined ? read : { ...read, access };
     if (!run || !needsLearning(signature)) return signature;
-    const { cases } = await this.harvestRealInputs(repoRoot, signature);
+    const way = this.sigs.access(abs, unit.symbol);
+    const inTests = way === undefined || way.kind === "hidden" ? [] : callsInTests(root, abs, way, signature.params.length);
+    // A date that is not written out shows its type, and no value.
+    const calls = [...(evidence ?? []).map((c) => c.args), ...inTests.map((row) => row.map((v) => (v?.t === "datetime" && !("v" in v) ? undefined : (v as Canonical | undefined))))];
     // The types the compiler wrote down as comments are in the signature already.
     const text = this.sigs.textOf(abs, unit.symbol).replace(/\/\*\* @type \{[\s\S]*?\} \*\/ ?/g, "");
-    return learned(signature, { text, name: unit.symbol, calls: [...(evidence ?? []), ...cases].map((c) => c.args), script: true, run: (s, list, env) => this.runCases(repoRoot, s, list, env) });
+    return learned(signature, { text, name: unit.symbol, calls, script: true, declareIn: `${unit.file.replace(/\.[^./]+$/, "").replace(/^.*\//, "")}.d.ts`, run: (s, list, env) => this.runCases(root, s, list, env) });
   }
 
   async harvestRealInputs(repoRoot: string, signature: UnitSignature): Promise<HarvestResult> {

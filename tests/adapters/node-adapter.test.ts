@@ -419,7 +419,8 @@ describe("Node source: Unit shapes", () => {
     try {
       const sig = await a.readSignature(root, { file: "index.js", symbol: "label" });
       expect(sig.params[0]).toEqual({ name: "n", type: { t: "float" } });
-      expect(sig.params[1]).toMatchObject({ name: "options", type: { t: "map", object: true, fields: [{ name: "plus", type: { t: "bool" } }] } });
+      // One call of the test leaves the options out.
+      expect(sig.params[1]).toMatchObject({ name: "options", type: { t: "union", of: [{ t: "map", object: true, fields: [{ name: "plus", type: { t: "bool" } }] }, { t: "undefined" }] } });
       expect(sig.inferred).toEqual(["n", "options"]);
       const h = await a.harvestRealInputs(root, sig);
       expect(h.cases.map((c) => c.args.length)).toContain(2);

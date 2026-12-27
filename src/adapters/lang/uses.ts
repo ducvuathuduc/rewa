@@ -26,6 +26,8 @@ export interface Use {
   items: Place[];
   /** Names that are read from every member: array_column($rows, "price"). */
   columns: string[];
+  /** It goes on as a whole to where this text says nothing about it: into a library, a copy or another object. */
+  handedOn?: boolean;
 }
 
 export interface Field {
@@ -189,6 +191,7 @@ export function join(use: Use, more: Use): void {
   use.orNull ||= more.orNull;
   use.spare ??= more.spare;
   use.keyed ||= more.keyed ?? false;
+  use.handedOn ||= more.handedOn ?? false;
   for (const [name, f] of more.fields) if (!use.fields.has(name)) use.fields.set(name, f);
   use.items.push(...more.items);
   use.columns.push(...more.columns);
@@ -202,6 +205,19 @@ export interface Program {
   text: string;
   /** JavaScript, where `x.name` reads a property. */
   script: boolean;
+}
+
+/** The text of the function behind a call, also of the constructor behind `new Range(x)` and `Range(x)`. */
+function calledText(text: string, name: string): string | undefined {
+  const last = name.split(".").at(-1)!;
+  const at = /^[A-Z]/.test(last) ? new RegExp(`\\bclass\\s+${esc(last)}\\b`).exec(text)?.index : undefined;
+  const made = at === undefined ? null : /^[ \t]*(constructor\s*\(|def\s+__init__\s*\(\s*\w+\s*,?)/m.exec(text.slice(at));
+  if (at === undefined || made === null) return bodyOf(text, last);
+  // The object itself is no argument of the call.
+  const [first, ...rest] = text.slice(at + made.index).split("\n");
+  const deep = first!.length - first!.trimStart().length;
+  const end = rest.findIndex((l) => l.trim() !== "" && l.length - l.trimStart().length <= deep && !/^\s*[)\]}]/.test(l));
+  return [first!.replace(/(__init__\s*\()\s*\w+\s*,?/, "$1"), ...rest.slice(0, end < 0 ? undefined : end)].join("\n");
 }
 
 /** Everything that a program says about the value of an expression in one of its functions. */
@@ -330,8 +346,9 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
       for (const [kind, called] of OF_MEMBERS) if (called.test(name)) use.members[kind] += 2;
       // `len(x)`, `count($x)`: a list more often than a text.
       if (/^(?:len|count|sizeof|max|min)$/.test(name) && call.args.length === 1) sign("list", 1);
-      const defined = bodyOf(program.text, name.split(".").at(-1)!);
+      const defined = calledText(program.text, name);
       const param = defined === undefined ? undefined : parametersOf(defined)[call.index]?.name;
+      if (param === undefined) use.handedOn = true;
       if (defined !== undefined && param !== undefined && defined !== scope) also({ expr: param, scope: defined });
     }
     if (call.args[call.index] === expr || new RegExp(`^${esc(expr)}(?:\\.values\\(\\)|\\[[^\\]]*\\])$`).test(call.args[call.index] ?? "")) {
@@ -354,6 +371,7 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
   if (use.items.length > 0) sign("list", 1);
   // [].concat(...x) makes one list of many.
   use.members.list += 2 * count(scope, `\\bconcat(?:\\(\\s*\\.\\.\\.|\\.apply\\([^,\\n]*,\\s*)${E}`);
+  if (new RegExp(`(?:\\.\\.\\.|\\*\\*)${E}|[\\w$)\\]](?:\\.\\w+|\\[[^\\]\\n]*\\])\\s*=\\s*${E}|${E}\\s*\\[\\s*[\\w$.]*[A-Za-z_$][\\w$.]*\\s*\\]|\\bin\\s+${E}|${E}\\.hasOwnProperty\\(\\s*[^"'\\s]`).test(scope)) use.handedOn = true;
   use.keyed = program.script && new RegExp(`${E}\\.(?:get|has|set|size|delete|clear)\\b`).test(scope);
   return use;
 }

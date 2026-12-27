@@ -112,7 +112,7 @@ exports.byCity = function (people) {
 `,
     types: {
       slug: "str, float|null -> str",
-      invoice: "{lines: [{price: float, qty: float}], id: float, coupon: bool} -> {id: float, total: float}",
+      invoice: "{lines: [{price: float, qty: float}], id: float, coupon?: bool} -> {id: float, total: float}",
       average: "[float] -> float|null",
       byCity: "[{city: str, name: str}] -> map<str, [str]>",
     },
@@ -186,7 +186,7 @@ describe.skipIf(!LANGUAGES[0]!.installed)("types that only a call can show", () 
   });
 
   it("end in a message that says what to declare when no value works", async () => {
-    await expect(createPythonSource().readSignature(root, { file: "util.py", symbol: "area" }, undefined, true)).rejects.toThrow(/nothing declares what shape is, and area failed with everything REWA passed; declare the types/);
+    await expect(createPythonSource().readSignature(root, { file: "util.py", symbol: "area" }, undefined, true)).rejects.toThrow(/nothing declares what shape is, and area failed with everything REWA passed\. Declare the types in util\.pyi/);
   });
 });
 

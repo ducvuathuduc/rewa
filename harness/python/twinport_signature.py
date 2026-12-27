@@ -41,6 +41,8 @@ signature -> {"unit": {...}, "params": [{"name", "type", "annotation", "mutable"
   A hint with no Canonical_Value form (any other class, Callable, date ...) and a
   parameter the runner cannot pass positionally (*args, **kwargs, a keyword-only
   parameter without a default) are listed in "unsupported" with the reason.
+  A stub beside the file, "pkg/mod.pyi", says the types of its functions before
+  the file itself does; defaults and the order of the parameters are those of the file.
   A container or object parameter is marked "mutable" when the body changes it, or
   something inside it, in place (a mutating method call such as append/update/add, an
   item or attribute assignment or deletion, or ``+=`` on it), so its post-call state is
@@ -306,7 +308,8 @@ class Scope:
     def open(self, full: str, seen: tuple = ()):
         parts = full.split(".")
         for i in range(len(parts) - 1, 0, -1):
-            for top in ("", "src/"):
+            # A test imports what lies beside it as well.
+            for top in dict.fromkeys(("", "src/", "".join(f"{p}/" for p in self.package))):
                 for rel in (f"{top}{'/'.join(parts[:i])}.py", f"{top}{'/'.join(parts[:i])}/__init__.py"):
                     scope = self.of(self.root, rel)
                     if scope is not None and (rel, full) not in seen:
@@ -876,6 +879,23 @@ def method_signature(unit: dict, scope: Scope, cls: ast.ClassDef, name: str) -> 
     }
 
 
+def stub_types(path: str, fn):
+    """Gives a function the hints that its stub file declares; the tree of that file, or None when it does not declare the function."""
+    try:
+        tree = parse_file(path)
+    except (SyntaxError, ValueError, OSError):
+        return None
+    stub = next((n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == fn.name), None)
+    if stub is None:
+        return None
+    every = lambda a: [*getattr(a, "posonlyargs", []), *a.args, *a.kwonlyargs]  # noqa: E731
+    hints = {p.arg: p.annotation for p in every(stub.args)}
+    for p in every(fn.args):
+        p.annotation = hints.get(p.arg)
+    fn.returns = stub.returns
+    return tree
+
+
 def signature(root: str, rel: str, symbol: str) -> dict:
     path = resolve_file(root, rel)
     if module_parts(rel.replace("\\", "/")) is None:
@@ -896,8 +916,9 @@ def signature(root: str, rel: str, symbol: str) -> dict:
     if fn is None:
         raise RequestError(f"{rel} has no top-level function {symbol}")
 
-    at = Place(Scope(root, rel.replace("\\", "/"), tree))
-    params, untyped, unsupported = described(fn.args, mutated_names(fn), at)
+    changed = mutated_names(fn)
+    at = Place(Scope(root, rel.replace("\\", "/"), stub_types(path + "i", fn) or tree))
+    params, untyped, unsupported = described(fn.args, changed, at)
     try:
         returns = convert(fn.returns, untyped, "<return>", at._replace(returned=True))
     except Unsupported as e:

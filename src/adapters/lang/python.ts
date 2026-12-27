@@ -37,7 +37,7 @@ import type { Case, CanonicalType, ParamSignature, UnitRef, UnitSignature } from
 import type { CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, ToolchainReq } from "../types.js";
 import { marked } from "./kit.js";
 import { caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
-import { OPEN, learned, needsLearning } from "./learn.js";
+import { OPEN, digestOf, fitted, kept, learned, needsLearning } from "./learn.js";
 import { NearReader } from "./near.js";
 
 /** Directory of the Python harness programs (`<package root>/harness/python`). */
@@ -179,7 +179,7 @@ const signatureSchema = z
   .strict();
 
 const harvestSchema = z
-  .object({ cases: z.array(z.array(canonicalSchema)), skipped: z.number().int().min(0), files: z.array(z.string()) })
+  .object({ cases: z.array(z.array(canonicalSchema)), skipped: z.number().int().min(0), files: z.array(z.string()), partial: z.array(z.array(canonicalSchema.nullable())) })
   .strict();
 
 /** The signature program's full answer, with the hint text and the un-annotated names. */
@@ -214,11 +214,14 @@ function checkUnitRef(unit: UnitRef): void {
   }
 }
 
+/** `partial`: calls with an argument that is not written out, which stands as undefined. */
+type PythonHarvest = HarvestResult & { files: string[]; partial: (Canonical | undefined)[][] };
+
 export interface PythonSourceAdapter extends SourceAdapter {
   /** The signature with hint text and the un-annotated names (`untyped`); throws PythonSignatureError like readSignature. */
   readSignatureDetail(repoRoot: string, unit: UnitRef): Promise<PythonSignatureDetail>;
   /** Harvest result plus the test files that call the Unit. */
-  harvestDetail(repoRoot: string, signature: UnitSignature): Promise<HarvestResult & { files: string[] }>;
+  harvestDetail(repoRoot: string, signature: UnitSignature): Promise<PythonHarvest>;
 }
 
 /** The Python Source_Adapter. */
@@ -267,15 +270,15 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     return detail;
   }
 
-  const harvested = new WeakMap<UnitSignature, Promise<HarvestResult & { files: string[] }>>();
+  const harvested = new WeakMap<UnitSignature, Promise<PythonHarvest>>();
   /** The test files are read once for a signature, though a run asks for the Cases and for the words in them. */
-  function harvestDetail(repoRoot: string, signature: UnitSignature): Promise<HarvestResult & { files: string[] }> {
+  function harvestDetail(repoRoot: string, signature: UnitSignature): Promise<PythonHarvest> {
     const known = harvested.get(signature) ?? harvest(repoRoot, signature);
     harvested.set(signature, known);
     return known;
   }
 
-  async function harvest(repoRoot: string, signature: UnitSignature): Promise<HarvestResult & { files: string[] }> {
+  async function harvest(repoRoot: string, signature: UnitSignature): Promise<PythonHarvest> {
     checkUnitRef(signature.unit);
     const out = await tool(
       "harvest",
@@ -285,11 +288,20 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       harvestSchema,
     );
     // A TypedDict is written as a dict in a test; only its type tells that it is a record.
-    const cases: Case[] = out.cases.map((args: Canonical[]) => ({ origin: "real", args: args.map((a, i) => (signature.params[i] === undefined ? a : marked(a, signature.params[i]!.type))) }));
-    return { cases, skipped: out.skipped, files: out.files };
+    const cases = out.cases.flatMap((args: Canonical[]): Case[] => {
+      const own = args.map((a, i) => {
+        const p = signature.params[i];
+        const v = p === undefined ? a : marked(a, p.type);
+        return p === undefined || signature.inferred?.includes(p.name) !== true ? v : fitted(v, p.type);
+      });
+      return own.includes(undefined) ? [] : [{ origin: "real", args: own as Canonical[] }];
+    });
+    return { cases, skipped: out.skipped, files: out.files, partial: out.partial.map((args) => args.map((a) => a ?? undefined)) };
   }
 
   const near = new NearReader();
+  /** The files of a program do not change while one adapter reads them. */
+  const digests = new Map<string, string>();
   const runner = (repoRoot: string): ChildCommand => ({ command: python, args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
   const pinned = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars } });
   /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
@@ -321,8 +333,10 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns, ...(d.calls === undefined ? {} : { calls: d.calls }) };
       if (!run || d.calls !== undefined || !needsLearning(signature)) return signature;
       const own = readFileSync(join(repoRoot, d.unit.file), "utf8");
-      const { cases } = await harvestDetail(repoRoot, signature);
-      return learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...evidence, ...cases].map((c) => c.args), run: (s, list, env) => runCases(repoRoot, s, list, env) });
+      const { cases, partial } = await harvestDetail(repoRoot, signature);
+      const digest = digests.get(repoRoot) ?? digestOf(repoRoot, /\.(?:pyi?|json)$/i);
+      digests.set(repoRoot, digest);
+      return kept(digest, [python, signature, evidence], () => learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...[...evidence, ...cases].map((c) => c.args), ...partial], declareIn: `${d.unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env) }));
     },
 
     harvestDetail,

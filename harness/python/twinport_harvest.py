@@ -6,7 +6,8 @@ Reads the project's pytest and unittest files with ``ast`` (nothing is imported 
 run) and returns each call to the Unit whose arguments are all literals of a
 Canonical_Value type. One JSON line goes to stdout:
 
-  {"cases": [[<Canonical>, ...], ...], "skipped": <n>, "files": [<test file>, ...]}
+  {"cases": [[<Canonical>, ...], ...], "skipped": <n>, "files": [<test file>, ...],
+   "partial": [[<Canonical> or null, ...], ...]}
 
 - Test files: ``test*.py`` and ``*_test.py`` anywhere under ``root`` (test
   directories included; dot dirs, __pycache__, venv, site-packages, node_modules,
@@ -17,6 +18,10 @@ Canonical_Value type. One JSON line goes to stdout:
   ``import pkg.mod [as m]`` then ``pkg.mod.f``/``m.f``, ``from pkg import mod`` then
   ``mod.f``. A module matches when it equals the Unit's module or is a dotted
   suffix of it ("mod" and "pkg.mod" both match "src/pkg/mod.py").
+- A name in a call stands for what the test gives it: a variable of the test or
+  of its module, a constant that it imports from another file of the project, the
+  variables of a ``for`` loop over a table, and the arguments of
+  ``pytest.mark.parametrize``. A call in a table test counts once for each row.
 - Literals: None, bool, int, float, str, bytes, negative numbers, list, tuple
   (as list), set, dict of literals, ``Decimal("1.5")`` and ``float("nan")``/
   ``float("inf")``/``float("-inf")``; a call of a record class of the project
@@ -27,6 +32,8 @@ Canonical_Value type. One JSON line goes to stdout:
 - A call to the Unit with any other argument, a ``*``/``**`` argument, or without a
   required one is skipped and counted in "skipped". Duplicate calls are kept (the
   Recorder drops them).
+- "partial" holds the skipped calls whose other arguments are known, with null for
+  each argument that is not: they still show what a parameter takes.
 """
 
 from __future__ import annotations
@@ -45,6 +52,8 @@ import twinport_signature as _sig  # noqa: E402
 
 SKIP_DIRS = frozenset({"__pycache__", "node_modules", "venv", "env", "site-packages", "build", "dist"})
 MAX_DEPTH = 64
+# Rows of one table that are read, as in the reader for JavaScript.
+MAX_ROWS = 400
 
 
 class RequestError(Exception):
@@ -127,10 +136,34 @@ def of_project(node, scope):
     return Record((f.name, literal(*given[f.name][:1], scope=given[f.name][1])) for f in fields if f.name in given)
 
 
+class Names:
+    """What the names of a test stand for: the values of one row over the names of its file."""
+
+    def __init__(self, scope, row: dict | None = None) -> None:
+        self.scope, self.row = scope, row or {}
+
+    def find(self, name: str):
+        return self.scope.find(name)
+
+    def value(self, name: str):
+        """(expression, the names in which it is written) for a variable or a constant, else None."""
+        if name in self.row:
+            return self.row[name]
+        found = self.scope.find(name)
+        if not isinstance(found, tuple) or isinstance(found[1], ast.ClassDef):
+            return None
+        return found[1], Names(found[0])
+
+
 def literal(node, depth: int = 1, scope=None):
     """The Python value of a literal argument; raises NotLiteral."""
     if depth > MAX_DEPTH:
         raise NotLiteral("nests too deep")
+    if isinstance(node, ast.Name) and isinstance(scope, Names):
+        held = scope.value(node.id)
+        if held is None or held[0] is node:
+            raise NotLiteral(node.id)
+        return literal(held[0], depth + 1, held[1])
     if isinstance(node, (ast.Call, ast.Attribute)):
         made = of_project(node, scope)
         if made is not None:
@@ -219,6 +252,111 @@ def encode(x) -> dict:
 
 # --- calls to the Unit ---------------------------------------------------------------------
 
+def rows_of(node, names: Names) -> list:
+    """[(expression, names)] for each member of a table that is written out; raises NotLiteral."""
+    while isinstance(node, ast.Name):
+        held = names.value(node.id)
+        if held is None or held[0] is node:
+            raise NotLiteral(node.id)
+        node, names = held
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        out = []
+        for e in node.elts:
+            out += rows_of(e.value, names) if isinstance(e, ast.Starred) else [(e, names)]
+        return out[:MAX_ROWS]
+    if isinstance(node, ast.Dict):
+        return [(k, names) for k in node.keys if k is not None][:MAX_ROWS]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return [*rows_of(node.left, names), *rows_of(node.right, names)][:MAX_ROWS]
+    if isinstance(node, ast.Call):
+        held = node.func.value if isinstance(node.func, ast.Attribute) else None
+        if held is not None and node.func.attr in ("items", "values", "keys") and not node.args:
+            while isinstance(held, ast.Name):
+                got = names.value(held.id)
+                if got is None:
+                    raise NotLiteral(held.id)
+                held, names = got
+            if isinstance(held, ast.Dict) and None not in held.keys:
+                pick = {"items": lambda k, v: ast.Tuple([k, v], ast.Load()), "keys": lambda k, v: k, "values": lambda k, v: v}[node.func.attr]
+                return [(pick(k, v), names) for k, v in zip(held.keys, held.values)][:MAX_ROWS]
+        if dotted(node.func) == "enumerate" and node.args:
+            return [(ast.Tuple([ast.Constant(i), e], ast.Load()), n) for i, (e, n) in enumerate(rows_of(node.args[0], names))]
+        if dotted(node.func) in ("sorted", "list", "tuple") and len(node.args) == 1:
+            return rows_of(node.args[0], names)
+    raise NotLiteral(type(node).__name__)
+
+
+def bound(target, held: tuple) -> dict:
+    """The variables of a loop or an assignment with what each of them gets from an expression; none when that is not written out."""
+    node, names = held
+    if isinstance(target, ast.Name):
+        return {target.id: held}
+    if not isinstance(target, (ast.Tuple, ast.List)):
+        return {}
+    while isinstance(node, ast.Name) and names.value(node.id) is not None:
+        node, names = names.value(node.id)
+    if not isinstance(node, (ast.Tuple, ast.List)) or len(node.elts) != len(target.elts):
+        return {}
+    out: dict = {}
+    for t, e in zip(target.elts, node.elts):
+        out.update(bound(t, (e, names)))
+    return out
+
+
+def given_by(decorator, names: Names) -> list | None:
+    """One dict of arguments for each row of ``pytest.mark.parametrize``; None for another decorator or a table that is not written out."""
+    if not isinstance(decorator, ast.Call) or not (dotted(decorator.func) or "").endswith("parametrize") or len(decorator.args) < 2:
+        return None
+    named = _sig.strings(decorator.args[0])
+    if named is None:
+        return None
+    target = ast.Name(named[0]) if len(named) == 1 else ast.Tuple([ast.Name(n) for n in named])
+    try:
+        rows = rows_of(decorator.args[1], names)
+    except NotLiteral:
+        return None
+    out = []
+    for e, at in rows:
+        if isinstance(e, ast.Call) and (dotted(e.func) or "").endswith("param"):
+            e = e.args[0] if len(named) == 1 and e.args else ast.Tuple(e.args, ast.Load())
+        out.append(bound(target, (e, at)))
+    return out
+
+
+def calls_in(body: list, rows: list, wanted) -> list:
+    """(call, names) for each wanted call of some statements, once for each row of the tables around it."""
+    out = []
+    for node in body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            inner = rows
+            for d in node.decorator_list:
+                given = given_by(d, rows[0])
+                if given:
+                    inner = [Names(r.scope, {**r.row, **g}) for r in inner for g in given][:MAX_ROWS]
+            out += calls_in(node.body, inner, wanted)
+            continue
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            inner = []
+            for r in rows:
+                try:
+                    inner += [Names(r.scope, {**r.row, **bound(node.target, held)}) for held in rows_of(node.iter, r)]
+                except NotLiteral:
+                    inner.append(r)
+            out += calls_in([ast.Expr(node.iter)], rows, wanted) + calls_in(node.body, inner[:MAX_ROWS], wanted) + calls_in(node.orelse, rows, wanted)
+            continue
+        blocks = [getattr(node, name, []) for name in ("body", "orelse", "finalbody")] + [h.body for h in getattr(node, "handlers", [])]
+        inside = {id(x) for block in blocks if isinstance(block, list) for s in block for x in ast.walk(s)}
+        found = [n for n in ast.walk(node) if isinstance(n, ast.Call) and id(n) not in inside and wanted(n)]
+        out += [(call, r) for call in sorted(found, key=lambda n: (n.lineno, n.col_offset)) for r in rows]
+        for block in blocks:
+            if isinstance(block, list):
+                out += calls_in(block, rows, wanted)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            rows = [Names(r.scope, {**r.row, **{k: v for t in targets for k, v in bound(t, (node.value, r)).items()}}) for r in rows]
+    return out
+
+
 def matches(unit_module: str, imported: str) -> bool:
     return bool(imported) and (unit_module == imported or unit_module.endswith("." + imported))
 
@@ -271,24 +409,31 @@ def parameters_of(root: str, own: str, symbol: str) -> tuple:
 
 
 def arguments(call: ast.Call, count: int, params: list, scope) -> list:
-    """The value of each parameter in the order of the signature; one that the call leaves out is undefined."""
+    """The value of each parameter in the order of the signature, None for one that is not written out; one that the call leaves out is undefined."""
     if len(call.args) > count or any(isinstance(a, ast.Starred) for a in call.args):
         raise NotLiteral
-    values = {name: encode(literal(a, scope=scope)) for (name, _), a in zip(params, call.args)}
+    given = {name: a for (name, _), a in zip(params, call.args)}
     for k in call.keywords:
-        if k.arg in values or not any(k.arg == name for name, _ in params):
+        if k.arg in given or not any(k.arg == name for name, _ in params):
             raise NotLiteral
-        values[k.arg] = encode(literal(k.value, scope=scope))
-    if any(name not in values and not optional for name, optional in params):
+        given[k.arg] = k.value
+    if any(name not in given and not optional for name, optional in params):
         raise NotLiteral
-    return [values.get(name, {"t": "undefined"}) for name, _ in params]
+
+    def value(name: str):
+        try:
+            return encode(literal(given[name], scope=scope)) if name in given else {"t": "undefined"}
+        except NotLiteral:
+            return None
+
+    return [value(name) for name, _ in params]
 
 
 def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
     unit_module = module_name(rel)
     own = rel.replace("\\", "/")
     count, params = parameters_of(root, own, symbol)
-    cases, skipped, files = [], 0, []
+    cases, partial, skipped, files = [], [], 0, []
     for test in test_files(root, own):
         path = os.path.join(root, *test.split("/"))
         try:
@@ -300,21 +445,25 @@ def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
         names, prefixes = bindings(tree, unit_module, symbol)
         if not names and not prefixes:
             continue
-        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and is_unit_call(n, symbol, names, prefixes)]
+        calls = calls_in(tree.body, [Names(_sig.Scope(root, test, tree))], lambda n: is_unit_call(n, symbol, names, prefixes))
         if not calls:
             continue
         files.append(test)
-        calls.sort(key=lambda n: (n.lineno, n.col_offset))
-        scope = _sig.Scope(root, test, tree)
-        for call in calls:
+        unread = set()
+        for call, scope in calls:
             try:
                 args = arguments(call, count, params, scope)
                 if len(args) > max_args:
                     raise NotLiteral
+                if None in args:
+                    if any(a is not None and a["t"] != "undefined" for a in args):
+                        partial.append(args)
+                    raise NotLiteral
                 cases.append(args)
             except NotLiteral:
-                skipped += 1
-    return {"cases": cases, "skipped": skipped, "files": files}
+                unread.add(id(call))
+        skipped += len(unread)
+    return {"cases": cases, "skipped": skipped, "files": files, "partial": partial}
 
 
 def main(argv: list) -> int:

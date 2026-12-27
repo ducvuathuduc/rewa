@@ -264,6 +264,7 @@ export function generateCatalog(options: GenerateOptions = {}): Catalog {
     product: product.displayName,
     cli: product.cliName,
     npmPackage: options.packageName ?? DEFAULT_PACKAGE_NAME,
+    rewriteSkill: skillName("rewrite"),
     portSkill: skillName("port"),
     gateSkill: skillName("gate"),
     examplePair: pairs[0]?.pair ?? "",
@@ -301,7 +302,7 @@ export function generateCatalog(options: GenerateOptions = {}): Catalog {
   };
 
   const skills = gateSkills.map((s) => renderOne("skill", s.template, skillName(s.slug), s.title, s.editsFiles, s.compatibility));
-  const agents = roles.map((r) => renderOne("agent", r.template, r.slug, r.title, false));
+  const agents = roles.map((r) => renderOne("agent", r.template, skillName(r.slug), r.title, false));
 
   const references: CatalogReference[] = [];
   const page = (slug: string, name: string, sub: "skills" | "skills/references", file: string, params: Record<string, string>): void => {

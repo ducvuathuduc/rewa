@@ -18,7 +18,7 @@ import { loadFlows, loadWebConfig } from "../../src/rewa/web/config.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const SKILL_DIRS = ["plugins/claude/skills", "plugins/codex/skills", "plugins/cursor/skills", "skills"];
-const SKILLS = ["rewa-gate", "rewa-port"];
+const SKILLS = ["rewa-gate", "rewa-port", "rewa-rewrite"];
 
 interface Parsed {
   fields: Record<string, string>;
@@ -50,7 +50,7 @@ function jsonBlocks(text: string): string[] {
 
 describe("generated SKILL.md files follow the agentskills.io spec", () => {
   for (const dir of SKILL_DIRS) {
-    it(`${dir} holds exactly the two Skills`, () => {
+    it(`${dir} holds exactly the three Skills`, () => {
       const names = readdirSync(join(ROOT, dir)).filter((n) => statSync(join(ROOT, dir, n)).isDirectory()).sort();
       expect(names).toEqual(SKILLS);
     });
@@ -82,6 +82,11 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
     const description = parse(read("skills", "rewa-port"))!.fields.description!;
     const words = ["Port", "convert", "migrate", "rewrite", "translate", "upgrade", "whether a port is correct", "Chuyển code", "viết lại", "chuyển đổi", "nâng cấp", "kiểm tra bản port"];
     for (const word of words) expect(description, word).toContain(word);
+  });
+
+  it("names every trigger of a whole project in the rewrite Skill, in English and Vietnamese", () => {
+    const description = parse(read("skills", "rewa-rewrite"))!.fields.description!;
+    for (const word of ["Rewrite", "port", "convert", "migrate", "whole project", "use REWA to rewrite this project in Rust", "app", "service", "library", "command-line tool", "codebase", "Viết lại", "chuyển đổi", "cả dự án", "cả repo"]) expect(description, word).toContain(word);
   });
 
   it("teaches one plan call and one gate call, and no step of the old loop", () => {

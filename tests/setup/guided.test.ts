@@ -45,8 +45,14 @@ test("guided setup previews multiple selected clients before it changes either",
   expect(readFileSync(cursor, "utf8")).toContain('"rewa"');
   expect(readFileSync(codex, "utf8")).toContain('"rewa"');
   expect(readFileSync(codex, "utf8")).toContain('"tool_timeout_sec" = 600');
+  const shown = box.output.join("");
+  expect(shown).toMatch(/config\.toml +MCP server\n/);
+  expect(shown).toMatch(/\.agents[\\/]skills +skills rewa-rewrite, rewa-port\n/);
+  expect(shown).toMatch(/\.codex[\\/]agents +sub-agents rewa-porter, rewa-scout, rewa-reviewer\n/);
+  expect(readFileSync(join(box.home, ".codex", "agents", "rewa-porter.toml"), "utf8")).toMatch(/^name = "rewa-porter"\ndescription = "[^\n]+"\ndeveloper_instructions = '''\nYou write one part/);
+  expect(readFileSync(join(box.home, ".cursor", "agents", "rewa-porter.md"), "utf8")).toMatch(/^---\nname: rewa-porter\n/);
   expect(box.output.join("")).toMatch(/Restart Codex CLI and Cursor.*\n/);
-  expect(box.output.join("")).toContain("Use REWA to port");
+  expect(box.output.join("")).toContain("Use REWA to rewrite this project in Rust.");
   expect(box.output.join("")).toContain("Rewrite Anything");
   expect(box.output.join("")).toContain("▌ ▌");
   expect(box.close).toHaveBeenCalledOnce();

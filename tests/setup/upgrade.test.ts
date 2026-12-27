@@ -53,6 +53,18 @@ it("previews and upgrades the managed MCP launch and skill without losing other 
   expect(readFileSync(config, "utf8")).toBe(original);
 });
 
+it("takes over a shared skill that an older version gave to one client", () => {
+  const { file } = fixture();
+  const home = file.split(/[\\/]\.claude[\\/]/)[0]!;
+  const context = { home, cwd: home, platform: process.platform, env: {} };
+  const skill = join(home, ".agents", "skills", "rewa-port", "SKILL.md");
+  const install = (target: Partial<Target> & { text: string }) =>
+    setup({ context, agent: "codex", targets: [{ id: "codex", kind: "text", file: skill, standalone: true, ...target } as Target], dryRun: false, uninstall: false });
+  expect(install({ text: "old" }).failed).toBe(false);
+  expect(install({ text: "new", id: "shared", sharedBy: ["codex", "warp"] }).failed).toBe(false);
+  expect(readFileSync(skill, "utf8")).toBe("new");
+});
+
 it("refuses an edited skill and leaves the corresponding MCP entry alone", () => {
   const { config, file, run } = fixture();
   run("old");

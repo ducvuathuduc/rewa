@@ -1,7 +1,7 @@
 {
   "name": "rewa",
   "version": "0.3.0-beta.1",
-  "description": "Check that rewritten code behaves like the original: one command runs both on the same inputs and lists every call that differs.",
+  "description": "Rewrite a whole project in another language with one agent for each part, and compare every part with the original.",
   "mcpServers": {
     "rewa": {
       "command": "npx",

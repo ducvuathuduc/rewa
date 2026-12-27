@@ -1,0 +1,29 @@
+---
+name: {{name}}
+description: Rewrite, port, convert or migrate a whole project to another programming language, such as Rust, Go, TypeScript, Java or C#. Plans the work, gives each part to an agent of its own and compares everything with the original. That covers functions, the finished program, its server and its pages. Use when the user says "use {{product}} to rewrite this project in Rust", or wants an app, service, library, command-line tool or codebase converted. For one function or one file, use the {{portSkill}} Skill. Viết lại hoặc chuyển đổi cả dự án, cả repo sang ngôn ngữ khác bằng nhiều agent.
+license: MIT
+compatibility: {{compatibility}}
+---
+
+# Rewrite a whole project with {{product}}
+
+You lead. {{product}} plans the work, hands it out and compares. Its progress is on disk, so a new session goes on where the last one stopped. Every command ends with a line `Next:`. When you are unsure, do what it says.
+
+1. **Plan.** In the folder of the project: `{{cli}} rewrite start --to <language> --approve`. When a rewrite is open already: `{{cli}} rewrite status`.
+2. **Record the original.** Step 1 names each program, server and set of pages that needs a record. Write the file it asks for, cover every command, route and page, and run the record command. Do this before anybody writes new code. Give each program to one `{{cli}}-scout` sub-agent.
+3. **Decide once.** Names, error types and libraries that all writers share: `{{cli}} rewrite note "<decision>"`. Every writer sees it.
+4. **Hand out.** In Claude Code, start the workflow `{{cli}}:rewrite`. It does this step and all that follow. Anywhere else, run `{{cli}} rewrite next --count 6`. Give each line it prints to one `{{cli}}-porter` sub-agent, all at the same time, with the line as its whole task. When one is done, run `next` again, until no part is free.
+5. **Finish.** `{{cli}} rewrite check --all --approve` builds everything and compares it with the original once more: functions, commands, requests and pages. Repair what differs and run it again until it prints PASSED.
+6. **Review.** One `{{cli}}-reviewer` sub-agent tries inputs that no writer has seen. Repair what it finds, then do step 5 again.
+7. **Report.** Say what passed, what is blocked and what was not compared. Then show how fast and how large both versions are: `{{cli}} measure`.
+
+## Rules
+
+- Do not stop between steps and do not ask for permission to go on. Ask only for a decision that belongs to the user.
+- Never give one line to two agents. Never write a part that another agent has.
+- No sub-agent of that name: take a usual one. Its task is "Run `<line>`, do what it prints, stop when its check has passed or the part is blocked". No sub-agents at all: do the lines yourself, one after the other.
+- A blocked part comes last. Look at it yourself: find the cause, split the problem, or ask the user.
+- Pages that work with the old server have to work with the new one without a change.
+- `{{cli}}` is not found: run `npm install -g {{npmPackage}}` once.
+
+{{gateRule}}

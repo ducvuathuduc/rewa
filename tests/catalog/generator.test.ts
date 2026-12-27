@@ -79,13 +79,13 @@ describe("Catalog_Generator determinism (Req 17.4)", () => {
 });
 
 describe("Catalog counts (Req 14.5, 17.1, 17.2, 17.3)", () => {
-  it("renders the main Skill, the Skill for owners, one page per target language and the reviewer", () => {
+  it("renders the three Skills, one page per target language and the three Subagents", () => {
     const catalog = generateCatalog();
-    expect(catalog.skills.map((s) => s.name)).toEqual(["rewa-port", "rewa-gate"]);
-    expect(catalog.agents.map((a) => a.name)).toEqual(["parity-reviewer"]);
+    expect(catalog.skills.map((s) => s.name)).toEqual(["rewa-rewrite", "rewa-port", "rewa-gate"]);
+    expect(catalog.agents.map((a) => a.name)).toEqual(["rewa-porter", "rewa-scout", "rewa-reviewer"]);
     expect(catalog.references.map((r) => r.path)).toEqual(PAGES.map((p) => `skills/${p}.md`));
     expect(capture([]).out).toBe(`${countsLine(catalog)}\n`);
-    expect(countsLine(catalog)).toBe("Catalog: 2 Skills, 1 Subagents");
+    expect(countsLine(catalog)).toBe("Catalog: 3 Skills, 3 Subagents");
   });
 
   it("reads the languages from the registry, so a new pair needs no edit here", () => {
@@ -93,8 +93,9 @@ describe("Catalog counts (Req 14.5, 17.1, 17.2, 17.3)", () => {
     const catalog = generateCatalog({ pairs: [{ ...first!, pair: "cobol->zig", sourceLang: "cobol", targetLang: "zig" }] });
     expect(catalog.references[0]!.path).toBe("skills/rewa-port/references/zig.md");
     expect(catalog.references[0]!.content).toContain("# Ports to Zig\n\nOriginals: Cobol.");
-    expect(catalog.skills[0]!.content).toContain("Originals: cobol. Targets: zig.");
-    expect(catalog.skills[0]!.content).toContain('--pair "cobol->zig"');
+    const port = catalog.skills.find((s) => s.name === "rewa-port")!;
+    expect(port.content).toContain("Originals: cobol. Targets: zig.");
+    expect(port.content).toContain('--pair "cobol->zig"');
   });
 });
 
@@ -125,14 +126,14 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
   });
 
   it("names no reference page in the single file `rewa setup` installs", () => {
-    const [skill] = generateCatalog({ agent: "setup" }).skills;
+    const skill = generateCatalog({ agent: "setup" }).skills.find((s) => s.name === "rewa-port");
     expect(skill!.content).not.toContain("references/");
     expect(skill!.content).toContain("rewa app replay --help");
   });
 
   it("puts the gate rule in every Skill that edits files", () => {
     const editing = catalog.skills.filter((s) => s.editsFiles);
-    expect(editing.map((s) => s.name)).toEqual(["rewa-port", "rewa-gate"]);
+    expect(editing.map((s) => s.name)).toEqual(["rewa-rewrite", "rewa-port", "rewa-gate"]);
     for (const s of editing) {
       expect(s.content).toContain(GATE_RULE_TEMPLATE);
       expect(s.content).toContain("Call a port correct only after the gate prints PASSED.");
@@ -145,6 +146,15 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
     for (const i of at) expect(i).toBeGreaterThan(-1);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
     expect(content).not.toMatch(/rewa (?:record|check|evidence|verify)\b/);
+  });
+
+  it("leads a rewrite in order: plan, record, decide, hand out, finish, review, report", () => {
+    const { content } = catalog.skills.find((s) => s.name === "rewa-rewrite")!;
+    const at = ["rewa rewrite start --to <language> --approve", "`rewa-scout` sub-agent", 'rewa rewrite note "<decision>"', "the workflow `rewa:rewrite`", "rewa rewrite next --count 6", "`rewa-porter` sub-agent", "rewa rewrite check --all --approve", "`rewa-reviewer` sub-agent", "`rewa measure`"].map((m) => content.indexOf(m));
+    for (const i of at) expect(i).toBeGreaterThan(-1);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    // It stays in the context of a long session.
+    expect(content.length).toBeLessThan(4_500);
   });
 
   it("renders the same files for every agent", () => {
@@ -175,11 +185,12 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
     const c = generateCatalog({ product: test, packageName: "zeta-pkg" });
     for (const e of [...c.skills, ...c.agents, ...c.references]) {
       // Schema identifiers such as rewa.contract/1, rewa.app/1 and the .rewa/ state directory name a format, not the product.
-      const text = e.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
+      const text = e.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web|http)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
       expect(text.toLowerCase()).not.toContain(REWA.cliName);
     }
-    expect(c.skills.map((s) => s.name)).toEqual(["zeta-test-port", "zeta-test-gate"]);
-    expect(c.skills[0]!.content).toContain("`npx -y zeta-pkg`");
+    expect(c.skills.map((s) => s.name)).toEqual(["zeta-test-rewrite", "zeta-test-port", "zeta-test-gate"]);
+    expect(c.agents.map((a) => a.name)).toEqual(["zeta-test-porter", "zeta-test-scout", "zeta-test-reviewer"]);
+    expect(c.skills[1]!.content).toContain("`npx -y zeta-pkg`");
   });
 });
 

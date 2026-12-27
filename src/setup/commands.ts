@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { snapshot } from "../port-project/analyze.js";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,52 +8,17 @@ import { paint } from "../ui.js";
 import type { CommandContext, CommandSpec } from "../toolkit-cli/command.js";
 import { fromHere } from "../toolkit-cli/gate-summary.js";
 import { CliStop } from "../toolkit-cli/shared.js";
-import { agents, type AgentAdapter } from "./catalog.js";
-import { setup, type SetupContext, type Target } from "./installer.js";
-import { mcpLaunch, rewaLaunch, withLocalPaths } from "./launch.js";
-import { hookTargets, projectManifest, supportsHooks, type HookMode } from "./hooks.js";
+import { agents } from "./catalog.js";
+import { changesOf, type GoProject, targetsFor } from "./files.js";
+import { setup, type SetupContext } from "./installer.js";
+import { installCommand, onPath, withLocalPaths } from "./launch.js";
+import { hookTargets, packageSpec, projectManifest, supportsHooks, type HookMode } from "./hooks.js";
 import { chooseAgents, firstTask, terminalPrompt, type SetupPrompt } from "./guided.js";
 import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText, type DoctorTask } from "./doctor.js";
 
 function context(ctx: CommandContext): SetupContext {
   const home = process.platform === "win32" ? ctx.env.USERPROFILE || ctx.env.HOME : ctx.env.HOME;
   return { home: resolve(home || homedir()), env: ctx.env, cwd: ctx.cwd, platform: process.platform };
-}
-
-const skillFile = fileURLToPath(new URL("../../plugins/rewa-port/SKILL.md", import.meta.url));
-function skill(ctx: SetupContext, project = false) {
-  const launch = rewaLaunch(ctx.env);
-  let body = readFileSync(skillFile, "utf8").trimEnd();
-  if (project) {
-    const profile = readFileSync(new URL("../../templates/skills/project-go.md", import.meta.url), "utf8");
-    body = body.replace("name: rewa-port", "name: rewa-port\nallowed-tools: mcp__rewa__plan mcp__rewa__gate")
-      .replace("# Rewrite with REWA", () => "# Rewrite with REWA\n\n" + profile);
-  }
-  return body
-    + "\n\nIf the rewa command is unavailable, use this executable and arguments as the command prefix. Append the REWA subcommand and its arguments.\n\n"
-    + JSON.stringify([launch.command, ...launch.args]) + "\n";
-}
-
-function instructions(ctx: SetupContext) {
-  return "\n<!-- REWA setup start -->\n"
-    + skill(ctx).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim()
-    + "\n<!-- REWA setup end -->\n";
-}
-
-function targetsFor(agent: AgentAdapter, ctx: SetupContext, digest?: string): Target[] {
-  const file = resolve(agent.file(ctx));
-  const id = agent.id;
-  const scope = agent.scope === "project" ? { projectRoot: ctx.cwd } : {};
-  if (agent.format === "instructions") return [{ id, file, ...scope, kind: "text", text: instructions(ctx) }];
-  const path = [...(agent.keyPath ?? agent.key?.split(".") ?? []), "rewa"];
-  const launch = mcpLaunch(ctx.env);
-  if (digest) launch.args.push("--go-project", realpathSync(ctx.cwd),digest);
-  const value = agent.server?.(launch) ?? launch;
-  const targets: Target[] = [{ id, file, ...scope, kind: "config", path, value, format: agent.format }];
-  if (agent.skill) targets.push({
-    id, file: resolve(agent.skill(ctx)), kind: "text", text: skill(ctx, !!digest), standalone: true,
-  });
-  return targets;
 }
 
 async function guidedSetup(ctx: CommandContext): Promise<number> {
@@ -68,14 +33,14 @@ async function guidedSetup(ctx: CommandContext): Promise<number> {
       ctx.io.err("Setup cancelled.\n");
       return 0;
     }
-    let digest:string|undefined;
+    let go: GoProject | undefined;
     if (selected.some(agent => agent.id === "claude-code") && existsSync(join(setupCtx.cwd,"package.json"))) {
-      ctx.io.err("Claude Code can generate tests by executing this TypeScript package and run generated Go code. This is not an OS sandbox. Only enable it for a trusted project. No general shell or MCP write approval is granted.\n");
-      const answer = await prompt.question("Enable automatic Go verification for " + setupCtx.cwd + "? [y/N] ");
+      ctx.io.err("\nREWA can check a Go version of this TypeScript package without asking each time. A check runs this package and the generated Go code on your computer, so say yes only for a project you trust.\n");
+      const answer = await prompt.question("Allow these checks for " + setupCtx.cwd + "? [y/N] ");
       if (answer === undefined) return 0;
-      if (/^(y|yes)$/i.test(answer.trim())) digest=snapshot(setupCtx.cwd).digest;
+      if (/^(y|yes)$/i.test(answer.trim())) go = { root: realpathSync(setupCtx.cwd), digest: snapshot(setupCtx.cwd).digest };
     }
-    const targets = selected.flatMap(agent => targetsFor(agent, setupCtx, agent.id === "claude-code"?digest:undefined));
+    const targets = selected.flatMap(agent => targetsFor(agent, setupCtx, agent.id === "claude-code" ? go : undefined));
     const options = { context: setupCtx, uninstall: false, agent: "all", targets };
     const preview = setup({ ...options, dryRun: true });
     if (preview.failed) {
@@ -83,11 +48,11 @@ async function guidedSetup(ctx: CommandContext): Promise<number> {
       ctx.io.err("Setup could not prepare all selected agents. No changes were made.\n");
       return 1;
     }
-    const changes = preview.lines.filter(line => line.startsWith("+++ ")).map(line => line.slice(4));
+    const changes = new Set(preview.lines.filter(line => line.startsWith("+++ ")).map(line => line.slice(4)));
     const names = new Intl.ListFormat("en").format(selected.map(agent => agent.name));
-    if (changes.length) {
-      ctx.io.err("REWA will update these files:\n");
-      for (const file of changes) ctx.io.err("  " + file + "\n");
+    if (changes.size) {
+      ctx.io.err("\nREWA will add:\n");
+      for (const line of changesOf(targets, changes)) ctx.io.err("  " + line + "\n");
       if (selected.some(agent => agent.id === "claude-desktop")) ctx.io.err("Quit Claude Desktop before applying the changes.\n");
       const answer = await prompt.question("Apply these changes? [y/N] ");
       if (!answer || !/^(y|yes)$/i.test(answer.trim())) {
@@ -104,9 +69,14 @@ async function guidedSetup(ctx: CommandContext): Promise<number> {
       ctx.io.out("Open " + names + ". REWA is already set up.\n");
     }
     if (selected.some(agent => agent.id === "aider")) ctx.io.out("Start Aider with aider --read AGENTS.md.\n");
-    ctx.io.out("\nTry asking your agent:\n" + (digest
-      ? "Use REWA to port this TypeScript package to Go. Generate tests, verify the port and fix the differences."
-      : firstTask) + "\n");
+    if (!onPath("rewa", setupCtx)) {
+      const spec = packageSpec();
+      const answer = await prompt.question("Install the rewa command too, so that you and your agent can type rewa? It runs npm install -g " + spec + " [Y/n] ");
+      if (answer !== undefined && /^(|y|yes)$/i.test(answer.trim())) {
+        ctx.io.out(installCommand(spec, setupCtx) ? "The rewa command is ready.\n" : "npm could not install it. Try it yourself later: npm install -g rewa-agents\n");
+      }
+    }
+    ctx.io.out("\nIn the folder of your project, tell your agent:\n  " + firstTask + "\n");
     return 0;
   } finally {
     prompt.close();
@@ -115,7 +85,7 @@ async function guidedSetup(ctx: CommandContext): Promise<number> {
 
 export const setupCommand: CommandSpec = {
   name: "setup",
-  summary: "add or remove REWA agent configuration",
+  summary: "connect your coding agent with REWA, or disconnect it",
   usesLlm: false,
   flags: [
     { name: "agent", kind: "string", value: "<id|all>", description: "Adapter ID. Use all with --dry-run or --uninstall." },
@@ -166,6 +136,10 @@ export const setupCommand: CommandSpec = {
     for (const line of result.lines) ctx.io.out(line + "\n");
     for (const agent of candidates.filter(agent => agent.available === false)) ctx.io.out("  " + agent.id + " unavailable\n");
     if (!result.lines.length && uninstall) ctx.io.out("No managed entries to remove.\n");
+    if (!result.failed && !dryRun && !uninstall) {
+      ctx.io.out("\nRestart " + supported.map(agent => agent.name).join(", ") + ". Then tell it in the folder of your project:\n  " + firstTask + "\n");
+      if (!onPath("rewa", setupCtx)) ctx.io.out("For the rewa command in your terminal: npm install -g rewa-agents\n");
+    }
     return result.failed ? 1 : 0;
   },
 };
@@ -223,7 +197,7 @@ function witnessText(w: Witness): string {
 
 export const demoCommand: CommandSpec = {
   name: "demo",
-  summary: "catch a bundled port bug, run a native regression test and replay a passing receipt",
+  summary: "see REWA catch a mistake in a port, then accept the corrected one",
   usesLlm: false,
   flags: [{ name: "runs-dir", kind: "path", value: "<directory>", description: "Output for receipts. Default: runs/ in the current directory." }],
   examples: ["demo"],

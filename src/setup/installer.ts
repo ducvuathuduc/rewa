@@ -21,7 +21,8 @@ type Definition =
   | { kind: "config"; path: string[]; format: Format; value: Settings; merge?: string }
   | { kind: "text"; text: string; standalone?: boolean; label?: string };
 
-export type Target = Definition & { file: string; id: string; projectRoot?: string };
+/** `sharedBy`: the clients that read this file; it stays while one of them is set up. */
+export type Target = Definition & { file: string; id: string; projectRoot?: string; sharedBy?: string[] };
 type Undo = { offset: number; length: number };
 type RecordFile = {
   version: 1;
@@ -143,7 +144,7 @@ function removeEntry(record: RecordFile, raw: string): string | undefined {
 function describe(target: Target) {
   return target.kind === "config"
     ? target.path.join(" -> ") + " = " + JSON.stringify(target.value)
-    : target.label ?? "rewa-port instructions";
+    : target.label ?? "REWA instructions";
 }
 
 function ownedName(state: string, target: Target): string {
@@ -165,7 +166,9 @@ type Options = { context: SetupContext; dryRun: boolean; uninstall: boolean; age
 // Only replace the same managed slot. Never adopt a foreign entry or loose
 // instruction block merely because it lives in the same file.
 function sameSlot(a: Target, b: Target) {
-  if (a.id !== b.id || a.file !== b.file || a.projectRoot !== b.projectRoot) return false;
+  if (a.file !== b.file || a.projectRoot !== b.projectRoot) return false;
+  // An older version gave a shared file to the first client that asked for it.
+  if (a.id !== b.id && !(b.sharedBy ?? []).includes(a.id)) return false;
   if (a.kind === "config" && b.kind === "config") {
     return a.format === b.format && isDeepStrictEqual(a.path, b.path);
   }
@@ -220,6 +223,18 @@ function install(options: Options, state: string): Result {
   return result;
 }
 
+/** The clients that are set up, as the records tell. */
+function clientsIn(state: string, records: readonly string[]): Set<string> {
+  return new Set(records.flatMap((name) => {
+    try {
+      const { target } = parseRecord(read(join(state, name)) ?? "");
+      return target.sharedBy === undefined ? [target.id] : [];
+    } catch {
+      return [];
+    }
+  }));
+}
+
 function remove(options: Options, state: string): Result {
   const result: Result = { lines: [], failed: false };
   let records: string[];
@@ -228,13 +243,19 @@ function remove(options: Options, state: string): Result {
     if (code(error) === "ENOENT") return result;
     throw error;
   }
+  const clients = clientsIn(state, records);
+  const leaves = (target: Target): boolean => {
+    if (options.agent === "all") return true;
+    if (target.sharedBy === undefined) return options.agent === target.id;
+    return target.sharedBy.includes(options.agent) && !target.sharedBy.some((id) => id !== options.agent && clients.has(id));
+  };
   for (const name of records) {
     const metadataFile = join(state, name);
     let label = metadataFile;
     try {
       const record = parseRecord(read(metadataFile) ?? "");
       const target = record.target;
-      if (options.agent !== "all" && options.agent !== target.id) continue;
+      if (!leaves(target)) continue;
       if (ownedName(state, target) !== metadataFile) throw new Error("setup state path mismatch");
       label = target.file;
       verifyProjectPath(target);

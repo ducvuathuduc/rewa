@@ -1,4 +1,4 @@
-// Catalog source data: the two Skills with their reference pages and the
+// Catalog source data: the Skills with their reference pages and the
 // Subagent roles (Requirement 14.5, 17.1, 17.2). Facts about languages come
 // from the adapter registry (`./targets.ts`), never from here.
 
@@ -25,11 +25,20 @@ export interface GateSkill {
 }
 
 /**
- * The main Skill, and one for people who keep contracts, receipts, bundled
- * suites or a Repair Guard store. Details live in the reference pages, because
- * every line of a Skill stays in the agent's context.
+ * One Skill for a whole project, one for single functions and finished ports,
+ * and one for people who keep contracts, receipts, bundled suites or a Repair
+ * Guard store. Details live in the reference pages and in the work order of each
+ * part, because every line of a Skill stays in the agent's context.
  */
 export const GATE_SKILLS: readonly GateSkill[] = Object.freeze([
+  {
+    slug: "rewrite",
+    title: "rewrite a whole project with many agents",
+    template: "rewa-rewrite.md.tmpl",
+    editsFiles: true,
+    compatibility: "Requires Node.js 22 or later and the compiler or runtime of both languages.",
+    references: [],
+  },
   {
     slug: "port",
     title: "port code and check it",
@@ -55,7 +64,7 @@ export const TARGET_TEMPLATE = "target-reference.md.tmpl";
 
 /** One Subagent role (Requirement 17.2). */
 export interface Role {
-  /** Subagent name. */
+  /** Name suffix: the Subagent name is `<cli>-<slug>`, for example `rewa-porter`. */
   readonly slug: string;
   /** Role in words. */
   readonly title: string;
@@ -63,10 +72,12 @@ export interface Role {
   readonly template: string;
 }
 
-/** One independent reader: the gate itself plans, records and compares. */
+/** Who works on a rewrite: one writer for each part, one recorder for each program, one independent reader. */
 export const ROLES: readonly Role[] = Object.freeze([
-  Object.freeze({ slug: "parity-reviewer", title: "parity reviewer", template: "parity-reviewer.md.tmpl" }),
-]);
+  { slug: "porter", title: "writes one part and checks it", template: "rewa-porter.md.tmpl" },
+  { slug: "scout", title: "records what the original does", template: "rewa-scout.md.tmpl" },
+  { slug: "reviewer", title: "reviews the finished version", template: "rewa-reviewer.md.tmpl" },
+].map((r) => Object.freeze(r)));
 
 /** The P0 Language_Pairs the Docs_Site counts. */
 export const CATALOG_PAIRS: readonly string[] = P0_PAIR_NAMES;

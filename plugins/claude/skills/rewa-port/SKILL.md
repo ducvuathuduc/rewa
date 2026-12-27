@@ -1,13 +1,13 @@
 ---
 name: rewa-port
-description: Port, convert, migrate, rewrite or translate code to another programming language, move a web app to another framework or upgrade a runtime. Checks that the new code behaves like the original. Covers functions, packages, libraries, services and command-line programs. Use when the user asks for any of these, before you write the port, and when the user asks whether a port is correct. Chuyển code hoặc cả repo sang ngôn ngữ khác, viết lại, chuyển đổi, nâng cấp, kiểm tra bản port.
+description: Port, convert, migrate, rewrite or translate code to another programming language, move a web app to another framework or upgrade a runtime. Checks that the new code behaves like the original. Covers a function, a file, a library and any finished port. Use when the user asks for any of these, before you write the port, and when the user asks whether a port is correct. For a whole project, use the rewa-rewrite Skill. Chuyển code sang ngôn ngữ khác, viết lại, chuyển đổi, nâng cấp, kiểm tra bản port.
 license: MIT
 compatibility: Requires Node.js 22 or later and the compiler or runtime of both languages.
 ---
 
 # Rewrite with REWA
 
-REWA runs the original and your port on the same inputs and prints each call that differs.
+REWA runs the original and your port on the same inputs and prints each call that differs. For a whole project, use the `rewa-rewrite` Skill.
 
 1. Print the declarations the port needs and the traps in this source, once:
    `rewa plan --pair "typescript->go" --repo <original> --approve`

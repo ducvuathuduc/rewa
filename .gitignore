@@ -48,6 +48,9 @@ ms-playwright/
 chrome-headless-shell/
 .cache/
 bin/
+# The commands that the Claude Code plugin brings along
+!plugins/claude/bin/
+!templates/plugins/claude/bin/
 *.exe
 *.zip
 demo-video/

@@ -1,6 +1,6 @@
 {
   "name": "rewa",
-  "description": "REWA gate skills, subagents and MCP server that check a code port against the original.",
+  "description": "REWA rewrites software in another language and checks that it still works the same.",
   "owner": {
     "name": "REWA contributors"
   },
@@ -8,7 +8,7 @@
     {
       "name": "rewa",
       "source": "./plugins/claude",
-      "description": "Gate skills, subagents and MCP server that check a code port against the original; report a port as correct only after check passes and verify replays its receipt."
+      "description": "Rewrite a whole project in another language with one agent for each part, and compare every part with the original. Skills, sub-agents, a workflow, hooks and an MCP server."
     }
   ]
 }

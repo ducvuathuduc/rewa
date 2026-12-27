@@ -6,6 +6,12 @@
 
 ### Added
 
+- **`rewa rewrite` rewrites a whole project.** It reads the project, orders its packages so that every package comes after what it uses, and creates the empty project of the new language. Each package gets a brief for one writer and a check of its own. `rewa rewrite check --all` compares the finished program and writes a report.
+- **One agent for each part.** The new skill `rewa-rewrite` leads the work. Three sub-agents help: `rewa-scout` records the original, `rewa-porter` writes one package, and `rewa-reviewer` checks the result with inputs that no writer has seen. In Claude Code the workflow `/rewa:rewrite` runs them side by side.
+- **`rewa http` compares web servers.** It sends the same requests to the original and to the port, and compares status, headers, cookies, redirects, bodies and files. It makes more requests from yours, such as a missing field or an unknown id. `rewa http capture` and `rewa http import` write the requests for you.
+- **`rewa measure` compares speed, memory and size.** It measures only a port that passes its check, and names a difference only when the two sides do not overlap.
+- Hooks for Claude Code and Codex. A new session shows how far an open rewrite is. A writer goes on until its package passes or is blocked.
+- `rewa setup` adds the skills to 24 coding agents and the sub-agents to six of them: Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Grok Build.
 - Seven new languages: Java, Kotlin, C#, PHP, Ruby, C++ and Dart work as originals and as ports. Go and Rust now also work as originals. Rust and Python now work as ports of every original.
 - `rewa gate` checks a whole package in one command and prints a short summary. The full list of differing calls is in `.rewa/last/report.md` and `.rewa/last/report.json`.
 - `rewa plan` prints the declaration of each function in the port, the conventions and the calls in the source that behave differently in the target language.
@@ -28,7 +34,8 @@
 
 - **Exit codes.** 0 passed, 1 the port differs or does not build, 2 wrong command line, 3 incomplete, 4 invalid receipt. Before, 2 meant several things.
 - **MCP tools.** The server offers five tools: `plan`, `gate`, `app_replay`, `web_check` and `doctor`. `--tools all` adds the older ones. `plan` and `gate` do their work in one call and send progress. The list of tools costs an agent about 1,181 tokens. It was about 4,535.
-- **Skills.** Two skills remain: `rewa-port` writes a port and `rewa-gate` checks one. There is one reference file per target language. `rewa-review`, `rewa-go` and the other old skills are gone, and `rewa setup` replaces them.
+- **Skills.** There are three skills: `rewa-rewrite` leads the rewrite of a project, `rewa-port` writes one function or library, and `rewa-gate` checks a port with contracts and receipts. There is one reference file per target language. `rewa-review`, `rewa-go` and the other old skills are gone, and `rewa setup` replaces them.
+- **Help.** `rewa --help` lists the commands by task and in plain words.
 - **Error texts.** REWA compares the text of an error that the original wrote itself. It does not compare a text that comes from the runtime, such as "Cannot read properties of undefined".
 - **Errors in a Go port.** A `panic` with an error or a text counts as a throw, as a returned `error` does. A crash, such as an index out of range, still fails.
 - **Literal types.** A parameter of type `"asc" | "desc"` or `4 | 8` only gets those values.

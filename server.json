@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.ducvuathuduc/rewa",
   "title": "REWA",
-  "description": "Check that a code port behaves like the original: record, check, verify a receipt.",
+  "description": "Rewrite software in another language and check that it still works the same.",
   "version": "0.3.0-beta.1",
   "websiteUrl": "https://rewriteanything.tech/",
   "repository": {

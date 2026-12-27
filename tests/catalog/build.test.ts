@@ -108,8 +108,8 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(files.has("plugins/codex/plugin.json")).toBe(false);
     for (const dir of ["claude", "codex"]) {
       const hooks = JSON.parse(files.get(`plugins/${dir}/hooks/hooks.json`)!) as { hooks: Record<string, Array<{ matcher?: string }>> };
-      expect(Object.keys(hooks.hooks).sort()).toEqual(["SessionStart", "Stop"]);
-      expect(hooks.hooks.SessionStart![0]!.matcher).toBe("startup|clear|compact");
+      expect(Object.keys(hooks.hooks).sort()).toEqual(["SessionStart", "Stop", "SubagentStop"]);
+      expect(hooks.hooks.SessionStart![0]!.matcher).toBe("startup|resume|clear|compact");
       expect(files.get(`plugins/${dir}/hooks/stop.mjs`)).toContain('".rewa", "hook.json"');
     }
     expect([...files.keys()].some((path) => path.startsWith("plugins/codex/skills/"))).toBe(true);
@@ -181,12 +181,46 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     const build = buildCatalogTree({ root: ROOT, product: test, version: "9.9.9", packageName: "zzprod-pkg" });
     for (const file of build.files) {
       // Schema identifiers such as rewa.contract/1, rewa.app/1, the .rewa/ state directory and REWA_* environment variables name a format, not the product.
-      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
+      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web|http)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
       expect(file.path.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.displayName.toLowerCase());
     }
     expect(build.files.some((file) => file.path === "plugins/cursor/rules/zzprod-gate.mdc")).toBe(true);
+  });
+});
+
+describe("Catalog_Build workflow, commands and Gemini Subagents", () => {
+  const files = byPath(buildCatalogTree({ root: ROOT }));
+
+  it("ships one workflow script whose head is plain data and which names the Subagents of the plugin", () => {
+    const script = files.get("plugins/claude/workflows/rewrite.js")!;
+    // The script runs inside a function, where `return` and `await` stand at the top.
+    const body = script.replace(/^export const meta = /, "const meta = ");
+    expect(() => new Function(`return (async () => {${body}\n})`)).not.toThrow();
+    const meta = new Function(`return (${/^export const meta = (\{[\s\S]*?\n\})/.exec(script)![1]!})`)() as { name: string; phases: { title: string }[] };
+    expect(meta.name).toBe("rewrite");
+    for (const { title } of meta.phases) expect(script).toContain(`phase('${title}')`);
+    const [, prefix] = /agentType: '([^']+)' \+ kind/.exec(script)!;
+    const kinds = [...script.matchAll(/\bask\(\s*'([a-z]+)'/g)].map((m) => m[1]!);
+    expect([...new Set(kinds)].sort()).toEqual(["porter", "reviewer", "scout"]);
+    for (const kind of kinds) expect(files.has(`plugins/claude/agents/${`${prefix}${kind}`.replace("rewa:", "")}.md`), kind).toBe(true);
+  });
+
+  it("puts `rewa` on the PATH of Claude Code, in the version of the plugin", () => {
+    const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string };
+    expect(files.get("plugins/claude/bin/rewa")).toMatch(new RegExp(`^#!/bin/sh\n[\\s\\S]*exec npx -y rewa-agents@${version.replaceAll(".", "\\.")} "\\$@"\n$`));
+    expect(files.get("plugins/claude/bin/rewa.cmd")).toBe(`@npx -y rewa-agents@${version} %*\n`);
+  });
+
+  it("gives Gemini CLI the same Subagents with room for a long part", () => {
+    const names = [...files.keys()].filter((path) => path.startsWith("agents/")).map((path) => path.slice(7, -3));
+    expect(names).toEqual(namesUnder(files, "claude", "agents"));
+    for (const name of names) {
+      const own = files.get(`agents/${name}.md`)!;
+      expect(own).toMatch(/^---\nname: .+\ndescription: .+\nkind: local\nmax_turns: 200\ntimeout_mins: 120\n---\n\nYou /);
+      expect(own.split("---\n")[2]!.trim()).toBe(files.get(`plugins/claude/agents/${name}.md`)!.split("---\n")[2]!.trim());
+    }
   });
 });
 

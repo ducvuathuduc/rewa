@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { AgentAdapter } from "./catalog.js";
 import type { SetupContext } from "./installer.js";
+import { onPath } from "./launch.js";
 
 export interface SetupPrompt {
   question(message: string): Promise<string | undefined>;
@@ -18,7 +18,7 @@ export const setupMark = [
   "██  ▀▀ ▀▀",
 ].join("\n");
 
-export const firstTask = "Use REWA to port this repository to [language]. Write the library and CLI in a separate folder and test both against the original.";
+export const firstTask = "Use REWA to rewrite this project in Rust.";
 
 export function terminalPrompt(): SetupPrompt | undefined {
   if (!process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY) return;
@@ -38,16 +38,8 @@ export function terminalPrompt(): SetupPrompt | undefined {
   };
 }
 
-function detected(agent: AgentAdapter, ctx: SetupContext): boolean {
-  if (agent.scope === "user" && existsSync(agent.file(ctx))) return true;
-  if (!agent.detection) return false;
-  const path = Object.entries(ctx.env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
-  const extensions = ctx.platform === "win32" ? (ctx.env.PATHEXT ?? ".exe;.cmd;.bat").split(";") : [""];
-  return path.split(delimiter).filter(Boolean).some(directory => {
-    const base = join(directory.replace(/^"|"$/g, ""), agent.detection!);
-    return extensions.some(extension => existsSync(base + extension));
-  });
-}
+const detected = (agent: AgentAdapter, ctx: SetupContext): boolean =>
+  (agent.scope === "user" && existsSync(agent.file(ctx))) || (agent.detection !== undefined && onPath(agent.detection, ctx));
 
 export async function chooseAgents(
   adapters: readonly AgentAdapter[],

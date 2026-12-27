@@ -58,7 +58,7 @@ describe("Property 13: Catalog determinism, counts and naming", () => {
           expect(one.skills.map((s) => s.name)).toEqual(skills.map((s) => `rewa-${s.slug}`));
           const targets = [...new Set(pairs.map((p) => p.targetLang))];
           expect(one.references.map((r) => r.page)).toEqual(skills.flatMap((s) => [...(s.slug === "port" ? targets : []), ...s.references]));
-          expect(one.agents.map((a) => a.name)).toEqual(ROLES.map((r) => r.slug));
+          expect(one.agents.map((a) => a.name)).toEqual(ROLES.map((r) => `rewa-${r.slug}`));
 
           for (const list of [one.skills, one.agents]) {
             const names = list.map((e) => e.name);

@@ -21,6 +21,7 @@ function tempCopy(): string {
   cpSync(join(ROOT, "templates"), join(dir, "templates"), { recursive: true });
   cpSync(join(ROOT, "plugins"), join(dir, "plugins"), { recursive: true });
   cpSync(join(ROOT, "skills"), join(dir, "skills"), { recursive: true });
+  cpSync(join(ROOT, "agents"), join(dir, "agents"), { recursive: true });
   cpSync(join(ROOT, "site", "docs-src"), join(dir, "site", "docs-src"), { recursive: true });
   for (const file of ["package.json", "gemini-extension.json"]) copyFileSync(join(ROOT, file), join(dir, file));
   for (const file of ["README.md", join("site", "index.html")]) {
@@ -105,10 +106,10 @@ describe("catalog-check frontmatter rules (Req 17.8)", () => {
   it("names a missing description and a too-long one", () => {
     const root = tempCopy();
     edit(root, claudeSkill, (t) => t.replace(/^description: .*$/m, "description:"));
-    edit(root, "plugins/cursor/agents/parity-reviewer.md", (t) => t.replace(/^description: .*$/m, `description: ${"x".repeat(1025)}`));
+    edit(root, "plugins/cursor/agents/rewa-reviewer.md", (t) => t.replace(/^description: .*$/m, `description: ${"x".repeat(1025)}`));
     const { err } = run(root);
     expect(err).toContain(`${claudeSkill}: description: Skill "${EDIT_SKILL}" has no description`);
-    expect(err).toContain("plugins/cursor/agents/parity-reviewer.md: description: Subagent \"parity-reviewer\" description has 1025 characters");
+    expect(err).toContain("plugins/cursor/agents/rewa-reviewer.md: description: Subagent \"rewa-reviewer\" description has 1025 characters");
   });
 
   it("names a duplicate Skill name", () => {

@@ -54,7 +54,8 @@ for (const agent of agents.filter(x => x.available !== false)) {
   test(agent.name + " round-trips an isolated config", async () => {
     const ctx = sandbox();
     const file = agent.file(ctx);
-    const skillPath = agent.skill?.(ctx);
+    const folder = agent.skills?.(ctx);
+    const skills = folder === undefined ? [] : ["rewa-rewrite", "rewa-port"].map(name => ({ name, path: join(folder, name, "SKILL.md") }));
     const format = agent.format;
     const key = [...(agent.keyPath ?? agent.key?.split(".") ?? [])];
     const supplied = { anExistingSetting: true };
@@ -95,7 +96,7 @@ for (const agent of agents.filter(x => x.available !== false)) {
         }
       }
     }
-    if (skillPath) expect(readFileSync(skillPath, "utf8")).toContain("name: rewa-port");
+    for (const { name, path } of skills) expect(readFileSync(path, "utf8")).toContain(`name: ${name}\n`);
     expect(run(ctx, args)).toContain("unchanged");
     expect(readFileSync(file, "utf8")).toBe(installed);
     expect(run(ctx, ["setup", "--uninstall"])).toContain("- ");
@@ -106,10 +107,34 @@ for (const agent of agents.filter(x => x.available !== false)) {
     } else {
       expect(restored).toBe(initial);
     }
-    if (skillPath) expect(existsSync(skillPath)).toBe(false);
+    for (const { path } of skills) expect(existsSync(path)).toBe(false);
     expect(run(ctx, ["setup", "--uninstall"])).toContain("No managed");
   }, 20000);
 }
+
+test("Claude Code gets the workflow and the sub-agents under names without the plugin", () => {
+  const ctx = sandbox();
+  run(ctx, ["setup", "--agent", "claude-code"]);
+  const at = (...parts: string[]) => readFileSync(join(ctx.home, ".claude", ...parts), "utf8");
+  const script = at("workflows", "rewa-rewrite.js");
+  expect(script).toContain("name: 'rewa-rewrite',");
+  expect(script).toContain("agentType: 'rewa-' + kind");
+  expect(script).not.toContain("rewa:");
+  expect(at("skills", "rewa-rewrite", "SKILL.md")).toContain("start the workflow `rewa-rewrite`");
+  for (const name of ["porter", "scout", "reviewer"]) expect(at("agents", `rewa-${name}.md`)).toMatch(new RegExp(`^---\\nname: rewa-${name}\\ndescription: `));
+});
+
+test("a skill that several clients read stays until the last of them is removed", () => {
+  const ctx = sandbox();
+  const skill = join(ctx.home, ".agents", "skills", "rewa-rewrite", "SKILL.md");
+  run(ctx, ["setup", "--agent", "codex"]);
+  expect(run(ctx, ["setup", "--agent", "warp"])).toContain("unchanged");
+  run(ctx, ["setup", "--uninstall", "--agent", "codex"]);
+  expect(existsSync(skill)).toBe(true);
+  expect(existsSync(join(ctx.home, ".codex", "agents", "rewa-porter.toml"))).toBe(false);
+  run(ctx, ["setup", "--uninstall", "--agent", "warp"]);
+  expect(existsSync(skill)).toBe(false);
+});
 
 test("setup preserves a pre-existing conflicting server and a modified managed server", () => {
   const ctx = sandbox();

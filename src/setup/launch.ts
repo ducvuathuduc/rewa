@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +46,29 @@ export function rewaLaunch(env: NodeJS.ProcessEnv): Launch {
     ? [...launch.args.slice(0, -1), "rewa"]
     : [fileURLToPath(new URL("../rewa-cli.js", import.meta.url))];
   return { command: launch.command, args };
+}
+
+/** True when a program of this name is on the PATH of `ctx`. */
+export function onPath(name: string, ctx: { env: NodeJS.ProcessEnv; platform: NodeJS.Platform }): boolean {
+  const path = Object.entries(ctx.env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
+  const extensions = ctx.platform === "win32" ? (ctx.env.PATHEXT ?? ".exe;.cmd;.bat").split(";") : [""];
+  return path.split(delimiter).filter(Boolean).some((directory) => {
+    // npx puts its own copy of the package on the PATH while it runs. It is gone afterwards.
+    if (/[\\/]_npx[\\/]/.test(directory)) return false;
+    const base = join(directory.replace(/^"|"$/g, ""), name);
+    return extensions.some((extension) => existsSync(base + extension));
+  });
+}
+
+/** Installs the `rewa` command for the user, with the npm that started this process or the one on the PATH. */
+export function installCommand(spec: string, ctx: { env: NodeJS.ProcessEnv; home: string; platform: NodeJS.Platform }): boolean {
+  const started = ctx.env.npm_execpath;
+  const own = started !== undefined && isAbsolute(started) && /^(npm|npx)-cli\.js$/i.test(basename(started)) ? join(dirname(started), "npm-cli.js") : undefined;
+  const args = ["install", "--global", "--no-audit", "--no-fund", spec];
+  const [command, argv] = own !== undefined && existsSync(own) ? [process.execPath, [own, ...args]] : ["npm", args];
+  // npm is a .cmd file on Windows, which only a shell runs. Every argument is fixed or a name and a version.
+  const r = spawnSync(command, argv, { cwd: ctx.home, env: ctx.env, stdio: ["ignore", "ignore", "inherit"], shell: command === "npm" && ctx.platform === "win32", windowsHide: true, timeout: 300_000 });
+  return r.status === 0;
 }
 
 /** What the toolchain resolver reads. `exists` is injectable for tests. */

@@ -1,8 +1,9 @@
 // Plugin_Package shells (task 17.2; Requirements 14.1, 14.7, 15.1, 15.2,
 // 16.1). Each shell is a plain file under `templates/plugins/<agent>/`,
 // rendered with the same `renderTemplate` as the Catalog. The output path is
-// the template path relative to that directory, with one exception: the Cursor
-// rule template `rules/gate.mdc` renders to `rules/<plugin>-gate.mdc`.
+// the template path relative to that directory, except for files that carry the
+// name of the plugin (`NAMED`). Hooks and workflows are the same for every agent
+// that runs them, so they have one folder of their own (`SHARED`).
 
 import { type Dirent, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,17 +15,24 @@ export { DEFAULT_PACKAGE_NAME };
 /** Shell templates live under `<templatesDir>/plugins/<agent>/`. */
 export const PLUGIN_TEMPLATES_SUBDIR = "plugins";
 
-/** The one template whose output name carries the plugin name. */
-const CURSOR_RULE_TEMPLATE = "rules/gate.mdc";
+/** Templates whose output name carries the plugin name. */
+const NAMED: Readonly<Record<string, (cli: string) => string>> = {
+  "cursor/rules/gate.mdc": (cli) => `rules/${cli}-gate.mdc`,
+  "claude/bin/run": (cli) => `bin/${cli}`,
+  "claude/bin/run.cmd": (cli) => `bin/${cli}.cmd`,
+};
 
 /** Agents with a folder under `templates/plugins/`. */
 export type ShellTarget = AgentTarget | "gemini";
+
+/** Folders of `templates/` that go into the plugin as they are. */
+const SHARED: Readonly<Partial<Record<ShellTarget, readonly string[]>>> = { claude: ["hooks", "workflows"], codex: ["hooks"] };
 
 export interface RenderedShell {
   /** Output path relative to `plugins/<agent>/`, `/`-separated. */
   path: string;
   content: string;
-  /** Template label, `templates/plugins/<agent>/<path>`. */
+  /** Template label, for example `templates/plugins/<agent>/<path>`. */
   template: string;
 }
 
@@ -37,6 +45,9 @@ export function shellParams(product: Product, version: string, packageName: stri
     version,
     npmPackage: packageName,
     mcpServer: product.cliName,
+    // A workflow and a Subagent of a plugin are called `<plugin>:<name>`.
+    workflowName: "rewrite",
+    agentPrefix: `${product.cliName}:${product.cliName}-`,
   };
 }
 
@@ -48,10 +59,7 @@ export function pluginMcpLaunch(version: string, packageName: string = DEFAULT_P
   return { command: "npx", args: ["-y", `${packageName}@${version}`, "mcp"] };
 }
 
-function outputPath(agent: ShellTarget,rel: string, product: Product): string {
-  if (agent === "cursor" && rel === CURSOR_RULE_TEMPLATE) return `rules/${product.cliName}-gate.mdc`;
-  return rel;
-}
+const outputPath = (agent: ShellTarget, rel: string, product: Product): string => NAMED[`${agent}/${rel}`]?.(product.cliName) ?? rel;
 
 function readDir(absDir: string, template: string): Dirent[] {
   try {
@@ -83,15 +91,16 @@ export function renderShells(
 ): RenderedShell[] {
   const product = opts.product ?? REWA;
   const params = shellParams(product, opts.version, opts.packageName);
-  const dir = join(opts.templatesDir, PLUGIN_TEMPLATES_SUBDIR, agent);
-  const dirLabel = `templates/${PLUGIN_TEMPLATES_SUBDIR}/${agent}`;
-  const files = listTemplateFiles(dir, "", dirLabel);
-  files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  return files.map((rel) => {
-    const template = `${dirLabel}/${rel}`;
+  const own = `${PLUGIN_TEMPLATES_SUBDIR}/${agent}`;
+  const files = [{ from: own, to: "" }, ...(SHARED[agent] ?? []).map((name) => ({ from: name, to: `${name}/` }))].flatMap(({ from, to }) =>
+    listTemplateFiles(join(opts.templatesDir, ...from.split("/")), "", `templates/${from}`).map((name) => ({ source: `${from}/${name}`, rel: `${to}${name}` })),
+  );
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  return files.map(({ source, rel }) => {
+    const template = `templates/${source}`;
     let text: string;
     try {
-      text = readFileSync(join(dir, ...rel.split("/")), "utf8");
+      text = readFileSync(join(opts.templatesDir, ...source.split("/")), "utf8");
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? "read error";
       throw new CatalogRenderError(template, "template", `cannot read the template (${code})`);

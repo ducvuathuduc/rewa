@@ -3,7 +3,8 @@
 //
 // Renders the three Plugin_Packages from one Catalog plus the plugin shells,
 // the agent-neutral Skills under `skills/`, the one Skill file `rewa setup`
-// installs, the Gemini CLI extension and the Docs_Site Skills and agents page.
+// installs, the Gemini CLI extension with its Subagents under `agents/` and the
+// Docs_Site Skills and agents page.
 // Everything is rendered and checked in memory first, so a
 // failure writes nothing. `writeCatalogTree` then writes only changed bytes and
 // removes files the build no longer produces, but only under the output
@@ -21,6 +22,7 @@ import {
   countsLine,
   generateCatalog,
 } from "./generator.js";
+import { agentFile } from "./agent-files.js";
 import { DEFAULT_PACKAGE_NAME, pluginMcpLaunch, renderShells } from "./plugin-shells.js";
 import { GATE_SKILLS, TARGET_SKILL } from "./task-kinds.js";
 
@@ -37,12 +39,13 @@ export const SKILLS_DIR = "skills";
 /** The main Skill as one file: what `rewa setup` installs. */
 export const SETUP_DIR = `plugins/${REWA.cliName}-${TARGET_SKILL}`;
 
-/** Text of the Gemini CLI extension. Its manifest has to be at the repository root. */
+/** Text of the Gemini CLI extension. Its manifest and its Subagents have to be at the repository root. */
 export const GEMINI_DIR = "plugins/gemini";
 export const GEMINI_MANIFEST = "gemini-extension.json";
+export const GEMINI_AGENTS_DIR = "agents";
 
 /** Every directory the build owns: it writes there and removes files it no longer produces. */
-export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SETUP_DIR, GEMINI_DIR, SKILLS_DIR];
+export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SETUP_DIR, GEMINI_DIR, GEMINI_AGENTS_DIR, SKILLS_DIR];
 
 /** The Docs_Site Skills and agents page (Requirement 17.6). */
 export const DOCS_PAGE = "site/docs-src/skills-and-agents.md";
@@ -100,23 +103,47 @@ function readPackage(root: string): { name: string; version: string } {
 
 /** One table row per Skill and per Subagent (Requirement 17.6). */
 function renderDocsPage(catalog: Catalog, product: Product): string {
-  const plugin = product.cliName;
-  const cell = (text: string): string => text.replace(/\|/g, "\\|");
-  const head = ["", "| Name | Description | Claude Code | Codex | Cursor |", "| --- | --- | --- | --- | --- |"];
+  const cli = product.cliName;
+  const name = product.displayName;
+  const cell = (text: string): string => text.replace(/\|/g, "\\|").replace(/ Viết lại .*| Chuyển code .*/, "");
   const lines: string[] = [
-    "# Skills and agents",
+    "# Skills, agents and hooks",
     "",
     countsLine(catalog),
     "",
-    "Every Skill and Subagent below is generated from the same templates for Claude Code, Codex and Cursor.",
+    `Your coding agent learns ${name} from these files. \`${cli} setup\` installs the Skills and the Subagents, and the plugin for Claude Code or Codex adds the hooks.`,
     "",
     "## Skills",
-    ...head,
-    ...catalog.skills.map((s) => `| \`${s.name}\` | ${cell(s.description)} | \`/${plugin}:${s.name}\` | \`$${s.name}\` | \`/${s.name}\` |`),
+    "",
+    "A Skill starts by itself when your request matches it. You can also call it by name.",
+    "",
+    "| Name | What it is for | Claude Code | Codex | Cursor |",
+    "| --- | --- | --- | --- | --- |",
+    ...catalog.skills.map((s) => `| \`${s.name}\` | ${cell(s.description)} | \`/${cli}:${s.name}\` | \`$${s.name}\` | \`/${s.name}\` |`),
     "",
     "## Subagents",
-    ...head,
-    ...catalog.agents.map((a) => `| \`${a.name}\` | ${cell(a.description)} | \`${plugin}:${a.name}\` | Skills only in the Codex plugin | \`${a.name}\` |`),
+    "",
+    "Each one has a single job and a fresh context, so a large project never has to fit into one conversation.",
+    "",
+    "| Name | What it does |",
+    "| --- | --- |",
+    ...catalog.agents.map((a) => `| \`${a.name}\` | ${cell(a.description)} |`),
+    "",
+    "`rewa setup` installs them for Claude Code, Codex, Cursor, Gemini CLI, Grok Build and OpenCode.".replace("rewa", cli),
+    "",
+    "## The workflow for Claude Code",
+    "",
+    `\`/${cli}:rewrite rust\` rewrites the project of the current folder in Rust. It plans the parts, records the original, keeps six writers at work, compares the finished program and asks a reviewer.`,
+    "",
+    "## Hooks",
+    "",
+    "The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project.",
+    "",
+    "| Hook | What it does |",
+    "| --- | --- |",
+    "| Session start | Tells a new or shortened session how far the rewrite is and how to go on. |",
+    "| Subagent stop | Sends a writer back once more when its part is neither checked nor blocked. |",
+    "| Stop | Keeps the leading agent at work while it can hand out parts and the last round brought progress. |",
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -288,6 +315,9 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   drafts.push({ path: `plugins/${single.name}/SKILL.md`, content: single.content, template: single.template });
   for (const shell of renderShells("gemini", { templatesDir, product, version, packageName })) {
     drafts.push({ path: shell.path === GEMINI_MANIFEST ? shell.path : `${GEMINI_DIR}/${shell.path}`, content: shell.content, template: shell.template });
+  }
+  for (const entry of standalone.agents) {
+    drafts.push({ path: `${GEMINI_AGENTS_DIR}/${entry.name}.md`, content: agentFile("gemini", entry.content), template: entry.template });
   }
 
   const byPath = new Map<string, DraftFile>();

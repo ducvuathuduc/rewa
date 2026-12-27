@@ -18,7 +18,7 @@ npx -y rewa-agents setup --agent claude-code --dry-run
 
 ## 2. Remove the old skills
 
-The skills `rewa-review`, `rewa-go` and the other old ones are gone. There are three skills now:
+The skills `rewa-review`, `rewa-go` and the other old ones are gone. These are the skills now:
 
 - `rewa-rewrite` leads the rewrite of a whole project. It gives each part to an agent of its own.
 - `rewa-port` writes a port of one function or library and checks it. It has one reference file for each target language.

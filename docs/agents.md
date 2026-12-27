@@ -33,7 +33,7 @@ Uninstall removes only the entries that setup recorded. It leaves an entry that 
 ## What setup installs
 
 - An MCP server entry named `rewa` in the settings of the agent. It names the exact version of REWA that you installed.
-- Three skills, for the 24 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, `rewa-port` writes one function or library, and `rewa-gate` keeps receipts for a port that other people must trust.
+- Two skills, for the 24 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, and `rewa-port` writes one function or library. The plugins add a third one, `rewa-gate`, which keeps receipts for a port that other people must trust.
 - Three sub-agents, for Claude Code, Codex CLI, Cursor, Gemini CLI, OpenCode and Grok Build. `rewa-scout` records the original, `rewa-porter` writes one part, and `rewa-reviewer` checks the result.
 - For Aider, the same instructions in `AGENTS.md`. Start it with `aider --read AGENTS.md`.
 

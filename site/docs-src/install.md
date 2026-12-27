@@ -60,9 +60,11 @@ Your agent is not in the list? Any client that supports MCP can start [the REWA 
 
 ## What setup adds
 
-- Three [Skills](../skills-and-agents/), for the 24 agents that read them. They tell the agent how to rewrite a project, write a port and check one.
+- Two [Skills](../skills-and-agents/), for the 24 agents that read them. They tell the agent how to rewrite a project, and how to write and check a port.
 - Three sub-agents, for Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Grok Build. One records the original, one writes a part, and one reviews the result.
 - The [MCP server](../mcp/) with five tools.
+
+The plugins for Claude Code, Codex and Cursor add a third Skill, `rewa-gate`. It keeps receipts for a port that other people must trust.
 
 The plugins for Claude Code and Codex also add [hooks](../skills-and-agents/#hooks). They keep a long rewrite going until every part is checked.
 

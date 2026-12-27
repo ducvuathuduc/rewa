@@ -7,7 +7,7 @@ summary: What setup adds to your coding agent, how to call each Skill, and how t
 
 Catalog: 3 Skills, 3 Subagents
 
-Your coding agent learns REWA from these files. `rewa setup` installs the Skills and the Subagents, and the plugin for Claude Code or Codex adds the hooks.
+Your coding agent learns REWA from these files. `rewa setup` installs `rewa-rewrite`, `rewa-port` and the Subagents. The plugins add `rewa-gate`, and those for Claude Code and Codex add the hooks.
 
 ## Skills
 

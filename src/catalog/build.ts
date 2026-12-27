@@ -116,7 +116,7 @@ function renderDocsPage(catalog: Catalog, product: Product): string {
     "",
     countsLine(catalog),
     "",
-    `Your coding agent learns ${name} from these files. \`${cli} setup\` installs the Skills and the Subagents, and the plugin for Claude Code or Codex adds the hooks.`,
+    `Your coding agent learns ${name} from these files. \`${cli} setup\` installs \`${cli}-rewrite\`, \`${cli}-port\` and the Subagents. The plugins add \`${cli}-gate\`, and those for Claude Code and Codex add the hooks.`,
     "",
     "## Skills",
     "",

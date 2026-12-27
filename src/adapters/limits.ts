@@ -17,8 +17,14 @@ const YEAR_10000 = 253_402_300_800_000n;
 
 const fourDigitYears = (title: string): Limit => (v) => (v.t === "datetime" && (BigInt(v.v.ms) < YEAR_1 || BigInt(v.v.ms) >= YEAR_10000) ? `${title} has no dates outside the years 1 to 9999` : undefined);
 
+const wholeCharacters = (title: string): Limit => (v) => (v.t === "str" && /\p{Cs}/u.test(v.v) ? `${title} text is UTF-8, which has no place for half of a surrogate pair` : undefined);
+
 /** Limits of a language, whether it holds the original or the port. */
-const EITHER: Readonly<Record<string, Limit>> = { python: fourDigitYears("Python"), csharp: fourDigitYears("C#") };
+const EITHER: Readonly<Record<string, Limit>> = {
+  python: fourDigitYears("Python"),
+  csharp: fourDigitYears("C#"),
+  ...Object.fromEntries([["go", "Go"], ["rust", "Rust"], ["cpp", "C++"], ["php", "PHP"], ["ruby", "Ruby"], ["rattle", "Rattle"]].map(([id, title]) => [id, wholeCharacters(title!)])),
+};
 /** Limits that change what the original itself receives. */
 const ORIGINAL: Readonly<Record<string, Limit>> = {
   php: (v) => (v.t === "map" && v.v.some(([k]) => k.t === "str" && /^(?:0|-?[1-9]\d{0,17})$/.test(k.v)) ? "PHP turns an array key such as \"3\" into a number" : undefined),

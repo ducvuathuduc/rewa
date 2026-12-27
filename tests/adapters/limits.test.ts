@@ -12,13 +12,23 @@ describe("values a language has no place for", () => {
     expect(cannotHold("javascript->python")!(late)).toBe("Python has no dates outside the years 1 to 9999");
     expect(cannotHold("csharp->go")!(late)).toBe("C# has no dates outside the years 1 to 9999");
     expect(cannotHold("javascript->python")!(list([datetime(253_402_300_799_999n)]))).toBeUndefined();
-    expect(cannotHold("javascript->go")).toBeUndefined();
+    expect(cannotHold("javascript->go")!(late)).toBeUndefined();
+    expect(cannotHold("javascript->dart")).toBeUndefined();
+  });
+
+  it("keeps half of an emoji away from a language with UTF-8 text, as the original and as the port", () => {
+    const half = list([str("a"), str("b\ud83d")]);
+    for (const pair of ["javascript->go", "javascript->rust", "java->php", "python->ruby", "cpp->java", "go->typescript"]) {
+      expect(cannotHold(pair)!(half), pair).toMatch(/UTF-8, which has no place for half of a surrogate pair/);
+      expect(cannotHold(pair)!(list([str("\u{1f600}")])), pair).toBeUndefined();
+    }
+    expect(cannotHold("javascript->python")!(half)).toBeUndefined();
   });
 
   it("knows that PHP turns the text key 3 into a number, for an original in PHP", () => {
     expect(cannotHold("php->go")!(table("a", "3"))).toMatch(/turns an array key such as "3" into a number/);
     expect(cannotHold("php->go")!(table("a", "03", "3.5", "-0", ""))).toBeUndefined();
-    expect(cannotHold("go->php")).toBeUndefined();
+    expect(cannotHold("go->php")!(table("a", "3"))).toBeUndefined();
   });
 
   it("leaves such inputs out of the plan and counts them", () => {

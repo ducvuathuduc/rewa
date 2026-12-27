@@ -1,0 +1,10 @@
+{"name":"login","method":"POST","path":"/login","json":{"name":"ada"},"save":{"token":"/token"}}
+{"name":"me","path":"/me","headers":{"authorization":"Bearer {{token}}"}}
+{"name":"create","method":"POST","path":"/notes","json":{"title":"milk","stars":3},"save":{"id":"/id"}}
+{"name":"create a copy","method":"POST","path":"/notes","json":{"title":"milk","stars":3},"save":{"other":"/id"}}
+{"name":"change","method":"PATCH","path":"/notes/{{id}}","json":{"stars":5}}
+{"name":"list","path":"/notes"}
+{"name":"report","path":"/report"}
+{"name":"photo","method":"PUT","path":"/notes/{{id}}/photo","headers":{"content-type":"image/png"},"base64":"iVBORw0KGgo="}
+{"name":"delete","method":"DELETE","path":"/notes/{{other}}"}
+{"name":"log out","method":"POST","path":"/logout","headers":{"authorization":"Bearer {{token}}"}}

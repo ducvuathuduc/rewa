@@ -12,8 +12,8 @@ import type { BuildResult } from "../app/run.js";
 import { AppRefusal } from "../app/snapshot.js";
 import { jsonType } from "./json.js";
 import { readBody } from "./compare.js";
-import { type HttpConfig, type HttpIgnore, type HttpRequest, HttpUsageError, loadHttpConfig, loadRequests, unknownBodies } from "./config.js";
-import { type Extra, isSafe, makeExtras, withExtras } from "./extra.js";
+import { type HttpConfig, type HttpIgnore, type HttpRequest, HttpUsageError, isSafe, loadHttpConfig, loadRequests, unknownBodies } from "./config.js";
+import { type Extra, makeExtras, withExtras } from "./extra.js";
 import { writeHttpReceipt } from "./receipt.js";
 import { type Expected, type Problem, StaleRecord, defaultHttpRecordDir, downProblem, expectedRuns, keepOut, lastLines, plural, recordHints } from "./record.js";
 import { type SideRun, type Step, runSide } from "./run.js";
@@ -23,7 +23,8 @@ import { exitWords, keepPrograms, runSideBuild } from "./servers.js";
 export const HTTP_CHECK_SCHEMA = "rewa.http-check/1";
 export type HttpDecision = "passed" | "failed" | "incomplete";
 export const HTTP_EXIT: Record<HttpDecision, 0 | 1 | 3> = { passed: 0, failed: 1, incomplete: 3 };
-export const DEFAULT_EXTRA = 60;
+/** Extra requests when nobody gives a number: as many as the original answers in this time, within these bounds. */
+export const USUAL_EXTRA = { least: 60, most: 300, ms: 2_000 } as const;
 
 export interface HttpCheckOptions {
   /** Folder for the report and the receipt; `.rewa/runs` next to the configuration by default. */
@@ -31,7 +32,7 @@ export interface HttpCheckOptions {
   runId?: string;
   /** Record folder of the original. */
   recorded?: string;
-  /** Number of extra requests. */
+  /** Number of extra requests; see USUAL_EXTRA for the usual one. */
   extra?: number;
   seed?: number;
   /** Verification runs the port as it is and never builds it again. */
@@ -87,14 +88,21 @@ function patience(config: HttpConfig, originals: readonly SideRun[]): (step: num
   return (i) => Math.min(config.limits.timeoutMs, Math.max(3_000, 20 * Math.max(...originals.map((r) => r.answers[i]?.ms ?? 0))));
 }
 
+/** From the recorded times, so that the same record always gives the same number. */
+function usualExtra(run: SideRun): number {
+  const times = run.answers.map((a) => a?.ms ?? 0).sort((a, b) => a - b);
+  return Math.min(USUAL_EXTRA.most, Math.max(USUAL_EXTRA.least, Math.round(USUAL_EXTRA.ms / Math.max(1, times[times.length >> 1] ?? 1))));
+}
+
 const differs = (r: StepResult): boolean => r.differences.length > 0;
 
-/** Compares, and asks the original again before a difference stands: once, and more often when only an order differs. */
+/** Compares, and asks the original again before a difference stands: once, or as often as chance needs. */
 async function confirmed(o: { config: HttpConfig; steps: readonly Step[]; originals: SideRun[]; port: SideRun; counts?: (i: number) => boolean; log: (line: string) => void }): Promise<StepResult[]> {
   const { config, steps, port, counts, log } = o;
   const compare = (): StepResult[] => compareRuns({ steps, ignore: config.ignore, originals: o.originals, port, ...(counts === undefined ? {} : { counts }), files: port.crashes.length === 0 });
   let results = compare();
-  for (let n = 0; results.some(differs) && n < (results.some((r) => r.differences.some((d) => d.order)) ? 3 : 1); n++) {
+  const wanted = (): number => results.reduce((n, r) => r.differences.reduce((m, d) => Math.max(m, d.asks ?? 1), n), 0);
+  for (let n = 0; n < wanted(); n++) {
     log("A difference: asking the original once more ...");
     const again = await runSide({ config, side: "source", steps });
     if (again.down !== undefined || again.crashes.length > 0) break;
@@ -138,7 +146,7 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
   const requests = loadRequests(config);
   const unknown = unknownBodies(config, requests);
   if (unknown.length > 0) throw new HttpUsageError(`ignore.bodies: no request has the name ${JSON.stringify(unknown[0])}. The names: ${requests.slice(0, 20).map((r) => r.name).join(", ")}`);
-  const extra = o.extra ?? DEFAULT_EXTRA;
+  let extra = o.extra ?? USUAL_EXTRA.least;
   const seed = o.seed ?? 1;
   const recorded = o.recorded === undefined ? defaultHttpRecordDir(config) : resolve(o.recorded);
   const runDir = join(o.runsDir ?? join(config.dir, ".rewa", "runs"), o.runId ?? `http-${started}-${process.pid}`);
@@ -184,6 +192,7 @@ async function check(configPath: string, o: HttpCheckOptions): Promise<HttpCheck
     const e = await expectedRuns(config, requests, { log, ...(o.recorded === undefined ? {} : { recorded: o.recorded }), ...(o.now === undefined ? {} : { now: o.now }) });
     if ("problems" in e) return finish("incomplete", { problem: e.problems[0]! });
     expected = e.expected;
+    extra = o.extra ?? usualExtra(expected.runs[0]!);
   } catch (e) {
     if (e instanceof StaleRecord) {
       const g = e.groups[0]!;

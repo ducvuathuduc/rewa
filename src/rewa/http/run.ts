@@ -10,10 +10,10 @@ import { canonicalDigest } from "../canonical.js";
 import { ExactNumber } from "../exact-json.js";
 import { pathForms } from "../app/normalize.js";
 import { type Sandbox, type Tree, walkTree } from "../app/snapshot.js";
-import type { Moment } from "./changing.js";
+import { type Moment, clockStep } from "./changing.js";
 import { type Answer, Connection, type Outgoing, asks } from "./client.js";
 import { header, readBody } from "./compare.js";
-import { type HttpConfig, type HttpRequest, PLACEHOLDER, type SideName, escapeText, placeholders } from "./config.js";
+import { type HttpConfig, type HttpRequest, PLACEHOLDER, type SideName, escapeText, isSafe, placeholders, routeOf } from "./config.js";
 import { type Json, JsonNumber, atPath, jsonText } from "./json.js";
 import { type HttpServer, ServerDown, answers, freshDigests, makeBox, resetData, settleFiles, sideWords, sleep, startServer } from "./servers.js";
 
@@ -63,6 +63,61 @@ export interface RunOptions {
 
 /** A server that has gone away this often is not started again. */
 const MOST_CRASHES = 3;
+
+/** What a clock needs on top of its own step before a new time is another one for sure. */
+const MOVE_ON_MS = 40;
+/** Longest that one run waits for clocks. */
+const MOST_WAIT_MS = 2_500;
+
+/** Whether a request changes a thing that is there already: `PATCH /posts/4`, or a saved id in the body. */
+function changes(r: HttpRequest): boolean {
+  if (isSafe(r.method) || r.method === "DELETE") return false;
+  const body = r.body === undefined || "base64" in r.body ? "" : "text" in r.body ? r.body.text : JSON.stringify(r.body.json);
+  return routeOf(r).includes("*") || body.includes("{{");
+}
+
+/**
+ * Lets the clock move on before the first change of each kind. A port that
+ * writes a new creation date with every change, or forgets the date of the
+ * change, looks right as long as both requests come in one tick.
+ */
+class ClockWait {
+  private readonly known = new Set<string>();
+  /** The recording holds a PUT or a PATCH, so a POST below an id makes something new. */
+  private readonly updates: boolean;
+  private step: number | undefined;
+  private wrote: number | undefined;
+  private waited = 0;
+  private read = 0;
+
+  constructor(steps: readonly Step[]) {
+    this.updates = steps.some((s) => s.request.method !== "POST" && changes(s.request));
+  }
+
+  /** Milliseconds to wait before this request. */
+  before(r: HttpRequest): number {
+    const form = routeOf(r);
+    if (this.step === undefined || this.wrote === undefined || this.known.has(form) || !changes(r)) return 0;
+    // One second is long: only where it is likely to show something.
+    if (this.step >= 1_000 && this.updates && r.method === "POST") return 0;
+    const wait = Math.ceil(this.wrote + this.step + MOVE_ON_MS - Date.now());
+    if (wait > 0 && this.waited + wait > MOST_WAIT_MS) return 0;
+    this.known.add(form);
+    this.waited += Math.max(0, wait);
+    return Math.max(0, wait);
+  }
+
+  after(r: HttpRequest, a: Answer, m: Moment): void {
+    if (a.status === 0 || a.status >= 400) return;
+    if (!isSafe(r.method)) this.wrote = a.at + a.ms;
+    // The first answers tell how fine the times of this server are.
+    if (this.read >= 5 || a.body.length > 100_000 || !isUtf8(a.body)) return;
+    const step = clockStep(a.body.toString("utf8"), m);
+    if (step === undefined) return;
+    this.read++;
+    this.step = Math.max(this.step ?? 0, step);
+  }
+}
 
 interface Session {
   box: Sandbox;
@@ -154,6 +209,8 @@ export async function runSide(o: RunOptions): Promise<SideRun> {
   const saved = new Map<string, Json>();
   const sent = new Map<number, Outgoing>();
   const last = new Map(steps.map((s, i) => [s.request.session, i]));
+  // The recorded requests alone show it already, so a run with extra requests need not wait again.
+  const clock = steps.some((s) => s.extra !== undefined) ? undefined : new ClockWait(steps);
   const project = canonicalDigest(freshDigests(config));
   const start = Date.now();
 
@@ -215,6 +272,8 @@ export async function runSide(o: RunOptions): Promise<SideRun> {
           s = await again(r.session, s);
         }
         const missing = placeholders(r).find((n) => !saved.has(n));
+        const wait = clock?.before(r) ?? 0;
+        if (wait > 0) await sleep(wait);
         run.moments.push({ start, at: Date.now() });
         if (missing !== undefined) run.skipped.set(step, `it needs {{${missing}}}, and no answer of ${sideWords[side]} held that value`);
         else {
@@ -222,6 +281,7 @@ export async function runSide(o: RunOptions): Promise<SideRun> {
           sent.set(step, out);
           const a = await s.line.send(out, o.timeoutMs?.(step));
           run.moments[step] = { start, at: a.at };
+          clock?.after(r, a, run.moments[step]!);
           for (const [name, from] of Object.entries(r.save)) {
             const v = pick(from, a);
             if (v === undefined) saved.delete(name);

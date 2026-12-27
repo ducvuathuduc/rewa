@@ -7,7 +7,7 @@
 
 import { isUtf8 } from "node:buffer";
 import { STATUS_CODES } from "node:http";
-import { type Kind, type Links, type Moment, compareLines, compareText, isClock, maskText, numberKind } from "./changing.js";
+import { type Kind, Links, type Moment, MOST_ASKS, aligned, asksFor, compareLines, compareText, isClock, maskText, numberKind, sameBag, sameRow } from "./changing.js";
 import type { Answer } from "./client.js";
 import type { HttpIgnore, HttpRequest } from "./config.js";
 import { type Json, JsonError, JsonNumber, JsonObject, jsonText, jsonType, parseJson, pathMatches, pathStep, sameJson, sameNumber } from "./json.js";
@@ -23,8 +23,8 @@ export interface Difference {
   why?: string;
   /** Differences of one cause have the same text here. */
   cause: string;
-  /** Only the order differs: the original may keep none, so it is asked more often. */
-  order?: true;
+  /** How often the original is asked again before this stands, when once is not enough: an open order comes out the same by chance. */
+  asks?: number;
 }
 
 /** A place where only the kind of the value is compared. */
@@ -80,21 +80,30 @@ export class Comparison implements Result {
   readonly notCompared: string[] = [];
   /** The answer reports an error. */
   error = false;
+  /** A list in it holds other items in each run. */
+  open = false;
+  /** Values that change follow from such a list, so none of them has to come back. */
+  loose = false;
 
   constructor(readonly o: Frame, public part = "body") {}
 
   /** `at`: the place whose fault it is, when that is not `place` itself. */
-  differ(place: string, original: string, port: string, more: { why?: string; cause?: string; order?: true; at?: string } = {}): void {
-    const { why, cause = "value", order, at = place } = more;
+  differ(place: string, original: string, port: string, more: { why?: string; cause?: string; asks?: number; at?: string } = {}): void {
+    const { why, cause = "value", asks, at = place } = more;
     // One key has one cause wherever it stands, but each error text is a line of code of its own.
     const where = at.replace(/^(?:\/.*)?\/(?=[^/]*$)/, "").replace(/^\d+$/, "*");
     const own = this.error && cause === "value" ? ` ${original.slice(0, 80)}` : "";
     const [theirs, ours] = nearTexts(original, port, SHOWN);
-    this.differences.push({ part: this.part, place, original: theirs, port: ours, ...(why ? { why } : {}), ...(order ? { order } : {}), cause: `${this.part} ${where} ${cause}${own}` });
+    this.differences.push({ part: this.part, place, original: theirs, port: ours, ...(why ? { why } : {}), ...(asks === undefined ? {} : { asks }), cause: `${this.part} ${where} ${cause}${own}` });
   }
 
   changes(place: string, kind: string): void {
     this.changing.push({ part: this.part, place, kind });
+  }
+
+  /** What values that come back are held to. */
+  get links(): Links {
+    return this.loose ? new Links() : this.o.links;
   }
 
   get full(): boolean {
@@ -102,10 +111,11 @@ export class Comparison implements Result {
   }
 
   /** Keeps what `f` finds, unless it finds a difference that `other` explains better. */
-  attempt(f: (c: Comparison) => void, other: () => boolean): boolean {
-    const c = Object.assign(new Comparison(this.o, this.part), { error: this.error });
-    const kept = this.o.links.attempt(() => (f(c), c.differences.length === 0 || !other()));
+  attempt(f: (c: Comparison) => void, other: (c: Comparison) => boolean): boolean {
+    const c = Object.assign(new Comparison(this.o, this.part), { error: this.error, loose: this.loose });
+    const kept = this.o.links.attempt(() => (f(c), c.differences.length === 0 || !other(c)));
     if (kept) this.take(c);
+    this.open ||= kept && c.open;
     return kept;
   }
 
@@ -210,13 +220,18 @@ const lastKey = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 function jsonString(samples: readonly Sample[], port: string, path: string, c: Comparison): void {
   const texts = samples.map((s) => s.v as string);
   const first = texts[0]!;
-  if (first === port && texts.every((t) => t === first)) return;
+  const place = `${path || "the text"} of ${c.o.name}`;
+  const naming = NAMES.test(lastKey(path));
+  if (first === port && texts.every((t) => t === first)) {
+    if (naming) c.o.links.steady(first, place);
+    return;
+  }
   const own = STACK.test(first) ? "a stack trace of the original" : ENGINE.test(first) ? "a message of the original's own language" : undefined;
   if (own !== undefined && port !== "") {
     c.changes(path, own);
     return;
   }
-  const r = compareText({ samples: texts, moments: samples.map((s) => s.m), port, portMoment: c.o.portMoment, links: c.o.links, place: `${path || "the text"} of ${c.o.name}`, naming: NAMES.test(lastKey(path)) });
+  const r = compareText({ samples: texts, moments: samples.map((s) => s.m), port, portMoment: c.o.portMoment, links: c.links, place, naming });
   for (const k of r.changing) c.changes(path, k);
   if (r.mismatch !== undefined) c.differ(path, JSON.stringify(first), JSON.stringify(port), { why: r.mismatch });
 }
@@ -225,7 +240,12 @@ function jsonNumber(samples: readonly Sample[], port: JsonNumber, path: string, 
   const tokens = samples.map((s) => (s.v as JsonNumber).token);
   const first = tokens[0]!;
   const steady = tokens.every((t) => sameNumber(first, t));
-  if (steady && sameNumber(first, port.token)) return;
+  const place = `${path || "the number"} of ${c.o.name}`;
+  const naming = NAMES.test(lastKey(path));
+  if (steady && sameNumber(first, port.token)) {
+    if (naming) c.o.links.steady(first, place);
+    return;
+  }
   if (steady && !samples.every((s) => isClock(first, s.m))) {
     const whole = !/[.eE]/.test(first) && /[.eE]/.test(port.token);
     c.differ(path, first, port.token, whole && Number(first) === Number(port.token) ? { why: "a client with whole numbers refuses this form", cause: "form" } : {});
@@ -233,11 +253,20 @@ function jsonNumber(samples: readonly Sample[], port: JsonNumber, path: string, 
   }
   const kind = numberKind(tokens, samples.map((s) => s.m));
   c.changes(path, kind.words);
-  const why = kind.wrong(port.token, c.o.portMoment) ?? c.o.links.check(kind, tokens, port.token, { place: `${path || "the number"} of ${c.o.name}`, moments: samples.map((s) => s.m), naming: NAMES.test(lastKey(path)) });
+  const why = kind.wrong(port.token, c.o.portMoment) ?? c.links.check(kind, tokens, port.token, { place, moments: samples.map((s) => s.m), portMoment: c.o.portMoment, naming });
   if (why !== undefined) c.differ(path, first, port.token, { why });
 }
 
 function jsonObject(samples: readonly Sample[], port: JsonObject, path: string, c: Comparison): void {
+  const things = samples.map((s) => thingOf(s.v, c.o.links.known()));
+  if (things.every((t) => t !== undefined)) {
+    // `GET /posts/random`: the original itself sends another one each time.
+    if (things.some((t) => t !== things[0])) {
+      c.open = true;
+      return c.changes(path, "another item in each run");
+    }
+    if (otherItem(samples, port, c.o.links.known()) > 0) return c.differ(path, item(samples[0]!.v), item(port), { why: "another item stands here", cause: "items", asks: MOST_ASKS });
+  }
   const maps = samples.map((s) => (s.v as JsonObject).map);
   const at = (k: string): Sample[] => samples.flatMap((s, i) => (maps[i]!.has(k) ? [{ v: maps[i]!.get(k)!, m: s.m }] : []));
   const repeated = (samples[0]!.v as JsonObject).repeated;
@@ -261,14 +290,22 @@ function jsonObject(samples: readonly Sample[], port: JsonObject, path: string, 
   }
   const n = others[0]!.length;
   if (n > 0 && others.every((o) => o.length === n && !o.some((k) => others.some((p) => p !== o && p.includes(k))))) {
-    // An object whose keys are ids: the keys stand in the same order in each run.
+    // An object whose keys are ids. Go and others write the keys in order, so its entries come in another one each time.
     c.changes(path, "changing keys");
-    if (rest.length !== n) c.differ(path, items(always.length + n, "key"), items(port.map.size, "key"), { cause: "keys" });
-    else
-      for (const [i, k] of rest.entries()) {
-        jsonString(samples.map((s, j) => ({ v: others[j]![i]!, m: s.m })), k, `${path}/*`, c);
-        compareJson(samples.map((s, j) => ({ v: maps[j]!.get(others[j]![i]!)!, m: s.m })), port.map.get(k)!, `${path}/*`, c);
-      }
+    if (rest.length !== n) {
+      c.differ(path, items(always.length + n, "key"), items(port.map.size, "key"), { cause: "keys" });
+      return;
+    }
+    const placeOf = c.o.links.known();
+    const masks = (keys: readonly string[], map: ReadonlyMap<string, Json>, m: Moment): string[] => keys.map((k) => `${maskText(k, m, placeOf)} ${maskOf(map.get(k)!, m, placeOf)}`);
+    const theirs = others.map((o, j) => masks(o, maps[j]!, samples[j]!.m));
+    const own = masks(rest, port.map, c.o.portMoment);
+    const mixed = theirs.every((m) => sameBag(m, theirs[0]!));
+    const keys = mixed ? others.map((o, j) => aligned(o, theirs[j]!, theirs[0]!)) : others;
+    for (const [i, k] of (mixed ? aligned(rest, own, theirs[0]!) : rest).entries()) {
+      jsonString(samples.map((s, j) => ({ v: keys[j]![i]!, m: s.m })), k, `${path}/*`, c);
+      compareJson(samples.map((s, j) => ({ v: maps[j]!.get(keys[j]![i]!)!, m: s.m })), port.map.get(k)!, `${path}/*`, c);
+    }
     return;
   }
   const sometimes = new Set(others.flat());
@@ -280,23 +317,22 @@ function jsonObject(samples: readonly Sample[], port: JsonObject, path: string, 
   for (const k of rest) if (!sometimes.has(k) && !ignored(path + pathStep(k), c)) c.differ(path + pathStep(k), MISSING, jsonText(port.map.get(k)!, false), { cause: "extra" });
 }
 
+/** Tells where an id was seen first; undefined for a new one and for every other text. */
+type PlaceOf = ReturnType<Links["known"]>;
+
 /** A value with its ids and times taken out, so that one item is found again in another run. */
-function mask(v: Json, m: Moment): string {
-  if (typeof v === "string") return JSON.stringify(maskText(v, m));
-  if (v instanceof JsonNumber) return isClock(v.token, m) ? "<time>" : v.token;
-  if (Array.isArray(v)) return `[${v.map((x) => mask(x, m)).join(",")}]`;
-  if (v instanceof JsonObject) return `{${[...v.map.keys()].sort().map((k) => `${JSON.stringify(k)}:${mask(v.map.get(k)!, m)}`).join(",")}}`;
+function maskOf(v: Json, m: Moment, placeOf: PlaceOf): string {
+  const mask = (x: Json): string => maskOf(x, m, placeOf);
+  if (typeof v === "string") return JSON.stringify(maskText(v, m, placeOf));
+  if (v instanceof JsonNumber) return isClock(v.token, m) ? "<time>" : placeOf(v.token) === undefined ? v.token : `<${placeOf(v.token)}>`;
+  if (Array.isArray(v)) return `[${v.map(mask).join(",")}]`;
+  if (v instanceof JsonObject) return `{${[...v.map.keys()].sort().map((k) => `${JSON.stringify(k)}:${mask(v.map.get(k)!)}`).join(",")}}`;
   return String(v);
 }
 
-const sorted = <T>(list: readonly T[], keys: readonly string[]): T[] => list.map((x, i) => [x, keys[i]!] as const).sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).map(([x]) => x);
-const sameBag = (a: readonly string[], b: readonly string[]): boolean => {
-  const [x, y] = [[...a].sort(), [...b].sort()];
-  return x.length === y.length && x.every((v, i) => v === y[i]);
-};
-const sameRow = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
-
 function jsonList(samples: readonly Sample[], port: Json[], path: string, c: Comparison): void {
+  const placeOf = c.o.links.known();
+  const mask = (v: Json, m: Moment): string => maskOf(v, m, placeOf);
   let lists = samples.map((s) => s.v as Json[]);
   const n = lists[0]!.length;
   if (lists.some((l) => l.length !== n)) {
@@ -308,12 +344,20 @@ function jsonList(samples: readonly Sample[], port: Json[], path: string, c: Com
   }
   const masks = samples.map((s, i) => (lists[i]!.every((x, k) => x === lists[0]![k] || sameJson(x, lists[0]![k]!)) ? undefined : lists[i]!.map((x) => mask(x, s.m))));
   let own = port;
-  if (n > 1 && masks.some((m) => m !== undefined)) {
+  if (masks.some((m) => m !== undefined)) {
     const all = masks.map((m, i) => m ?? lists[i]!.map((x) => mask(x, samples[i]!.m)));
+    // The first page of an open order: which things it holds is chance too.
+    const things = lists.map((l) => l.map((x) => thingOf(x, placeOf) ?? ""));
+    if (things.some((t) => !sameBag(t, things[0]!))) {
+      c.changes(path, "other items in each run");
+      c.open = true;
+      if (own.length !== n) c.differ(path, items(n), items(own.length), { cause: "items" });
+      return;
+    }
     if (all.some((m) => !sameRow(m, all[0]!)) && all.every((m) => sameBag(m, all[0]!))) {
       c.changes(path, "the order of the items");
-      lists = lists.map((l, i) => sorted(l, all[i]!));
-      own = sorted(port, port.map((x) => mask(x, c.o.portMoment)));
+      lists = lists.map((l, i) => aligned(l, all[i]!, all[0]!));
+      if (port.length === n) own = aligned(port, port.map((x) => mask(x, c.o.portMoment)), all[0]!);
     }
   }
   if (own.length !== n) {
@@ -328,26 +372,42 @@ function jsonList(samples: readonly Sample[], port: Json[], path: string, c: Com
   const each = (to: Comparison): void =>
     own.forEach((x, i) => {
       const theirs = samples.map((s, k) => ({ v: lists[k]![i]!, m: s.m }));
+      const asks = otherItem(theirs, x, placeOf);
       // Another id is another item: its other values are no differences of their own.
-      if (otherItem(theirs, x)) to.differ(path + pathStep(i), item(theirs[0]!.v), item(x), { why: "another item stands here", cause: "items", at: path });
+      if (asks > 0) to.differ(path + pathStep(i), item(theirs[0]!.v), item(x), { why: "another item stands here", cause: "items", at: path, asks });
       else compareJson(theirs, x, path + pathStep(i), to);
     });
   if (n < 2) return each(c);
+  let asks = 0;
   const reordered = (): boolean => {
     const [theirs, ours] = [lists[0]!.map((x) => mask(x, samples[0]!.m)), own.map((x) => mask(x, c.o.portMoment))];
+    asks = asksFor(theirs, ours);
     return !sameRow(theirs, ours) && sameBag(theirs, ours);
   };
-  if (!c.attempt(each, reordered)) c.differ(path, jsonText(lists[0]!, false), jsonText(own, false), { why: `the same ${items(n)} in another order`, cause: "order", order: true });
+  if (!c.attempt(each, reordered)) c.differ(path, jsonText(lists[0]!, false), jsonText(own, false), { why: `the same ${items(n)} in another order`, cause: "order", asks });
 }
 
-/** Whether an id that never changes says that two objects are not the same thing. */
-function otherItem(samples: readonly Sample[], port: Json): boolean {
+const ID_KEYS = ["id", "_id", "uuid", "key", "slug", "name"];
+
+const idOf = (v: Json): Json | undefined => (v instanceof JsonObject ? v.map.get(ID_KEYS.find((k) => v.map.has(k)) ?? "") : v);
+
+/** Which thing an object or an id stands for: the place where the id was seen first. */
+function thingOf(v: Json, placeOf: PlaceOf): string | undefined {
+  const id = idOf(v);
+  return typeof id === "string" ? placeOf(id) : id instanceof JsonNumber ? placeOf(id.token) : undefined;
+}
+
+/** Above 0 when the id says that two objects are not the same thing: how often to ask the original before that stands. */
+function otherItem(samples: readonly Sample[], port: Json, placeOf: PlaceOf): number {
   const first = samples[0]!.v;
-  if (!(first instanceof JsonObject) || !(port instanceof JsonObject)) return false;
-  const key = ["id", "_id", "uuid", "key", "slug", "name"].find((k) => first.map.has(k));
-  if (key === undefined || first.map.size < 3) return false;
+  if (!(first instanceof JsonObject) || !(port instanceof JsonObject)) return 0;
+  const [thing, ours] = [thingOf(first, placeOf), thingOf(port, placeOf)];
+  const changes = !samples.every((s) => sameJson(idOf(s.v) ?? null, idOf(first) ?? null));
+  if (changes && thing !== undefined && ours !== undefined && samples.every((s) => thingOf(s.v, placeOf) === thing)) return thing === ours ? 0 : MOST_ASKS;
+  const key = ID_KEYS.find((k) => first.map.has(k));
+  if (key === undefined || first.map.size < 3) return 0;
   const [theirs, own] = [first.map.get(key)!, port.map.get(key)];
-  return own !== undefined && jsonType(theirs) === jsonType(own) && !sameJson(theirs, own) && samples.every((s) => s.v instanceof JsonObject && s.v.map.has(key) && sameJson(s.v.map.get(key)!, theirs));
+  return own !== undefined && jsonType(theirs) === jsonType(own) && !sameJson(theirs, own) && samples.every((s) => s.v instanceof JsonObject && s.v.map.has(key) && sameJson(s.v.map.get(key)!, theirs)) ? 1 : 0;
 }
 
 /** How often each text stands in a list. */
@@ -410,8 +470,15 @@ function compareBody(samples: readonly Answer[], moments: readonly Moment[], por
     }
     // Read as the original's content type says; another type of the port is a difference of its headers.
     const ours = readBody({ ...port, headers: samples[0]!.headers });
-    if ("json" in ours) compareJson(bodies.map((b, i) => ({ v: (b as { json: Json }).json, m: moments[i]! })), ours.json, "", c);
-    else c.differ("", bodyText(samples[0]!)!, text, { why: `the port's body is not JSON: ${notJson(text)}`, cause: "not JSON" });
+    if ("json" in ours) {
+      const whole = (to: Comparison): void => compareJson(bodies.map((b, i) => ({ v: (b as { json: Json }).json, m: moments[i]! })), ours.json, "", to);
+      // The link to the next page follows from the items of this one.
+      if (!c.attempt(whole, (to) => to.open)) {
+        c.loose = true;
+        whole(c);
+        c.loose = false;
+      }
+    } else c.differ("", bodyText(samples[0]!)!, text, { why: `the port's body is not JSON: ${notJson(text)}`, cause: "not JSON" });
     return;
   }
   const texts = samples.map(read);
@@ -430,7 +497,7 @@ function compareBody(samples: readonly Answer[], moments: readonly Moment[], por
     const one = !texts[0]!.trimEnd().includes("\n") && !text.trimEnd().includes("\n");
     const why = r.mismatch || lineEnd(texts[0]!, text);
     if (one || r.line === undefined) c.differ("", seen(texts[0]!), seen(text), { why });
-    else c.differ(`line ${r.line}`, r.original ?? MISSING, r.portLine ?? MISSING, { why, cause: `line ${r.original} ${r.portLine}`, at: "" });
+    else c.differ(`line ${r.line}`, r.original ?? MISSING, r.portLine ?? MISSING, { why, cause: r.asks === undefined ? `line ${r.original} ${r.portLine}` : "order", at: "", ...(r.asks === undefined ? {} : { asks: r.asks }) });
     return;
   }
   const [a, b] = [samples[0]!.body, port.body];
@@ -500,16 +567,17 @@ const PAGE_HEADERS = new Set(["content-type", "content-security-policy", "x-cont
 /**
  * `page`: the body is an error page of a framework, so its headers may be
  * missing and the port's own may be there. `bare`: there is no body whose type
- * could matter.
+ * could matter. `length`: an answer to HEAD tells the length of a body that
+ * never changes.
  */
-function compareHeaders(r: HttpRequest, samples: readonly Answer[], moments: readonly Moment[], port: Answer, c: Comparison, { page = false, bare = false } = {}): void {
+function compareHeaders(samples: readonly Answer[], moments: readonly Moment[], port: Answer, c: Comparison, { page = false, bare = false, length = false } = {}): void {
   const maps = samples.map(headerMap);
   const ours = headerMap(port);
-  // Without a body to compare, its length is all that a client learns about it. An original without one needs none.
-  if (r.method === "HEAD" && !/json$/.test(typeOf(samples[0]!)) && samples.every((s) => header(s, "content-length") !== undefined))
+  // Without a body to compare, its length is all that a client learns about it. An original without one needs none, and no two programs pack a body to the same one.
+  if (length && !/json$/.test(typeOf(samples[0]!)) && samples.every((s) => header(s, "content-length") !== undefined && header(s, "content-encoding") === undefined))
     for (const [m, a] of [...maps.map((m, i) => [m, samples[i]!] as const), [ours, port] as const]) {
-      const length = header(a, "content-length");
-      if (length !== undefined) m.set("content-length", length);
+      const told = header(a, "content-length");
+      if (told !== undefined) m.set("content-length", told);
     }
   const names = new Set([...maps.flatMap((m) => [...m.keys()]), ...(page ? [] : ours.keys())]);
   for (const name of names) {
@@ -641,6 +709,8 @@ export function answerText(a: Answer): string {
 
 export interface AnswerInput {
   request: HttpRequest;
+  /** What messages call it: its own name, and what REWA changed. */
+  name?: string;
   /** The original's answers, one per run. */
   samples: readonly Answer[];
   moments: readonly Moment[];
@@ -648,6 +718,8 @@ export interface AnswerInput {
   portMoment: Moment;
   links: Links;
   ignore: HttpIgnore;
+  /** False when the body changes, and with it the length that HEAD tells. */
+  length?: boolean;
 }
 
 /** Other names of a status, from another year of the standard or a well-known server. */
@@ -667,7 +739,7 @@ function isUsual(status: number, text: string): boolean {
 
 /** Compares all that a client can see of one answer. */
 export function compareAnswer(i: AnswerInput): Result {
-  const c = new Comparison({ portMoment: i.portMoment, links: i.links, name: i.request.name, ignore: i.ignore }, "answer");
+  const c = new Comparison({ portMoment: i.portMoment, links: i.links, name: i.name ?? i.request.name, ignore: i.ignore }, "answer");
   const [first] = i.samples as [Answer];
   const { port } = i;
   if (port.failure !== undefined && first.failure?.kind !== port.failure.kind) {
@@ -684,9 +756,10 @@ export function compareAnswer(i: AnswerInput): Result {
   const same = i.samples.flatMap((s, k) => (s.status === port.status ? [k] : []));
   const samples = same.map((k) => i.samples[k]!);
   const moments = same.map((k) => i.moments[k]!);
+  const length = i.request.method === "HEAD" && i.length !== false;
   // The words of such a page belong to the framework; a client acts on the status.
   if (port.status >= 400 && samples.every((s) => FRAMEWORK_PAGE.test(bodyText(s) ?? "") && !("json" in readBody(s)))) {
-    compareHeaders(i.request, samples, moments, port, c, { page: true });
+    compareHeaders(samples, moments, port, c, { page: true, length });
     compareCookies(samples, moments, port, c);
     c.part = "body";
     c.changes("", "an error page that the original's framework writes");
@@ -699,7 +772,7 @@ export function compareAnswer(i: AnswerInput): Result {
   }
   c.error = port.status >= 400;
   const moved = [...samples, port].every(isRedirect);
-  compareHeaders(i.request, samples, moments, port, c, { bare: moved || port.status === 204 || port.status === 304 });
+  compareHeaders(samples, moments, port, c, { bare: moved || port.status === 204 || port.status === 304, length });
   compareCookies(samples, moments, port, c);
   if (i.ignore.bodies.includes(i.request.name)) return c;
   if (moved) {

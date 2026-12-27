@@ -9,7 +9,7 @@ import { redact } from "../../redact.js";
 import { AppUsageError } from "../../rewa/app/config.js";
 import { AppRefusal } from "../../rewa/app/snapshot.js";
 import { type Capture, startCapture } from "../../rewa/http/capture.js";
-import { DEFAULT_EXTRA, checkHttp } from "../../rewa/http/check.js";
+import { USUAL_EXTRA, checkHttp } from "../../rewa/http/check.js";
 import { asks } from "../../rewa/http/client.js";
 import { EXAMPLE_HTTP_CONFIG, HttpUsageError, loadHttpConfig } from "../../rewa/http/config.js";
 import { verifyHttpReceipt } from "../../rewa/http/receipt.js";
@@ -105,20 +105,20 @@ export const httpCheckCommand: CommandSpec = {
   usesLlm: false,
   flags: [
     configFlag,
-    { name: "extra", kind: "int", value: "<n>", description: `Extra requests that REWA makes from the recorded ones: a missing field, an unknown id, broken JSON. Default: ${DEFAULT_EXTRA}; 0 for none.`, example: "--extra 200" },
+    { name: "extra", kind: "int", value: "<n>", description: `Extra requests that REWA makes from the recorded ones: a missing field, an unknown id, broken JSON. Default: ${USUAL_EXTRA.least} to ${USUAL_EXTRA.most}, as many as the original answers in ${USUAL_EXTRA.ms / 1000} seconds; 0 for none.`, example: "--extra 1000" },
     { name: "seed", kind: "int", value: "<n>", description: "Another number gives other extra requests. Default: 1.", example: "--seed 2" },
     recordedFlag,
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the folder with the report and the receipt. Default: .rewa/runs next to the configuration.", example: "--runs-dir runs" },
     jsonFlag,
   ],
-  examples: [`http check --config ${CONFIG}`, `http check --config ${CONFIG} --extra 200 --json`],
+  examples: [`http check --config ${CONFIG}`, `http check --config ${CONFIG} --extra 1000 --json`],
   async run(flags, ctx) {
     const config = configOf(flags, ctx);
-    const extra = (flags.extra as number | undefined) ?? DEFAULT_EXTRA;
-    if (extra < 0 || extra > MOST_EXTRA) throw new CliStop(2, `--extra must be a number from 0 to ${MOST_EXTRA}`);
+    const extra = flags.extra as number | undefined;
+    if (extra !== undefined && (extra < 0 || extra > MOST_EXTRA)) throw new CliStop(2, `--extra must be a number from 0 to ${MOST_EXTRA}`);
     const r = await withProgress(flags, ctx, (log) =>
       checkHttp(config, {
-        extra,
+        ...(extra === undefined ? {} : { extra }),
         ...(flags.seed === undefined ? {} : { seed: flags.seed as number }),
         ...(flags.recorded === undefined ? {} : { recorded: flags.recorded as string }),
         ...(flags["runs-dir"] === undefined ? {} : { runsDir: flags["runs-dir"] as string }),

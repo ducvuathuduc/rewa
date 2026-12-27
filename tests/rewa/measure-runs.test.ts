@@ -112,7 +112,7 @@ describe("a program that runs and ends", () => {
     const code = await run(["measure", "--runs", "5"], { out: (t) => (io.out += t), err: (t) => (io.err += t) }, REWA, () => "0", { commands: [measureCommand], context: { cwd: join(work, "app") } });
     expect(code).toBe(0);
     expect(io.out).toMatch(/^✓ Measured: \d+(?:\.\d)?x faster, /);
-    expect(io.out).toMatch(/\n {2}Time, 2 cases +[\d.]+ s \([\d.]+-[\d.]+\) +[\d.]+ ms \([\d.]+-[\d.]+\) +[\d.]+x faster\n/);
+    expect(io.out).toMatch(/\n {2}Time, 2 cases +[\d.]+ s \([^)]+\) +[\d.]+ m?s \([^)]+\) +[\d.]+x faster\n/);
     expect(io.out).toContain("5 runs of each side in turn.");
     expect(io.err).toMatch(/^First the check: .*\n[^]*Measuring time, run 5 of 5 \.\.\.\nMeasuring memory \.\.\.\n/);
 

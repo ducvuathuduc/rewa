@@ -420,15 +420,15 @@ async function stopServer(s: HttpServer, closed: Promise<void>): Promise<void> {
   await Promise.race([closed, sleep(STOP_GRACE_MS)]);
   s.child.stdout?.destroy();
   s.child.stderr?.destroy();
-  const until = Date.now() + 5_000;
-  let looked = false;
+  let until: number | undefined;
   while (await answers(s.host, s.port, 200)) {
-    if (!looked) {
-      looked = true;
+    if (until === undefined) {
       for (const pid of await leftBehind(s.child.pid, s.port)) {
         if (win) spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5_000 });
         else process.kill(pid, "SIGKILL");
       }
+      // Counted from here: on a busy computer the search alone takes seconds.
+      until = Date.now() + 5_000;
     }
     if (Date.now() > until)
       throw new ServerDown(s.side, `port ${s.port} still answers after ${sideWords[s.side]} was stopped`, s.tail(), `${capital(sideWords[s.side])} left a process running that REWA cannot stop. End it yourself, then start the server without a background mode.`);

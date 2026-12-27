@@ -267,6 +267,14 @@ export function loadHttpConfig(path: string, { newRequests = false } = {}): Http
   };
 }
 
+/** An id in a path, or a saved value. */
+const ID = /\{\{[^}]*\}\}|(?<=\/)(?:\d+|[0-9a-f-]{12,})(?=\/|$)/gi;
+/** `PUT /posts/*`: what the server's own table of routes holds. */
+export const routeOf = (r: Pick<HttpRequest, "method" | "path">): string => `${r.method} ${r.path.split("?")[0]!.replace(ID, "*")}`;
+
+/** Whether a method only reads. */
+export const isSafe = (method: string): boolean => ["GET", "HEAD", "OPTIONS"].includes(method);
+
 /** Percent-encoding for a path or a query; half of a surrogate pair becomes the replacement character. */
 export const escapeText = (s: string): string => encodeURIComponent(s.replace(/\p{Surrogate}/gu, "\ufffd"));
 

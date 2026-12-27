@@ -221,7 +221,7 @@ function compareFile(name: string, samples: readonly (OneFile & { m: Moment })[]
     if (values.every((v) => v !== undefined) && value !== undefined) return compareJson(values.map((v, k) => ({ v, m: samples[k]!.m })), value, "", c);
     const r = compareLines({ samples: texts, moments: samples.map((s) => s.m), port: mine, portMoment: i.portMoment, links: i.links, place: `the file ${name}` });
     for (const k of r.changing) c.changes("", k);
-    if (r.mismatch !== undefined) c.differ(r.line === undefined ? "" : `line ${r.line}`, r.original ?? MISSING, r.portLine ?? MISSING, { ...(r.mismatch === "" ? {} : { why: r.mismatch }), cause: "text" });
+    if (r.mismatch !== undefined) c.differ(r.line === undefined ? "" : `line ${r.line}`, r.original ?? MISSING, r.portLine ?? MISSING, { ...(r.mismatch === "" ? {} : { why: r.mismatch }), cause: "text", ...(r.asks === undefined ? {} : { asks: r.asks }) });
     return;
   }
   if (theirs.some((s) => s.sha256 !== theirs[0]!.sha256)) c.changes("", "bytes that change");

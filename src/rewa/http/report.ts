@@ -228,7 +228,7 @@ export function checkJson(r: HttpCheckResult): object {
   return {
     ...rest,
     ...(build === undefined ? {} : { build: { ok: build.ok, exit: build.exit, ms: build.ms } }),
-    differences: differences.slice(0, JSON_GROUPS).map(({ step: _step, order: _order, cause: _cause, ...g }) => {
+    differences: differences.slice(0, JSON_GROUPS).map(({ step: _step, asks: _asks, cause: _cause, ...g }) => {
       const [original, port] = nearTexts(g.original, g.port, JSON_VALUE);
       return { ...g, original, port };
     }),

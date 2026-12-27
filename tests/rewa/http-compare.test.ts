@@ -129,6 +129,16 @@ describe("values that never change", () => {
     expect(at(head("5"), head("6"))).toEqual(["header content-length"]);
     expect(at(head("5"), head())).toEqual(["header content-length"]);
     expect(at(head(), head("5"))).toEqual([]);
+    const packed = (length: string): Given => ({ headers: { "content-type": "text/plain", "content-encoding": "gzip", "content-length": length } });
+    expect(at(packed("323"), packed("317"))).toEqual([]);
+  });
+
+  it("does not compare the length that HEAD tells when the page has another one now and then", () => {
+    const steps = [{ request: request({ name: "report" }) }, { request: request({ name: "report", method: "HEAD" }), extra: "as HEAD" }];
+    const run = (n: number, page: string, length: string): SideRun => ({ side: "source", answers: [answer({ text: page }, moment(n)), answer({ headers: { "content-type": "text/plain", "content-length": length } }, moment(n))], moments: [moment(n), moment(n)], skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 });
+    const parts = (originals: SideRun[]) => compareRuns({ steps, ignore: NOTHING, originals, port: run(2, `at ${iso(2)}`, "23") }).flatMap((r) => r.differences.map((d) => d.part));
+    expect(parts([run(0, `at ${iso(0)}`, "27"), run(1, `at ${iso(1)}`, "27")])).toEqual([]);
+    expect(parts([run(0, `at ${iso(2)}`, "27"), run(1, `at ${iso(2)}`, "27")])).toEqual(["header content-length"]);
   });
 
   it("reads two spellings of one sign in a page as one, and never an unescaped sign", () => {
@@ -185,6 +195,105 @@ describe("whole runs", () => {
     expect(compareRuns({ steps, ignore: NOTHING, originals, port: run("one", "two") })).toEqual([]);
     expect(compareRuns({ steps, ignore: NOTHING, originals, port: run("one", undefined) })).toMatchObject([{ step: 1, skipped: "the port was not running" }]);
   });
+
+  it("say that any refusal will do for an extra request on which the original itself breaks down", () => {
+    const steps = [{ request: request({ name: "a" }), extra: "with a huge n", kind: "a huge number" }];
+    const broken = { ...run("broken"), answers: [answer({ status: 500, text: "broken" }, moment(0))] };
+    const port = (status: number): SideRun => ({ ...run("x"), answers: [answer({ status, text: "x" }, moment(0))] });
+    const of = (status: number) => compareRuns({ steps, ignore: NOTHING, originals: [broken, broken], port: port(status) });
+    expect(of(422)).toMatchObject([{ differences: [], changing: [{ kind: "the original fails with 500, so any refusal will do" }] }]);
+    expect(of(201)[0]!.differences).toMatchObject([{ part: "status", why: expect.stringMatching(/any status of 400 or above will do/) }]);
+  });
+});
+
+describe("times that the original sends once more", () => {
+  const steps = ["create", "change", "read"].map((name, i) => ({ request: request({ name, method: ["POST", "PATCH", "GET"][i]! }) }));
+  /** A run whose requests leave at 0, `gap` and twice `gap` milliseconds; `at` are the times of its thing: created, and changed at the second request. */
+  const run = (n: number, gap: number, [created, changed]: readonly [number, number]): SideRun => {
+    const start = T0 + n * 60_000;
+    const time = (ms: number): string => new Date(start + ms).toISOString();
+    const things = [{ created: time(created), changed: time(created) }, { created: time(created), changed: time(changed) }, { created: time(created), changed: time(changed) }];
+    const moments = things.map((_, i) => ({ start, at: start + i * gap }));
+    return { side: "source", answers: things.map((t, i) => answer({ json: t }, moments[i]!)), moments, skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
+  };
+  const whys = (originals: SideRun[], port: SideRun): (string | undefined)[] => compareRuns({ steps, ignore: NOTHING, originals, port }).flatMap((r) => r.differences.map((d) => `${steps[r.step]!.request.name} ${d.place}: ${d.why}`));
+
+  it("may be two times in the port when one tick of the clock explains it, and the other way round", () => {
+    expect(whys([run(0, 5, [1, 1]), run(1, 5, [1, 1])], run(2, 5, [1, 8]))).toEqual([]);
+    expect(whys([run(0, 5, [1, 6]), run(1, 5, [1, 7])], run(2, 5, [1, 1]))).toEqual([]);
+  });
+
+  it("are differences when no tick explains them: a change that is not stored, and a date of creation that moves", () => {
+    const originals = [run(0, 300, [1, 302]), run(1, 300, [1, 303])];
+    expect(whys(originals, run(2, 300, [1, 302]))).toEqual([]);
+    expect(whys(originals, run(2, 300, [1, 1]))).toEqual([
+      "change /changed: the original sends a new time here, the port repeats the one of /created of create",
+      "read /changed: the original sends a new time here, the port repeats the one of /created of create",
+    ]);
+    const moved = run(2, 300, [1, 302]);
+    const late = new Date(T0 + 2 * 60_000 + 302).toISOString();
+    moved.answers[1] = answer({ json: { created: late, changed: late } }, moved.moments[1]!);
+    expect(whys(originals, moved)[0]).toBe("change /created: the original sends the value of /created of create again, the port sends another one");
+  });
+});
+
+describe("things with ids that change", () => {
+  /** Whole runs of JSON answers: `make` gives those of one run, with the ids of three notes that are other ones in each run. */
+  const differences = (make: (ids: string[], n: number) => unknown[]) => {
+    const steps = Array.from({ length: make(["a", "b", "c"], 0).length }, (_, i) => ({ request: request({ name: `r${i}`, method: i < 3 ? "POST" : "GET" }) }));
+    const run = (n: number): SideRun => {
+      const answers = make([1, 2, 3].map(() => randomBytes(8).toString("hex")), n);
+      return { side: "source", answers: answers.map((json, i) => answer({ json }, moment(n, i))), moments: answers.map((_, i) => moment(n, i)), skipped: new Map(), crashes: [], ended: new Map(), files: new Map(), startMs: 0 };
+    };
+    const results = compareRuns({ steps, ignore: NOTHING, originals: [run(0), run(1)], port: run(2) });
+    return { found: results.flatMap((r) => r.differences.map((d) => ({ at: `r${r.step} ${d.place}`, original: d.original, port: d.port, why: d.why }))), changing: results.flatMap((r) => r.changing.map((c) => `r${r.step} ${c.place}: ${c.kind}`)) };
+  };
+  const note = (id: string, title: string, more = {}) => ({ id, title, ...more });
+  const TITLES = ["one", "two", "three"];
+  const created = (ids: string[]) => ids.map((id, i) => note(id, TITLES[i]!));
+
+  it("may be other ones on the first page of a list that is sorted by them, with another link to the next page", () => {
+    const page = (first: number, second: number, next = "") => (ids: string[]) => ({ next: Buffer.from(`${ids[second]}${next}`).toString("base64url"), items: [first, second].map((i) => note(ids[i]!, TITLES[i]!)) });
+    const pages = [page(0, 1), page(1, 2), page(2, 0)];
+    const r = differences((ids, n) => [...created(ids), pages[n]!(ids), n === 2 ? page(1, 2, "x")(ids) : pages[n]!(ids)]);
+    expect(r.found).toEqual([]);
+    expect(r.changing).toContain("r3 /items: other items in each run");
+    expect(differences((ids, n) => [...created(ids), n === 2 ? { ...page(2, 0)(ids), items: [note(ids[2]!, "three")] } : pages[n]!(ids)]).found).toMatchObject([{ at: "r3 /items", original: "2 items", port: "1 item" }]);
+  });
+
+  it("may be another one in an answer that holds one of them by chance", () => {
+    expect(differences((ids, n) => [...created(ids), note(ids[n]!, TITLES[n]!)])).toMatchObject({ found: [], changing: expect.arrayContaining(["r3 : another item in each run"]) });
+  });
+
+  it("are named when the port sends another one than the original", () => {
+    expect(differences((ids, n) => [...created(ids), note(ids[n === 2 ? 1 : 0]!, n === 2 ? "two" : "one", { stars: 1 })]).found).toMatchObject([{ at: "r3 ", why: "another item stands here" }]);
+  });
+
+  it("are paired by what they hold in a list and in an object with ids as keys, so one wrong value is one difference", () => {
+    const orders = [[0, 1, 2], [2, 0, 1], [1, 2, 0]];
+    const rows = (ids: string[], n: number, last = "three") => orders[n]!.map((i) => note(ids[i]!, i === 2 ? last : TITLES[i]!, { n: i }));
+    const byId = (list: ReturnType<typeof rows>) => Object.fromEntries(list.map((x) => [x.id, x]));
+    expect(differences((ids, n) => [...created(ids), rows(ids, n), byId(rows(ids, n))]).found).toEqual([]);
+    expect(differences((ids, n) => [...created(ids), rows(ids, n, n === 2 ? "tree" : "three")]).found).toEqual([{ at: "r3 /2/title", original: '"three"', port: '"tree"' }]);
+    expect(differences((ids, n) => [...created(ids), byId(rows(ids, n, n === 2 ? "tree" : "three"))]).found).toMatchObject([{ original: '"three"', port: '"tree"' }]);
+  });
+});
+
+describe("lines that come in another order", () => {
+  const lines = (order: string, n: number, more = "") => `Notes at ${iso(n)}\n${[...order].map((c) => `${c}: 1\n`).join("")}${more}`;
+  const text = (orders: readonly [string, string], port: string, more = "") => compare((n) => ({ text: lines(orders[n]!, n) }), { text: lines(port, 2, more) });
+
+  it("are no difference when the original itself mixes them", () => {
+    const r = text(["abc", "cab"], "bca");
+    expect(r.differences).toEqual([]);
+    expect(r.changing.map((c) => c.kind)).toContain("the order of the lines");
+    expect(text(["abc", "cab"], "bcd").differences).toMatchObject([{ place: "line 2", original: "a: 1", port: "d: 1" }]);
+    expect(text(["abc", "cab"], "bca", "one more\n").differences).toMatchObject([{ port: "one more" }]);
+  });
+
+  it("are one difference otherwise, at the first line with other words and not at one with another time", () => {
+    expect(text(["abc", "abc"], "acb").differences).toMatchObject([{ place: "line 3", original: "b: 1", port: "c: 1", why: "the same 4 lines in another order", asks: 5 }]);
+  });
 });
 
 describe("cookies", () => {
@@ -221,6 +330,7 @@ describe("values that change between two runs of the original", () => {
     ["null for the id", (p) => ({ ...p, id: null }), "/id"],
     ["a number for the id", (p) => ({ ...p, id: 7 }), "/id"],
     ["a word for the id", (p) => ({ ...p, id: "undefined" }), "/id"],
+    ["the id in capital letters", (p) => ({ ...p, id: p.id.toUpperCase() }), "/id"],
     ["a date in another form", (p) => ({ ...p, createdAt: p.createdAt.replace("Z", "+00:00") }), "/createdAt"],
     ["a date in seconds", (p) => ({ ...p, createdAt: Math.floor(T0 / 1000) }), "/createdAt"],
     ["a date in another time zone", (p) => ({ ...p, createdAt: iso(2, 7 * 3_600_000) }), "/createdAt"],
@@ -248,7 +358,7 @@ describe("values that change between two runs of the original", () => {
     expect(r.differences).toEqual([]);
     expect(r.changing[0]).toEqual({ part: "body", place: "", kind: "the order of the items" });
     expect(places(compare((n) => ({ json: rows(n === 0 ? [1, 2, 3] : [3, 1, 2], n) }), { json: rows([2, 3, 4], 2) }))).not.toEqual([]);
-    expect(compare((n) => ({ json: rows([1, 2, 3], n) }), { json: rows([1, 3, 2], 2) }).differences).toMatchObject([{ why: "the same 3 items in another order", order: true }]);
+    expect(compare((n) => ({ json: rows([1, 2, 3], n) }), { json: rows([1, 3, 2], 2) }).differences).toMatchObject([{ why: "the same 3 items in another order", asks: 5 }]);
   });
 
   it("reads an object whose keys are ids, and a list that changes its length", () => {

@@ -3,64 +3,74 @@
 // the recorded requests well is not finished.
 //
 // Each one goes to both servers right after the request it comes from, where
-// its data exists. The same seed gives the same requests. REWA never invents
-// a DELETE: the original may be connected to more than the fresh folders.
+// its data exists. Some recorded requests go out once more behind the last
+// one: a login that has ended, an id that is gone. The same seed gives the
+// same requests. REWA never invents a DELETE: the original may be connected
+// to more than the fresh folders.
 
 import { Prng } from "../../engine/prng.js";
 import { ExactNumber } from "../exact-json.js";
 import { header } from "./compare.js";
-import { type HttpRequest, HttpUsageError, PLACEHOLDER } from "./config.js";
+import { type HttpRequest, HttpUsageError, PLACEHOLDER, isSafe, routeOf } from "./config.js";
 import { JsonNumber } from "./json.js";
 import { type SideRun, type Step, pick } from "./run.js";
 
-/** Kinds in the order of their weight: each gets one request before any gets a second. */
+/** Kinds in the order of their weight. The first ones try every field and value; each server checks those with code of its own. */
 export const EXTRA_KINDS = [
   "a missing field",
   "a field of another type",
   "an unknown id",
-  "broken JSON",
   "an empty text",
   "null in a field",
-  "a request from another site",
-  "a preflight request",
-  "without the login",
+  "a long text",
+  "special letters",
+  "a text of spaces",
   "a negative number",
   "a huge number",
+  "a missing query parameter",
+  "an empty query value",
+  "a query value of another type",
+  "broken JSON",
+  "without the login",
+  "a wrong login",
+  "a changed login",
+  "a read at the end",
+  "a write at the end",
   "another method",
   "an unknown path",
   "an id of another type",
+  "a request from another site",
+  "a preflight request",
   "HEAD",
-  "a wrong login",
-  "special letters",
   "an unknown field",
-  "a missing query parameter",
-  "a query value of another type",
   "a repeated query parameter",
   "an unknown query parameter",
-  "an empty query value",
   "an empty object",
   "a body that is no object",
   "no body",
-  "a text of spaces",
   "a number with a fraction",
+  "a date that does not exist",
   "the same version again",
   "a part of the body",
   "JSON sent as text",
   "a slash at the end",
 ] as const;
 export type ExtraKind = (typeof EXTRA_KINDS)[number];
+/** So many of the kinds get two requests before the others get one more. */
+const FIRST_KINDS = EXTRA_KINDS.indexOf("broken JSON");
 
 export interface Extra extends Step {
   extra: string;
   kind: ExtraKind;
-  /** Position of the request it was made from. */
+  /** Position of the request it follows. */
   from: number;
+  /** Route of the recorded request it was made from. */
+  route: string;
+  /** The lowest goes first in its kind: a request that the original refuses anyway shows little. */
+  rank: 0 | 1 | 2;
   /** A value that the request before it has to save. */
   save?: Record<string, string>;
 }
-
-/** Methods that only read. */
-export const isSafe = (method: string): boolean => ["GET", "HEAD", "OPTIONS"].includes(method);
 
 type Path = (string | number)[];
 const LEAVES = 24;
@@ -122,6 +132,12 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
       if (v !== "") set("an empty text", "empty", "");
       set("a text of spaces", "of spaces", "   ");
       set("special letters", "in special letters", "é😀 \"<b>&'\\ \t");
+      set("a long text", "of 1001 letters", "a".repeat(1_001));
+      // A length in bytes, in UTF-16 units or in letters: three languages, three answers.
+      // Each length finds the wrong way for limits from there to twice as much.
+      for (const n of [30, 60, 120, 240]) set("a long text", `of ${n} letters é`, "é".repeat(n));
+      const date = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(v);
+      if (date !== null) set("a date that does not exist", "as February 30", `${v.slice(0, 5)}02-30${v.slice(10)}`);
     } else if (isNumber(v)) {
       set("a field of another type", "as a text", "abc");
       set("a field of another type", "as a text of digits", String(v instanceof ExactNumber || v instanceof JsonNumber ? v.token : v));
@@ -179,6 +195,7 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     const { text } = r.body;
     pairExtras(text, (kind, words, t) => add(kind === "a missing query parameter" ? "a missing field" : kind === "an empty query value" ? "an empty text" : kind, words, { ...r, body: { text: t } }));
   } else if (r.body !== undefined && "text" in r.body && /json/.test(type)) add("broken JSON", "with broken JSON", { ...r, body: { text: r.body.text.slice(0, -1) } });
+  if (r.body !== undefined && !("json" in r.body)) add("no body", "without a body", { ...r, body: "text" in r.body ? { text: "" } : { base64: "" } });
 
   // An id of the path, as it was sent when the original was recorded.
   const segments = path.split("/");
@@ -216,11 +233,28 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
   for (const method of ["PATCH", "PUT", "POST"]) if (!used.has(method)) add("another method", `as ${method}`, { ...bare, method, path, body: { json: {} } });
   if (used.size > 0) add("a preflight request", `as a preflight for ${r.method}`, { ...bare, method: "OPTIONS", headers: { origin: r.headers.origin ?? "https://example.com", "access-control-request-method": r.method, "access-control-request-headers": "content-type,authorization" } });
 
-  const login = Object.keys(r.headers).filter((n) => ["authorization", "cookie", "x-api-key", "x-auth-token"].includes(n));
-  if (login.length > 0) {
-    add("without the login", "without the login", { ...r, headers: Object.fromEntries(Object.entries(r.headers).filter(([n]) => !login.includes(n))) });
-    add("a wrong login", "with a wrong login", { ...r, headers: { ...r.headers, ...Object.fromEntries(login.map((n) => [n, r.headers[n]!.replace(/(\{\{.*?\}\}|[^\s=;]+)(;|$)/g, "wrong$2")])) } });
+  if (hasLogin(r)) {
+    const other = (change: (secret: string) => string): HttpRequest => ({ ...r, headers: Object.fromEntries(Object.entries(r.headers).map(([n, v]) => [n, LOGINS.includes(n) ? otherLogin(n, v, change) : v])) });
+    add("without the login", "without the login", { ...r, headers: Object.fromEntries(Object.entries(r.headers).filter(([n]) => !LOGINS.includes(n))) });
+    add("a wrong login", "with a wrong login", other(() => "wrong"));
+    // The readable part of a token stays, and only its signature says that it was changed.
+    add("a changed login", "with a changed end of the login", other((secret) => `${secret}0000`));
   }
+}
+
+const LOGINS = ["authorization", "cookie", "x-api-key", "x-auth-token"];
+const hasLogin = (r: HttpRequest): boolean => LOGINS.some((n) => r.headers[n] !== undefined);
+
+/** A header with another secret in it; `Bearer` and the names of cookies stay. */
+function otherLogin(name: string, value: string, change: (secret: string) => string): string {
+  if (name === "cookie") {
+    // A saved value is the login. A cookie such as `theme=dark` next to it is none.
+    const own = value.includes("{{");
+    return value.split(/;\s*/).map((c) => c.replace(/=(.+)$/s, (all, v: string) => (own && !v.includes("{{") ? all : `=${change(v)}`))).join("; ");
+  }
+  const basic = /^basic\s+([A-Za-z0-9+/]+=*)$/i.exec(value);
+  if (basic !== null) return `Basic ${Buffer.from(Buffer.from(basic[1]!, "base64").toString("utf8").replace(/:(.*)$/s, (_, password: string) => `:${change(password)}`)).toString("base64")}`;
+  return value.replace(/(?:\{\{[^}]*\}\}|\S+)$/, change);
 }
 
 function shuffled<T>(list: readonly T[], random: Prng): T[] {
@@ -232,28 +266,60 @@ function shuffled<T>(list: readonly T[], random: Prng): T[] {
   return out;
 }
 
+/** The same change of the same field of one route comes last, and the routes take turns: few requests have to try much. */
+function spread(list: readonly Extra[]): Extra[] {
+  const count = new Map<string, number>();
+  const next = (key: string): number => count.set(key, (count.get(key) ?? 0) + 1).get(key)!;
+  const places = list.map((e) => {
+    const same = next(`${e.route} ${e.extra}`);
+    return { e, same, turn: next(`${same} ${e.route}`) };
+  });
+  return places.sort((a, b) => a.e.rank - b.e.rank || a.same - b.same || a.turn - b.turn).map(({ e }) => e);
+}
+
+/**
+ * Recorded requests once more behind the last one, where every log out,
+ * delete and change has happened. A restart ends the logins that a server
+ * keeps in memory, so the same is done right before one.
+ */
+function repeats(requests: readonly HttpRequest[], worked: (i: number) => boolean): Extra[] {
+  const last = requests.length - 1;
+  const seen = new Set<string>();
+  return requests.flatMap((r, i) => {
+    const kind = isSafe(r.method) ? "a read at the end" : "a write at the end";
+    const restart = requests.map((x) => x.restart && x.session === r.session).lastIndexOf(true) - 1;
+    return [...new Set([restart, last])].flatMap((from): Extra[] => {
+      const known = `${from} ${key(r)}`;
+      if (i >= from || seen.has(known)) return [];
+      seen.add(known);
+      const best = worked(i) && (isSafe(r.method) ? hasLogin(r) && from === (restart > 0 ? restart : last) : r.method === "POST" && from === last);
+      return [{ request: { ...r, save: {}, restart: false }, extra: from === last ? "again at the end" : "again before the restart", kind, from, route: routeOf(r), rank: best ? 0 : worked(i) ? 1 : 2 }];
+    });
+  });
+}
+
 /** Up to `n` extra requests, chosen evenly over their kinds. */
 export function makeExtras(requests: readonly HttpRequest[], run: SideRun, n: number, seed: number, ignore: readonly string[] = []): Extra[] {
   const wrong = ignore.find((k) => !(EXTRA_KINDS as readonly string[]).includes(k));
   if (wrong !== undefined) throw new HttpUsageError(`ignore.extra: ${JSON.stringify(wrong)} is no kind of extra request. The kinds: ${EXTRA_KINDS.join(", ")}`);
   const byKind = new Map<ExtraKind, Extra[]>(EXTRA_KINDS.filter((k) => !ignore.includes(k)).map((k) => [k, []]));
   const seen = new Set(requests.map((r) => key(r)));
-  for (const [from, r] of requests.entries()) {
+  const worked = (i: number): boolean => (run.answers[i]?.status ?? 500) < 400;
+  // Two requests may lead to the same one: then it follows the one that worked.
+  const order = [...requests.entries()].sort(([a], [b]) => Number(worked(b)) - Number(worked(a)));
+  for (const [from, r] of order) {
     changes(r, from, requests, run, (kind, words, request, save) => {
       const made = { ...request, name: r.name, save: {}, restart: false };
       if (!byKind.has(kind) || seen.has(key(made))) return;
       seen.add(key(made));
-      byKind.get(kind)!.push({ request: made, extra: words, kind, from, ...(save === undefined ? {} : { save }) });
+      byKind.get(kind)!.push({ request: made, extra: words, kind, from, route: routeOf(r), rank: worked(from) ? 1 : 2, ...(save === undefined ? {} : { save }) });
     });
   }
+  for (const e of repeats(requests, worked)) byKind.get(e.kind)?.push(e);
   const random = new Prng(seed);
-  // Other requests come first, so that one long body does not take all places of its kind.
-  const queues = [...byKind.values()].map((list) => {
-    const used = new Map<number, number>();
-    return shuffled(list, random).map((e) => [used.set(e.from, (used.get(e.from) ?? 0) + 1).get(e.from)!, e] as const).sort((a, b) => a[0] - b[0]).map(([, e]) => e);
-  });
+  const queues = [...byKind].map(([kind, list]) => ({ turn: EXTRA_KINDS.indexOf(kind) < FIRST_KINDS ? 2 : 1, list: spread(shuffled(list, random)) }));
   const out: Extra[] = [];
-  for (let i = 0; out.length < n && queues.some((q) => i < q.length); i++) for (const q of queues) if (i < q.length && out.length < n) out.push(q[i]!);
+  while (out.length < n && queues.some((q) => q.list.length > 0)) for (const q of queues) out.push(...q.list.splice(0, Math.min(q.turn, n - out.length)));
   return out;
 }
 

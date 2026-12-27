@@ -2,9 +2,9 @@
 // files. Values that appear again later in a run (an id, a stored date) are
 // followed through all answers and files of that run.
 
-import { Links, type Moment } from "./changing.js";
+import { Links, type Moment, type Timeline } from "./changing.js";
 import { type Changing, type Difference, type Result, answerText, compareAnswer } from "./compare.js";
-import type { HttpIgnore, HttpRequest } from "./config.js";
+import { type HttpIgnore, type HttpRequest, isSafe } from "./config.js";
 import { compareFiles } from "./files.js";
 import type { SideRun, Step } from "./run.js";
 
@@ -32,15 +32,30 @@ export interface RunsInput {
 /** An answer that only shows that the original itself failed. */
 const failed = (status: number): boolean => status >= 500;
 
+/** When each request was answered, and which ones may have written something: a stored time comes from one of them. */
+const timeline = (steps: readonly Step[], originals: readonly SideRun[], port: SideRun): Timeline => ({
+  runs: new Map([...originals, port].map((r) => [r.moments[0]?.start ?? 0, r.moments.map((m, i) => ({ at: m.at, end: m.at + (r.answers[i]?.ms ?? 0) }))])),
+  writes: steps.flatMap((s, i) => (!isSafe(s.request.method) && originals.some((r) => (r.answers[i]?.status ?? 500) < 400) ? [i] : [])),
+});
+
+/** Whether HEAD tells a length that stays: that of a page with a time in it is another one now and then. */
+function keepsLength({ request }: Step, steps: readonly Step[], runs: readonly SideRun[]): boolean {
+  const get = steps.findIndex((s) => s.request.method === "GET" && s.request.path === request.path);
+  const bodies = runs.flatMap((r) => r.answers[get]?.body ?? []);
+  return bodies.every((b) => b.equals(bodies[0]!));
+}
+
 /** Compares one run of the port with two or more of the original. Results without anything to say are left out. */
 export function compareRuns(o: RunsInput): StepResult[] {
   const { steps, ignore, originals, port } = o;
-  const links = new Links();
+  const links = new Links(timeline(steps, originals, port));
   const out: StepResult[] = [];
   const add = (r: StepResult): void => {
     if (r.differences.length + r.changing.length + r.notCompared.length > 0 || r.skipped !== undefined) out.push(r);
   };
-  for (const [i, { request, extra }] of steps.entries()) {
+  for (const [i, step] of steps.entries()) {
+    const { request, extra } = step;
+    links.step = i;
     const asked = originals.filter((r) => r.answers[i] !== undefined);
     if (asked.length < 2 || (o.counts !== undefined && !o.counts(i))) continue;
     const samples = asked.map((r) => r.answers[i]!);
@@ -49,12 +64,14 @@ export function compareRuns(o: RunsInput): StepResult[] {
       add({ step: i, differences: [], changing: [], notCompared: [], skipped: port.skipped.get(i) ?? "the port was not running" });
       continue;
     }
-    if (extra !== undefined && samples.every((s) => failed(s.status)) && own.status >= 400) {
-      // The original broke down on a request that nobody recorded: refusing it is enough.
+    // The original broke down on a request that nobody recorded: refusing it is enough.
+    const broke = extra !== undefined && samples.every((s) => failed(s.status));
+    if (broke && own.status >= 400) {
       add({ step: i, differences: [], changing: [{ part: "status", place: "", kind: `the original fails with ${samples[0]!.status}, so any refusal will do` }], notCompared: [] });
       continue;
     }
-    const r = compareAnswer({ request, samples, moments: asked.map((x) => x.moments[i]!), port: own, portMoment: port.moments[i]!, links, ignore });
+    const r = compareAnswer({ request, name: stepName(step), samples, moments: asked.map((x) => x.moments[i]!), port: own, portMoment: port.moments[i]!, links, ignore, ...(request.method === "HEAD" ? { length: keepsLength(step, steps, asked) } : {}) });
+    if (broke) for (const d of r.differences) if (d.part === "status") d.why = "the original itself fails here, so any status of 400 or above will do, but the port takes the request";
     const crash = port.crashes.find((c) => c.step === i);
     if (crash !== undefined && !r.differences.some((d) => d.part !== "answer"))
       // "connection refused" is only the client's view of it.
@@ -65,6 +82,7 @@ export function compareRuns(o: RunsInput): StepResult[] {
   for (const [session, { step, how, log }] of port.ended)
     if (!originals.some((r) => r.ended.has(session))) add({ step, differences: [{ part: "answer", place: "", original: "the server goes on after it", port: `${how} after it`, cause: "ended" }], changing: [], notCompared: [], log });
   if (o.files === false) return out;
+  links.step = steps.length;
   const end = (r: SideRun): Moment => ({ start: r.moments[0]?.start ?? 0, at: r.moments.at(-1)?.at ?? 0 });
   for (const session of originals[0]!.files.keys()) {
     const trees = originals.map((r) => r.files.get(session));

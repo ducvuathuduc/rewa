@@ -170,15 +170,15 @@ export const rustStyle: PortStyle = {
   signatures: () => {
     const types = new RustTypes();
     const classes = new Set<string>();
-    return (sig, throws) => {
+    const failing = (type: string, fails?: boolean): string => (fails ? `Result<${type}, (&'static str, String)>` : type);
+    return (sig, throws, makingThrows) => {
       const name = nameInPort(sig.unit);
       types.begin(name);
       const list = (params: readonly ParamSignature[], first?: string): string => {
         const names = portNames(params, "", snakeCase);
         return [...(first === undefined ? [] : [first]), ...params.map((p, i) => `${rustName(names[i]!)}: ${types.borrowed(p.type, p.name, sig.calls === undefined && (sig.returns.t === "null" || sig.returns.t === "undefined"))}`)].join(", ");
       };
-      const returns = types.type(sig.returns, `${name}_result`);
-      const result = throws ? `Result<${returns}, (&'static str, String)>` : returns;
+      const result = failing(types.type(sig.returns, `${name}_result`), throws);
       const fn = (params: string): string => `pub fn ${rustName(name)}(${params})${result === "()" ? "" : ` -> ${result}`}`;
       if (sig.calls === undefined) {
         const own = fn(list(sig.params));
@@ -189,7 +189,7 @@ export const rustStyle: PortStyle = {
       const after = sig.params[sig.calls]?.after;
       const shown = after?.t === "list" && after.of.t === "map" ? (after.of.fields ?? []) : [];
       const made = classes.has(owner) ? [] : [
-        `pub fn new(${list(sig.params.slice(0, sig.calls).map((p) => ({ ...p, name: p.name.replace(/^new /, "") })))}) -> ${owner}`,
+        `pub fn new(${list(sig.params.slice(0, sig.calls).map((p) => ({ ...p, name: p.name.replace(/^new /, "") })))}) -> ${failing(owner, makingThrows)}`,
         ...shown.map((f) => `pub fn ${rustName(snakeCase(f.name))}(&self) -> ${types.type(f.type, f.name)}`),
       ];
       classes.add(owner);

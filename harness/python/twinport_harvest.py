@@ -1,6 +1,6 @@
 """Twinport Python Real_Input harvester (task 12.2; Requirement 3.4).
 
-Usage: python twinport_harvest.py <root> <file> <symbol> <max_args>
+Usage: python twinport_harvest.py <root> <file> <symbol> <max_args> [<parameter that no call gives> ...]
        python twinport_harvest.py objects <root> <file> <class>
 
 Reads the project's pytest and unittest files with ``ast`` (nothing is imported or
@@ -33,6 +33,7 @@ Canonical_Value type. One JSON line goes to stdout:
 - A call to the Unit with any other argument, a ``*``/``**`` argument, or without a
   required one is skipped and counted in "skipped". Duplicate calls are kept (the
   Recorder drops them).
+- A parameter that no call of REWA gives has no value in a case, whatever the test gives it.
 - "partial" holds the skipped calls whose other arguments are known, with null for
   each argument that is not: they still show what a parameter takes.
 """
@@ -430,7 +431,7 @@ def arguments(call: ast.Call, count: int, params: list, scope) -> list:
     return [value(name) for name, _ in params]
 
 
-def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
+def harvest(root: str, rel: str, symbol: str, max_args: int, never: list) -> dict:
     unit_module = module_name(rel)
     own = rel.replace("\\", "/")
     count, params = parameters_of(root, own, symbol)
@@ -453,7 +454,7 @@ def harvest(root: str, rel: str, symbol: str, max_args: int) -> dict:
         unread = set()
         for call, scope in calls:
             try:
-                args = arguments(call, count, params, scope)
+                args = [a for a, (name, _) in zip(arguments(call, count, params, scope), params) if name not in never]
                 if len(args) > max_args:
                     raise NotLiteral
                 if None in args:
@@ -505,9 +506,9 @@ def objects(root: str, rel: str, owner: str) -> dict:
     known = _sig.class_signature(root, own, owner)
 
     def shape(s: dict) -> tuple:
-        """How many parameters go by position, and for each its name and whether a call may leave it out."""
+        """How many parameters go by position, for each its name and whether a call may leave it out, and the places of those that REWA gives."""
         left_out = lambda t: t["t"] == "union" and any(m["t"] == "undefined" for m in t["of"])  # noqa: E731
-        return len(s["params"]), [(p["name"], left_out(p["type"])) for p in s["params"]]
+        return len(s["params"]), [(p["name"], "never" in p or left_out(p["type"])) for p in s["params"]], [i for i, p in enumerate(s["params"]) if "never" not in p]
 
     made_from, methods = shape(known["made"]), {m: shape(s) for m, s in known["methods"].items()}
     rows, files = [], []
@@ -539,7 +540,7 @@ def objects(root: str, rel: str, owner: str) -> dict:
             made, args = read(node, made_from, at), read(call, methods[call.func.attr], scope)
             key = id(node), json.dumps(made)
             before = past.get(key, [])
-            of = {i: c for i, c in enumerate(object_class(a, scope) for a in call.args) if c is not None and (i >= len(args) or args[i] is None)}
+            of = {i: c for i, c in enumerate(object_class(call.args[at], scope) for at in methods[call.func.attr][2] if at < len(call.args)) if c is not None and args[i] is None}
             rows.append({"made": made, "before": before, "name": call.func.attr, "args": args, **({"objects": of} if of else {})})
             if node is not call.func.value and len(before) < 20:
                 past[key] = [*before, {"name": call.func.attr, "args": args}]
@@ -550,11 +551,12 @@ def objects(root: str, rel: str, owner: str) -> dict:
 
 def read(call: ast.Call, shape: tuple, scope) -> list:
     """The arguments of a call with None for each that is not written out."""
-    count, params = shape
+    count, params, places = shape
     try:
-        return arguments(call, count, params, scope)
+        args = arguments(call, count, params, scope)
+        return [args[i] for i in places]
     except NotLiteral:
-        return [None] * len(params)
+        return [None] * len(places)
 
 
 def main(argv: list) -> int:
@@ -562,13 +564,13 @@ def main(argv: list) -> int:
         if len(argv) == 5 and argv[1] == "objects":
             sys.stdout.write(json.dumps(objects(os.path.abspath(argv[2]), argv[3], argv[4]), ensure_ascii=True, separators=(",", ":")) + "\n")
             return 0
-        if len(argv) != 5:
-            raise RequestError("usage: twinport_harvest.py <root> <file> <symbol> <max_args>")
+        if len(argv) < 5:
+            raise RequestError("usage: twinport_harvest.py <root> <file> <symbol> <max_args> [<parameter that no call gives> ...]")
         try:
             max_args = int(argv[4])
         except ValueError:
             raise RequestError("max_args must be an integer") from None
-        out = harvest(os.path.abspath(argv[1]), argv[2], argv[3], max_args)
+        out = harvest(os.path.abspath(argv[1]), argv[2], argv[3], max_args, argv[5:])
     except (RequestError, OSError) as e:
         sys.stderr.write(f"twinport harvest: {e}\n")
         return 2

@@ -1,45 +1,14 @@
 // Methods of a class are compared on an object: what makes it, the calls before,
 // the call that counts, and what the object shows after it.
 
-import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createDefaultRegistry } from "../../src/adapters/index.js";
 import { gateUnits } from "../../src/port-project/package-gate.js";
 import { portBrief } from "../../src/port-project/brief.js";
-import { removeTemp } from "../../src/temp.js";
+import { FIXTURES, first, gated, work } from "../helpers/class-gate.js";
 import { rustLinks } from "../helpers/toolchains.js";
-
-const ROOT = join(__dirname, "..", "..");
-const FIXTURES = join(ROOT, "tests", "fixtures", "classes");
-const TSX = pathToFileURL(createRequire(join(ROOT, "package.json")).resolve("tsx")).href;
-const work = mkdtempSync(join(tmpdir(), "rewa-classes-"));
-afterAll(() => removeTemp(work));
-
-interface Gated {
-  units: { api: string; verdict: string; examples?: { call: string; original: string; port: string }[] }[];
-  notChecked: { api: string; reason: string }[];
-  notes?: string[];
-}
-let n = 0;
-/** The gate of a class against its port, with one piece of the port written in another way. */
-function gated(name: string, change?: [from: string, to: string], pair = "typescript->rust"): [number | null, Record<string, string>, Gated] {
-  const port = join(work, `${name}-${++n}`);
-  cpSync(join(FIXTURES, `${name}-rust`), port, { recursive: true });
-  if (change !== undefined) {
-    const text = readFileSync(join(port, "port.rs"), "utf8").replaceAll("\r\n", "\n");
-    expect(text.split(change[0])).toHaveLength(2);
-    writeFileSync(join(port, "port.rs"), text.replace(...change));
-  }
-  const r = spawnSync(process.execPath, ["--import", TSX, join(ROOT, "src", "rewa-cli.ts"), "gate", "--pair", pair, "--repo", join(FIXTURES, name), "--port-dir", port, "--approve", "--json"], { cwd: work, encoding: "utf8" });
-  const answer = JSON.parse(r.stdout) as Gated;
-  return [r.status, Object.fromEntries(answer.units.map((u) => [u.api, u.verdict])), answer];
-}
-const first = (r: Gated, api: string) => r.units.find((u) => u.api === api)!.examples![0]!;
 
 describe.runIf(rustLinks())("a class of a TypeScript original in Rust", () => {
   it("passes when every method does the same after any calls", () => {
@@ -62,73 +31,29 @@ describe.runIf(rustLinks())("a class of a TypeScript original in Rust", () => {
   }, 240_000);
 });
 
-describe.runIf(rustLinks())("a class of a Python original in Rust", () => {
-  const shop = (change?: [from: string, to: string]) => gated("shop", change, "python->rust");
-
-  it("agrees with a right port and says what it could not compare", () => {
-    const [status, verdicts, r] = shop();
-    expect(verdicts).toEqual({ "LruCache.get": "parity", "LruCache.put": "parity", "LruCache.keys": "parity", "Stock.take": "parity" });
-    expect([status, r.notChecked]).toEqual([3, [expect.objectContaining({ api: "Stock.each", reason: expect.stringMatching(/^nothing declares what f is, /) })]]);
-    // The count of the original can go below what 64 bits hold.
-    expect(r.notes).toEqual([expect.stringMatching(/^whole numbers of Python have no limit, those of the port end at 64 bits\. Beyond that /)]);
+describe.runIf(rustLinks())("what an object of a Rust port shows", () => {
+  it("counts a public field like a method", () => {
+    const [status, verdicts] = gated("price");
+    expect([status, verdicts]).toEqual([0, { "Price.take": "parity" }]);
+    const [, , r] = gated("price", ["self.cents -= part;\n", ""]);
+    expect(first(r, "Price.take")).toMatchObject({ original: expect.stringMatching(/^leaves the object with \{"cents": 0, /), port: expect.stringMatching(/^leaves the object with \{"cents": [1-9]/) });
   }, 180_000);
 
-  it("fails for a mistake that shows only after some calls, and for another default", () => {
-    const [status, verdicts, r] = shop(["let e = self.items.remove(self.at(key)?);\n        let value = e.1;\n        self.items.push(e);\n        Some(value)", "Some(self.items[self.at(key)?].1)"]);
-    expect([status, verdicts["LruCache.put"], verdicts["LruCache.keys"]]).toEqual([1, "parity", "failed"]);
-    expect(first(r, "LruCache.keys").call).toMatch(/^new LruCache\(\)\.put\("", 0\.0\)\.put\("a", 1\.0\)\.get\(""\)\.keys\((?:true)?\)$/);
-    const [, , other] = shop(["most.unwrap_or(2)", "most.unwrap_or(3)"]);
-    expect(first(other, "LruCache.get")).toMatchObject({ call: 'new LruCache().get("")', original: 'leaves the object with {"most": 2, "size": 0}', port: 'leaves the object with {"most": 3, "size": 0}' });
-  }, 240_000);
-});
+  it("makes the objects that the tests of the original make, where a constructor takes hardly any other text", () => {
+    const [status, , r] = gated("price", ["if cents.is_nan() || cents.trunc() == 0.0", "if cents.trunc() == 0.0"]);
+    expect(status).toBe(1);
+    expect(first(r, "Price.take").call).toMatch(/^new Price\("[A-Z]{3} [\d.]+"\).*\.take\(NaN\)$/);
+  }, 180_000);
 
-describe.runIf(rustLinks())("classes of a JavaScript original without types in Rust", () => {
-  const plain = (change?: [from: string, to: string]) => gated("plain", change, "javascript->rust");
-  const RIGHT = { "Version.bump": "parity", "Version.compare": "parity", "Basket.add": "parity", "Basket.drop": "parity", "Basket.count": "parity" };
-
-  it("agrees with a right port, for `class` and for methods on a prototype, and names what it could not compare", () => {
-    const [status, verdicts, r] = plain();
-    expect(verdicts).toEqual(RIGHT);
-    expect([status, Object.fromEntries(r.notChecked.map((n) => [n.api, n.reason]))]).toEqual([3, {
-      "Version.meets": expect.stringMatching(/^nothing declares what range is, .* Declare the types in version\.d\.ts, or call Version\.meets with a real value in a test\./),
-      "Version.copy": "it gives back an object of the class Version, and REWA compares only plain values. Compare it in a test of the port",
-      "Version.each": expect.stringContaining("a rest parameter has no fixed arity"),
-    }]);
-  }, 300_000);
-
-  it("fails for a mistake in what the object shows, and for one that shows only after some calls", () => {
-    const [status, verdicts, r] = plain(["let step = self.tags.is_empty() || (part == \"major\" && self.minor != 0.0);", "let step = self.tags.is_empty();"]);
-    expect([status, verdicts["Version.bump"], verdicts["Basket.drop"]]).toEqual([1, "failed", "parity"]);
-    expect(first(r, "Version.bump").original).toMatch(/^leaves the object with \{"label": "\d+\.0", "major": \d+,/);
-    const [, other, o] = plain(["self.items.pop().map(|i| i.0)", "if self.items.is_empty() { None } else { Some(self.items.remove(0).0) }"]);
-    expect(other).toEqual({ ...RIGHT, "Basket.drop": "failed", "Basket.count": "failed" });
-    expect(first(o, "Basket.drop").call).toMatch(/^new Basket\(\w*\)\.add\(.*\)\.add\(.*\)\.drop\(\)$/);
-  }, 600_000);
-});
-
-describe.runIf(rustLinks())("classes of a Python original without hints in Rust", () => {
-  const plain = (change?: [from: string, to: string]) => gated("plain-py", change, "python->rust");
-  const RIGHT = { "Money.take": "parity", "Money.history": "parity", "Queue.push": "parity", "Queue.pull": "parity", "Queue.find": "parity" };
-
-  it("agrees with a right port, also for a class that no test makes, and names what it could not compare", () => {
-    const [status, verdicts, r] = plain();
-    expect(verdicts).toEqual(RIGHT);
-    expect([status, Object.fromEntries(r.notChecked.map((n) => [n.api, n.reason]))]).toEqual([3, {
-      "Money.same": "it takes an object of the class Money as other, and REWA passes only plain values. Compare it in a test of the port",
-      "Money.copy": "it gives back an object of the class Money, and REWA compares only plain values. Compare it in a test of the port",
-    }]);
-  }, 300_000);
-
-  it("fails for a mistake that shows only after some calls", () => {
-    const [status, verdicts, r] = plain(["if self.names.is_empty() { None } else { Some(self.names.remove(0)) }", "self.names.pop()"]);
-    expect([status, verdicts["Queue.pull"], verdicts["Money.take"]]).toEqual([1, "failed", "parity"]);
-    expect(first(r, "Queue.pull").call).toMatch(/^new Queue\(\d+\)\.push\(.*\)\.push\(.*\)\.pull\(\)$/);
-    const [, , other] = plain(["self.log.iter().rev().cloned().collect()", "self.log.clone()"]);
-    expect(first(other, "Money.history").call).toMatch(/^new Money\(.*\)\.take\(.*\)\.take\(.*\)\.history\(true\)$/);
-  }, 600_000);
+  it("names both forms for a property that nothing shows", () => {
+    const [status, , r] = gated("price", ["pub struct Price { pub cents: f64,", "pub struct Price { cents: f64,"]);
+    expect(status).toBe(1);
+    expect(first(r, "Price.take").port).toMatch(/^does not show cents \(add a method cents\(&self\) or a public field cents with a plain value\), leaves the object with \{"currency": "EUR", /);
+  }, 180_000);
 });
 
 describe("what is said about classes", () => {
+  let n = 0;
   const put = (files: Record<string, string>): string => {
     const root = join(work, `said-${++n}`);
     for (const [file, text] of Object.entries(files)) {
@@ -166,15 +91,54 @@ describe("what is said about classes", () => {
     }
   });
 
+  it("says that making an object can fail when the constructor throws, itself or in the class above it", async () => {
+    const making = async (pair: string, root: string): Promise<Record<string, string>> => {
+      const registry = createDefaultRegistry();
+      try {
+        const { units } = await portBrief(registry.get(pair), root);
+        return Object.fromEntries([...units.map((u) => u.port).join("\n").matchAll(/impl (\w+) \{ (pub fn new\([^;]*)/g)].map((m) => [m[1], m[2]]));
+      } finally {
+        registry.disposeAll();
+      }
+    };
+    expect(await making("typescript->rust", join(FIXTURES, "price"))).toEqual({ Price: "pub fn new(text: &str) -> Result<Price, (&'static str, String)>" });
+    const users = `export class User {
+  constructor(protected name: string) {
+    if (name === "") throw new Error("no name");
+  }
+  greet(): string { return this.name; }
+}
+export class Admin extends User {
+  constructor(name: string) { super(name); }
+  hello(): string { return this.name; }
+}
+export class Guest {
+  constructor(protected name: string) {}
+  hello(): string {
+    if (this.name === "") throw new Error("no name");
+    return this.name;
+  }
+}
+`;
+    expect(await making("typescript->rust", put({ "users.ts": users }))).toEqual({
+      User: "pub fn new(name: &str) -> Result<User, (&'static str, String)>",
+      Admin: "pub fn new(name: &str) -> Result<Admin, (&'static str, String)>",
+      Guest: "pub fn new(name: &str) -> Guest",
+    });
+    const python = "from dataclasses import dataclass\n\n\n@dataclass\nclass Size:\n    width: int\n\n    def __post_init__(self) -> None:\n        if self.width < 0:\n            raise ValueError('too small')\n\n    def twice(self) -> int:\n        return self.width * 2\n";
+    expect(await making("python->rust", put({ "size.py": python }))).toEqual({ Size: "pub fn new(width: i64) -> Result<Size, (&'static str, String)>" });
+    expect(await making("python->rust", join(FIXTURES, "shop"))).toEqual({ LruCache: "pub fn new(most: Option<i64>) -> Result<LruCache, (&'static str, String)>", Stock: expect.stringMatching(/ -> Stock$/) });
+  });
+
   it("prints what the port of a class has to offer", async () => {
     const registry = createDefaultRegistry();
     try {
       const { units, rules } = await portBrief(registry.get("typescript->rust"), join(FIXTURES, "cart"));
       expect(units[0]!.original).toBe("Cart.add(item: { id: string; price: number; note?: string }, count?: number): null");
       expect(units[0]!.port).toBe(`pub struct Item { pub id: String, pub price: f64, pub note: Option<String> }
-impl Cart { pub fn new(limit: Option<f64>) -> Cart; pub fn coupon(&self) -> Option<String>; pub fn total(&self) -> f64; pub fn count(&self) -> f64; pub fn add(&mut self, item: &Item, count: Option<f64>) }`);
+impl Cart { pub fn new(limit: Option<f64>) -> Cart; pub fn coupon(&self) -> Option<String>; pub fn total(&self) -> f64; pub fn count(&self) -> f64; pub fn add(&mut self, item: &Item, count: Option<f64>) -> Result<(), (&'static str, String)> }`);
       expect(units[1]!.port).toBe("impl Cart { pub fn remove(&mut self, id: &str) -> Option<Item> }");
-      expect(rules.join("\n")).toContain("A class is a struct with private fields");
+      expect(rules.join("\n")).toContain("is a method with `&self`, or a public field of the struct");
     } finally {
       registry.disposeAll();
     }

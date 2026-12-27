@@ -398,15 +398,17 @@ describe("Node source: Unit shapes", () => {
     try {
       const sig = await a.readSignature(root, { file: "src/pad.ts", symbol: "pad" });
       expect(sig.params).toEqual([{ name: "s", type: { t: "str" } }]);
-      expect(sig.omitted).toEqual(["options"]);
+      expect(sig.omitted).toEqual(["options (a function has no form in another language)"]);
       expect(sig.inferred).toBeUndefined();
       const h = await a.harvestRealInputs(root, sig);
       expect(h.cases).toEqual([{ origin: "real", args: [str("a")] }]);
       expect(h.skipped).toBe(1);
       const obs = await a.runCase(root, sig, { origin: "real", args: [str("a")] }, ENV);
       expect(obs).toMatchObject({ kind: "return", value: str("...a") });
-      // A non-Canonical parameter followed by a required one is not trailing: still an error.
-      await expect(a.readSignature(root, { file: "src/bad.ts", symbol: "mid" })).rejects.toThrow(SignatureError);
+      // One in front of others keeps its place, and its default.
+      const mid = await a.readSignature(root, { file: "src/bad.ts", symbol: "mid" });
+      expect(mid.params).toEqual([{ name: "n", type: { t: "float" } }]);
+      expect(await a.runCase(root, mid, { origin: "real", args: [float(3)] }, ENV)).toMatchObject({ kind: "return", value: float(3) });
     } finally {
       a.dispose();
     }

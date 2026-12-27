@@ -20,7 +20,8 @@
 // integer with `values`; a parameter with a default also takes `undefined`, which
 // leaves it out of the call; keyword-only ones follow the others; a hint with no
 // Canonical_Value form, `*args` or `**kwargs` makes readSignature throw
-// PythonSignatureError naming each one.
+// PythonSignatureError naming each one. A parameter with a default and such a hint
+// is `omitted` instead: no call gives it.
 //
 // Child environment (Requirement 6.9): only PYTHON_ENV_VARS from the parent, plus
 // PYTHONHASHSEED=0 and PYTHONIOENCODING=utf-8 (fixed hash order and stdout
@@ -39,6 +40,7 @@ import { marked } from "./kit.js";
 import { bodyOf, caseLetters, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
 import { NoTypeFound, type ObjectRow, OPEN, digestOf, fitted, kept, learned, learnedClass, needsLearning, objectCases, pythonLibraries, withBorrowed } from "./learn.js";
 import { NearReader } from "./near.js";
+import { patternPairs } from "./source-inputs.js";
 
 /** Directory of the Python harness programs (`<package root>/harness/python`). */
 export const PYTHON_HARNESS_DIR = fileURLToPath(new URL("../../../harness/python/", import.meta.url));
@@ -101,7 +103,7 @@ export class PythonSignatureError extends Error {
   ) {
     super(
       `${unit.file}#${unit.symbol}: unsupported signature: ${problems
-        .map((p) => `${p.name}${p.annotation !== null ? ` (${p.annotation})` : ""}: ${p.reason}`)
+        .map((p) => (p.reason.startsWith("it gives back") ? p.reason : `${p.name === "<return>" ? "its result" : p.name}${p.annotation !== null ? ` (${p.annotation})` : ""}: ${p.reason}`))
         .join("; ")}`,
     );
     this.name = "PythonSignatureError";
@@ -146,6 +148,7 @@ const canonicalTypeSchema: z.ZodType<CanonicalType> = z.lazy(() =>
       value: canonicalTypeSchema,
       object: z.literal(true).optional(),
       fields: z.array(z.object({ name: z.string(), type: canonicalTypeSchema, optional: z.literal(true).optional() }).strict()).optional(),
+      omits: z.array(z.string()).optional(),
     }).strict(),
     z.object({ t: z.literal("union"), of: z.array(canonicalTypeSchema).min(1), open: z.literal(true).optional() }).strict(),
   ]),
@@ -175,6 +178,7 @@ const signatureSchema = z
     unsupported: z.array(z.object({ name: z.string(), annotation: z.string().nullable(), reason: z.string() }).strict()),
     /** For a method: the place of the calls made on the object before. */
     calls: z.number().int().min(0).optional(),
+    omitted: z.array(z.string()).optional(),
   })
   .strict();
 
@@ -216,6 +220,9 @@ function shownAs(value: Canonical, type: CanonicalType): Canonical {
   if (value.t !== "list") return value;
   return { ...value, v: value.v.map((x) => (x.t !== "map" ? x : { ...x, v: fields.map((f): [Canonical, Canonical] => x.v.find(([k]) => k.t === "str" && k.v === f.name) ?? [str(f.name), undef]) })) };
 }
+
+/** The names of the parameters that no call gives, for the programs that read and call the original. */
+const neverGiven = (s: UnitSignature): string[] => (s.omitted ?? []).map((o) => o.replace(/ \(.*$/s, "")).filter((name) => !name.includes(".") && !s.params.some((p) => p.name === name));
 
 function checkUnitRef(unit: UnitRef): void {
   const file = unit.file;
@@ -324,8 +331,8 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     const from = lines.findIndex((l) => new RegExp(`^class\\s+${owner}\\b`).test(l));
     const end = lines.findIndex((l, i) => i > from && /^[^\s#)\]}]/.test(l));
     const cls = lines.slice(Math.max(0, from), end < 0 ? undefined : end).join("\n");
-    const open = (d: PythonSignatureDetail): UnitSignature => ({ unit: d.unit, params: d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}) })), returns: d.returns, ...(d.untyped.length > 0 ? { inferred: d.untyped.filter((n) => n !== "<return>") } : {}) });
-    const text = (method = "__init__"): string => [bodyOf(cls, method) ?? "", cls, near.text(repoRoot, unit.file, code, method)].join("\n");
+    const open = (d: PythonSignatureDetail): UnitSignature => ({ unit: d.unit, params: d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}) })), returns: d.returns, ...(d.untyped.length > 0 ? { inferred: d.untyped.filter((n) => n !== "<return>") } : {}), ...(d.omitted === undefined ? {} : { omitted: d.omitted }) });
+    const text = (method = "__init__"): string => [bodyOf(cls, method) ?? "", cls, textOf(repoRoot, unit.file, code, method)].join("\n");
     const { methods: found, lost } = await learnedClass({
       owner, constructorName: "__init__", made: { ...open(made), returns: OPEN, calls: made.params.length }, methods: new Map(Object.entries(methods).map(([m, d]) => [m, open(d)])), rows, text,
       declareIn: `${unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env),
@@ -344,7 +351,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     const out = await tool(
       "harvest",
       "twinport_harvest.py",
-      [repoRoot, signature.unit.file, signature.unit.symbol, String(signature.params.length)],
+      [repoRoot, signature.unit.file, signature.unit.symbol, String(signature.params.length), ...neverGiven(signature)],
       repoRoot,
       harvestSchema,
     );
@@ -361,10 +368,15 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
   }
 
   const near = new NearReader();
+  /** A function and then what it uses. The line between them ends the function: what follows may stand as deep as its body. */
+  const textOf = (repoRoot: string, file: string, code: string, symbol: string): string => {
+    const [all, start] = [near.text(repoRoot, file, code, symbol), bodyOf(code, symbol.split(".").at(-1)!) ?? ""];
+    return start !== "" && all.startsWith(start) ? `${start}\n# What it uses\n${all.slice(start.length)}` : all;
+  };
   /** The files of a program do not change while one adapter reads them. */
   const digests = new Map<string, string>();
   const runner = (repoRoot: string): ChildCommand => ({ command: python, args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
-  const pinned = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars } });
+  const pinned = (s: UnitSignature, env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars, ...(neverGiven(s).length > 0 ? { REWA_LEFT_OUT: neverGiven(s).join() } : {}) } });
   /** Until the types of what an object shows are known, the runner tells all of it. */
   const looking = (s: UnitSignature, env: CaseEnv): CaseEnv => (s.calls !== undefined && s.params[s.calls]?.after === undefined ? { ...env, vars: { ...env.vars, REWA_LOOK: "1" } } : env);
   /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
@@ -378,7 +390,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
   };
   const caseOptions: RunCaseOptions = { toolchainVars: PYTHON_ENV_VARS, parentEnv: opts.parentEnv, keyValues: opts.keyValues, timeoutMs: opts.caseTimeoutMs ?? CASE_TIME_LIMIT_MS };
   const runCases = async (repoRoot: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]> =>
-    (await runCasesInChild(runner(repoRoot), signature, cases, looking(signature, pinned(env)), caseOptions)).map((o, i) => (o === undefined ? undefined : asRecords(o, signature, cases[i]!)));
+    (await runCasesInChild(runner(repoRoot), signature, cases, looking(signature, pinned(signature, env)), caseOptions)).map((o, i) => (o === undefined ? undefined : asRecords(o, signature, cases[i]!)));
 
   return {
     async discoverUnits(repoRoot: string): Promise<UnitRef[]> {
@@ -394,7 +406,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     async readSignature(repoRoot: string, unit: UnitRef, evidence: readonly Case[] = [], run = false): Promise<UnitSignature> {
       const d = await readSignatureDetail(repoRoot, unit);
       const params: ParamSignature[] = d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}), ...(p.after === undefined ? {} : { after: p.after }) }));
-      const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns, ...(d.calls === undefined ? {} : { calls: d.calls }) };
+      const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns, ...(d.calls === undefined ? {} : { calls: d.calls }), ...(d.omitted === undefined ? {} : { omitted: d.omitted }) };
       if (!run || !needsLearning(signature)) return signature;
       const learn = (work: () => Promise<UnitSignature>): Promise<UnitSignature> => {
         const digest = digests.get(repoRoot) ?? digestOf(repoRoot, /\.(?:pyi?|json)$/i);
@@ -404,7 +416,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       if (d.calls !== undefined) return learn(() => methodOf(repoRoot, d.unit));
       const own = readFileSync(join(repoRoot, d.unit.file), "utf8");
       const { cases, partial } = await harvestDetail(repoRoot, signature);
-      return learn(() => learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...[...evidence, ...cases].map((c) => c.args), ...partial], declareIn: `${d.unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env) }));
+      return learn(() => learned(signature, { text: textOf(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...[...evidence, ...cases].map((c) => c.args), ...partial], declareIn: `${d.unit.file.replace(/^.*\//, "")}i`, run: (s, list, env) => runCases(repoRoot, s, list, env) }));
     },
 
     harvestDetail,
@@ -422,12 +434,13 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
         return [...seen].slice(0, 200);
       });
       const own = readFileSync(join(repoRoot, signature.unit.file), "utf8");
+      const pairs = patternPairs(signature, textOf(repoRoot, signature.unit.file, own, signature.unit.symbol), "python");
       const text = [own, ...files.map((f) => readFileSync(join(repoRoot, f), "utf8"))].flatMap(stringLiterals);
-      return { params, strings: [...new Set(text)].filter((s) => s.length <= 64).slice(0, 200), edges: caseLetters(own), numbers: numberLiterals(own), near: near.read(repoRoot, signature.unit.file, own, signature.unit.symbol) };
+      return { params, strings: [...new Set(text)].filter((s) => s.length <= 64).slice(0, 200), edges: caseLetters(own), numbers: numberLiterals(own), near: near.read(repoRoot, signature.unit.file, own, signature.unit.symbol), ...(pairs.length > 0 ? { pairs } : {}) };
     },
 
     async runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult> {
-      return asRecords(await runCaseInChild(runner(repoRoot), signature, cs, pinned(env), caseOptions), signature, cs);
+      return asRecords(await runCaseInChild(runner(repoRoot), signature, cs, pinned(signature, env), caseOptions), signature, cs);
     },
 
     runCases,

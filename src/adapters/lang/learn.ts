@@ -18,7 +18,7 @@ import { Prng } from "../../engine/prng.js";
 import type { Case, CanonicalType, ObjectField, ObservationView, UnitSignature } from "../../engine/types.js";
 import type { CaseEnv, CaseResult } from "../types.js";
 import { typeShown } from "./node.js";
-import { type Place, type Program, type Use, argumentsAt, join, noUse, parametersOf, useOf } from "./uses.js";
+import { type Place, type Program, type Use, argumentsAt, formlessIn, join, noUse, parametersOf, useOf } from "./uses.js";
 
 /** A value that nothing in the code declares. */
 export const OPEN: CanonicalType = { t: "union", of: [{ t: "null" }, { t: "bool" }, { t: "int" }, { t: "float" }, { t: "str" }], open: true };
@@ -79,8 +79,16 @@ export interface Original {
 
 /** Nothing REWA tried works, or nothing shows what a parameter is. */
 export class NoTypeFound extends Error {}
+/** REWA ran out of time: on a computer with less to do, it may find something. */
+class TookTooLong extends NoTypeFound {}
 
-const ENV: CaseEnv = { instant: DEFAULT_INSTANT, zone: "UTC", locale: "en-US", seed: 1, vars: { REWA_STRICT: "1" } };
+/** REWA_LEARN: a result without a form ends the call and not the runner, which says what it was. */
+const ENV: CaseEnv = { instant: DEFAULT_INSTANT, zone: "UTC", locale: "en-US", seed: 1, vars: { REWA_STRICT: "1", REWA_LEARN: "1" } };
+
+/** For values that REWA made up: with some of them a function counts for hours. */
+const TRYING: CaseEnv = { ...ENV, limits: { answerMs: 1_000, lostMs: 4_000 } };
+/** After this time REWA tries nothing new for one function. */
+const MOST_MS = 8_000;
 
 type Scalar = "float" | "int" | "str" | "bool";
 interface Option {
@@ -184,12 +192,14 @@ class Guesses {
     /** The declared type with what the use says about its open places. What the compiler made of the use (`open`) does not know which properties may be missing. */
     const fromUse = declared?.t === "union" && declared.open === true;
     const within = (t: CanonicalType): Option[] => {
+      // `Object.hasOwn(x, "name")` takes any object; the names that the code reads say more.
+      if (fromUse && t.t === "map" && t.fields === undefined && use.fields.size > 0) return [record(), { type: "known", known: t }];
       if (!isOpen(t)) return [{ type: "known", known: t }];
       if (t.t === "list" || t.t === "set") return [members(t.of)];
       if (t.t === "map" && t.fields !== undefined) {
         // `{ vip, orders }` as a parameter: each property is a variable of its own.
         const placesOf = (n: string): Place[] => [...places.map((p) => ({ expr: n, scope: p.scope })), ...(use.fields.has(n) ? [use.fields.get(n)!.place] : [])];
-        return [{ type: "record", fields: t.fields.map((f) => ({ name: f.name, symbol: true, optional: f.optional === true || (fromUse && placesOf(f.name).some((p) => this.onlyAsked(p))), of: this.choice(placesOf(f.name), f.name, level + 1, f.type) })) }];
+        return [{ type: "record", fields: t.fields.map((f) => ({ name: f.name, symbol: true, optional: f.optional === true || (fromUse && placesOf(f.name).some((p) => this.onlyAsked(p))), of: this.choice(placesOf(f.name), f.name, level + 1, f.type, given(use.fields.get(f.name)?.spare)) })) }];
       }
       return t.t === "map" ? (use.fields.size > 0 ? [record(), table(t.value)] : [table(t.value)]) : [];
     };
@@ -424,7 +434,7 @@ export async function kept(digest: string, question: unknown, learn: () => Promi
     keep({ signature });
     return signature;
   } catch (e) {
-    if (e instanceof NoTypeFound) keep({ reason: e.message });
+    if (e instanceof NoTypeFound && !(e instanceof TookTooLong)) keep({ reason: e.message });
     throw e;
   }
 }
@@ -442,6 +452,18 @@ export function learned(signature: UnitSignature, original: Original): Promise<U
   return known;
 }
 
+/** The function that a text starts with: all of it, its parameters, and what stands behind them. */
+export function definitionIn(text: string, name: string): { own: string; header: ReturnType<typeof parametersOf>; body: string } {
+  const own = bodyFirst(text);
+  // An arrow function has no name of its own: `(list) => list.sort()` in `sort` names it only in its body.
+  const [named, bracket] = [own.indexOf(name), own.indexOf("(")];
+  const at = named > 0 && (bracket < 0 || named < bracket) ? named : 0;
+  // Where the header ends: at the bracket that closes the parameters, or with its line.
+  const open = own.indexOf("(", at);
+  const line = own.indexOf("\n", at);
+  return { own, header: parametersOf(own.slice(at)), body: own.slice(open >= 0 && (line < 0 || open < line) ? argumentsAt(own, open).end : Math.max(0, line)) };
+}
+
 async function learn(declared: UnitSignature, original: Original): Promise<UnitSignature> {
   // A call that leaves an argument out says nothing about what it is when it is there.
   const signature = { ...declared, params: declared.params.map((p) => ({ ...p, type: whenGiven(p.type) })) };
@@ -449,15 +471,8 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const undeclared = signature.params.flatMap((p, i) => (isOpen(p.type) || signature.inferred?.includes(p.name) ? [i] : []));
   const where = `${signature.unit.file}#${signature.unit.symbol}`;
   const all = original.text;
-  const own = bodyFirst(all);
-  // An arrow function has no name of its own: `(list) => list.sort()` in `sort` names it only in its body.
-  const [named, bracket] = [own.indexOf(original.name), own.indexOf("(")];
-  const at = named > 0 && (bracket < 0 || named < bracket) ? named : 0;
-  const header = parametersOf(own.slice(at));
-  // Where the header ends: at the bracket that closes the parameters, or with its line.
-  const open = own.indexOf("(", at);
-  const line = own.indexOf("\n", at);
-  const body = own.slice(open >= 0 && (line < 0 || open < line) ? argumentsAt(own, open).end : Math.max(0, line));
+  const { own, header, body } = definitionIn(all, original.name);
+  const end = Date.now() + MOST_MS;
   const script = original.script === true;
   const guesses = new Guesses({ text: all, script });
   /** Names of properties: "name", :name, name:, .name and { name }. */
@@ -476,13 +491,22 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const guessed: number[] = [];
   /** Parameters that a call may leave out and that nothing explains: no call gives them a value. */
   const silent: number[] = [];
+  /** Those of them that the code calls. */
+  const callbacks: string[] = [];
   const choices = signature.params.map((p, i): Choice => {
     // An object of which the code reads nothing.
     const bare = original.calls.some((r) => r[i]?.t === "map" && r[i].v.length > 0) && values[i]!.some((v) => v.t === "map" && v.object === true) ? NO_PROPERTIES : undefined;
     const shown = undeclared.includes(i) ? (typeShown(values[i]!) ?? bare ?? (isOpen(p.type) ? undefined : p.type)) : p.type;
     if (shown !== undefined && shown.t !== "null") return { options: [{ type: "known", known: shown, ...(values[i]!.length === 0 ? {} : { values: values[i]! }) }], orNull: false };
-    guessed.push(i);
     const place = placeOf(p.name);
+    const formless = script && values[i]!.length === 0 ? formlessIn(place) : undefined;
+    if (formless === "a function") {
+      silent.push(i);
+      callbacks.push(p.name);
+      return NEVER;
+    }
+    if (formless !== undefined) throw new NoTypeFound(`${where}: ${p.name} is an object with methods of its own (${formless.methods.slice(0, 3).join(", ")}), and REWA passes only plain values. Compare it in a test of the port`);
+    guessed.push(i);
     return guesses.choice([place], place.expr, 0, p.type, told(own, p.name) ?? given(header.find((x) => x.name === place.expr)?.given));
   });
   /** Calls of the tests that say everything beside the guesses, the ones that work best first. */
@@ -495,8 +519,15 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   /** Whether a try ever gave an answer, and whether all of them ended in an error. */
   let answered = [...went.values()].some((w) => w >= ANSWER);
   let failed = [...ran].every((o) => o?.kind !== "return");
+  /** What came back where a result has no form in another language. */
+  let formless: string | undefined;
+  const note = (seen: readonly (ObservationView | undefined)[]): void => {
+    for (const o of seen) if (o?.kind === "throw" && o.error.kind === NO_FORM) formless ??= o.error.message;
+  };
+  note(ran);
   const tried = async (cases: readonly Canonical[][]): Promise<number[]> => {
-    const seen = await original.run(free, cases.map((args): Case => ({ origin: "generated", args })), ENV);
+    const seen = await original.run(free, cases.map((args): Case => ({ origin: "generated", args })), TRYING);
+    note(seen);
     const all = cases.map((args, k) => worth(seen[k], args));
     answered ||= all.some((w) => w >= ANSWER);
     failed &&= seen.every((o) => o?.kind !== "return");
@@ -519,9 +550,10 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
     });
     return top !== before;
   };
-  if (top.score < 0.99) {
+  const inTime = (): boolean => Date.now() < end;
+  if (top.score < 0.99 && inTime()) {
     await improve(others(choices));
-    for (let round = 0; round < 3 && top.score < 0.99; round++) {
+    for (let round = 0; round < 3 && top.score < 0.99 && inTime(); round++) {
       const near = reached(choices, top.picks).flatMap((c) => c.options.flatMap((_, k): Picks[] => (k === (top.picks.get(c) ?? 0) ? [] : [new Map([...top.picks, [c, k]])])));
       if (near.length === 0 || !(await improve(near.slice(0, TRIES)))) break;
     }
@@ -529,6 +561,17 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const symbol = original.called ?? signature.unit.symbol;
   const notFound = (what: string, which: readonly number[] = guessed): NoTypeFound =>
     new NoTypeFound(`${where}: nothing declares what ${listed(which.map((i) => signature.params[i]!.name))} ${which.length === 1 ? "is" : "are"}, and ${what}. Declare the types${original.declareIn === undefined ? "" : ` in ${original.declareIn}`}, or call ${symbol} with ${which.length === 1 ? "a real value" : "real values"} in a test. Then run the same command again`);
+  /** Nothing that has a form ever came back. */
+  const onlyFormless = (): void => {
+    if (failed && formless !== undefined) throw new NoTypeFound(`${where}: ${givesBack(formless)}`);
+  };
+  /** A function that needs what it calls gives nothing but errors without it. */
+  const withoutCallbacks = (): void => {
+    if (failed && callbacks.length > 0) throw new NoTypeFound(`${where}: ${listed(callbacks)} ${callbacks.length === 1 ? "is a function" : "are functions"}, which REWA cannot hand from one language to another, and ${symbol} fails without ${callbacks.length === 1 ? "it" : "them"}. Compare it in a test of the port`);
+  };
+  onlyFormless();
+  if (top.score < 0.1) withoutCallbacks();
+  if (top.score < 0.1 && !inTime()) throw new TookTooLong(`${notFound(`REWA stopped after ${MOST_MS / 1000} seconds of trying`).message}`);
   if (top.score < 0.1) throw notFound(`${symbol} failed with everything REWA passed`);
 
   // A guess for which nothing in the code speaks has to show in the answers. One that changes nothing is not used, or is of the wrong kind.
@@ -544,7 +587,7 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
     for (const i of idle) {
       silent.push(i);
       guessed.splice(guessed.indexOf(i), 1);
-      choices[i] = { options: [{ type: "known", known: { t: "undefined" }, values: [undef] }], orNull: false };
+      choices[i] = NEVER;
     }
   }
 
@@ -574,7 +617,7 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const supported = (): void => {
     if (guessed.length > 0 && !answered) throw notFound(`${symbol} gave nothing but ${failed ? "errors" : "null"} for everything REWA passed`);
   };
-  const omitted = [...(signature.omitted ?? []), ...silent.map((i) => signature.params[i]!.name)];
+  const omitted = [...(signature.omitted ?? []), ...silent.map((i) => signature.params[i]!.name).map((name) => (callbacks.includes(name) ? `${name} (a function has no form in another language)` : name))];
   const found: UnitSignature = { ...signature, params, returns: free.returns, ...(omitted.length > 0 ? { omitted } : {}), ...(undeclared.length > 0 ? { inferred: [...new Set([...(signature.inferred ?? []), ...undeclared.map((i) => signature.params[i]!.name)])] } : {}) };
   if (!isOpen(signature.returns)) {
     supported();
@@ -587,9 +630,12 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const edges = params.flatMap((p, i) => silent.includes(i) ? [] : [withOne(i, emptyOf(p.type)), ...(whenGiven(p.type).t === "int" ? [withOne(i, int(-1))] : []), ...(mayBeLeftOut(p.type) ? [withOne(i, undef)] : [])]);
   const real = whole.slice(0, 100).map((args): Case => ({ origin: "real", args: [...args] }));
   const cases = [...real, ...made, ...edges];
-  const seen = await original.run(watched(found), cases, { ...ENV, vars: {} });
+  const seen = await original.run(watched(found), cases, { ...ENV, vars: { REWA_LEARN: "1" } });
+  note(seen);
   answered ||= seen.some((o, k) => worth(o, cases[k]!.args) >= ANSWER);
   failed &&= seen.every((o) => o?.kind !== "return");
+  onlyFormless();
+  withoutCallbacks();
   supported();
   // What the function answers: the type of what it returned for values of its types.
   const answers = seen.flatMap((o) => (o?.kind === "return" ? [asRecords(script ? oneNumber(o.value) : o.value, names)] : []));
@@ -629,6 +675,8 @@ export interface LearnedClass {
 
 /** The error of a runner for a result that holds an object of a class. */
 export const NO_FORM = "RewaNoForm";
+/** Why a function that gives such a result is not compared. */
+const givesBack = (form: string): string => (form === "function" ? "it gives back a function, which has no form in another language" : `it gives back an object of the class ${form}, and REWA compares only plain values`) + ". Compare it in a test of the port";
 /** What a runner tells of an object beside its values while types are looked up: a digest of all it holds, and the names of values without a form. */
 const DIGEST = "";
 const FORMLESS = "-";
@@ -783,7 +831,8 @@ async function learnClass(o: ClassOriginal): Promise<LearnedClass> {
   const known = (): Map<string, UnitSignature["params"]> => new Map([...methods].map(([name, s]) => [name, s.params.slice(at + 1)]));
   const signatureOf = (name: string, own: UnitSignature): UnitSignature => {
     const steps = [...known()].map(([step, ps]) => stepType(step, ps));
-    return { ...own, unit: { file: o.made.unit.file, symbol: `${o.owner}.${name}` }, params: [...params, { name: "calls", type: { t: "list", of: steps.length === 0 ? { t: "null" } : { t: "union", of: steps } }, mutable: true }, ...own.params], calls: at };
+    const omitted = [...(made.omitted ?? []).map((n) => `new ${n}`), ...(own.omitted ?? []).filter((n) => !n.startsWith("new "))];
+    return { ...own, unit: { file: o.made.unit.file, symbol: `${o.owner}.${name}` }, params: [...params, { name: "calls", type: { t: "list", of: steps.length === 0 ? { t: "null" } : { t: "union", of: steps } }, mutable: true }, ...own.params], calls: at, ...(omitted.length > 0 ? { omitted } : {}) };
   };
   for (let round = 0; round < 2; round++) {
     // Values that other parameters get as well, so that a look-up finds one.
@@ -824,7 +873,7 @@ async function learnClass(o: ClassOriginal): Promise<LearnedClass> {
       if (gives.object === undefined) continue;
       withObjects.add(name);
       methods.delete(name);
-      lost.set(name, `it gives back an object of the class ${gives.object}, and REWA compares only plain values. Compare it in a test of the port`);
+      lost.set(name, givesBack(gives.object));
     }
   }
   states.splice(working.length);
@@ -851,6 +900,8 @@ async function learnClass(o: ClassOriginal): Promise<LearnedClass> {
   return { methods, lost };
 }
 
+/** The choice for a parameter that no call gives. */
+const NEVER: Choice = { options: [{ type: "known", known: { t: "undefined" }, values: [undef] }], orNull: false };
 const NO_PROPERTIES: CanonicalType = { t: "map", key: { t: "str" }, value: { t: "null" }, object: true, fields: [] };
 
 /** A value of a test as its learned type takes it: without properties that the code never reads; undefined when it is of a kind that the original refuses. */

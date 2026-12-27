@@ -21,6 +21,7 @@
 //   6. Widths: words outside ASCII with a number that is exactly as long as
 //      some of them, counted in characters and in UTF-16 units.
 //   7. Random rows from the same stock, a third of them with a meeting.
+// Before all of them: each text that decides about the others, with the texts that come with it.
 //
 // Language-neutral by rule (Requirement 2.2): nothing here names a language.
 
@@ -538,6 +539,13 @@ export function sourceInputs(
   };
   const places = params.flatMap((p, i) => placesOf(p.type, i));
 
+  const anyText = places.filter((p) => p.type.t === "str" && valuesOf(p.type) === undefined);
+  for (const { param, text, others } of dictionary.pairs ?? []) {
+    const beside = anyText.filter((p) => p.param !== param);
+    for (const other of beside.length === 0 ? [""] : others) {
+      add(param, (rng) => rows.row(rng, new Map(anyText.map((p) => [p.path, str(p.param === param ? text : other)]))));
+    }
+  }
   for (const p of places) {
     const max = p.path.length > 4 ? MOST.textsInside : MOST.texts;
     for (const value of rows.known(p.type, p.param, { texts: max, numbers: p.within ? 24 : MOST.numbers })) {

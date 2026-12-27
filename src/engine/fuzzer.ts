@@ -26,6 +26,8 @@
 //   7. With a dictionary, Cases made of what the program itself says, put where
 //      its parameters meet, and once more N random ones from the same stock
 //      (source-inputs.ts). What an earlier Case showed already is left out.
+// For a method, most Cases start with constructor arguments that are known to
+// make an object, those in the tests of the original among them.
 // Case number k (0-based, over the whole list) draws from its own splitmix64
 // stream, `new Prng(seed).derive(k)`, so a Case depends only on (seed,
 // signature, k) and the list is identical on every machine (Requirement 7.9).
@@ -591,6 +593,13 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
   });
   // Items such as events or rows mean something together only when some of their values are the same.
   const listed = params.some((p) => listsObjects(p.type));
+  /** The same call on an object that the constructor is known to make: made-up arguments mostly show only its checks. */
+  const onObject = (args: Canonical[], rng: Prng): Canonical[] => {
+    const good = opts.constructors ?? [];
+    if (good.length === 0 || !rng.chance(7, 8)) return args;
+    const object = good[Math.min(rng.intIn(0, good.length - 1), rng.intIn(0, good.length - 1), rng.intIn(0, good.length - 1))]!;
+    return [...object, ...args.slice(object.length)];
+  };
   const base = (index: number, known = false, from = root): Canonical[] => {
     const rng = from.derive(index);
     const at = signature.calls;
@@ -602,10 +611,8 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
     }
     gen.pool = new Map();
     const args = params.map((p, i) => (i === at && p.type.t === "list" ? gen.listOf(p.type.of, rng.chance(1, 8) ? rng.intIn(9, 30) : rng.intIn(0, 8), rng, 1, words[i]) : gen.value(p.type, rng, 1, known ? words[i] : undefined)));
-    const good = opts.constructors ?? [];
-    if (good.length > 0 && rng.chance(7, 8)) args.splice(0, at, ...good[Math.min(rng.intIn(0, good.length - 1), rng.intIn(0, good.length - 1), rng.intIn(0, good.length - 1))]!);
     gen.pool = undefined;
-    return args;
+    return onObject(args, rng);
   };
   /** The arguments as a call can pass them: one that is left out in front of a given one gets a value, or the later ones are left out too. */
   const passable = (args: Canonical[], param: number | undefined, rng: Prng): Canonical[] => {
@@ -746,10 +753,11 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
     const seen = new Set(planned.map((p) => JSON.stringify(p.case.args)));
     const first = planned.length;
     for (const row of sourceInputs(params, dict, budget, root, (n) => root.derive(first + n), (type, rng) => gen.value(type, rng, 2))) {
-      const text = JSON.stringify(row.args);
+      const args = (row.param ?? params.length) < (signature.calls ?? 0) ? row.args : onObject(row.args, root.derive(3_000_017 + planned.length));
+      const text = JSON.stringify(args);
       if (seen.has(text)) continue;
       seen.add(text);
-      add("source", row.args, row.param);
+      add("source", args, row.param);
       sourceCases++;
     }
   }
@@ -799,28 +807,44 @@ export class Fuzzer implements CaseSource {
 
 const PROBE_ENV = { instant: "2026-01-15T12:00:00.000Z", zone: "UTC", locale: "en-US", seed: 1, vars: {} };
 
-/** Edge values of the constructor's parameters that make an object: most random ones only show its first check. */
-async function workingConstructors(source: Pick<SourceAdapter, "runCases">, repoRoot: string, signature: UnitSignature, { seed, endlessInts }: Pick<FuzzerOptions, "seed" | "endlessInts">): Promise<Canonical[][] | undefined> {
+/** Objects of the tests that are tried, and inputs for each parameter made from the words in them. */
+const TEST_OBJECTS = 40;
+const FROM_WORDS = 16;
+
+/**
+ * Arguments of the constructor that make an object: those in the tests of the original, the same with one of them
+ * changed, and without any tests edge values. Most random ones only show the first check of the constructor.
+ */
+async function workingConstructors(source: PlanSource, repoRoot: string, signature: UnitSignature, { seed, endlessInts }: Pick<FuzzerOptions, "seed" | "endlessInts">): Promise<Canonical[][] | undefined> {
   const at = signature.calls;
   if (at === undefined || at === 0 || source.runCases === undefined) return undefined;
   const gen = new Generator(undefined, endlessInts);
   const rng = new Prng(seed);
-  const own = signature.params.map((p) => gen.value(p.type, rng));
-  const tries = signature.params.slice(0, at).flatMap((p, i) => [...edgeValues(p.type), ...Array.from({ length: 8 }, () => gen.value(p.type, rng))].map((v) => {
-    const args = signature.params.map((q, k) => (k < at && k !== i ? (edgeValues(q.type)[rng.intIn(0, 5)] ?? gen.value(q.type, rng)) : own[k]!));
-    args[i] = v;
-    args[at] = list([]);
-    return args;
-  }));
+  // The object alone, without a method: whatever a test calls on it.
+  const alone: UnitSignature = { ...signature, unit: { ...signature.unit, symbol: signature.unit.symbol.replace(/[^.]*$/, "") }, params: signature.params.slice(0, at + 1) };
+  const inTests = [...new Map((await source.harvestRealInputs(repoRoot, alone)).cases.map(({ args }) => [JSON.stringify(args.slice(0, at)), args.slice(0, at)])).values()].slice(0, TEST_OBJECTS);
+  const words = (await source.harvestDictionary?.(repoRoot, alone))?.params ?? [];
+  const takes = signature.params.slice(0, at);
+  const changed = takes.flatMap((p, i) => {
+    const values = [...edgeValues(p.type), ...Array.from({ length: 8 }, () => gen.value(p.type, rng)), ...((words[i]?.length ?? 0) === 0 ? [] : Array.from({ length: FROM_WORDS }, () => gen.value(p.type, rng, 1, words[i])))];
+    return values.map((v) => {
+      const others = inTests.length > 0 ? rng.pick(inTests) : takes.map((q) => edgeValues(q.type)[rng.intIn(0, 5)] ?? gen.value(q.type, rng));
+      return others.map((other, k) => (k === i ? v : other));
+    });
+  });
+  const own = signature.params.slice(at + 1).map((p) => gen.value(p.type, rng));
+  const tries = [...inTests, ...changed].map((args) => [...args, list([]), ...own]);
   const seen = await source.runCases(repoRoot, signature, tries.map((args) => ({ origin: "generated" as const, args })), PROBE_ENV);
   // The list of calls holds what the object shows only when there is an object.
   const made = tries.filter((_, i) => { const o = seen[i]; return o !== undefined && o.kind !== "missing" && o.mutated.some((m) => m.position === at && m.value.t === "list" && m.value.v.length === 1); });
   return made.map((args) => args.slice(0, at)).sort(compareArgsSize);
 }
 
+type PlanSource = Pick<SourceAdapter, "harvestRealInputs" | "harvestDictionary" | "runCases">;
+
 /** The plan for a Unit with the text its source side knows; every recording path uses this one. */
 export async function planForSource(
-  source: Pick<SourceAdapter, "harvestDictionary" | "runCases">,
+  source: PlanSource,
   repoRoot: string,
   signature: UnitSignature,
   opts: Omit<FuzzerOptions, "dictionary">,

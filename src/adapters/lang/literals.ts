@@ -96,8 +96,8 @@ function* strings(text: string): Generator<Text> {
 export function bodyOf(code: string, symbol: string): string | undefined {
   const name = symbol.replace(/[^\w]/g, "\\$&");
   const lines = code.split(/\r?\n/);
-  // `return parse(x)` has the look of a typed definition, `double parse(x)`.
-  const defines = new RegExp(`^\\s*(?:(?:async|static|get|set)\\s+|\\*\\s*)*${name}\\s*\\([^;{}]*\\)\\s*\\{|(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:\\([^)]*\\)\\s*)?(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
+  // `return parse(x)` has the look of a typed definition, `double parse(x)`. A method may name what it returns: `parse(x: string): number {`.
+  const defines = new RegExp(`^\\s*(?:(?:async|static|get|set)\\s+|\\*\\s*)*${name}\\s*\\([^;{}]*\\)\\s*(?::[^;{}]*)?\\{|(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:\\([^)]*\\)\\s*)?(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
   const deep = (l: string): number => l.length - l.trimStart().length;
   const blockAt = (at: number): string => {
     const end = lines.findIndex((l, i) => i > at && l.trim() !== "" && deep(l) <= deep(lines[at]!) && !/^\s*[)\]}]/.test(l));
@@ -111,7 +111,8 @@ export function bodyOf(code: string, symbol: string): string | undefined {
   const cls = blockAt(at);
   const base = /\bextends\s+([\w$]+)|^\s*class\s+\w+\(\s*(\w+)/.exec(lines[at]!);
   const from = base?.[1] ?? base?.[2];
-  return bodyOf(cls.slice(lines[at]!.length), /\b__init__\b/.test(cls) ? "__init__" : "constructor") ?? (from === undefined || from === symbol ? undefined : bodyOf(code, from));
+  const makes = ["__init__", "__post_init__"].find((name) => cls.includes(`def ${name}(`)) ?? "constructor";
+  return bodyOf(cls.slice(lines[at]!.length), makes) ?? (from === undefined || from === symbol ? undefined : bodyOf(code, from));
 }
 
 /** What stands before the text of a pattern in the languages REWA reads. */

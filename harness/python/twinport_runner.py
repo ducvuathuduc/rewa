@@ -536,6 +536,25 @@ def spread(values, params: list) -> tuple:
     return [x for x, (p, _) in pairs if p is None or p.kind is not p.KEYWORD_ONLY], {p.name: x for x, (p, _) in pairs if p is not None and p.kind is p.KEYWORD_ONLY}
 
 
+def never_given(of: str = "") -> set:
+    """The parameters that no call gives, as REWA_LEFT_OUT names them: those of a constructor stand there as `new name`."""
+    return {n[len(of):] for n in _os.environ.get("REWA_LEFT_OUT", "").split(",") if n.startswith(of)}
+
+
+def without(fn, params: list, left: set) -> tuple:
+    """A function, or a class, and its parameters, as a call sees them that never gives some: these keep their defaults."""
+    gaps = [(i, p.default) for i, (p, _) in enumerate(params) if p.name in left and p.kind is not p.KEYWORD_ONLY]
+
+    def call(*args, **named):
+        args = list(args)
+        for i, default in gaps:
+            if i < len(args):
+                args.insert(i, default)
+        return fn(*args, **named)
+
+    return call if gaps else fn, [x for x in params if x[0].name not in left]
+
+
 class Past:
     """The calls that an object got before: the way to read them from a Case line."""
 
@@ -546,13 +565,15 @@ class Past:
         out = []
         for x in a.get("v", []):
             (_, step), *rest = x["v"]
-            params = parameters(getattr(self.cls, step["v"]))[1:]
-            out.append((step["v"], *spread([given(v, p, hint) for (_, v), (p, hint) in zip(rest, params)], params)))
+            fn = getattr(self.cls, step["v"])
+            me, *every = parameters(fn)
+            fn, (_, *params) = without(fn, [me, *every], {p.name for p, _ in every} - {name["v"] for name, _ in rest})
+            out.append((fn, *spread([given(v, p, hint) for (_, v), (p, hint) in zip(rest, params)], params)))
         return out
 
 
 class RewaNoForm(Exception):
-    """The result holds an object of a class, whose name is the message."""
+    """The result holds an object of a class, whose name is the message; "function" for a function."""
 
 
 def class_in(x, depth: int = 1) -> str | None:
@@ -632,12 +653,12 @@ class Look(Shown):
 
 def object_unit(cls) -> tuple:
     """The object alone: what it shows and answers, with the parameters of the constructor."""
-    made = parameters(cls)
+    make, made = without(cls, parameters(cls), never_given())
     plain = [(p.replace(kind=p.POSITIONAL_ONLY) if p.kind is p.KEYWORD_ONLY else p, hint) for p, hint in made]
 
     def call(*args):
         positional, named = spread(args, made)
-        return Look(cls(*positional, **named))
+        return Look(make(*positional, **named))
 
     return call, plain
 
@@ -648,7 +669,8 @@ def method_unit(cls, name: str) -> tuple:
     With REWA_LOOK set, nobody knows yet what the object shows: the past is then what the object shows and answers when
     the call changed anything of it, compared with a second object that did not get the call.
     """
-    made, own = parameters(cls), parameters(getattr(cls, name))[1:]
+    make, made = without(cls, parameters(cls), never_given("new "))
+    method, (_, *own) = without(getattr(cls, name), parameters(getattr(cls, name)), never_given())
     look = _os.environ.get("REWA_LOOK") == "1"
     plain = [(p.replace(kind=p.POSITIONAL_ONLY) if p.kind is p.KEYWORD_ONLY else p, hint) for p, hint in [*made, *own]]
 
@@ -659,10 +681,10 @@ def method_unit(cls, name: str) -> tuple:
 
         def object_of(values, steps):
             positional, named = spread(values, made)
-            me = cls(*positional, **named)
+            me = make(*positional, **named)
             for step, by_place, by_name in steps:
                 try:
-                    finished(getattr(me, step)(*by_place, **by_name))
+                    finished(step(me, *by_place, **by_name))
                 except Exception:  # noqa: BLE001  (what an earlier call raises belongs to the past of the object)
                     pass
             return me
@@ -671,7 +693,7 @@ def method_unit(cls, name: str) -> tuple:
         me = object_of(args[: len(made)], steps)
         try:
             positional, named = spread(args[len(made) + 1 :], own)
-            r = finished(getattr(me, name)(*positional, **named))
+            r = finished(method(me, *positional, **named))
             if look and r is not me and class_in(r) is not None:
                 raise RewaNoForm(class_in(r))
             return None if r is me else r
@@ -724,7 +746,14 @@ def run(c: dict, fn, params: list) -> dict:
 
     obs: dict = {"v": PROTOCOL_VERSION, "kind": outcome["kind"]}
     if outcome["kind"] == "return":
-        obs["value"] = encode(outcome["result"])
+        try:
+            obs["value"] = encode(outcome["result"])
+        except HarnessError:
+            # Who looks for the types wants to know what came instead.
+            if _os.environ.get("REWA_LEARN") != "1":
+                raise
+            kind = "function" if _inspect.isroutine(outcome["result"]) or isinstance(outcome["result"], _functools.partial) else class_in(outcome["result"])
+            obs |= {"kind": "throw", "error": {"kind": "RewaNoForm", "message": kind or "object", "bases": []}}
     else:
         obs["error"] = outcome["error"]
     obs["stdout"] = cap.text()
@@ -753,9 +782,7 @@ def main() -> None:
                 owner, _, method = c["unit"]["symbol"].partition(".")
                 alone = c["unit"]["symbol"].endswith(".")
                 fn = load_unit(root, {**c["unit"], "symbol": owner} if alone else c["unit"])
-                params = parameters(fn)
-                if alone:
-                    fn, params = object_unit(fn)
+                fn, params = object_unit(fn) if alone else without(fn, parameters(fn), never_given())
                 if method:
                     cls = load_unit(root, {**c["unit"], "symbol": owner})
                     if isinstance(cls, type) and not isinstance(_inspect.getattr_static(cls, method), (staticmethod, classmethod)):

@@ -1,5 +1,6 @@
 // The Rust language kit: what a port may look like, and what the runner answers.
 
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -235,6 +236,39 @@ describe.skipIf(!links)("Rust kit", () => {
     expect(await target.build(root)).toEqual({ exitCode: 0, output: "" });
     const sig: UnitSignature = { unit: { file: "a.ts", symbol: "count" }, params: [{ name: "links", type: listOf(record({ from: STR })) }], returns: NUM };
     expect((await target.runCases!(root, sig, [{ origin: "generated", args: [list([object([["from", str("a")]])])] }], env))[0]).toMatchObject({ kind: "return", value: float(1) });
+  });
+
+  describe("a value of any kind", () => {
+    const ANY: CanonicalType = { t: "union", of: [NUM, STR, listOf(NUM), { t: "map", key: STR, value: NUM, object: true }] };
+    /** What the function `same` of a port gives back for {}, [], {"b": 1, "a": 2} and [[1, 2]]. */
+    const same = async (files: Record<string, string>): Promise<(Canonical | string)[]> => {
+      const root = write(mkdtempSync(join(dir, "any-")), files);
+      expect(await target.build(root)).toEqual({ exitCode: 0, output: "" });
+      const sig: UnitSignature = { unit: { file: "a.ts", symbol: "same" }, params: [{ name: "v", type: ANY }], returns: ANY };
+      const seen = await target.runCases!(root, sig, [object([]), list([]), object([["b", float(1)], ["a", float(2)]]), list([list([float(1), float(2)])])].map((v) => ({ origin: "generated" as const, args: [v] })), env);
+      return seen.map((o) => (o?.kind === "return" ? o.value : JSON.stringify(o)));
+    };
+    const pair = (k: string, v: number): [Canonical, Canonical] => [str(k), float(v)];
+    const RIGHT = [map([]), list([]), map([pair("b", 1), pair("a", 2)]), list([list([float(1), float(2)])])];
+
+    it("is an object or a list, in whatever order the variants stand", async () => {
+      const port = (variants: string): Record<string, string> => ({ "port.rs": `use std::collections::BTreeMap;\n#[derive(Clone)]\npub enum Any { ${variants} }\npub fn same(v: &Any) -> Any { v.clone() }\n` });
+      const sorted = [RIGHT[0], RIGHT[1], map([pair("a", 2), pair("b", 1)]), RIGHT[3]];
+      expect(await same(port("Number(f64), List(Vec<Any>), Map(BTreeMap<String, Any>)"))).toEqual(sorted);
+      expect(await same(port("Map(BTreeMap<String, Any>), List(Vec<Any>), Number(f64)"))).toEqual(sorted);
+      // Pairs keep the order of an object.
+      expect(await same(port("Number(f64), List(Vec<Any>), Object(Vec<(String, Any)>)"))).toEqual(RIGHT);
+      expect(await same(port("Object(Vec<(String, Any)>), List(Vec<Any>), Number(f64)"))).toEqual(RIGHT);
+    }, 60_000);
+
+    it("may be the one of serde_json or hold a map of indexmap", async (test) => {
+      const manifest = '[package]\nname = "any"\nversion = "0.1.0"\nedition = "2021"\n[dependencies]\nindexmap = "2"\nserde_json = "1"\n';
+      const root = write(mkdtempSync(join(dir, "crates-")), { "Cargo.toml": manifest, "src/lib.rs": "" });
+      if (spawnSync("cargo", ["fetch", "--quiet"], { cwd: root, windowsHide: true, timeout: 60_000 }).status !== 0) return test.skip();
+      const lib = (type: string, code = ""): Record<string, string> => ({ "Cargo.toml": manifest, "src/lib.rs": `${code}pub fn same(v: &${type}) -> ${type} { v.clone() }\n` });
+      expect(await same(lib("Any", "use indexmap::IndexMap;\n#[derive(Clone)]\npub enum Any { Number(f64), List(Vec<Any>), Map(IndexMap<String, Any>) }\n"))).toEqual(RIGHT);
+      expect((await same(lib("serde_json::Value"))).slice(0, 2)).toEqual(RIGHT.slice(0, 2));
+    }, 180_000);
   });
 
   it("gives the compiler's own words for a port that does not compile", async () => {

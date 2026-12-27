@@ -169,6 +169,22 @@ function argsEqual(a: readonly Canonical[], b: readonly Canonical[]): boolean {
   return a.length === b.length && a.every((x, i) => canonicalEquals(x, b[i]));
 }
 
+/** Whether a name of a property is a whole number that counts as a place in a list. */
+const isPlace = (name: Canonical): boolean => name.t === "str" && /^(?:0|[1-9]\d{0,9})$/.test(name.v) && Number(name.v) < 2 ** 32 - 1;
+
+/**
+ * Some languages list the properties whose names are whole numbers first, whatever order they were given in. Both
+ * sides get an object in that order, so that no port has to know it.
+ */
+export function numbersFirst(v: Canonical): Canonical {
+  if (v.t === "list" || v.t === "set") return { ...v, v: v.v.map(numbersFirst) };
+  if (v.t !== "map") return v;
+  const entries = v.v.map(([k, x]): [Canonical, Canonical] => [k, numbersFirst(x)]);
+  if (v.object !== true || !entries.some(([k]) => isPlace(k))) return { ...v, v: entries };
+  const places = entries.filter(([k]) => isPlace(k)).sort(([a], [b]) => Number((a as { v: string }).v) - Number((b as { v: string }).v));
+  return { ...v, v: [...places, ...entries.filter(([k]) => !isPlace(k))] };
+}
+
 /** Real_Inputs with later duplicates dropped; the first read is kept. */
 export function dedupeRealInputs(cases: readonly Case[]): { cases: Case[]; dropped: number } {
   const kept: Case[] = [];
@@ -443,7 +459,7 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
   // 2. Real_Inputs in read order, deduped.
   const harvest = await opts.adapter.harvestRealInputs(opts.repoRoot, signature);
   summary.skippedRealInputs = harvest.skipped;
-  const passed = (c: Case): Case => (opts.sortedTables === true ? { ...c, args: c.args.map((a, i) => sortedTables(a, signature.params[i]?.type)) } : c);
+  const passed = (c: Case): Case => ({ ...c, args: c.args.map((a, i) => numbersFirst(opts.sortedTables === true ? sortedTables(a, signature.params[i]?.type) : a)) });
   const realRead: Case[] = [...harvest.cases, ...fixtureCases].map((c) => ({ ...passed(c), origin: "real" }));
   const real = dedupeRealInputs(realRead);
   summary.duplicateRealInputs = real.dropped;

@@ -18,7 +18,8 @@ discover  -> [{"file": "pkg/mod.py", "symbol": "f"}, ...]
   source order.
 
 signature -> {"unit": {...}, "params": [{"name", "type", "annotation", "mutable"?}],
-              "returns": <type>, "untyped": [names], "unsupported": [{"name", "annotation", "reason"}]}
+              "returns": <type>, "untyped": [names], "unsupported": [{"name", "annotation", "reason"}],
+              "omitted"?: [names with the reason]}
   Type hints map to Canonical_Value types:
     int -> int; float -> float; bool -> bool; str -> str; bytes, bytearray -> bytes;
     Decimal -> decimal; datetime -> datetime; None -> null;
@@ -41,7 +42,9 @@ signature -> {"unit": {...}, "params": [{"name", "type", "annotation", "mutable"
   ("<return>" for the return). A bare container (list, dict, set) holds ANY.
   A hint with no Canonical_Value form (any other class, Callable, date ...) and a
   parameter the runner cannot pass positionally (*args, **kwargs, a keyword-only
-  parameter without a default) are listed in "unsupported" with the reason.
+  parameter without a default) are listed in "unsupported" with the reason. A
+  parameter with a default is in "omitted" instead: no call gives it, and the runner
+  keeps its default. So is a key that a TypedDict does not require, as "options.key".
   A stub beside the file, "pkg/mod.pyi", says the types of its functions before
   the file itself does; defaults and the order of the parameters are those of the file.
   A container or object parameter is marked "mutable" when the body changes it, or
@@ -105,6 +108,22 @@ class Unsupported(Exception):
 
 class Recursive(Unsupported):
     """A type that contains itself and was followed as far as it is useful."""
+
+
+def never(name: str, why: Unsupported) -> dict:
+    """A parameter that no call gives. It keeps its place among the others until `told` takes it out; the reason names the type by its last name."""
+    form = re.match(r"(?:\w+: )*(?:\w+\.)*(\w+).* cannot be compared across languages", str(why), re.S)
+    return {"name": name, "never": f"{form[1]} has no form in another language" if form else str(why)}
+
+
+def told(s: dict) -> dict:
+    """A signature as others read it: what no call gives stands in "omitted" with the reason."""
+    omitted = []
+    for p in s["params"]:
+        members = [] if "never" in p else p["type"]["of"] if p["type"]["t"] == "union" else [p["type"]]
+        omitted += [f"{p['name']} ({p['never']})"] if "never" in p else [f"{p['name']}.{key}" for m in members for key in m.get("omits", [])]
+    given = lambda params: [p for p in params if "never" not in p]  # noqa: E731
+    return {**s, "params": given(s["params"]), **({"calls": len(given(s["params"][:s["calls"]]))} if "calls" in s else {}), **({"omitted": omitted} if omitted else {})}
 
 
 # Levels of a recursive type (a tree) that inputs are made for.
@@ -639,7 +658,7 @@ def named_type(found: tuple, untyped: list, name: str, at: Place) -> dict:
     if fields is not None:
         if not fields:
             raise Unsupported(f"{getattr(node, 'name', name)} has no fields")
-        out = []
+        out, omits = [], []
         for f in fields:
             try:
                 out.append({"name": f.name, "type": convert(f.hint, untyped, f"{name}.{f.name}", here._replace(scope=f.scope)), **({"optional": True} if f.optional else {})})
@@ -647,12 +666,18 @@ def named_type(found: tuple, untyped: list, name: str, at: Place) -> dict:
                 if not f.optional:
                     raise
             except Unsupported as e:
-                raise Unsupported(f"{f.name}: {e}") from None
-        return {"t": "map", "key": {"t": "str"}, "value": union([f["type"] for f in out]) if out else {"t": "null"}, "object": True, "fields": out}
+                if not f.optional:
+                    raise Unsupported(f"{f.name}: {e}") from None
+                omits.append(f.name)
+        return {"t": "map", "key": {"t": "str"}, "value": union([f["type"] for f in out]) if out else {"t": "null"}, "object": True, "fields": out, **({"omits": omits} if omits else {})}
     if isinstance(node, ast.ClassDef):
         if record_kind(scope, node) == "enum":
             tag, members = enum_values(scope, node)
             return values_type(tag, members.values())
+        # `class Html(str)` is a text for everybody who gets it; a call may need more of it than the text.
+        scalar = next((n for n in (last_name(scope, b) for b in node.bases) if n in SCALARS), None)
+        if at.returned and scalar is not None:
+            return {"t": SCALARS[scalar]}
         raise Unsupported(f"{node.name} cannot be compared across languages: it is no dataclass, NamedTuple, TypedDict or Enum, and no annotated __init__ says what it is made from")
     if isinstance(node, ast.Call):
         kind = last_name(scope, node)
@@ -667,6 +692,41 @@ def named_type(found: tuple, untyped: list, name: str, at: Place) -> dict:
             untyped.append(name)
             return ANY
     return convert(node, untyped, name, here)
+
+
+GIVES_FUNCTION = "it gives back a function, which has no form in another language"
+
+
+def gives_function(fn) -> bool:
+    """Whether every ``return`` gives a function that the body makes, as in a decorator with settings."""
+    inner, returns, todo = {}, [], list(fn.body)
+    while todo:
+        n = todo.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            inner[n.name] = n
+        elif isinstance(n, ast.Assign) and isinstance(n.value, ast.Lambda):
+            inner.update({t.id: n.value for t in n.targets if isinstance(t, ast.Name)})
+        elif not isinstance(n, (ast.Lambda, ast.ClassDef)):
+            returns += [n.value] if isinstance(n, ast.Return) else []
+            todo += ast.iter_child_nodes(n)
+
+    def function(v) -> bool:
+        if isinstance(v, ast.IfExp):
+            return function(v.body) and function(v.orelse)
+        if not isinstance(v, ast.Call):
+            return isinstance(v, ast.Lambda) or isinstance(v, ast.Name) and v.id in inner
+        made = inner.get(v.func.id) if isinstance(v.func, ast.Name) else None
+        maker = v.func.func if isinstance(v.func, ast.Call) else v.func  # functools.wraps(f)(g)
+        return (dotted(maker) or "").rsplit(".", 1)[-1] in ("partial", "update_wrapper", "wraps") if made is None else isinstance(made, (ast.FunctionDef, ast.AsyncFunctionDef)) and gives_function(made)
+
+    return bool(returns) and all(function(v) for v in returns)
+
+
+def result_type(at: Place, fn, untyped: list) -> dict:
+    """The type of what a function gives back; raises Unsupported for one that gives a function."""
+    if gives_function(fn) if fn.returns is None else last_name(at.scope, fn.returns) == "Callable":
+        raise Unsupported(GIVES_FUNCTION)
+    return convert(fn.returns, untyped, "<return>", at._replace(returned=True))
 
 
 def is_container(t: dict) -> bool:
@@ -741,7 +801,10 @@ def described(a: ast.arguments, changed: set, at: Place, first: int = 0) -> tupl
         try:
             t = convert(p.annotation, untyped, p.arg, at)
         except Unsupported as e:
-            unsupported.append({"name": p.arg, "annotation": hint, "reason": str(e)})
+            if optional:
+                params.append(never(p.arg, e))
+            else:
+                unsupported.append({"name": p.arg, "annotation": hint, "reason": str(e)})
             continue
         entry = {"name": p.arg, "type": optional_type(t) if optional else t, "annotation": hint}
         if is_container(t) and p.arg in changed:
@@ -780,7 +843,13 @@ def constructor(at: Place, cls: ast.ClassDef, seen: tuple = (), untyped: list | 
     if record_kind(at.scope, cls) is not None:
         out = []
         for f in record_fields(at.scope, cls) or []:
-            t = convert(f.hint, [] if untyped is None else untyped, f.name, at._replace(scope=f.scope))
+            try:
+                t = convert(f.hint, [] if untyped is None else untyped, f.name, at._replace(scope=f.scope))
+            except Unsupported as e:
+                if f.default is None:
+                    raise
+                out.append(never(f.name, e))
+                continue
             out.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None})
         return out
     for b in cls.bases:
@@ -857,7 +926,7 @@ def result_of(at: Place, cls: ast.ClassDef, method, untyped: list) -> dict:
     hint = method.returns
     found = at.scope.find(dotted(hint)) if hint is not None and dotted(hint) else None
     same = hint is not None and (last_name(at.scope, hint) == "Self" or isinstance(found, tuple) and found[1] is cls or isinstance(hint, ast.Constant) and hint.value == cls.name)
-    return {"t": "null"} if same else convert(hint, untyped, "<return>", at._replace(returned=True))
+    return {"t": "null"} if same else result_type(at, method, untyped)
 
 
 def method_signature(unit: dict, scope: Scope, cls: ast.ClassDef, name: str) -> dict:
@@ -874,7 +943,7 @@ def method_signature(unit: dict, scope: Scope, cls: ast.ClassDef, name: str) -> 
     made = [{**p, "name": f"new {p['name']}"} for p in constructor(at, cls, untyped=untyped)]
     untyped[:] = [f"new {n}" for n in untyped]
     record = lambda fields: {"t": "map", "key": {"t": "str"}, "value": union([f["type"] for f in fields]) if fields else {"t": "null"}, "object": True, "fields": fields}  # noqa: E731
-    step = lambda m: record([{"name": ".", "type": {"t": "str", "values": [m]}}, *({"name": p["name"], "type": p["type"]} for p in passed(known[m].args, set(), at, 1))])  # noqa: E731
+    step = lambda m: record([{"name": ".", "type": {"t": "str", "values": [m]}}, *({"name": p["name"], "type": p["type"]} for p in passed(known[m].args, set(), at, 1) if "never" not in p)])  # noqa: E731
 
     def declared(m: str) -> bool:
         names: list = []
@@ -999,9 +1068,9 @@ def signature(root: str, rel: str, symbol: str) -> dict:
     at = Place(Scope(root, rel.replace("\\", "/"), stub_types(path + "i", fn) or tree))
     params, untyped, unsupported = described(fn.args, changed, at)
     try:
-        returns = convert(fn.returns, untyped, "<return>", at._replace(returned=True))
+        returns = result_type(at, fn, untyped)
     except Unsupported as e:
-        unsupported.append({"name": "<return>", "annotation": ast.unparse(fn.returns), "reason": str(e)})
+        unsupported.append({"name": "<return>", "annotation": None if fn.returns is None else ast.unparse(fn.returns), "reason": str(e)})
         returns = ANY
     return {
         "unit": {"file": rel.replace("\\", "/"), "symbol": symbol},
@@ -1022,9 +1091,10 @@ def main(argv: list) -> int:
         elif len(argv) == 3 and argv[1] == "left-out":
             out = left_out(os.path.abspath(argv[2]), methods)
         elif len(argv) == 5 and argv[1] == "signature":
-            out = signature(os.path.abspath(argv[2]), argv[3], argv[4])
+            out = told(signature(os.path.abspath(argv[2]), argv[3], argv[4]))
         elif len(argv) == 5 and argv[1] == "class":
-            out = class_signature(os.path.abspath(argv[2]), argv[3], argv[4])
+            whole = class_signature(os.path.abspath(argv[2]), argv[3], argv[4])
+            out = {"made": told(whole["made"]), "methods": {name: told(s) for name, s in whole["methods"].items()}}
         else:
             raise RequestError("usage: twinport_signature.py discover <root> | signature <root> <file> <symbol>")
     except (RequestError, OSError, ValueError) as e:

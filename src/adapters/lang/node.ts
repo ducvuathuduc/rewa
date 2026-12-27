@@ -60,6 +60,7 @@ import type { Case, CanonicalType, ObjectField, ObservationView, ParamSignature,
 import { NO_FORM, NoTypeFound, type ObjectRow, OPEN, digestOf, fitted, kept, learned, learnedClass, needsLearning, objectCases, orLeftOut, padded, withBorrowed } from "./learn.js";
 import { caseLetters, numberLiterals, stringsIn } from "./literals.js";
 import { saidOf } from "./near.js";
+import { patternPairs } from "./source-inputs.js";
 import { type OpenFile, type TestCall, objectCalls, testCalls } from "./test-rows.js";
 import type { BuildResult, CaseEnv, CaseResult, HarvestResult, InputDictionary, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 
@@ -420,7 +421,7 @@ function objectType(checker: ts.TypeChecker, type: ts.Type, where: string, depth
     try {
       const t = canonicalTypeOf(checker, checker.getTypeOfSymbol(p), `${where}.${p.getName()}`, depth + 1, below);
       // An optional property is left out or holds a value; `undefined` on its own adds nothing.
-      const rest = optional && t.t === "union" ? unionOf(t.of.filter((m) => m.t !== "undefined")) : t;
+      const rest = optional && t.t === "union" && t.of.some((m) => m.t === "undefined") ? unionOf(t.of.filter((m) => m.t !== "undefined")) : t;
       fields.push({ name: p.getName(), type: rest, ...(optional ? { optional: true as const } : {}) });
     } catch (e) {
       if (!(e instanceof SignatureError) || !optional) throw e;
@@ -1010,20 +1011,29 @@ function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitR
   if (cls === undefined) return undefined;
   const members = openMembers(cls);
   const leftForms: string[] = [];
-  const paramsOf = (d: ts.SignatureDeclaration | undefined, where: string): ParamSignature[] =>
-    (d?.parameters ?? []).map((p) => {
+  /** The parameters that calls give, and the places of those that no call gives: a later one then follows an empty place. */
+  const paramsOf = (d: ts.SignatureDeclaration | undefined, where: string): { params: ParamSignature[]; gaps: number[] } => {
+    const said = where === unit.symbol || where.startsWith("new ");
+    const never: number[] = [];
+    const params = (d?.parameters ?? []).flatMap((p, i): ParamSignature[] => {
       if (p.dotDotDotToken !== undefined || !ts.isIdentifier(p.name)) throw new SignatureError(`${where}: a parameter REWA cannot pass`);
+      const optional = checker.isOptionalParameter(p) || p.initializer !== undefined;
       withoutForm = declared ? [] : undefined;
-      const type = ((): CanonicalType => {
-        try {
-          return canonicalTypeOf(checker, checker.getTypeAtLocation(p), `${where} parameter ${p.name.text}`);
-        } finally {
-          if (where === unit.symbol || where.startsWith("new ")) leftForms.push(...(withoutForm ?? []).map((form) => `${(p.name as ts.Identifier).text} as ${form}`));
-          withoutForm = undefined;
-        }
-      })();
-      return { name: p.name.text, type: checker.isOptionalParameter(p) || p.initializer !== undefined ? unionOf([type, { t: "undefined" }]) : type };
+      try {
+        const type = canonicalTypeOf(checker, checker.getTypeAtLocation(p), `${where} parameter ${p.name.text}`);
+        return [{ name: p.name.text, type: optional ? unionOf([type, { t: "undefined" }]) : type }];
+      } catch (e) {
+        if (!(e instanceof SignatureError) || !optional) throw e;
+        never.push(i);
+        if (said) leftForms.push(neverGiven(checker, `${where.startsWith("new ") ? "new " : ""}${p.name.text}`, checker.getTypeAtLocation(p)));
+        return [];
+      } finally {
+        if (said && !never.includes(i)) leftForms.push(...(withoutForm ?? []).map((form) => `${(p.name as ts.Identifier).text} as ${form}`));
+        withoutForm = undefined;
+      }
     });
+    return { params, gaps: gapsIn(never, d?.parameters.length ?? 0) };
+  };
   const returnsOf = (d: ts.SignatureDeclaration, where: string): CanonicalType => {
     const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(d)!);
     // A method that gives the object back for the next call gives nothing new.
@@ -1042,7 +1052,9 @@ function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitR
   const steps = methods.flatMap((m): CanonicalType[] => {
     const called = (m.name as ts.Identifier).text;
     try {
-      const fields: ObjectField[] = [{ name: ".", type: { t: "str", values: [called] } }, ...paramsOf(m, called)];
+      const { params, gaps } = paramsOf(m, called);
+      if (gaps.length > 0) return [];
+      const fields: ObjectField[] = [{ name: ".", type: { t: "str", values: [called] } }, ...params];
       return [{ t: "map", key: { t: "str" }, value: unionOf(fields.map((f) => f.type)), object: true, fields }];
     } catch (e) {
       // A method that takes a callback is never part of the calls before.
@@ -1062,8 +1074,12 @@ function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitR
   const made = paramsOf(fitting(cls.members.filter((m): m is ts.ConstructorDeclaration => ts.isConstructorDeclaration(m)), (rows ?? []).map((r) => r.made)), `new ${owner}`);
   const state: CanonicalType = { t: "map", key: { t: "str" }, value: unionOf(shown.length === 0 ? [{ t: "null" }] : shown.map((f) => f.type)), object: true, fields: shown };
   const calls: ParamSignature = { name: "calls", type: { t: "list", of: { t: "union", of: steps } }, mutable: true, after: { t: "list", of: state } };
-  const params = [...made.map((p) => ({ ...p, name: `new ${p.name}` })), calls, ...paramsOf(own, unit.symbol)];
-  return { unit, params, returns: returnsOf(own, unit.symbol), calls: made.length, ...(leftForms.length > 0 ? { omitted: leftForms } : {}) };
+  const taken = paramsOf(own, unit.symbol);
+  const params = [...made.params.map((p) => ({ ...p, name: `new ${p.name}` })), calls, ...taken.params];
+  const signature: WithGaps = { unit, params, returns: returnsOf(own, unit.symbol), calls: made.params.length, ...(leftForms.length > 0 ? { omitted: leftForms } : {}) };
+  if (taken.gaps.length > 0) signature.gaps = taken.gaps;
+  if (made.gaps.length > 0) signature.newGaps = made.gaps;
+  return signature;
 }
 
 /** The methods of an exported class that REWA can call on an object, and the others with the reason. */
@@ -1176,7 +1192,9 @@ function openClass(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, own
     const unit = { file, symbol: `${owner}.${name}` };
     const sig = decl === undefined ? undefined : checker.getSignatureFromDeclaration(decl);
     if (sig === undefined) return { unit, params: [], returns: OPEN };
-    return declaredSignature(checker, sf, { unit, where: name === "" ? `new ${owner}` : `${owner}.${name}`, sig, location: decl! }, { open: true }, (count) => calls.map((args) => padded(args, count)));
+    const read = declaredSignature(checker, sf, { unit, where: name === "" ? `new ${owner}` : `${owner}.${name}`, sig, location: decl! }, { open: true }, (count) => calls.map((args) => padded(args, count)));
+    if (gapsOf(read).gaps.length > 0) throw new SignatureError(`${owner}.${name}: ${read.omitted!.join(", ")}, and a parameter follows it`);
+    return read;
   };
   const made: UnitSignature = { ...read("", shape.made, rows.map((r) => r.made)), returns: OPEN };
   made.calls = made.params.length;
@@ -1286,10 +1304,11 @@ function declaredSignature(checker: ts.TypeChecker, sf: ts.SourceFile, { unit, w
     // In a JavaScript file a call may leave out any argument the JSDoc does not type, so such a parameter is optional too.
     const used = decl !== undefined && FROM_USE.has(decl);
     const untypedJs = decl !== undefined && ts.isParameter(decl) && JS_FILE.test(decl.getSourceFile().fileName) && decl.type === undefined && ts.getJSDocType(decl) === undefined;
+    const spared = decl !== undefined && ts.isParameter(decl) && (checker.isOptionalParameter(decl) || decl.initializer !== undefined) && !untypedJs;
     const optional =
       decl !== undefined && ts.isParameter(decl) && (untypedJs || checker.isOptionalParameter(decl) || decl.questionToken !== undefined || decl.initializer !== undefined);
     const anyUnknown: "any" | "unknown" | undefined = type.flags & ts.TypeFlags.Any ? "any" : type.flags & ts.TypeFlags.Unknown ? "unknown" : undefined;
-    return { name, type, optional, anyUnknown, used, dropped: untypedJs && decl.initializer !== undefined ? droppedNames(checker, decl.name, type) : [] };
+    return { name, type, optional, spared, anyUnknown, used, dropped: untypedJs && decl.initializer !== undefined ? droppedNames(checker, decl.name, type) : [] };
   });
   const evidence = infos.some((i) => i.anyUnknown !== undefined || i.used) ? evidenceTypes(calls(infos.length), infos.length) : [];
   // What a member of an untyped value holds is a number or a text.
@@ -1330,17 +1349,18 @@ function declaredSignature(checker: ts.TypeChecker, sf: ts.SourceFile, { unit, w
     return { ...p, canonical, failure };
   });
 
-  // The longest trailing run of optional parameters with no Canonical form is omitted.
+  // An optional parameter with no Canonical form is omitted. A call ends before the last ones; one in between keeps its place, with nothing in it.
   let trailing = computed.length;
   while (trailing > 0 && computed[trailing - 1].optional && computed[trailing - 1].failure !== undefined) trailing--;
+  const never = computed.flatMap((p, i) => (i >= trailing || (p.spared && p.failure !== undefined) ? [i] : []));
 
   const params: ParamSignature[] = [];
   const omitted: string[] = leftForms;
   const inferred: string[] = [];
   for (let i = 0; i < computed.length; i++) {
     const p = computed[i];
-    if (i >= trailing) {
-      omitted.push(p.name);
+    if (never.includes(i)) {
+      omitted.push(neverGiven(checker, p.name, p.type));
       continue;
     }
     if (p.failure !== undefined) throw p.failure;
@@ -1352,10 +1372,13 @@ function declaredSignature(checker: ts.TypeChecker, sf: ts.SourceFile, { unit, w
   const ret = sig.getReturnType();
   // What a call returns says more than what the compiler makes of code without types.
   const says = !loose || ctx.open !== true || sig.declaration === undefined || sig.declaration.type !== undefined || ts.getJSDocReturnType(sig.declaration) !== undefined;
+  const back = checker.getAwaitedType(ret) ?? ret;
+  // A middleware made with options: whatever the call is given, a function comes back.
+  if (!says && (back.isUnion() ? back.types : [back]).every((t) => t.getCallSignatures().length > 0)) throw new SignatureError(`${where} return: type ${checker.typeToString(back)} is a function, which REWA cannot hand from one language to another`);
   if (loose) anyInside = ctx.open === true ? OPEN : ANY_RESULT;
   let returns: CanonicalType;
   try {
-    returns = says ? resultOf(checker, checker.getAwaitedType(ret) ?? ret, sig, `${where} return`) : OPEN;
+    returns = says ? resultOf(checker, back, sig, `${where} return`) : OPEN;
   } catch (e) {
     // A class in a .d.ts file: what a call gives shows what it is made of.
     if (!(e instanceof SignatureError) || ctx.typesOf === undefined || ctx.open !== true) throw e;
@@ -1363,11 +1386,34 @@ function declaredSignature(checker: ts.TypeChecker, sf: ts.SourceFile, { unit, w
   } finally {
     anyInside = undefined;
   }
-  const signature: UnitSignature = { unit: { file: unit.file, symbol: unit.symbol }, params, returns };
+  const signature: WithGaps = { unit: { file: unit.file, symbol: unit.symbol }, params, returns };
   if (omitted.length > 0) signature.omitted = omitted;
+  const gaps = gapsIn(never, computed.length);
+  if (gaps.length > 0) signature.gaps = gaps;
   if (inferred.length > 0) signature.inferred = inferred;
   return signature;
 }
+
+/** A parameter that a call may leave out and that no call of REWA gives, with the reason. */
+function neverGiven(checker: ts.TypeChecker, name: string, type: ts.Type): string {
+  const own = checker.getNonNullableType(type);
+  const called = own.aliasSymbol?.getName() ?? own.getSymbol()?.getName();
+  const form = own.getCallSignatures().length > 0 ? "a function" : called === undefined || called.startsWith("__") ? "its type" : called;
+  return `${name} (${form} has no form in another language)`;
+}
+
+/** The places at which no call gives a value although a later one gets one. Those of the constructor are counted apart. */
+interface WithGaps extends UnitSignature {
+  gaps?: number[];
+  newGaps?: number[];
+}
+const gapsOf = (s: UnitSignature | null | undefined): { gaps: readonly number[]; newGaps: readonly number[] } => ({ gaps: (s as WithGaps | null | undefined)?.gaps ?? [], newGaps: (s as WithGaps | null | undefined)?.newGaps ?? [] });
+/** The arguments of a call in a test without those that no call of REWA gives. */
+const withoutGaps = <T>(args: readonly T[], gaps: readonly number[]): T[] => args.filter((_, i) => !gaps.includes(i));
+/** The places in `never` that stand before the last parameter which is given. */
+const gapsIn = (never: readonly number[], count: number): number[] => never.filter((i) => [...Array(count).keys()].some((k) => k > i && !never.includes(k)));
+/** In a shim: puts nothing at these places of the arguments. */
+const FILL = "const fill = (args, gaps) => { for (const i of gaps) if (i < args.length) args.splice(i, 0, undefined); return args; };";
 
 // ---------------------------------------------------------------------------
 // Number retagging
@@ -1395,7 +1441,9 @@ function memberWithTag(t: CanonicalType, tag: string): CanonicalType | undefined
  * else is returned unchanged, so an int such as 2^53+1 stays an int and the
  * Differ reports it instead of rounding it to the float 2^53.
  */
-export function retag(value: Canonical, type: CanonicalType): Canonical {
+export function retag(value: Canonical, type: CanonicalType, above?: CanonicalType): Canonical {
+  // A type that contains itself ends after some levels, with a list or an object of nothing. A value that goes deeper has the same type there.
+  const tree = type.t === "union" ? type : above;
   const tags = acceptedTags(type);
   if (value.t === "int" && !tags.has("int") && tags.has("float")) {
     const big = BigInt(value.v);
@@ -1411,13 +1459,15 @@ export function retag(value: Canonical, type: CanonicalType): Canonical {
   const member = (type.t === "union" && value.t === "map" ? type.of.find((m) => m.t === "map" && holdsFields(value, m)) : undefined) ?? memberWithTag(type, value.t);
   if (member === undefined) return value;
   if (value.t === "list" && member.t === "list") {
-    const v = value.v.map((m) => retag(m, member.of));
+    const of = (member.items?.length === 0 ? tree : undefined) ?? member.of;
+    const v = value.v.map((m) => retag(m, of, tree));
     return value.holes === undefined ? { t: "list", v } : { t: "list", v, holes: value.holes };
   }
-  if (value.t === "set" && member.t === "set") return { t: "set", v: value.v.map((m) => retag(m, member.of)) };
+  if (value.t === "set" && member.t === "set") return { t: "set", v: value.v.map((m) => retag(m, member.of, tree)) };
   if (value.t === "map" && member.t === "map") {
     const field = new Map(member.fields?.map((f) => [f.name, f.type]));
-    return entriesOf(value.v.map(([k, x]) => [retag(k, member.key), retag(x, (k.t === "str" ? field.get(k.v) : undefined) ?? member.value)]), value);
+    const rest = (member.fields?.length === 0 ? tree : undefined) ?? member.value;
+    return entriesOf(value.v.map(([k, x]) => [retag(k, member.key), retag(x, (k.t === "str" ? field.get(k.v) : undefined) ?? rest, tree)]), value);
   }
   return value;
 }
@@ -1845,9 +1895,10 @@ export function harvestFile(testFile: string, text: string, unitAbsFile: string,
   let skipped = 0;
   if (acc.kind === "hidden") return { cases, skipped };
   const params = signature.params;
+  const { gaps } = gapsOf(signature);
   for (const call of callsToUnit(testFile, text, unitAbsFile, acc)) {
     let unread = false;
-    for (const row of call.rows) {
+    for (const row of call.rows.map((r) => withoutGaps(r, gaps))) {
       const args: Canonical[] = [];
       let ok = row.length <= params.length;
       let refused = false;
@@ -2367,8 +2418,9 @@ function accessExpression(access: UnitAccess): string {
  * `Symbol.for("twinport.caseArgs")`): in JavaScript an int only comes from a
  * bigint. Omitted parameters are not passed.
  */
-function shimSource(spec: string, access: UnitAccess, params: CanonicalType[]): string {
+function shimSource(spec: string, access: UnitAccess, params: CanonicalType[], gaps: readonly number[]): string {
   return `import * as m from ${JSON.stringify(spec)};
+${FILL}
 const PLAN = ${JSON.stringify(params)};
 const RAW = Symbol.for("twinport.caseArgs");
 function tags(t) { return t.t === "union" ? t.of.flatMap(tags) : [t.t]; }
@@ -2410,7 +2462,7 @@ export function call(...args) {
   if (typeof fn !== "function") throw new TypeError("twinport shim: the Unit is not a function");
   // A function in \`module.exports = { ... }\` may use its neighbours through \`this\`.
   const self = m.default?.[fn.name] === fn ? m.default : undefined;
-  return fn.apply(self, args.map((a, i) => (i < PLAN.length ? top(a, PLAN[i], raw[i]) : a)));
+  return fn.apply(self, fill(args.map((a, i) => (i < PLAN.length ? top(a, PLAN[i], raw[i]) : a)), ${JSON.stringify(gaps)}));
 }
 `;
 }
@@ -2418,6 +2470,7 @@ export function call(...args) {
 /** The first lines of a shim for a class: the class, and whether the runner can write a value down. */
 const classLines = (spec: string, owner: string): string => `import * as m from ${JSON.stringify(spec)};
 const Class = m[${JSON.stringify(owner)}] ?? m.default?.[${JSON.stringify(owner)}] ?? m.default;
+${FILL}
 /** \`data\` says whether an object of a class counts as a value. */
 function hasForm(v, data, depth = 0) {
   if (v === null || typeof v !== "object") return typeof v !== "function" && typeof v !== "symbol";
@@ -2511,7 +2564,7 @@ export async function call(...args) {
  * then the call that counts. What an earlier call throws belongs to the past
  * of the object. The list of calls then holds what the object shows.
  */
-function methodShim(spec: string, signature: UnitSignature): string {
+function methodShim(spec: string, signature: UnitSignature, { gaps, newGaps }: ReturnType<typeof gapsOf>): string {
   const [owner, name] = signature.unit.symbol.split(".");
   const at = signature.calls!;
   const after = signature.params[at]?.after as { of: { fields: ObjectField[] } } | undefined;
@@ -2520,10 +2573,10 @@ function methodShim(spec: string, signature: UnitSignature): string {
 const shown = (me, k) => { try { return hasForm(me[k], true) ? me[k] : undefined; } catch { return undefined; } };
 export async function call(...args) {
   const calls = args[${at}], past = calls.splice(0);
-  const me = new Class(...args.slice(0, ${at}));
+  const me = new Class(...fill(args.slice(0, ${at}), ${JSON.stringify(newGaps)}));
   try {
     for (const { ".": name, ...given } of past) try { await me[name](...Object.values(given)); } catch {}
-    const r = await me[${JSON.stringify(name)}](...args.slice(${at + 1}));
+    const r = await me[${JSON.stringify(name)}](...fill(args.slice(${at + 1}), ${JSON.stringify(gaps)}));
     return r === me || (r === undefined && ${signature.returns.t === "null"}) ? null : r;
   } finally {
     calls.push(Object.fromEntries(${JSON.stringify(after.of.fields.map((f) => f.name))}.map((k) => [k, shown(me, k)])));
@@ -2533,10 +2586,10 @@ export async function call(...args) {
 }
 
 /** Writes the call shim for a Unit next to the tree root; returns its path relative to the tree. */
-function emitShim(tree: EmitTree, unitRel: string, access: UnitAccess, params: CanonicalType[]): string {
-  const name = `__twinport_shim_${createHash("sha256").update(`${unitRel}\0${JSON.stringify(access)}\0${JSON.stringify(params)}`).digest("hex").slice(0, 16)}.mjs`;
+function emitShim(tree: EmitTree, unitRel: string, access: UnitAccess, params: CanonicalType[], gaps: readonly number[]): string {
+  const name = `__twinport_shim_${createHash("sha256").update(`${unitRel}\0${JSON.stringify([access, params, gaps])}`).digest("hex").slice(0, 16)}.mjs`;
   const dst = join(tree.outDir, name);
-  if (!existsSync(dst)) writeFileSync(dst, shimSource(relSpec(name, unitRel), access, params), "utf-8");
+  if (!existsSync(dst)) writeFileSync(dst, shimSource(relSpec(name, unitRel), access, params, gaps), "utf-8");
   return name;
 }
 
@@ -2560,7 +2613,9 @@ async function runInTree(
     if (signature.calls !== undefined) {
       const file = emitClosure(tree, absFile);
       rel = `__twinport_shim_${createHash("sha256").update(JSON.stringify(signature)).digest("hex").slice(0, 16)}.mjs`;
-      if (!existsSync(join(tree.outDir, rel))) writeFileSync(join(tree.outDir, rel), methodShim(relSpec(rel, file), signature), "utf-8");
+      // A port may have such a parameter too, or do without it.
+      const gaps = gapsOf(side === "source" ? signature : sigs.tryRead(absFile, symbol));
+      if (!existsSync(join(tree.outDir, rel))) writeFileSync(join(tree.outDir, rel), methodShim(relSpec(rel, file), signature, gaps), "utf-8");
       symbol = "call";
     } else if (!symbol.includes(".")) {
       // Source: the given signature was read from this very file (inferred and omitted parameters included).
@@ -2569,7 +2624,7 @@ async function runInTree(
       const own = side === "source" ? signature : access === undefined ? null : sigs.tryRead(absFile, symbol);
       if (access !== undefined && own !== null) {
         if (access.kind === "hidden") exposeHidden(tree, absFile, access.name);
-        rel = emitShim(tree, emitClosure(tree, absFile), access, own.params.map((p) => p.type));
+        rel = emitShim(tree, emitClosure(tree, absFile), access, own.params.map((p) => p.type), gapsOf(own).gaps);
         symbol = "call";
       } else rel = emitClosure(tree, absFile);
     } else rel = emitClosure(tree, absFile);
@@ -2680,7 +2735,8 @@ export class NodeSourceAdapter implements SourceAdapter {
     const signature = access === undefined ? read : { ...read, access };
     if (!run || !needsLearning(signature)) return signature;
     const way = this.sigs.access(abs, unit.symbol);
-    const inTests = way === undefined || way.kind === "hidden" ? [] : callsInTests(root, abs, way, signature.params.length);
+    const { gaps } = gapsOf(signature);
+    const inTests = way === undefined || way.kind === "hidden" ? [] : callsInTests(root, abs, way, signature.params.length + gaps.length).map((row) => withoutGaps(row, gaps));
     // A date that is not written out shows its type, and no value.
     const calls = [...(evidence ?? []).map((c) => c.args), ...inTests.map((row) => row.map((v) => (v?.t === "datetime" && !("v" in v) ? undefined : (v as Canonical | undefined))))];
     // The types the compiler wrote down as comments are in the signature already.
@@ -2725,7 +2781,11 @@ export class NodeSourceAdapter implements SourceAdapter {
   async harvestRealInputs(repoRoot: string, signature: UnitSignature): Promise<HarvestResult> {
     const root = resolve(repoRoot);
     const unitAbs = absUnitFile(root, signature.unit.file);
-    if (signature.calls !== undefined) return objectCases(this.objects(root, unitAbs, signature.unit.symbol.split(".")[0]!), signature);
+    if (signature.calls !== undefined) {
+      const [owner, name] = signature.unit.symbol.split(".");
+      const { gaps, newGaps } = gapsOf(signature);
+      return objectCases(this.objects(root, unitAbs, owner!).map((r) => ({ ...r, made: withoutGaps(r.made, newGaps), args: r.name === name ? withoutGaps(r.args, gaps) : r.args })), signature);
+    }
     const access = signature.unit.symbol.includes(".") ? undefined : this.sigs.access(unitAbs, signature.unit.symbol);
     const cases: Case[] = [];
     let skipped = 0;
@@ -2756,7 +2816,9 @@ export class NodeSourceAdapter implements SourceAdapter {
     };
     const own = readFileSync(unitAbs, "utf-8");
     visit(ts.createSourceFile(unitAbs, own, ts.ScriptTarget.Latest, true));
-    return { params, strings: [...strings], edges: caseLetters(own), numbers: numberLiterals(own), near: saidOf(this.sigs.textOf(unitAbs, signature.unit.symbol)) };
+    const text = this.sigs.textOf(unitAbs, signature.unit.symbol);
+    const pairs = patternPairs(signature, text, "script");
+    return { params, strings: [...strings], edges: caseLetters(own), numbers: numberLiterals(own), near: saidOf(text), ...(pairs.length > 0 ? { pairs } : {}) };
   }
 
   async runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult> {

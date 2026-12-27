@@ -65,6 +65,8 @@ export interface InputDictionary {
   numbers?: readonly string[];
   /** What the function itself says, and what it uses of its program: its texts, limits and regular expressions. */
   near?: { strings: readonly string[]; numbers: readonly string[]; patterns: readonly string[]; approximate?: true } | undefined;
+  /** Texts for one parameter that decide about the others: a regular expression, with the texts it is tried on. */
+  pairs?: readonly { param: number; text: string; others: readonly string[] }[];
 }
 
 /** Runs a Unit in the source language and returns Observations. */
@@ -182,9 +184,10 @@ export interface ToolchainReq {
 export interface PortStyle {
   /**
    * Writes the declaration a port needs for each Unit, one after the other. A type stands in front of the first function
-   * that uses it and not again. `throws` when the original throws by itself.
+   * that uses it and not again. `throws` when the original throws by itself, `makingThrows` when making the object of a
+   * method does.
    */
-  signatures(): (sig: UnitSignature, throws?: boolean) => string;
+  signatures(): (sig: UnitSignature, throws?: boolean, makingThrows?: boolean) => string;
   /** Conventions a caller cannot guess: files, errors, missing values. */
   rules: readonly string[];
 }

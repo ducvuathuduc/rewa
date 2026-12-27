@@ -234,6 +234,8 @@ interface Field {
   name: string;
   label: string;
   type: Type;
+  /** Declared `pub`: everybody can read it. */
+  open?: true;
 }
 
 interface Variant {
@@ -293,7 +295,7 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
     const text = code.slice(item.from, item.to);
     const m = /^(?:pub(?:\s*\([^)]*\))?\s+)?((?:r#)?\w+)\s*:/.exec(text);
     if (m === null) throw new Cannot("a field REWA cannot read");
-    return { name: m[1]!, label: rename(attributes) ?? bare(m[1]!), type: new Reader(text.slice(m[0].length)).type() };
+    return { name: m[1]!, label: rename(attributes) ?? bare(m[1]!), type: new Reader(text.slice(m[0].length)).type(), ...(/^pub\s+\w/.test(text) ? { open: true as const } : {}) };
   });
   const tupleOf = (list: Node, code: string): Type[] => {
     const r = new Reader(code.slice(list.from + 1, list.to - 1).replace(/#\[[^\]]*\]/g, "").replace(/\bpub(?:\s*\([^)]*\))?\s/g, ""));
@@ -428,6 +430,8 @@ const LISTS = new Set(["Vec", "VecDeque", "LinkedList", "IntoIter", "Iter"]);
 const SETS = new Set(["HashSet", "BTreeSet", "IndexSet"]);
 const MAPS = new Set(["HashMap", "BTreeMap", "IndexMap"]);
 const HOLDERS = new Set(["Box", "Rc", "Arc", "Cow"]);
+/** Crates whose types stand for plain values: each has a file with their conversions in the harness. */
+const VALUE_CRATES = ["indexmap", "serde_json"];
 const TEXT = new Set(["str", "String", "char", "Path", "PathBuf"]);
 
 const isUnit = (t: Type): boolean => t.k === "tuple" && t.of.length === 0;
@@ -519,6 +523,10 @@ class Names {
     throw new Cannot(`the type ${t.path} has no value form`);
   }
 }
+
+/** Whether a variant holds one list, and whether that is a list of pairs with a text in front. */
+const isList = ({ tuple }: Variant): boolean => tuple?.length === 1 && tuple[0]!.k === "path" && LISTS.has(tuple[0]!.name);
+const isPairs = (v: Variant): boolean => isList(v) && ((item) => item?.k === "tuple" && item.of.length === 2 && item.of[0]!.k === "path" && TEXT.has(item.of[0]!.name))((v.tuple![0] as { args: readonly Type[] }).args[0]);
 
 /** Unit variants that stand for null in an enum of values. */
 const NULLS = /^(?:Null|None|Nil|Undefined|Missing|Absent)$/;
@@ -708,11 +716,16 @@ class Added {
         // One function for each method, so that one the compiler refuses does not take the others with it.
         const each = methods.map((f) => ({ name: text(bare(f.name)), id: this.add(f.module, step("", this.body(f, new Map())), { fn: f }) }));
         const steps = this.add(made.module, step("name: &str, ", `${each.map((s) => onlyWith(s.id, `if ${W}::same(name, ${s.name}) { return ${this.at(s.id)}::__rewa_step_${s.id}(me, a); }`)).join(" ")} ${RESULT}::Err(::std::format!("${owner} has no method for {}", name))`), { fn: made });
-        const shows = methods.filter((f) => f.shared === true && f.params.length === 0 && !(f.returns.k === "tuple" && f.returns.of.length === 0));
-        for (const f of shows) this.reach(f.returns, f.module, writes);
+        const getters = methods.filter((f) => f.shared === true && f.params.length === 0 && !isUnit(f.returns)).map((f) => ({ name: bare(f.name), read: `me.${f.name}()`, type: f.returns, fn: f }));
+        const fields = (this.names.data(path(owner), made.module)?.fields ?? []).filter((f) => f.open === true && !getters.some((g) => g.name === bare(f.name))).map((f) => ({ name: f.label, read: `me.${f.name}`, type: f.type, fn: made }));
+        // One function for each, so that a type without a value form hides only itself.
+        const shows = [...getters, ...fields].map((s) => {
+          this.reach(s.type, s.fn.module, writes);
+          return this.add(s.fn.module, `#[doc(hidden)] pub fn __rewa_show_$ID(me: &${owner}, w: &mut ${W}::Object) { w.put(${text(s.name)}, &${s.read}); }`, { fn: s.fn });
+        });
         for (const f of methods) {
           const n = made.params.length;
-          const code = `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${n + 1 + f.params.length})?; ${made.params.map((p, i) => `let v${i} = ${W}::arg(a, ${i}, ${text(p.name)})?;`).join(" ")} let mut me = match ${build} { ${RESULT}::Err(p) => return ${RESULT}::Ok(p.without(${n})), ${fallible ? `${RESULT}::Ok(${RESULT}::Err(e)) => return ${RESULT}::Ok(${err}.without(${n})), ${RESULT}::Ok(${RESULT}::Ok(x)) => x` : `${RESULT}::Ok(x) => x`} }; for (name, given) in ${W}::steps(&a[${n}])? { ${this.at(steps)}::__rewa_step_${steps}(&mut me, &name, &given).map_err(|e| ::std::format!("${EARLIER_CALL}, {}: {}", name, e))?; } let mut ran = ${this.at(steps)}::__rewa_step_${steps}(&mut me, ${text(bare(f.name))}, &a[${n + 1}..])?; ran.changed_text(${n}, ${W}::state(|w| { ${shows.map((s) => `w.put(${text(bare(s.name))}, &me.${s.name}());`).join(" ")} })); ${RESULT}::Ok(ran) }`;
+          const code = `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${n + 1 + f.params.length})?; ${made.params.map((p, i) => `let v${i} = ${W}::arg(a, ${i}, ${text(p.name)})?;`).join(" ")} let mut me = match ${build} { ${RESULT}::Err(p) => return ${RESULT}::Ok(p.without(${n})), ${fallible ? `${RESULT}::Ok(${RESULT}::Err(e)) => return ${RESULT}::Ok(${err}.without(${n})), ${RESULT}::Ok(${RESULT}::Ok(x)) => x` : `${RESULT}::Ok(x) => x`} }; for (name, given) in ${W}::steps(&a[${n}])? { ${this.at(steps)}::__rewa_step_${steps}(&mut me, &name, &given).map_err(|e| ::std::format!("${EARLIER_CALL}, {}: {}", name, e))?; } let mut ran = ${this.at(steps)}::__rewa_step_${steps}(&mut me, ${text(bare(f.name))}, &a[${n + 1}..])?; ran.changed_text(${n}, ${W}::state(|w| { ${shows.map((id) => onlyWith(id, `${this.at(id)}::__rewa_show_${id}(&me, w);`)).join(" ")} })); ${RESULT}::Ok(ran) }`;
           this.wrappers.push({ fn: f, made, symbol: `${[...f.module.path, owner, f.name].join("::")} after calls`, chunks: [this.add(f.module, code, { fn: f })], env: new Map() });
         }
       } catch (e) {
@@ -807,10 +820,14 @@ class Added {
     // 2.0 is a `Number(f64)` and 2 an `Int(i64)`, in whatever order the two stand: each type also reads the other kind of number.
     const holding = (names: RegExp): string => single.filter((v) => v.tuple![0]!.k === "path" && names.test((v.tuple![0] as { name: string }).name)).map(take).join(" ");
     const exact = [["Float", holding(/^f(?:32|64)$/)], ["Int", holding(/^[iu](?:8|16|32|64|128|size)$/)]];
+    // {} is an object and [] a list, in whatever order the variants stand. Pairs are an object whose order counts.
+    const [objects, pairs, lists] = [single.filter((v) => !isList(v)), single.filter(isPairs), single.filter((v) => isList(v) && !isPairs(v))];
+    const byForm = single.length > 1 && pairs.length + lists.length > 0 ? [["Map(..)", [...objects, ...pairs, ...lists]], ["List(_)", [...lists, ...objects, ...pairs]]] as const : [];
     return fn([
       ...units.filter((v) => !plain && NULLS.test(v.name)).slice(0, 1).map((v) => `if ${W}::is_null(v) { return ${RESULT}::Ok(${d.name}::${v.name}); }`),
       ...variants.filter((v) => v.fields !== undefined).map((v) => `if let ${RESULT}::Ok(x) = (|| { ${named(`variant(v, ${text(d.name)}, ${text(v.label)})`, `${d.name}::${v.name}`, v.fields!)} })() { return ${RESULT}::Ok(x); }`),
       ...(exact.every(([, code]) => code !== "") ? exact.map(([kind, code]) => `if let ${W}::J::${kind}(_) = *v { ${code} }`) : []),
+      ...byForm.map(([form, order]) => `if let ${W}::J::${form} = *v { ${order.map(take).join(" ")} }`),
       ...single.map(take),
       ...variants.filter((v) => (v.tuple?.length ?? 0) > 1).map((v) => tuple(`${d.name}::${v.name}`, v.tuple!.length)),
       byName,
@@ -827,10 +844,12 @@ class Added {
     }
     const shown = this.program.traits.has(`Display ${d.name}`);
     const plain = d.variants!.every((v) => v.fields === undefined && v.tuple === undefined);
+    const hasLists = d.variants!.some((v) => v.tuple?.length === 1 && isList(v) && !isPairs(v));
+    const one = (v: Variant): string => (hasLists && isPairs(v) ? `&${W}::Pairs(&x0[..])` : "x0");
     return fn(`match *self { ${d.variants!.map((v) => {
       const at = `${d.name}::${v.name}`;
       if (v.fields !== undefined) return `${at} { ${v.fields.map((f, i) => `${f.name}: ref x${i}`).join(", ")} } => { let mut w = ${W}::Object::new(o); w.put("", &${W}::Name(::std::string::String::from(${text(v.label)}))); ${put(v.fields, (f) => `x${v.fields!.indexOf(f)}`)} w.end() }`;
-      if (v.tuple !== undefined) return `${at}(${v.tuple.map((_, i) => `ref x${i}`).join(", ")}) => ${v.tuple.length === 1 ? `${W}::outer(${text(v.label)}, x0, o)` : `${W}::Write::write(&(${v.tuple.map((_, i) => `x${i},`).join(" ")}), o)`}`;
+      if (v.tuple !== undefined) return `${at}(${v.tuple.map((_, i) => `ref x${i}`).join(", ")}) => ${v.tuple.length === 1 ? `${W}::outer(${text(v.label)}, ${one(v)}, o)` : `${W}::Write::write(&(${v.tuple.map((_, i) => `x${i},`).join(" ")}), o)`}`;
       if (!plain && NULLS.test(v.name)) return `${at} => ${W}::Write::write(&(), o)`;
       return `${at} => ${W}::Write::write(&${W}::Name(${shown ? "::std::string::ToString::to_string(self)" : `::std::string::String::from(${text(v.label)})`}), o)`;
     }).join(", ")} }`);
@@ -967,7 +986,8 @@ async function prepare({ root, out, files, sh }: { root: string; out: string; fi
   const exe = join(out, process.platform === "win32" ? "runner.exe" : "runner");
   const flags = [`--edition=${edition}`, "--crate-type=rlib", "--crate-name=port", ...RUST_CHECKS];
   const dropped = new Map<number, string>();
-  const kitCode = readFileSync(join(harnessDir("rust"), "kit.rs"), "utf8");
+  const known = VALUE_CRATES.filter((c) => new RegExp(`^\\s*(?:${c}\\s*[.=]|\\[dependencies\\.${c}\\])`, "m").test(manifest ?? ""));
+  const kitCode = ["kit", ...known].map((name) => readFileSync(join(harnessDir("rust"), `${name}.rs`), "utf8")).join("\n");
   const dir = posix.dirname(start);
   let cargo: { target: string; name: string } | undefined;
   if (crates) {
@@ -1089,6 +1109,6 @@ export const rust: LanguageKit = {
     "Borrowed parameters (&str, &[T], Option<&T>), narrower integers and impl AsRef<str> are accepted. An argument the original changes in place is &mut.",
     "Objects are structs with the original names in snake_case, and Option for what may be missing. A value of several types is an enum with one variant per type.",
     "A field that can be missing and also null is an Option. Take Option<Option<T>> when the original tells the two apart: None is missing, Some(None) is null.",
-    "A class is a struct with private fields and `pub fn new`. Each getter and each public field of the original is a method with `&self`. A `new` that can fail returns a Result.",
+    "A class is a struct with `pub fn new`. Each getter and each public field of the original is a method with `&self`, or a public field of the struct. A `new` that can fail returns a Result.",
   ],
 };

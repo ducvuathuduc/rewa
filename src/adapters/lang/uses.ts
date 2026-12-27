@@ -28,6 +28,8 @@ export interface Use {
   columns: string[];
   /** It goes on as a whole to where this text says nothing about it: into a library, a copy or another object. */
   handedOn?: boolean;
+  /** It is read as a regular expression, or is a part of one. */
+  pattern?: boolean;
 }
 
 export interface Field {
@@ -84,6 +86,10 @@ const OF_MEMBERS: readonly [Kind, RegExp][] = [
   ["number", /^(?:sum|array_sum|array_product|fsum|mean|median|statistics\.\w+)$/],
   ["list", /^(?:flatten|flat|flat_map|flatMap|from_iterable|transpose|to_h|array_merge)$/],
 ];
+
+/** Calls whose first argument is a regular expression. A text of JavaScript makes one of what `match` gets. */
+const OF_PATTERN = /^(?:re\.(?:compile|search|match|fullmatch|sub|subn|split|findall|finditer)|RegExp)$/;
+const OF_PATTERN_IN_SCRIPT = /^(?:match|matchAll|search)$/;
 
 /** Methods after which a block still gets the same members. */
 const SAME = /^(?:select|filter|reject|sort|sort_by|reverse|uniq|first|last|take|drop|compact|each_with_index|with_index|lazy|to_a|dup|slice|values|sorted|concat|toSorted|toReversed)$/;
@@ -192,6 +198,7 @@ export function join(use: Use, more: Use): void {
   use.spare ??= more.spare;
   use.keyed ||= more.keyed ?? false;
   use.handedOn ||= more.handedOn ?? false;
+  use.pattern ||= more.pattern ?? false;
   for (const [name, f] of more.fields) if (!use.fields.has(name)) use.fields.set(name, f);
   use.items.push(...more.items);
   use.columns.push(...more.columns);
@@ -282,8 +289,8 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
     use.spare ??= spare;
     sign("map", 2);
   }
-  for (const m of scope.matchAll(new RegExp(`(["'])(\\w+)\\1\\s+(?:not\\s+)?in\\s+${E}|\\b(?:isset|empty)\\s*\\(\\s*${E}\\[(["'])(\\w+)\\3|\\barray_key_exists\\s*\\(\\s*(["'])(\\w+)\\5\\s*,\\s*${E}`, "g"))) {
-    const name = m[2] ?? m[4] ?? m[6]!;
+  for (const m of scope.matchAll(new RegExp(`(["'])(\\w+)\\1\\s+(?:not\\s+)?in\\s+${E}|\\b(?:isset|empty)\\s*\\(\\s*${E}\\[(["'])(\\w+)\\3|\\barray_key_exists\\s*\\(\\s*(["'])(\\w+)\\5\\s*,\\s*${E}|${E}\\.hasOwnProperty\\(\\s*(["'])(\\w+)\\7|\\bhasOwn\\(\\s*${E}\\s*,\\s*(["'])(\\w+)\\9`, "g"))) {
+    const name = m[2] ?? m[4] ?? m[6] ?? m[8] ?? m[10]!;
     const known = use.fields.get(name);
     if (known === undefined) use.fields.set(name, { place: { expr: `${expr}["${name}"]`, scope }, symbol: false, optional: true });
     else known.optional = true;
@@ -291,8 +298,9 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
   // const { name, price } = x
   for (const m of scope.matchAll(new RegExp(`\\{([^{}\\n]*)\\}\\s*=\\s*${E}`, "g"))) {
     for (const part of m[1]!.split(",")) {
-      const name = /^\s*([A-Za-z_$][\w$]*)\s*(?::\s*([\w$]+))?\s*(=)?/.exec(part);
-      if (name !== null && !use.fields.has(name[1]!)) use.fields.set(name[1]!, { place: { expr: name[2] ?? name[1]!, scope }, symbol: true, optional: name[3] !== undefined });
+      const name = /^\s*([A-Za-z_$][\w$]*)\s*(?::\s*([\w$]+))?\s*(?:(=)\s*(.*))?/.exec(part);
+      const spare = new RegExp(`^${PLAIN}`).exec(name?.[4] ?? "")?.[0];
+      if (name !== null && !use.fields.has(name[1]!)) use.fields.set(name[1]!, { place: { expr: name[2] ?? name[1]!, scope }, symbol: true, optional: name[3] !== undefined, ...(spare === undefined ? {} : { spare }) });
     }
   }
 
@@ -341,6 +349,7 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
     const call = callAround(scope, m.index);
     if (call === undefined) continue;
     const name = call.name.replace(/^.*?([A-Z]\w*\.\w+|re\.\w+|math\.\w+|json\.\w+|[\w$]+[?!]?)$/, "$1");
+    if (call.index === 0 && (OF_PATTERN.test(name) || (program.script && OF_PATTERN_IN_SCRIPT.test(name)))) use.pattern = true;
     if (call.args[call.index] === expr) {
       for (const [kind, called, where] of FUNCTIONS) if (called.test(name) && (where === -1 || where === call.index)) sign(kind, 2);
       for (const [kind, called] of OF_MEMBERS) if (called.test(name)) use.members[kind] += 2;
@@ -376,4 +385,22 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
   if (new RegExp(`(?:\\.\\.\\.|\\*\\*)${E}|[\\w$)\\]](?:\\.\\w+|\\[[^\\]\\n]*\\])\\s*=\\s*${E}|${E}\\s*\\[\\s*[\\w$.]*[A-Za-z_$][\\w$.]*\\s*\\]|\\bin\\s+${E}|${E}\\.hasOwnProperty\\(\\s*[^"'\\s]`).test(scope)) use.handedOn = true;
   use.keyed = program.script && new RegExp(`${E}\\.(?:get|has|set|size|delete|clear)\\b`).test(scope);
   return use;
+}
+
+/** Methods that values with a form have in JavaScript. */
+const OF_VALUES: ReadonlySet<string> = new Set([String, Array, Object, Number, Boolean, Map, Set, Date, RegExp, Function, Uint8Array, Promise].flatMap((c) => Object.getOwnPropertyNames(c.prototype)));
+
+/**
+ * What a parameter of JavaScript is when no plain value can stand for it: a function that the code calls, or an object
+ * with methods of its own, such as the answer of a web server. Undefined when the code asks what it got, or gives the
+ * name to something else.
+ */
+export function formlessIn({ expr, scope }: Place): "a function" | { methods: string[] } | undefined {
+  const E = alone(expr);
+  if (new RegExp(`${E}\\s*(?:=(?![=>])|instanceof\\b|\\|\\|=|\\?\\?=)`).test(scope)) return undefined;
+  if (new RegExp(`(?<![\\w$.])${esc(expr)}\\s*(?:\\?\\.)?\\(|typeof\\s+${esc(expr)}\\s*[!=]==?\\s*["'\\x60]function`).test(scope)) return "a function";
+  const called = new Set([...scope.matchAll(new RegExp(`${E}\\s*\\.\\s*([A-Za-z_$][\\w$]*)\\s*\\(`, "g"))].map((m) => m[1]!));
+  // `if (x.format) x.format()` works with a value that has no such method.
+  const methods = [...called].filter((m) => !OF_VALUES.has(m) && !new RegExp(`${E}\\s*(?:\\?\\.|\\.)\\s*${esc(m)}(?![\\w$]|\\s*\\()`).test(scope));
+  return methods.length > 0 ? { methods } : undefined;
 }

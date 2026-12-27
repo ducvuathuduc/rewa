@@ -446,6 +446,9 @@ fn entries<'a, K: Write + 'a, V: Write + 'a, I: Iterator<Item = (&'a K, &'a V)>>
     for (i, (k, x)) in v.enumerate() { o.push_str(if i > 0 { ",[" } else { "[" }); k.write(o); o.push(','); x.write(o); o.push(']'); }
     o.push_str("]}");
 }
+/// A list of pairs that stands for an object whose order counts.
+pub struct Pairs<'a, K: 'a, V: 'a>(pub &'a [(K, V)]);
+impl<'a, K: Write, V: Write> Write for Pairs<'a, K, V> { fn write(&self, o: &mut String) { entries(self.0.iter().map(|e| (&e.0, &e.1)), o) } }
 fn tagged(tag: &str, v: &str, o: &mut String) { o.push_str("{\"t\":\""); o.push_str(tag); o.push_str("\",\"v\":"); quote(v, o); o.push('}'); }
 
 impl Write for f64 {

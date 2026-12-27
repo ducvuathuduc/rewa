@@ -331,7 +331,15 @@ async function runCase(c, { fn, self }) {
       clearInterval(keepAlive);
     }
   }
-  return finish("return", { value: encode(result) }, args, c.mutable);
+  let value;
+  try {
+    value = encode(result);
+  } catch (e) {
+    // Who looks for the types wants to know what came instead.
+    if (!(e instanceof HarnessError) || process.env.REWA_LEARN !== "1") throw e;
+    return finish("throw", { error: { kind: "RewaNoForm", message: typeof result === "function" ? "function" : describe(result) } }, args, c.mutable);
+  }
+  return finish("return", { value }, args, c.mutable);
 }
 
 main().catch((e) => {

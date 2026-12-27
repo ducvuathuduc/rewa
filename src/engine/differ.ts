@@ -217,8 +217,10 @@ export const EARLIER_CALL = "a call before it";
  * cannot be called there. That method has a result of its own.
  */
 export function notForPort(c: CaseComparison, opts: DifferOptions): "no text" | "another type" | "no step" | undefined {
-  if (c.origin !== "generated" || c.target.kind !== "missing" || !c.target.reason.startsWith("input cannot be built")) return undefined;
+  if (c.target.kind !== "missing" || !c.target.reason.startsWith("input cannot be built")) return undefined;
+  // Also in the tests of the original, whose calls REWA puts together in new ways.
   if (c.target.reason.startsWith(`input cannot be built: ${EARLIER_CALL}`)) return "no step";
+  if (c.origin !== "generated") return undefined;
   if (/ reads JSON, which has no text for this /.test(c.target.reason)) return "no text";
   return opts.undeclared === true ? "another type" : undefined;
 }

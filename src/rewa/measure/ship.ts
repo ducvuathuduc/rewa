@@ -29,6 +29,9 @@ export interface Side {
   cmd: ResolvedCommand;
 }
 
+/** A folder can have two names, such as a short one on Windows or a link on macOS. The files of a command stand under the real one. */
+const real = (path: string): string => (existsSync(path) ? realpathSync.native(path) : resolve(path));
+
 /** `python3.12` and `python.exe` are both `python`. */
 export const programName = (path: string): string => basename(path).toLowerCase().replace(/\.exe$/, "").replace(/(?<=[a-z])[\d.]+$/, "");
 
@@ -53,9 +56,10 @@ const MANIFESTS = ["package.json", "deno.json", "pyproject.toml", "requirements.
 /** The folder with the program's own files: the nearest one with a manifest, else that of the script. */
 function rootOf(side: Side): string {
   const script = side.run.slice(1).map((w) => side.cmd.files[w]).find((p) => p !== undefined);
-  if (script === undefined) return side.dir;
+  const top = real(side.dir);
+  if (script === undefined) return top;
   const first = statSync(script).isDirectory() ? script : dirname(script);
-  for (let at = first; insideRel(side.dir, at) !== undefined; at = dirname(at)) {
+  for (let at = first; insideRel(top, at) !== undefined; at = dirname(at)) {
     if (MANIFESTS.some((m) => existsSync(join(at, m)))) return at;
     if (dirname(at) === at) break;
   }
@@ -140,7 +144,7 @@ export async function shipment(side: Side, leaveOut: readonly string[]): Promise
   const python = PYTHON.has(name);
   const runtime = ONE_FILE[name] ?? (python ? "Python" : LARGE[name]);
   const total = (parts: Part[], missing?: string): Shipment => ({ bytes: parts.reduce((s, p) => s + p.bytes, 0), parts: parts.filter((p) => p.bytes > 0), ...(missing === undefined ? {} : { missing }) });
-  const out = new Set(leaveOut.map((p) => resolve(p)));
+  const out = new Set(leaveOut.map(real));
   if (runtime === undefined) {
     const named = Object.values(side.cmd.files).filter((p) => p !== program && !out.has(p));
     return total([{ what: "the program", bytes: statSync(program).size }, { what: "files it names", bytes: named.reduce((s, p) => s + sizeOf(p), 0) }]);
@@ -165,7 +169,7 @@ const VERSION: Record<string, string[]> = {
 export async function versionOf(side: Side): Promise<string> {
   const own = programName(side.cmd.argv[0]!);
   const [name, path] = own in VERSION || own in LARGE ? [own, side.cmd.argv[0]!] : side.build === undefined ? [undefined, ""] : [programName(side.build[0]!), side.build[0]!];
-  if (name === undefined) return `the program ${relative(side.dir, side.cmd.argv[0]!).replaceAll("\\", "/")}`;
+  if (name === undefined) return `the program ${relative(real(side.dir), side.cmd.argv[0]!).replaceAll("\\", "/")}`;
   const args = VERSION[name];
   const said = args === undefined ? undefined : name === "node" && path === process.execPath ? process.version : await ask([resolveCommand(side.dir, [path], "build").argv[0]!, ...args]).catch(() => undefined);
   if (said === undefined) return `built with ${name}`;

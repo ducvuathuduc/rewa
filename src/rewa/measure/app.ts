@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { runChild } from "../../engine/child-runner.js";
-import { type AppCase, type AppConfig, inputOf, loadCases } from "../app/config.js";
+import { type AppCase, type AppConfig, forSide, inputOf, loadCases } from "../app/config.js";
 import { OUTPUT_LIMIT, programEnv, resolveCommand, withProgram } from "../app/run.js";
 import { AppRefusal, type Sandbox, makeSandbox } from "../app/snapshot.js";
 import type { SideName } from "../http/config.js";
@@ -38,7 +38,7 @@ async function numbers(config: AppConfig, argv: Pair<string[]>, o: MeasureInput)
   };
   const timed = (side: SideName, c: AppCase): Promise<number> =>
     inBox(async (box, cwd) => {
-      const env = programEnv(box);
+      const env = programEnv(box, forSide(config, side).env);
       const began = performance.now();
       const r = await runChild({ command: argv[side][0]!, args: [...argv[side].slice(1), ...c.args], cwd }, { stdin: inputOf(c), env, timeoutMs: config.limits.timeoutMs, rawStdoutLimitBytes: OUTPUT_LIMIT });
       const ms = performance.now() - began;
@@ -65,7 +65,7 @@ async function numbers(config: AppConfig, argv: Pair<string[]>, o: MeasureInput)
     metrics.push(metric("shortest", { source: series(ms.source[least]!), candidate: series(ms.candidate[least]!) }, { fill: cases[least]!.name }));
   }
 
-  const peak = (side: SideName, c: AppCase): Promise<number> => inBox((box, cwd) => o.meter.run({ argv: [...argv[side], ...c.args], cwd, env: programEnv(box), stdin: inputOf(c), timeoutMs: config.limits.timeoutMs }));
+  const peak = (side: SideName, c: AppCase): Promise<number> => inBox((box, cwd) => o.meter.run({ argv: [...argv[side], ...c.args], cwd, env: programEnv(box, forSide(config, side).env), stdin: inputOf(c), timeoutMs: config.limits.timeoutMs }));
   try {
     o.log("Measuring memory ...");
     // The case that needs most stands for the program; it alone runs again.

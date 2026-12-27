@@ -32,6 +32,7 @@ export const EXTRA_KINDS = [
   "input with a byte order mark",
   "input with a zero byte",
   "input that is not UTF-8",
+  "input that ends inside of a character",
   "a long line in the input",
   "a missing file",
   "a folder in place of a file",
@@ -186,6 +187,7 @@ function forms(bytes: Buffer): [ExtraKind, string, Buffer][] {
   const [end] = /\r?\n$/.exec(text) ?? [];
   const windows = text.includes("\r\n");
   const at = middle(bytes);
+  const wide = bytes.at(-1)! >= 0x80;
   const withByte = (byte: number): Buffer => Buffer.concat([bytes.subarray(0, at), Buffer.from([byte]), bytes.subarray(at)]);
   return [
     ["empty input", "empty", Buffer.alloc(0)],
@@ -196,6 +198,8 @@ function forms(bytes: Buffer): [ExtraKind, string, Buffer][] {
     ["a long line in the input", `with one more line of ${LONG_LINE} letters`, Buffer.concat([bytes, Buffer.from(`${end === undefined ? "\n" : ""}${"a".repeat(LONG_LINE)}\n`)])],
     // The é of Latin-1. Every language takes it as one letter that cannot be read.
     ...(isUtf8(bytes) ? [["input that is not UTF-8", "with the byte E9, which is not UTF-8", withByte(0xe9)] as [ExtraKind, string, Buffer]] : []),
+    // As a program sees it that was given a part of a file: the first byte of an é, and never the second one.
+    ...(isUtf8(bytes) ? [["input that ends inside of a character", wide ? "cut inside of its last letter" : "with half a letter at its end", wide ? bytes.subarray(0, -1) : Buffer.concat([bytes, Buffer.from([0xc3])])] as [ExtraKind, string, Buffer]] : []),
   ];
 }
 

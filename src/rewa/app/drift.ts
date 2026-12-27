@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { canonicalDigest } from "../canonical.js";
 import { type AppField, type Difference, compareObservations } from "./compare.js";
-import { loadAppConfig, loadCases } from "./config.js";
+import { forSide, loadAppConfig, loadCases } from "./config.js";
 import { RECORD_SCHEMA, type RecordFile, caseOf, defaultRecordDir, inputsDigest, loadStoredCase } from "./record.js";
 import { type BuildResult, observe, resolveCommand, runBuild, runCase, withProgram } from "./run.js";
 import { AppRefusal } from "./snapshot.js";
@@ -106,9 +106,9 @@ export async function driftApp(o: DriftOptions): Promise<DriftOutcome> {
 
   const changed: Drifted[] = [];
   const failing: Drifted[] = [];
-  const run = async (argv: readonly string[], c: Parameters<typeof runCase>[2], expected: Parameters<typeof compareObservations>[0], who: string): Promise<Difference[]> => {
+  const run = async (argv: readonly string[], c: Parameters<typeof runCase>[2], expected: Parameters<typeof compareObservations>[0], who: "source" | "candidate"): Promise<Difference[]> => {
     try {
-      return compareObservations(expected, observe(await runCase(config, argv, c, config.source.cwd), config.normalize), ["recorded", who]);
+      return compareObservations(expected, observe(await runCase(forSide(config, who), argv, c, config.source.cwd), config.normalize), ["recorded", who]);
     } catch (e) {
       if (!(e instanceof AppRefusal)) throw e;
       return [{ field: "exit", witness: `${who} run refused: ${e.message}` }];

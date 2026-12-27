@@ -13,8 +13,8 @@ import type { AppCase, AppConfig, Normalizer } from "./config.js";
 import { AppUsageError, inputOf } from "./config.js";
 import type { OtherFiles } from "./extra.js";
 import { type Redaction, normalizeBytes, pathForms } from "./normalize.js";
-import { withoutTraces } from "./traces.js";
-import { AppRefusal, type FileEffects, type FileState, type Sandbox, diffTrees, makeSandbox, walkTree } from "./snapshot.js";
+import { withoutTraces, withoutWarnings } from "./traces.js";
+import { AppRefusal, type Contents, type FileEffects, type FileState, type FreshCopies, type Sandbox, contentsOf, diffTrees, withCopies } from "./snapshot.js";
 
 /** Most stdout bytes one run may print; more is refused. */
 export const OUTPUT_LIMIT = 1_048_576;
@@ -138,18 +138,21 @@ const windowsFolders = (home: string): Record<string, string> => {
 /**
  * What a program sees in its sandbox. Go, Rust and .NET do not read TZ on Windows, Node and Python do: there all of
  * them get the zone of the computer. Python must not write its compiled files next to the fresh ones: they hold a time.
+ * What the configuration says wins, and in it `own`, the variables of one side.
  */
-export const programEnv = (box: Sandbox): Record<string, string> =>
+export const programEnv = (box: Sandbox, own: Readonly<Record<string, string>> = {}): Record<string, string> =>
   childEnv({
     toolchainVars: RUN_ENV_VARS,
     keyValues: currentKeyValues(),
-    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home, ...(process.platform === "win32" ? windowsFolders(box.home) : {}), PYTHONDONTWRITEBYTECODE: "1" },
+    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home, ...(process.platform === "win32" ? windowsFolders(box.home) : {}), PYTHONDONTWRITEBYTECODE: "1", ...box.env, ...own },
   });
 
 /** What one run produced, after redaction and the configured normalizers. */
 export interface Observation {
   /** Its output held a stack trace of a runtime, which is no part of the comparison. */
   traced?: true;
+  /** Its runtime wrote warnings about itself to stderr, which are no part of the comparison either. */
+  warned?: true;
   /** "0", "1", ... or "signal SIGKILL" or "timeout". */
   exit: string;
   stdout: Buffer;
@@ -161,6 +164,8 @@ export interface Observation {
 /** A raw run: the same fields before the normalizers, with the redaction it needs. */
 export interface RawRun extends Observation {
   redaction: Redaction;
+  /** The sandbox that it ran in. */
+  root: string;
 }
 
 function normalizeState(s: FileState, redaction: Redaction, normalizers: readonly Normalizer[]): FileState {
@@ -175,10 +180,13 @@ const hash = (b: Buffer): string => createHash("sha256").update(b).digest("hex")
 /** The observation the comparison sees, with `normalizers` applied to output and file text. */
 export function observe(raw: RawRun, normalizers: readonly Normalizer[]): Observation {
   const map = (m: Map<string, FileState>) => new Map([...m].map(([p, s]) => [p, normalizeState(s, raw.redaction, normalizers)] as const));
-  const [stdout, stderr] = [raw.stdout, raw.stderr].map((b) => normalizeBytes(b, raw.redaction, normalizers)) as [Buffer, Buffer];
-  const [out, err] = [stdout, stderr].map((b) => (isUtf8(b) ? Buffer.from(withoutTraces(b.toString("utf8")), "utf8") : b)) as [Buffer, Buffer];
+  const [stdout, written] = [raw.stdout, raw.stderr].map((b) => normalizeBytes(b, raw.redaction, normalizers)) as [Buffer, Buffer];
+  const read = (b: Buffer, how: (text: string) => string): Buffer => (isUtf8(b) ? Buffer.from(how(b.toString("utf8")), "utf8") : b);
+  const stderr = read(written, withoutWarnings);
+  const [out, err] = [read(stdout, withoutTraces), read(stderr, withoutTraces)];
   return {
     ...(out.equals(stdout) && err.equals(stderr) ? {} : { traced: true as const }),
+    ...(stderr.equals(written) ? {} : { warned: true as const }),
     exit: raw.exit,
     stdout: out,
     stderr: err,
@@ -201,16 +209,22 @@ function putFiles(box: Sandbox, files: OtherFiles): void {
   }
 }
 
-/** Runs `argv` with the case's arguments in a new sandbox. Throws AppRefusal when the run cannot be captured. */
-export async function runCase(config: AppConfig, argv: readonly string[], c: AppCase & { files?: OtherFiles }, cwdRel = ""): Promise<RawRun> {
-  const box = makeSandbox(config);
+/**
+ * Runs `argv` with the case's arguments in a sandbox that nothing has changed. It is a new one, or one of `copies`, and
+ * then another one than that of `other`, a run to compare with. Throws AppRefusal when the run cannot be captured.
+ */
+export async function runCase(config: AppConfig, argv: readonly string[], c: AppCase & { files?: OtherFiles }, cwdRel = "", copies?: FreshCopies, other?: Pick<RawRun, "root">): Promise<RawRun> {
+  if (copies === undefined) return withCopies(config, (own) => runCase(config, argv, c, cwdRel, own));
+  const copy = copies.take(other?.root);
+  const { box } = copy;
+  let left: Contents | undefined;
   try {
     putFiles(box, c.files ?? {});
-    const before = walkTree(box.cwd, config.limits.fileBytes);
+    const before = c.files === undefined ? copy.before.tree : contentsOf(box).tree;
     const cwd = cwdRel === "" ? box.cwd : join(box.cwd, ...cwdRel.split("/"));
     const r = await runChild({ command: argv[0], args: [...argv.slice(1), ...c.args], cwd }, {
       stdin: inputOf(c),
-      env: programEnv(box),
+      env: programEnv(box, config.env),
       timeoutMs: config.limits.timeoutMs,
       rawStdoutLimitBytes: OUTPUT_LIMIT,
       keepStderrBytes: OUTPUT_LIMIT,
@@ -219,15 +233,16 @@ export async function runCase(config: AppConfig, argv: readonly string[], c: App
     if (r.kind === "stdout limit") throw new AppRefusal(`output exceeds limits: more than ${OUTPUT_LIMIT} bytes on stdout`);
     if (r.stderrRaw.cut) throw new AppRefusal(`output exceeds limits: more than ${OUTPUT_LIMIT} bytes on stderr`);
     const stderr = r.stderrRaw.bytes;
-    const after = walkTree(box.cwd, config.limits.fileBytes);
-    const effects = diffTrees(before, after, config.limits);
+    const after = contentsOf(box, config.limits.fileBytes);
+    const effects = diffTrees(before, after.tree, config.limits);
     const redaction: Redaction = { cwd: pathForms([box.cwd]), root: pathForms([box.root]) };
     if (r.kind === "timeout")
-      return { exit: "timeout", stdout: Buffer.alloc(0), stderr, effects, ms: r.elapsedMs, redaction };
+      return { exit: "timeout", stdout: Buffer.alloc(0), stderr, effects, ms: r.elapsedMs, redaction, root: box.root };
+    left = after;
     const exit = r.code !== null ? String(r.code) : `signal ${r.signal ?? "unknown"}`;
-    return { exit, stdout: r.stdout, stderr, effects, ms: r.elapsedMs, redaction };
+    return { exit, stdout: r.stdout, stderr, effects, ms: r.elapsedMs, redaction, root: box.root };
   } finally {
-    box.dispose();
+    copies.giveBack(copy, left);
   }
 }
 

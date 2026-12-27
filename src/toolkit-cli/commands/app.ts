@@ -66,24 +66,52 @@ const configOf = (flags: FlagValues, ctx: CommandContext): string => configInFol
 const configFlag = { name: "config", kind: "file", value: "<file>", description: `rewa.app/1 configuration (JSON). Default: ${CONFIG} in this folder.`, example: `--config ${CONFIG}` } as const;
 const jsonFlag = { name: "json", kind: "boolean", description: "Print one JSON document on stdout; progress goes to stderr." } as const;
 
+const CLEAR = "\r\u001b[K";
+const COUNT_MS = 10_000;
+
+/** How many cases are recorded, in one line: it changes in place on a terminal, and a log gets one every ten seconds. */
+function caseCounter(ctx: CommandContext): { onCase(done: number, total: number): void; log(line: string): void; end(): void } {
+  const live = process.stderr.isTTY === true && ctx.env.TERM !== "dumb";
+  let last = 0;
+  const end = (): void => {
+    if (live && last !== 0) ctx.io.err(CLEAR);
+  };
+  return {
+    onCase(done, total) {
+      if (!live && Date.now() - last < COUNT_MS) return;
+      last = Date.now();
+      ctx.io.err(live ? `${CLEAR}${done} of ${total} cases recorded` : `${done} of ${total} cases recorded\n`);
+    },
+    log(line) {
+      end();
+      ctx.io.err(`${line}\n`);
+    },
+    end,
+  };
+}
+
 export const appRecordCommand: CommandSpec = {
   name: "app record",
-  summary: "run the original program twice for each case and keep its exit code, output and files; exit 0 recorded, 3 unstable or refused",
+  summary: "run the original program twice for each new case, once for each old one, and keep its exit code, output and files; exit 0 recorded, 3 unstable or refused",
   usesLlm: false,
   flags: [
     configFlag,
     { name: "out", kind: "path", value: "<dir>", description: `Record folder. ${RECORD_DEFAULT}`, example: "--out .rewa/app-record" },
+    { name: "fresh", kind: "boolean", description: "Record every case again. Without it, an earlier answer stays when the original still gives it." },
     approveFlag,
     jsonFlag,
   ],
-  examples: ["app record --config rewa.app.json", "app record --config rewa.app.json --out .rewa/app-record --json"],
+  examples: ["app record --config rewa.app.json", "app record --config rewa.app.json --fresh", "app record --config rewa.app.json --out .rewa/app-record --json"],
   async run(flags, ctx) {
-    const r = await guarded(() => recordApp({ configPath: configOf(flags, ctx), ...(flags.out === undefined ? {} : { out: flags.out as string }), log: (l) => ctx.io.err(l + "\n") }));
+    const counter = caseCounter(ctx);
+    const r = await guarded(() => recordApp({ configPath: configOf(flags, ctx), ...(flags.out === undefined ? {} : { out: flags.out as string }), fresh: flags.fresh === true, onCase: counter.onCase, log: counter.log })).finally(counter.end);
     if (flags.json) {
       ctx.io.out(JSON.stringify({ schema: "rewa.app-record-result/1", ...r }, null, 2) + "\n");
       return r.exitCode;
     }
     const items = [
+      ...(r.kept === 0 ? [] : [`${r.kept} earlier ${r.kept === 1 ? "answer was" : "answers were"} kept, because the original still gives ${r.kept === 1 ? "it" : "them"}. --fresh records every case again.`]),
+      ...(r.changed.length === 0 ? [] : [`The original has another answer now in ${r.changed.length} ${r.changed.length === 1 ? "case" : "cases"}: ${r.changed.join(", ")}`]),
       ...r.unstable.flatMap((u) => [`unstable   ${u.case}   ${u.witness}`, ...(u.hint ? [`  hint   ${u.hint}`] : [])]),
       ...r.refused.map((x) => `refused   ${x.case}   ${x.reason}`),
     ];
@@ -111,6 +139,14 @@ function extraNotes(r: ReplayOutcome, wanted: boolean): string[] {
   if (e.leftOut.length > 0) out.push(`${many(e.leftOut.length)} did not count: the original did not end, printed too much, or changed its answer.`);
   if (e.more > 0) out.push(`${many(e.more).replace("extra", "more extra")} ${e.more === 1 ? "is" : "are"} possible: --extra ${e.asked + e.more} runs all.`);
   return out;
+}
+
+/** The lines of a runtime that were left out. */
+function ofRuntime({ traced = [], warned = [] }: ReplayOutcome): string[] {
+  const n = new Set([...traced, ...warned]).size;
+  if (n === 0) return [];
+  const what = traced.length === 0 ? "Warnings of the runtime" : warned.length === 0 ? "Stack traces" : "Stack traces and warnings of the runtime";
+  return [`${what} were left out in ${n} ${n === 1 ? "case" : "cases"}: there REWA compares ${traced.length === 0 ? "all other lines" : "the error and its message"}`];
 }
 
 /** The extra cases that differ, one line each. The first of each kind comes first. */
@@ -175,6 +211,7 @@ export const appReplayCommand: CommandSpec = {
   async run(flags, ctx) {
     const extra = flags.extra as number | undefined;
     if (extra !== undefined && (extra < 0 || extra > MOST_EXTRA)) throw new CliStop(2, `--extra must be a number from 0 to ${MOST_EXTRA}`);
+    const counter = caseCounter(ctx);
     const r = await guarded(() => replayApp({
       configPath: configOf(flags, ctx),
       ...(extra === undefined ? {} : { extra }),
@@ -182,8 +219,9 @@ export const appReplayCommand: CommandSpec = {
       ...(flags.recorded === undefined ? {} : { recorded: flags.recorded as string }),
       runsDir: rewaRunsDir(flags, ctx),
       runId: rewaRunId(ctx, "app"),
-      log: (l) => ctx.io.err(l + "\n"),
-    }));
+      onCase: counter.onCase,
+      log: counter.log,
+    })).finally(counter.end);
     const candidateFile = (): string | undefined => {
       try {
         const config = loadAppConfig(configOf(flags, ctx));
@@ -209,7 +247,7 @@ export const appReplayCommand: CommandSpec = {
     ctx.io.out(boundedSummary(
       [`REWA app replay   ${r.decision.toUpperCase()}   ${r.passed}/${r.total} cases${extras} matched in ${r.ms} ms`, ...(r.reason ? [r.reason] : [])],
       items,
-      [...extraNext(r, display(ctx, r.config)), ...extraNotes(r, extra !== 0), ...(r.traced === undefined ? [] : [`Stack traces were left out in ${r.traced.length} ${r.traced.length === 1 ? "case" : "cases"}: there REWA compares the error and its message`]), ...(r.borrowed === undefined ? [] : [`Warning: the port prints a line of the original's runtime in ${r.borrowed.case}: ${r.borrowed.line}`, "Remove such lines from the port. No user needs an imitated stack trace, and REWA does not compare them."]), `Detail    ${display(ctx, r.reportFile)}`, ...(r.receiptFile ? [`Receipt   ${display(ctx, r.receiptFile)}`] : [])],
+      [...extraNext(r, display(ctx, r.config)), ...extraNotes(r, extra !== 0), ...ofRuntime(r), ...(r.borrowed === undefined ? [] : [`Warning: the port prints a line of the original's runtime in ${r.borrowed.case}: ${r.borrowed.line}`, "Remove such lines from the port. No user needs an imitated stack trace, and REWA does not compare them."]), `Detail    ${display(ctx, r.reportFile)}`, ...(r.receiptFile ? [`Receipt   ${display(ctx, r.receiptFile)}`] : [])],
       REPLAY_LIMIT,
     ));
     return r.exitCode;

@@ -14,11 +14,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { inParallel } from "../../engine/parallel.js";
 import { type Comparable, type Difference, compareObservations } from "./compare.js";
-import { type AppCase, type AppConfig, AppUsageError } from "./config.js";
+import { type AppCase, type AppConfig, AppUsageError, forSide } from "./config.js";
 import { type ExtraCase, type ExtraKind, makeExtras, usualNumber } from "./extra.js";
 import type { StoredCase } from "./record.js";
 import { type Observation, observe, runCase } from "./run.js";
-import { AppRefusal } from "./snapshot.js";
+import { AppRefusal, type FreshCopies, withCopies } from "./snapshot.js";
 
 /** An extra case that differs, with all that is needed to run it by hand. */
 export interface ExtraResult {
@@ -117,12 +117,14 @@ export function knownSentences(recorded: readonly RecordedCase[]): Set<string> {
 const brokeDown = (o: Observation): boolean => o.exit !== "timeout" && ((o.traced === true && o.exit !== "0") || !/^\d{1,3}$/.test(o.exit));
 
 type Spared = "words" | "bytes";
+/** Kinds in which a byte is no text. */
+const NO_TEXT: readonly ExtraKind[] = ["input that is not UTF-8", "input that ends inside of a character"];
 
 /** Why two different texts say the same to a user; undefined when they do not. */
 function spared(a: Buffer, b: Buffer, known: ReadonlySet<string>, c: ExtraCase): Spared | undefined {
   // One language passes such a byte on, another one shows a sign for it.
   const shown = (x: Buffer): string => x.toString("utf8").replace(/\ufffd+/g, "\ufffd");
-  if (c.kind === "input that is not UTF-8" && shown(a) === shown(b)) return "bytes";
+  if (NO_TEXT.includes(c.kind) && shown(a) === shown(b)) return "bytes";
   const [x, y] = [lines(a), lines(b)];
   return x.length === y.length && x.every((l, i) => l === y[i] || (SYSTEM_ERROR.test(l) && !known.has(sentence(l, c)))) ? "words" : undefined;
 }
@@ -187,25 +189,25 @@ export async function checkExtras(o: ExtrasInput): Promise<ExtraOutcome> {
   const known = knownSentences(o.recorded);
   // A program that does not end now would not end later: a server has started, or it waits.
   const patience = Math.min(config.limits.timeoutMs, Math.max(3_000, 20 * Math.max(0, ...Object.values(o.times))));
-  const run = (argv: readonly string[], c: ExtraCase, timeoutMs: number): Promise<Observation | string> =>
-    attempt(async () => observe(await runCase({ ...config, limits: { ...config.limits, timeoutMs } }, argv, c, config.source.cwd), config.normalize));
+  const run = (side: "source" | "candidate", c: ExtraCase, timeoutMs: number, copies?: FreshCopies): Promise<Observation | string> =>
+    attempt(async () => observe(await runCase({ ...forSide(config, side), limits: { ...config.limits, timeoutMs } }, o[side], c, config.source.cwd, copies), config.normalize));
   /** Undefined when the case does not count. */
-  const both = async (c: ExtraCase, before?: Observation): Promise<Pair | undefined> => {
-    const original = await run(o.source, c, patience);
+  const both = async (c: ExtraCase, copies?: FreshCopies, before?: Observation): Promise<Pair | undefined> => {
+    const original = await run("source", c, patience, copies);
     if (typeof original === "string" || original.exit === "timeout") return undefined;
     if (before !== undefined && compareObservations(before, original, ["run 1", "run 2"]).length > 0) return undefined;
-    const port = await run(o.candidate, c, before === undefined ? patience : config.limits.timeoutMs);
+    const port = await run("candidate", c, before === undefined ? patience : config.limits.timeoutMs, copies);
     if (typeof port === "string") return { original, differences: [{ field: "exit", witness: `candidate run refused: ${port}` }], spared: new Set() };
     return { original, port, ...compareExtra(original, port, known, c) };
   };
 
   if (extras.length > 1) log(`running both programs on ${extras.length} extra cases ...`);
-  const pairs = await inParallel(extras, (c) => both(c));
+  const pairs = await withCopies(config, (copies) => inParallel(extras, (c) => both(c, copies)));
   let sure = 0;
   for (const [i, p] of pairs.entries()) {
     if (p === undefined || p.differences.length === 0 || sure === MOST_SURE) continue;
     // Beside others two programs may disturb each other, for example over a port of the computer.
-    const again = await both(extras[i]!, p.original);
+    const again = await both(extras[i]!, undefined, p.original);
     pairs[i] = again;
     if (again !== undefined && again.differences.length > 0) sure++;
   }

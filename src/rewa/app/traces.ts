@@ -29,6 +29,43 @@ const ERROR = /^[\w.]*(?:Error|Exception|Exit|Interrupt|Iteration)\b/;
 const PYTHON = /^\s*Traceback \(most recent call last\):$/;
 const GO = /^goroutine \d+ \[[^\]]*\]:$/;
 
+/** `file.py:3890: FutureWarning: ...`: the place in the original's code, the kind and the words. */
+const PYTHON_WARNING = /^(\S.*):\d+: (\w*Warning): (.*)$/;
+/** Kinds that Python gives to itself. A program uses UserWarning or a kind of its own. */
+const OF_PYTHON = /^(?:(?:Pending)?Deprecation|Future|Syntax|Runtime|Import|Unicode|Bytes|Resource|Encoding)Warning$/;
+const LIBRARY = /[\\/](?:site-packages|dist-packages|lib[\\/]python[\d.]*|pythoncore-[^\\/]*[\\/]Lib)[\\/]/i;
+/** `(node:1234) [DEP0040] DeprecationWarning: ...`: the number of the process, which changes each time, and the rest. */
+const NODE_WARNING = /^\(node:\d+\) ((?:\[\w+\] )?(\w*Warning): .*)$/;
+const OF_NODE = /^(?:Deprecation|Experimental|MaxListenersExceeded|Timeout(?:Overflow|Negative|NaN)|PromiseRejectionHandled)Warning$/;
+/** Lines that stand behind such a warning. */
+const WARNING_HINT = /^(?:\(Use \x60node --trace-(?:warnings|deprecation) .*\)|Timeout duration was set to 1\.|ResourceWarning: Enable tracemalloc to get the object allocation traceback)$/;
+
+/**
+ * What a program wrote to stderr, without the warnings that its runtime or a
+ * library adds: no user calls them its behavior. A warning of the program
+ * itself keeps its words and loses its place, as an error does.
+ */
+export function withoutWarnings(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let found = false;
+  for (let at = 0; at < lines.length; at++) {
+    const [line, end] = lines[at]!.endsWith("\r") ? [lines[at]!.slice(0, -1), "\r"] : [lines[at]!, ""];
+    const [, place, kind, words] = PYTHON_WARNING.exec(line) ?? [];
+    const [, own, type] = NODE_WARNING.exec(line) ?? [];
+    if (place === undefined && own === undefined && !WARNING_HINT.test(line)) {
+      out.push(lines[at]!);
+      continue;
+    }
+    found = true;
+    if (kind !== undefined && !OF_PYTHON.test(kind) && !LIBRARY.test(place!)) out.push(`${kind}: ${words}${end}`);
+    if (type !== undefined && !OF_NODE.test(type)) out.push(`${own}${end}`);
+    // Python shows the line of the code too, when it is in a file.
+    if (place !== undefined && !/^(?:<.*>|sys)$/.test(place) && /^ {2}\S/.test(lines[at + 1] ?? "")) at++;
+  }
+  return found ? out.join("\n") : text;
+}
+
 /** What only one runtime writes, and the names of the programs that start it. */
 const WRITTEN_BY: readonly (readonly [RegExp, RegExp])[] = [
   [/\bat [^\n"]{0,200}(?:\bnode:[\w/]+|\.[cm]?[jt]sx?):\d+:\d+\)?/, /^(?:node|deno|bun|tsx|npx|npm)$/],

@@ -8,7 +8,7 @@
 // (takeSnapshot, runCaseIn and the `.removed` list; MIT).
 
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync } from "node:fs";
+import { closeSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTemp } from "../../temp.js";
@@ -45,6 +45,8 @@ export interface Sandbox {
   cwd: string;
   tmp: string;
   home: string;
+  /** Variables that the configuration gives to both programs. */
+  env: Record<string, string>;
   dispose(): void;
 }
 
@@ -65,13 +67,14 @@ function copyFresh(from: string, to: string, rel: string, count: { entries: numb
 }
 
 /** A new sandbox with the fresh folders copied in. The caller disposes it. */
-export function makeSandbox(config: Pick<AppConfig, "dir" | "fresh">): Sandbox {
+export function makeSandbox(config: Pick<AppConfig, "dir" | "fresh"> & Partial<Pick<AppConfig, "env">>): Sandbox {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "rewa-app-")));
   const box: Sandbox = {
     root,
     cwd: join(root, "cwd"),
     tmp: join(root, "tmp"),
     home: join(root, "home"),
+    env: config.env ?? {},
     dispose: () => removeTemp(root),
   };
   try {
@@ -101,8 +104,8 @@ function hashFile(path: string, size: number, keep: boolean): FileState {
   return { sha256: h.digest("hex"), size };
 }
 
-/** Every regular file and every empty folder under `dir`. A link or special file refuses the run. */
-export function walkTree(dir: string, fileBytes: number): Tree {
+/** Every regular file and every empty folder under `dir`. A link or special file refuses the run. `times` gets the last change of each file. */
+export function walkTree(dir: string, fileBytes: number, times?: Map<string, number>): Tree {
   const tree: Tree = new Map();
   let entries = 0;
   const walk = (abs: string, rel: string): void => {
@@ -114,12 +117,91 @@ export function walkTree(dir: string, fileBytes: number): Tree {
       if (st.isSymbolicLink()) throw new AppRefusal(`file effects include a link at ${r}; REWA compares regular files only`);
       if (st.isDirectory() && readdirSync(path).length === 0) tree.set(r + "/", EMPTY_FOLDER);
       else if (st.isDirectory()) walk(path, r);
-      else if (st.isFile()) tree.set(r, hashFile(path, st.size, st.size <= fileBytes));
+      else if (st.isFile()) {
+        times?.set(r, st.ctimeMs);
+        tree.set(r, hashFile(path, st.size, st.size <= fileBytes));
+      }
       else throw new AppRefusal(`file effects include a special file at ${r}`);
     }
   };
   walk(dir, "");
   return tree;
+}
+
+/** What stands in the working folder of a sandbox, and when each file changed last. */
+export interface Contents {
+  tree: Tree;
+  times: Map<string, number>;
+}
+
+export const contentsOf = (box: Sandbox, fileBytes = -1): Contents => {
+  const times = new Map<string, number>();
+  return { tree: walkTree(box.cwd, fileBytes, times), times };
+};
+
+const sameContents = (a: Contents, b: Contents): boolean =>
+  a.tree.size === b.tree.size && [...a.tree].every(([path, s]) => b.tree.get(path)?.sha256 === s.sha256 && b.times.get(path) === a.times.get(path));
+
+/** Makes everything but the working folder new. False when something stays: a program still uses it, or put a file beside the three folders. */
+function emptied(box: Sandbox): boolean {
+  try {
+    for (const d of [box.tmp, box.home]) {
+      rmSync(d, { recursive: true });
+      mkdirSync(d);
+    }
+    return readdirSync(box.root).length === 3;
+  } catch {
+    return false;
+  }
+}
+
+/** A sandbox that is ready for a run. */
+export interface FreshCopy {
+  box: Sandbox;
+  before: Contents;
+}
+
+/**
+ * Copies of the fresh folders for many runs. To copy and to read them again
+ * takes longer than most programs run, so a copy that a run left as it was
+ * serves the next one.
+ */
+export class FreshCopies {
+  private readonly free: FreshCopy[] = [];
+  constructor(private readonly config: Pick<AppConfig, "dir" | "fresh">) {}
+
+  /** A copy that no run uses now, and not the one at `root`: a program that prints where it runs has to be noticed. */
+  take(root?: string): FreshCopy {
+    const at = this.free.findIndex((c) => c.box.root !== root);
+    if (at !== -1) return this.free.splice(at, 1)[0]!;
+    const box = makeSandbox(this.config);
+    try {
+      return { box, before: contentsOf(box) };
+    } catch (e) {
+      box.dispose();
+      throw e;
+    }
+  }
+
+  /** Keeps the copy for another run when `after` shows no change in it. */
+  giveBack(copy: FreshCopy, after: Contents | undefined): void {
+    if (after !== undefined && sameContents(copy.before, after) && emptied(copy.box)) this.free.push(copy);
+    else copy.box.dispose();
+  }
+
+  dispose(): void {
+    for (const c of this.free.splice(0)) c.box.dispose();
+  }
+}
+
+/** Gives `f` copies that serve several runs, and removes them at the end. */
+export async function withCopies<T>(config: Pick<AppConfig, "dir" | "fresh">, f: (copies: FreshCopies) => Promise<T>): Promise<T> {
+  const copies = new FreshCopies(config);
+  try {
+    return await f(copies);
+  } finally {
+    copies.dispose();
+  }
 }
 
 export interface FileEffects {

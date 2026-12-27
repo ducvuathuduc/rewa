@@ -95,7 +95,10 @@ describe("extra cases", () => {
       "input with a zero byte": "bc\0d\na\n",
       "a long line in the input": `bcd\na\n${"a".repeat(70_000)}\n`,
       "input that is not UTF-8": "bc\u00e9d\na\n",
+      "input that ends inside of a character": "bcd\na\n\u00c3",
     });
+    // The \u20ac has three bytes: two of them stay.
+    expect(of(extrasOf([{ name: "sort", args: [], stdin: "5 \u20ac" }]), "input that ends inside of a character").map((e) => [e.words, input(e)])).toEqual([["with the input cut inside of its last letter", "5 \u00e2\u0082"]]);
   });
 
   it("change a file that an argument names in the same ways, and the file itself", () => {
@@ -104,6 +107,7 @@ describe("extra cases", () => {
     expect(of(extras, "input that is not UTF-8")[0]!.files!["data/in.txt"]).toEqual(Buffer.from("bc\u00e9d\na\n", "latin1"));
     expect(args(extras, "a missing file")).toEqual(["data/no-such-file.txt"]);
     expect(of(extras, "a folder in place of a file")).toMatchObject([{ args: ["data/in.txt"], files: { "data/in.txt": "folder" } }]);
+    expect(of(extras, "input that ends inside of a character")[0]!.files!["data/in.txt"]).toEqual(Buffer.from("bcd\na\n\u00c3", "latin1"));
     expect(of(extras, "special letters in a file name")).toMatchObject([{ args: ["data/é in.txt"], files: { "data/é in.txt": Buffer.from("bcd\na\n") } }]);
   });
 
@@ -199,6 +203,8 @@ const MISTAKES: [ExtraKind, string, string][] = [
   // As the scanner of Go does it, which stops there and says nothing unless it is asked.
   ["a long line in the input", 'text.split("\\n")', 'text.split(/\\n[^\\n]{65536,}/)[0].split("\\n")'],
   ["input that is not UTF-8", 'readFileSync(files[0] ?? 0, "utf8")', 'new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(files[0] ?? 0))'],
+  // A decoder that waits for the rest of the letter, and never says that it did not come.
+  ["input that ends inside of a character", 'readFileSync(files[0] ?? 0, "utf8")', 'new TextDecoder("utf-8", { ignoreBOM: true }).decode(readFileSync(files[0] ?? 0), { stream: true })'],
   ["a missing file", "} catch {\n  fail(`cannot read ${files[0]}`, 1);", '} catch {\n  text = "";'],
   ["a folder in place of a file", "} catch {\n  fail(`cannot read ${files[0]}`, 1);", '} catch (e) {\n  if (e.code !== "EISDIR") fail(`cannot read ${files[0]}`, 1);\n  text = "";'],
   ["special letters in a file name", "readFileSync(files[0] ?? 0", 'readFileSync(files[0]?.replace(/[^ -~]/g, "_") ?? 0'],
@@ -255,6 +261,19 @@ describe("replay with extra cases", () => {
     expect(same.extra!.words.length).toBeGreaterThan(3);
     const other = await tiny(cases, program('"no entry"'), program('"none"')).replay();
     expect(other.decision).toBe("failed");
+  });
+
+  it("does not hold a port to the sign for half a letter", async () => {
+    const only = (kind: ExtraKind) => ({ ignore: { extra: EXTRA_KINDS.filter((k) => k !== kind) } });
+    const cases: AppCase[] = [{ name: "file", args: ["data/in.txt"] }];
+    const show = (text: string): string => `try { process.stdout.write(${text}); } catch (e) { end(1, "failed: " + e.message); }`;
+    // One language shows a sign for each byte, and another one passes the byte on.
+    const half: ExtraKind = "input that ends inside of a character";
+    for (const port of ['readFileSync(word, "utf8").replace("\\ufffd", "\\ufffd\\ufffd")', "readFileSync(word)"]) {
+      const r = await tiny(cases, show('readFileSync(word, "utf8")'), show(port), only(half)).replay();
+      expect(r).toMatchObject({ decision: "passed", extra: { compared: 1, differing: 0 } });
+      expect(r.extra!.bytes).toHaveLength(1);
+    }
   });
 
   it("wants a failure where the original breaks down, and no certain exit code", async () => {

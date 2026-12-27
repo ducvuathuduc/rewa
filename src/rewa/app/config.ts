@@ -74,12 +74,14 @@ export function startOf(dir: string, program: "cli" | "server"): string[] | unde
 export const exampleConfig = (dir: string): string => EXAMPLE_CONFIG.replace('["node","cli.mjs"]', () => JSON.stringify(startOf(dir, "cli") ?? ["node", "cli.mjs"]));
 
 const argv = z.array(z.string().min(1)).min(1).max(64);
+const env = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_.]*$/, "letters, digits and '_'"), z.string().max(32_768));
 const configShape = z
   .object({
     $schema: z.string().optional(),
     schema: z.literal(APP_SCHEMA),
-    source: z.object({ run: argv, cwd: z.string().min(1).optional() }).strict(),
-    candidate: z.object({ run: argv, build: argv.optional() }).strict(),
+    source: z.object({ run: argv, cwd: z.string().min(1).optional(), env: env.optional() }).strict(),
+    candidate: z.object({ run: argv, build: argv.optional(), env: env.optional() }).strict(),
+    env: env.optional(),
     fresh: z.array(z.string().min(1)).max(32),
     cases: z.string().min(1),
     normalize: z.array(z.enum(NORMALIZERS)).max(NORMALIZERS.length).optional(),
@@ -117,8 +119,10 @@ export interface AppConfig {
   dir: string;
   /** The configuration file's bytes, for digests. */
   bytes: Buffer;
-  source: { run: string[]; cwd: string };
-  candidate: { run: string[]; build?: string[] };
+  source: { run: string[]; cwd: string; env: Record<string, string> };
+  candidate: { run: string[]; build?: string[]; env: Record<string, string> };
+  /** Variables of both programs. */
+  env: Record<string, string>;
   /** Fresh folders as given, posix separators. */
   fresh: string[];
   /** Cases file, absolute. */
@@ -128,6 +132,9 @@ export interface AppConfig {
   ignore: { extra: string[] };
   limits: Limits;
 }
+
+/** The configuration for the runs of one side: its own variables win over those of both. */
+export const forSide = (config: AppConfig, side: "source" | "candidate"): AppConfig => ({ ...config, env: { ...config.env, ...config[side].env } });
 
 /** Posix form of a relative path that stays inside its base, or undefined. */
 export function insideRel(base: string, path: string): string | undefined {
@@ -209,8 +216,9 @@ export function loadAppConfig(path: string): AppConfig {
     file,
     dir,
     bytes,
-    source: { run: c.source.run, cwd },
-    candidate: { run: c.candidate.run, ...(c.candidate.build ? { build: c.candidate.build } : {}) },
+    source: { run: c.source.run, cwd, env: c.source.env ?? {} },
+    candidate: { run: c.candidate.run, ...(c.candidate.build ? { build: c.candidate.build } : {}), env: c.candidate.env ?? {} },
+    env: c.env ?? {},
     fresh,
     casesFile,
     normalize,

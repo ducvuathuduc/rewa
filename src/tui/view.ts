@@ -1,0 +1,251 @@
+// The home screen as lines: the picture, this folder, the input line, a list
+// and the keys. All of it follows from the state and the size of the terminal.
+
+import { type Style, paint } from "../ui.js";
+import type { Facts, HomeCommand } from "./commands.js";
+import { type Field, shownPart } from "./field.js";
+import type { Frame } from "./frame.js";
+import { LOGO, type LogoSize, logo } from "./logo.js";
+import { OWN } from "./offer.js";
+import { type Row, beside, box, list, table } from "./parts.js";
+import { type Terminal, hasBlocks } from "./terminal.js";
+import { clip, clipStart, fit, widthOf, wrap } from "./text.js";
+
+export interface HomeState {
+  version: string;
+  /** "~/code/shop" */
+  folder: string;
+  facts: Facts;
+  /** Nothing ran yet: the picture and the folder are part of the frame. */
+  first: boolean;
+  /** The list was opened since the last command. Before that its rows belong to what the command printed. */
+  opened: boolean;
+  field: Field;
+  /** What can be chosen below the input line. */
+  rows: readonly Row[];
+  chosen?: number;
+  /** Shown when there are no rows. */
+  empty?: string;
+  /** What Enter writes instead of the text, which is no command. */
+  instead?: string;
+  /** A command waits for this value. */
+  question?: string;
+  /** That command with the values it has: "/gate --port-dir go-port". */
+  asker?: string;
+  /** Stands in the input line until something is typed: the first text that fits. */
+  hints: readonly string[];
+  /** Stands in the place of the keys until the next key press. */
+  note?: { style: Style; text: string };
+  /** How far the light over the logo has come, from 0 to 1. */
+  light?: number;
+}
+
+/** Lines longer than this are hard to read, however wide the terminal is. */
+const WIDEST = 100;
+/** Most rows of the list: first every command, later not so many that they push the output of a command away. */
+const LIST_FIRST = 15;
+const LIST_LATER = 6;
+/** Fewer rows are no list. */
+const LIST_LEAST = 3;
+
+/** How the screen is divided. */
+export interface Plan {
+  width: number;
+  margin: number;
+  logo?: LogoSize | "line";
+  facts: boolean;
+  /** Rows of the list. It keeps its height while a person types, so nothing jumps. */
+  list: number;
+  /** An empty line sets the keys apart from the list. */
+  gap: boolean;
+  /** The input line has a frame. */
+  framed: boolean;
+}
+
+const FACT_ROWS = 4;
+const topRows = (logo: Plan["logo"], facts: boolean): number =>
+  (logo === undefined ? 0 : logo === "line" ? 2 : LOGO[logo].rows + 4) + (facts ? FACT_ROWS + 1 : 0);
+
+/** One empty line stays between what a command printed and the input line. */
+const rowsAbove = (t: Terminal, first: boolean): number => (first || t.rows <= 6 ? 0 : 1);
+const hasKeys = (t: Terminal): boolean => t.rows > 4;
+
+/** Shares rows between the list, which comes first, and the empty line below it. */
+const shared = (room: number, least: number, most: number): Pick<Plan, "list" | "gap"> => ({ list: Math.max(0, Math.min(room > least ? room - 1 : room, most)), gap: room > least });
+
+/** The largest picture that leaves room for the list. The last column and the last row stay free. */
+export function planOf(t: Terminal, { first, opened }: Pick<HomeState, "first" | "opened">): Plan {
+  const width = Math.min(t.columns - 1, WIDEST);
+  // Later the input line stands below the output of a command, which starts in the first column.
+  const margin = !first || width < 30 ? 0 : width < 60 ? 1 : 2;
+  const height = t.rows - 1;
+  const tries: [Plan["logo"], boolean, number][] = first ? [["large", true, 7], ["small", true, 5], ["line", true, 3], ["line", false, 3]] : [];
+  for (const [picture, facts, least] of tries) {
+    const room = height - topRows(picture, facts) - 4;
+    const fits = picture === "line" || (picture !== undefined && LOGO[picture].columns + margin <= width && (picture === "large" || hasBlocks(t.signs)));
+    if (room >= least && fits) return { width, margin, logo: picture, facts, ...shared(room, least, LIST_FIRST), framed: true };
+  }
+  const room = height - rowsAbove(t, first) - 1 - (hasKeys(t) ? 1 : 0);
+  // On a low screen two rows of the list are worth more than a frame.
+  const framed = width >= 12 && room - 2 >= LIST_LEAST;
+  const below = framed ? shared(room - 2, LIST_LEAST, LIST_LATER) : { list: Math.max(0, Math.min(room, LIST_LATER)), gap: false };
+  return { width, margin, facts: false, ...(first || opened ? below : { list: 0, gap: false }), framed };
+}
+
+const quiet = (t: Terminal, text: string): string => paint("dim", text, t.depth);
+
+/** `This folder ─────────` */
+const heading = (t: Terminal, text: string, width: number): string => {
+  const title = clip(text, width, t.signs.more);
+  const rest = width - widthOf(title) - 1;
+  return paint("bold", title, t.depth) + (rest > 0 ? ` ${paint("frame", t.signs.across.repeat(rest), t.depth)}` : "");
+};
+
+/** What this folder holds and what is ready here. `done`: what is not known yet is left out, it will never come. */
+function factLines(s: HomeState, t: Terminal, width: number, done: boolean): string[] {
+  const { holds, ports, ready, known, open, over } = s.facts;
+  const wait = (text: string): string => (done || over ? "" : quiet(t, `${text} ${t.signs.more}`));
+  const short = (text: string, columns: number): string => clip(text, columns, t.signs.more);
+  const sure = ports?.filter((p) => !p.maybe) ?? [];
+  const extra = open !== undefined ? `A rewrite in ${open} is open: /status` : sure.length > 0 ? `Port: ${sure.map((p) => `${p.folder} (${p.language})`).join(", ")}` : "";
+  const names = ready?.map((id) => known?.find((l) => l.id === id)?.name ?? id);
+  const nobody = "No compiler found. /doctor tells how to get one.";
+  const folder = (columns: number): string[] => [clipStart(s.folder, columns, t.signs.more), holds === undefined ? wait("Looking at the files") : short(holds, columns), quiet(t, short(extra, columns))];
+  if (width < 70) {
+    const tools = names === undefined ? wait("Looking for compilers") : short(names.length === 0 ? nobody : `Ready: ${names.join(", ")}`, width);
+    return [...folder(width), tools];
+  }
+  // Nothing will ever stand below the second heading.
+  if (names === undefined && (done || over)) return [heading(t, "This folder", width), ...folder(width)];
+  const half = Math.floor(width / 2);
+  const right = width - half;
+  const tools = names === undefined ? [wait("Looking for compilers")] : wrap(names.length === 0 ? nobody : names.join(", "), right);
+  const rows = FACT_ROWS - 1;
+  const last = tools.length > rows ? [short(`${tools[rows - 1]!} ${t.signs.more}`, right)] : tools.slice(rows - 1);
+  return beside(
+    [heading(t, "This folder", half - 3), ...folder(half - 3)],
+    [heading(t, "Ready on this computer", right), ...tools.slice(0, rows - 1), ...last],
+    half,
+  );
+}
+
+/** What REWA does, the first text that fits. The last one fits below every logo. */
+const SAYS = ["Rewrite in another language. Check that it behaves the same.", "Rewrite in another language and compare.", "Rewrite and compare."];
+
+/** Everything above the input line. `done`: it stays on the screen for good. */
+export function topOf(s: HomeState, t: Terminal, done = false): string[] {
+  const plan = planOf(t, s);
+  if (plan.logo === undefined) return [];
+  const width = plan.width - plan.margin;
+  const lines: string[] = [];
+  const version = clip(s.version, width, t.signs.more);
+  if (plan.logo === "line") {
+    const name = `${paint("bold", paint("accent", "REWA", t.depth), t.depth)} `;
+    const strokes = Math.min(40, width - 5 - widthOf(version) - 1);
+    lines.push(name + (strokes > 2 ? `${paint("frame", t.signs.stroke.repeat(strokes), t.depth)} ` : "") + quiet(t, clip(version, width - 5, t.signs.more)), "");
+  } else {
+    lines.push("", ...logo(t, plan.logo, width, done ? undefined : s.light), "");
+    const room = width - widthOf(version) - 2;
+    const says = SAYS.find((text) => widthOf(text) <= room);
+    lines.push(says === undefined ? SAYS.at(-1)! : fit(says, room + 2) + quiet(t, version), "");
+  }
+  if (plan.facts) {
+    const facts = factLines(s, t, width, done);
+    // What stays for good keeps no place free for a line that may still come.
+    while (done && facts.at(-1) === "") facts.pop();
+    lines.push(...facts, "");
+  }
+  return placed(lines, plan);
+}
+
+/** Lines behind the margin. None is wider than the screen, so none can scroll it or push the next one down. */
+const placed = (lines: readonly string[], plan: Plan): string[] => lines.map((l) => (l === "" ? "" : clip(" ".repeat(plan.margin) + l, plan.width, "")));
+
+type Hint = readonly [key: string, does: string];
+
+/** The keys that do something now, as many as fit. */
+function keyLine(s: HomeState, t: Terminal, plan: Plan, width: number): string {
+  if (s.note !== undefined) return paint(s.note.style, clip(s.note.text, width, t.signs.more), t.depth);
+  const { up, down } = t.signs.keys;
+  const choose: Hint = [`${up}${t.signs.keys.up.length > 1 ? "/" : ""}${down}`, "choose"];
+  const keys: Hint[] =
+    s.question !== undefined ? [choose, ["enter", "take it"], ["esc", "go back"]]
+    : s.chosen !== undefined ? [choose, ["enter", "run"], ["tab", "complete"], ["esc", "close"]]
+    : s.field.text === "" ? [["/", "commands"], ...(s.first ? [] : [[up, "last command"] as const]), ["ctrl+d", "leave"]]
+    : [...(s.instead === undefined ? [["enter", "run"] as const] : [["enter", `take ${s.instead.split(" ")[0]}`] as const]), ["esc", "clear"]];
+  let line = "";
+  for (const [key, does] of keys) {
+    const next = `${line === "" ? "" : "   "}${key} ${quiet(t, does)}`;
+    if (widthOf(line) + widthOf(next) > width) break;
+    line += next;
+  }
+  const hidden = plan.list === 0 ? 0 : s.rows.length - plan.list;
+  const count = hidden <= 0 ? "" : s.chosen !== undefined ? `${s.chosen + 1} of ${s.rows.length}` : `${hidden} more${down.length > 1 ? "" : ` ${down}`}`;
+  return count === "" || widthOf(line) + count.length + 3 > width ? line : fit(line, width - count.length) + quiet(t, count);
+}
+
+/** The home screen for one terminal. */
+export function homeFrame(s: HomeState, t: Terminal): Frame {
+  const plan = planOf(t, s);
+  const width = plan.width - plan.margin;
+  const top = s.first ? topOf(s, t) : Array.from({ length: rowsAbove(t, false) }, () => "");
+  const pointer = paint("accent", t.signs.pointer, t.depth);
+  const inner = Math.max(1, plan.framed ? width - 4 : width);
+  const part = shownPart(s.field, Math.max(1, inner - 3));
+  const hint = s.hints.find((h) => widthOf(h) <= inner - 2) ?? "";
+  const typed = `${pointer} ${s.field.text === "" ? quiet(t, hint) : part.text}`;
+  const input = plan.framed
+    ? box(t, [typed], width, s.question === undefined ? {} : { title: s.question, ...(s.asker === undefined ? {} : { notes: [quiet(t, s.asker)] }), style: "accent" })
+    : [clip(s.question !== undefined && s.field.text === "" ? `${pointer} ${s.question}` : typed, width, "")];
+  // What stands below the frame starts where the text in it starts.
+  const pad = plan.framed ? "  " : "";
+  const room = width - pad.length;
+  const names = Math.max(0, ...s.rows.map((r) => widthOf(r.name)));
+  const rows = s.rows.length === 0 && s.empty !== undefined ? [`  ${quiet(t, clip(s.empty, room - 2, t.signs.more))}`]
+    : list(t, s.rows, { ...(s.chosen === undefined ? {} : { chosen: s.chosen }), height: plan.list, width: room, names });
+  const below = Array.from({ length: plan.list + (plan.gap ? 1 : 0) }, (_, i) => rows[i] ?? "");
+  const keys = hasKeys(t) ? [keyLine(s, t, plan, room - pad.length)] : [];
+  const row = top.length + (plan.framed ? 1 : 0);
+  return {
+    lines: [...top, ...placed([...input, ...[...below, ...keys].map((l) => (l === "" ? l : pad + l))], plan)],
+    cursor: { row, column: Math.min(plan.width, plan.margin + (plan.framed ? 4 : 2) + part.column) },
+  };
+}
+
+/** Rows of a name and what it does. No text is cut: it goes on below itself, or below its name on a narrow screen. */
+function explained(rows: readonly (readonly [name: string, does: string])[], width: number, t: Terminal): string[] {
+  const names = Math.max(8, ...rows.map(([name]) => widthOf(name)));
+  const room = width - names - 2;
+  const label = (name: string): string => paint("brand", name, t.depth);
+  if (room < 24) return rows.flatMap(([name, does]) => [...wrap(name, width).map(label), ...wrap(does, width - 2).map((l) => `  ${l}`)]);
+  return rows.flatMap(([name, does]) => wrap(does, room).map((l, i) => `${fit(i === 0 ? label(name) : "", names)}  ${l}`));
+}
+
+/** What `/help` leaves on the screen. */
+export function helpLines(commands: readonly HomeCommand[], t: Terminal): string[] {
+  const width = Math.min(t.columns - 1, WIDEST);
+  const { up, down } = t.signs.keys;
+  const own = OWN.filter((o) => !commands.some((c) => c.name === o.name));
+  const title = (text: string): string => paint("bold", text, t.depth);
+  return [
+    title("Commands"),
+    ...explained([...commands, ...own].map((c) => [`/${c.name}`, c.help] as const), width, t),
+    "",
+    title("Keys"),
+    ...explained([
+      ["Tab", "complete the command"],
+      [`${up} ${down}`, "choose in the list, or go back to an earlier command"],
+      ["Esc", "close the list, or go back one question"],
+      ["Ctrl+C", "clear the line; while a command runs: stop the command"],
+      ["Ctrl+L", "clean the screen"],
+      ["Ctrl+D", "leave"],
+    ], width, t),
+    "",
+    title("Examples"),
+    ...explained([
+      ["rewrite this in Rust", "plain words work too"],
+      ["/gate --port-dir go-port", "a command with one of its flags"],
+      ["/gate --help", "everything a command can do"],
+    ], width, t),
+  ];
+}

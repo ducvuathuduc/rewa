@@ -1,0 +1,194 @@
+// The home screen as lines, for every size of a terminal: a line that is too
+// wide or a frame that is too high would scroll and leave old text behind.
+import { describe, expect, it } from "vitest";
+import { type Terminal, terminalOf } from "../src/tui/terminal.js";
+import { widthOf } from "../src/tui/text.js";
+import { HOME_COMMANDS } from "../src/tui/table.js";
+import { type HomeState, helpLines, homeFrame, planOf, topOf } from "../src/tui/view.js";
+
+const terminal = (columns: number, rows: number, env: NodeJS.ProcessEnv = { WT_SESSION: "1" }, language = "en"): Terminal =>
+  terminalOf({ isTTY: true, columns, rows }, env, "win32", "10.0.26100", () => language);
+const ascii = (columns: number, rows: number): Terminal => terminal(columns, rows, { NO_COLOR: "1" }, "ja");
+const bare = (columns: number, rows: number): Terminal => terminal(columns, rows, { WT_SESSION: "1", NO_COLOR: "1" });
+
+const known = [["typescript", "TypeScript"], ["go", "Go"], ["rust", "Rust"], ["csharp", "C#"]].map(([id, name]) => ({ id: id!, name: name! }));
+const STATE: HomeState = {
+  version: "0.3.0-beta.1",
+  folder: "~/work/projects/customers/online-shop",
+  facts: { holds: "TypeScript package, 1,240 files, and 312 in Python", ports: [{ folder: "go-port", language: "Go" }], known, ready: ["typescript", "go", "rust"] },
+  first: true,
+  opened: false,
+  field: { text: "", at: 0 },
+  rows: HOME_COMMANDS.map((c) => ({ name: `/${c.name}`, help: c.help })),
+  hints: ["a long hint that says what can be typed here", "a hint", "h"],
+};
+const STATES: [string, Partial<HomeState>][] = [
+  ["first", {}],
+  ["nothing known yet", { facts: {} }],
+  ["nothing will be known", { facts: { over: true } }],
+  ["no compiler", { facts: { holds: "x", known, ready: [] } }],
+  ["list open", { opened: true, chosen: 5, field: { text: "/", at: 1 } }],
+  ["question", { opened: true, question: "Which language should it become?", chosen: 0, rows: [{ name: "Rust", help: "ready here" }] }],
+  ["long text", { opened: true, field: { text: "日本語 and more ".repeat(20), at: 40 }, rows: [], empty: "There is no such command. ".repeat(6) }],
+  ["note", { note: { style: "warn", text: "A note that says what is wrong and what to do about it. ".repeat(3) } }],
+  ["later", { first: false }],
+  ["later with a list", { first: false, opened: true, chosen: 11, field: { text: "/", at: 1 }, instead: "/gate" }],
+];
+const SIZES = [1, 2, 3, 5, 8, 12, 13, 19, 20, 29, 30, 31, 39, 40, 41, 59, 60, 61, 69, 70, 79, 80, 81, 100, 101, 132, 250];
+const HEIGHTS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 14, 20, 23, 24, 25, 28, 29, 30, 50, 80];
+
+describe("every size", () => {
+  it.each(STATES)("fits without scrolling (%s)", (_, change) => {
+    for (const make of [terminal, ascii]) {
+      for (const columns of SIZES) {
+        for (const rows of HEIGHTS) {
+          const { lines, cursor } = homeFrame({ ...STATE, ...change }, make(columns, rows));
+          const at = `${columns}x${rows}`;
+          // The last column and the last row stay free: a sign there can scroll the screen.
+          expect(Math.max(...lines.map(widthOf)), at).toBeLessThanOrEqual(Math.max(0, columns - 1));
+          expect(lines.length, at).toBeLessThanOrEqual(Math.max(1, rows - 1));
+          expect(cursor!.row, at).toBeLessThan(lines.length);
+          expect(cursor!.column, at).toBeLessThan(Math.max(1, columns));
+        }
+      }
+    }
+  });
+
+  it("keeps its height while a person types", () => {
+    for (const columns of SIZES) {
+      for (const rows of HEIGHTS) {
+        const heights = STATES.filter(([, s]) => s.first === undefined).map(([, s]) => homeFrame({ ...STATE, ...s }, terminal(columns, rows)).lines.length);
+        expect(new Set(heights).size, `${columns}x${rows}`).toBe(1);
+      }
+    }
+  });
+});
+
+describe("the space", () => {
+  it("goes to the picture only when the list has room", () => {
+    const first = { first: true, opened: false };
+    expect(planOf(bare(100, 30), first)).toMatchObject({ logo: "large", facts: true, list: 8, gap: true, framed: true });
+    expect(planOf(bare(80, 24), first)).toMatchObject({ logo: "small", facts: true, list: 5, gap: true });
+    expect(planOf(bare(110, 14), first)).toMatchObject({ logo: "line", facts: false, list: 6, gap: true });
+    expect(planOf(bare(40, 24), first)).toMatchObject({ logo: "small", facts: true });
+    expect(planOf(ascii(80, 24), first)).toMatchObject({ logo: "line" });
+    expect(planOf(bare(100, 30), { first: false, opened: false })).toMatchObject({ list: 0, margin: 0, framed: true });
+    // A tall screen shows every command, also /help, /clear and /exit, and no empty row below them.
+    expect(planOf(bare(100, 40), first).list).toBe(HOME_COMMANDS.length + 3);
+  });
+
+  it("goes to the list and not to a frame on a low screen", () => {
+    for (const first of [true, false]) {
+      for (let rows = 4; rows <= 12; rows++) {
+        const { lines } = homeFrame({ ...STATE, first, opened: true, chosen: 0, field: { text: "/", at: 1 } }, bare(100, rows));
+        expect(lines.filter((l) => /[❯ ] \/[a-z]/.test(l)).length, `${rows} rows`).toBeGreaterThanOrEqual(Math.min(3, rows - 3));
+        expect(planOf(bare(100, rows), { first, opened: true }).framed, `${rows} rows`).toBe(rows >= (first ? 8 : 9));
+      }
+    }
+  });
+
+  it("lines up the list and the keys with the text in the frame", () => {
+    const { lines } = homeFrame({ ...STATE, opened: true, chosen: 0, field: { text: "/r", at: 2 } }, bare(100, 30));
+    const input = lines.find((l) => l.includes("│ ❯ /r"))!;
+    const chosen = lines.find((l) => l.includes("❯ /rewrite"))!;
+    expect(chosen.indexOf("❯")).toBe(input.indexOf("❯"));
+    expect(lines.at(-1)!.search(/\S/)).toBe(input.indexOf("❯"));
+    // The count ends below the end of the text in the frame.
+    expect(widthOf(lines.at(-1)!)).toBe(widthOf(input) - 2);
+  });
+
+  it("is two columns when there is room, else one", () => {
+    const wide = topOf(STATE, bare(100, 30)).join("\n");
+    expect(wide).toMatch(/This folder ─+ {3}Ready on this computer ─+/);
+    const narrow = topOf(STATE, bare(60, 30)).join("\n");
+    expect(narrow).not.toContain("This folder");
+    expect(narrow).toContain("Ready: TypeScript, Go, Rust");
+  });
+});
+
+describe("what it says", () => {
+  const text = (change: Partial<HomeState>, t = bare(100, 30)): string => homeFrame({ ...STATE, ...change }, t).lines.join("\n");
+
+  it("tells of an open rewrite before the ports", () => {
+    expect(text({ facts: { ...STATE.facts, open: "Rust" } })).toContain("A rewrite in Rust is open: /status");
+    expect(text({})).toContain("Port: go-port (Go)");
+  });
+
+  it("calls a folder a port only when it is sure", () => {
+    const ports = [{ folder: "engine", language: "Rust", maybe: true as const }];
+    expect(text({ facts: { ...STATE.facts, ports } })).not.toContain("engine");
+    expect(text({ facts: { ...STATE.facts, ports: [...STATE.facts.ports!, ...ports] } })).toMatch(/Port: go-port \(Go\)\s/);
+  });
+
+  it("tells how to get a compiler when there is none", () => {
+    expect(text({ facts: { holds: "x", known, ready: [] } })).toContain("No compiler found. /doctor tells how to get one.");
+  });
+
+  it("leaves out what never became known once the picture stays for good", () => {
+    expect(topOf({ ...STATE, facts: {} }, bare(100, 30)).join("\n")).toContain("Looking at the files");
+    expect(topOf({ ...STATE, facts: {} }, bare(100, 30), true).join("\n")).not.toContain("Looking");
+  });
+
+  it.each([[100], [60]])("leaves no heading over nothing and no second empty line for good (%i columns)", (columns) => {
+    const kept = (facts: HomeState["facts"]): string[] => topOf({ ...STATE, facts }, bare(columns, 30), true).slice(-3);
+    for (const facts of [{ holds: "x" }, { holds: "x", known, ready: ["go"] }]) {
+      const lines = kept(facts);
+      expect(lines.at(-1)).toBe("");
+      expect(lines.at(-2)!.trim()).not.toBe("");
+    }
+    const unknown = topOf({ ...STATE, facts: { holds: "x" } }, bare(columns, 30), true);
+    expect(unknown.join("\n")).not.toContain("Ready");
+    expect(unknown.at(-2)!.trim()).toBe("x");
+    // While the screen is open its height stays, whatever becomes known.
+    expect(topOf({ ...STATE, facts: { over: true } }, bare(columns, 30))).toHaveLength(topOf(STATE, bare(columns, 30)).length);
+    expect(topOf({ ...STATE, facts: { over: true } }, bare(columns, 30)).join("\n")).not.toContain("Ready");
+  });
+
+  it("names only keys that do something now", () => {
+    const keys = (change: Partial<HomeState>): string => homeFrame({ ...STATE, ...change }, bare(100, 30)).lines.at(-1)!.trim();
+    expect(keys({})).toMatch(/^\/ commands {3}ctrl\+d leave +4 more ↓$/);
+    expect(keys({ first: false })).toBe("/ commands   ↑ last command   ctrl+d leave");
+    expect(keys({ chosen: 0 })).toMatch(/^↑↓ choose {3}enter run {3}tab complete {3}esc close +1 of 12$/);
+    expect(keys({ question: "Q", chosen: 0 })).toContain("enter take it   esc go back");
+    expect(keys({ field: { text: "/gaet", at: 5 }, rows: [], instead: `/gate --port-dir ${"long/".repeat(20)}` })).toBe("enter take /gate   esc clear");
+    expect(homeFrame({ ...STATE, chosen: 0 }, ascii(80, 24)).lines.at(-1)!.trim()).toMatch(/^up\/down choose/);
+  });
+
+  it("names the command that asks and what it has so far", () => {
+    const ask = { opened: true, question: "Run the code of both sides here?", asker: "/gate --port-dir go-port", chosen: 0 };
+    expect(text(ask)).toMatch(/╭─ Run the code of both sides here\? ─+ \/gate --port-dir go-port ─╮/);
+    // The question is more important.
+    expect(text(ask, bare(60, 30))).toMatch(/╭─ Run the code of both sides here\? ─+╮/);
+  });
+
+  it("says in every width what REWA does, never half of it", () => {
+    for (let columns = 26; columns < 120; columns++) {
+      const says = topOf(STATE, bare(columns, 30)).find((l) => l.includes("Rewrite"))!.replace(STATE.version, "").trim();
+      expect(["Rewrite in another language. Check that it behaves the same.", "Rewrite in another language and compare.", "Rewrite and compare."]).toContain(says);
+    }
+  });
+
+  it("shows the hint that fits", () => {
+    const input = (columns: number): string => homeFrame(STATE, bare(columns, 24)).lines.find((l) => l.includes("❯"))!;
+    expect(input(100)).toContain("what can be typed here");
+    expect(input(30)).toContain("a hint");
+    expect(input(8)).toBe("❯ h");
+  });
+
+  it("uses only ASCII signs where the terminal has no others", () => {
+    const t = ascii(100, 30);
+    for (const [, change] of STATES.filter(([name]) => name !== "long text")) {
+      expect([...homeFrame({ ...STATE, ...change }, t).lines, ...helpLines(HOME_COMMANDS, t)].join("\n")).toMatch(/^[\n -~]*$/);
+    }
+  });
+});
+
+describe("the help", () => {
+  it.each([12, 20, 40, 80, 200])("shows every command with its whole text in %i columns", (columns) => {
+    const lines = helpLines(HOME_COMMANDS, bare(columns, 24));
+    const bald = (s: string): string => s.replace(/\s/g, "");
+    for (const c of HOME_COMMANDS) expect(bald(lines.join(""))).toContain(bald(`/${c.name} ${c.help}`));
+    expect(bald(lines.join(""))).toContain(bald("rewrite this in Rust: plain words work too").replace(":", ""));
+    expect(Math.max(...lines.map(widthOf))).toBeLessThan(columns);
+  });
+});

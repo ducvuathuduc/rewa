@@ -23,10 +23,12 @@ import type { Sandbox } from "../../engine/sandbox.js";
 import type { UnitRef } from "../../engine/types.js";
 import { type PackageGateResult, gateGoPackage, gatePackage, gateResult, gateUnits, isGoPackage, oneByOne, trackGate, watchBuild } from "../../port-project/package-gate.js";
 import { redact } from "../../redact.js";
+import { gateCard } from "../../tui/card.js";
+import { terminalOf } from "../../tui/terminal.js";
 import { paint } from "../../ui.js";
 import type { CommandContext, CommandSpec } from "../command.js";
 import { type ProgressLine, progressLine } from "../gate-progress.js";
-import { type GateFacts, gateJson, gateText, saveGateResult } from "../gate-summary.js";
+import { type GateFacts, gateAfter, gateJson, gateText, saveGateResult } from "../gate-summary.js";
 import {
   CliStop,
   checkToolchains,
@@ -114,7 +116,7 @@ function detected(names: readonly string[], repoRoot: string, portDir: string): 
   try {
     return detectPair(names, repoRoot, portDir);
   } catch (e) {
-    throw new CliStop(2, `${(e as Error).message}. Pass it as --pair "<source->target>".`);
+    throw new CliStop(2, `${(e as Error).message}.`);
   }
 }
 
@@ -132,7 +134,9 @@ function printGate(flags: Readonly<Record<string, unknown>>, ctx: CommandContext
   const facts: GateFacts = { pair: pair.pair, ms: Date.now() - started, cwd: ctx.cwd, portDir: flags["port-dir"] as string, again: "run the same command again" };
   const keyValues = currentKeyValues();
   const saved = saveGateResult(r, facts, keyValues);
-  ctx.io.out(redact(flags.json === true ? `${JSON.stringify(gateJson(r, facts, JSON_CALLS), null, 1)}\n` : gateText(r, facts, paint, saved), keyValues));
+  const t = terminalOf(process.stdout, ctx.env);
+  const text = (): string => (t.live && ctx.product.cliName === "rewa" ? `${[...gateCard(t, r, facts), "", ...gateAfter(r, facts, paint, saved)].join("\n").trimEnd()}\n` : gateText(r, facts, paint, saved));
+  ctx.io.out(redact(flags.json === true ? `${JSON.stringify(gateJson(r, facts, JSON_CALLS), null, 1)}\n` : text(), keyValues));
   return r.exitCode;
 }
 

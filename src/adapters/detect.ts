@@ -6,14 +6,15 @@ import { join, resolve } from "node:path";
 import { KITS } from "./lang/kits.js";
 
 /** A package.json stands for JavaScript and for TypeScript, unless a tsconfig.json says which. */
-const NODE = "package.json";
+export const NODE = "package.json";
 /** Of the languages with a manifest at the root, or of all when none has one, the one with the most files is the language of a folder. */
-const LANGUAGES: readonly { id: string; manifest?: RegExp; file: RegExp }[] = [
+export const LANGUAGES: readonly { id: string; manifest?: RegExp; file: RegExp }[] = [
   { id: "typescript", manifest: /^tsconfig(\..+)?\.json$/, file: /(?<!\.d)\.[mc]?tsx?$/ },
   { id: "javascript", file: /(?<!\.config)\.[mc]?jsx?$/ },
   ...KITS.map(({ id, manifest, file }) => ({ id, manifest, file })),
 ];
-const SKIP = new Set(["node_modules", "dist", "build", "out", "target", "vendor", "coverage", "bin", "obj", "__pycache__", "venv"]);
+/** Folders of tools: no source of the project is in them. */
+export const SKIP: ReadonlySet<string> = new Set(["node_modules", "dist", "build", "out", "target", "vendor", "coverage", "bin", "obj", "__pycache__", "venv"]);
 const MAX_DEPTH = 6;
 const MAX_ENTRIES = 20_000;
 
@@ -49,6 +50,8 @@ export function detectPair(registered: readonly string[], repoRoot: string, port
   for (const s of sources) {
     for (const t of targets) if (registered.includes(`${s}->${t}`)) return `${s}->${t}`;
   }
-  const list = (xs: string[]): string => (xs.length === 0 ? "no known language" : xs.join(", "));
-  throw new Error(`no registered pair for the source (${list(sources)}) and the port (${list(targets)}). Name one of: ${registered.join(", ")}`);
+  // Mostly the wrong folder, or a port that is not written yet.
+  if (sources.length === 0 || targets.length === 0) throw new Error(`there is no source file in ${resolve(sources.length === 0 ? repoRoot : portDir)}`);
+  const from = registered.filter((p) => sources.includes(p.split("->")[0]));
+  throw new Error(`no registered pair for the source (${sources.join(", ")}) and the port (${targets.join(", ")}). Name one of these with --pair: ${from.join(", ")}`);
 }

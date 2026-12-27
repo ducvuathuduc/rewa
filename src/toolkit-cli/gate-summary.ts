@@ -165,10 +165,15 @@ export function gateText(r: PackageGateResult, f: GateFacts, paint: Paint, saved
     out.push("", `${notes.length > 0 ? "Test these places yourself or report them as unchecked." : "Nothing was left unchecked."} Generated and test inputs only: this is strong evidence, not a proof.`);
   }
   if (r.decision !== "passed" && good.length > 0) out.push("", `${paint("good", "✓")} ${good.length} match${good.length === 1 ? "es" : ""}${good.length <= NAMED ? `: ${names(good)}` : ""}`);
-  const next = nextStep(r, f);
-  if (next !== undefined) out.push("", `Next: ${next}`);
-  if (saved && r.decision !== "passed") out.push(paint("dim", savedLine(r, bad)));
+  const after = gateAfter(r, f, paint, saved);
+  if (after.length > 0) out.push(...(after[0].startsWith("Next: ") ? [""] : []), ...after);
   return `${out.join("\n")}\n`;
+}
+
+/** What to do now, and where the full result is: the lines below the result. */
+export function gateAfter(r: PackageGateResult, f: GateFacts, paint: Paint, saved = false): string[] {
+  const next = nextStep(r, f);
+  return [...(next === undefined ? [] : [`Next: ${next}`]), ...(saved && r.decision !== "passed" ? [paint("dim", savedLine(r, failing(r)))] : [])];
 }
 
 function savedLine(r: PackageGateResult, bad: readonly GateRow[]): string {

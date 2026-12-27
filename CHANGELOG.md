@@ -11,7 +11,8 @@
 - `rewa plan` prints the declaration of each function in the port, the conventions and the calls in the source that behave differently in the target language.
 - `rewa web` records what a web application does in a browser and repeats it against the rewrite.
 - `rewa doctor` lists the compilers of every language and how to install the missing ones.
-- `rewa` without a command prints a start screen. Long commands print progress to stderr.
+- `rewa` alone in a terminal opens a home screen: type `/` for a command, or write what you want in plain words. It asks for missing values and offers what your folder has. In a pipe and in CI `rewa` prints a short start text.
+- A running `rewa gate` shows one line per step with a bar, counts and time. On a terminal the result is a card, with the answer of the original and of the port under each other. Pipes, CI and `--json` print plain text.
 - More inputs: values next to the numbers in the source, equal values, swapped parts of known texts, special values inside lists, regular-expression edge texts, and a text with every ASCII sign tried with each option. A second random seed comes from the port.
 - The check of a TypeScript package in Go tries values of the declared types: unions, tuples, records, nested objects and options. Before, it mostly repeated the calls of the tests.
 - `rewa plan` and `rewa gate` name what no call gives, such as a callback, and the enums that are only compared through other functions.
@@ -44,6 +45,7 @@
 
 ### Fixed
 
+- `rewa ... | head` no longer ends with a stack trace.
 - A right port was reported as different when an optional argument was left out, because `undefined` was compared with null.
 - A right port was reported as different when a list held NaN.
 - A right port was reported as different when a parameter was a list of `bigint`.

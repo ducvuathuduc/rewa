@@ -16,6 +16,9 @@ import { removeTemp } from "../../src/temp.js";
 import { measureCommand } from "../../src/toolkit-cli/commands/measure.js";
 import { run } from "../../src/toolkit-cli.js";
 
+/** The shared macOS machines of GitHub are too slow and too busy to say how fast a server is. */
+const SHARED_MAC = process.platform === "darwin" && process.env.CI !== undefined;
+
 // The computer counts as calm here, whatever else runs on it: these programs differ far more than any noise.
 vi.mock("node:os", async (load) => {
   const os = await load<typeof import("node:os")>();
@@ -199,7 +202,7 @@ describe("a server", () => {
     return measure(put(`${name}/rewa.http.json`, { schema: "rewa.http/1", source: side("server.mjs"), candidate: side("port.mjs"), fresh: [], requests: "requests.jsonl" }), { runs: 5, load: { warmUp: 100, window: 400 } });
   };
 
-  it("is measured with requests per second over one and over 32 connections", async () => {
+  it.skipIf(SHARED_MAC)("is measured with requests per second over one and over 32 connections", async () => {
     const r = await measured("server", SERVER(0));
     expect(r).toMatchObject({ decision: "measured", kind: "server" });
     expect(r.busy).toBeLessThan(0.1);
@@ -210,7 +213,7 @@ describe("a server", () => {
     expect(r.metrics.find((m) => m.id === "rate1")!.original.median).toBeLessThan(80);
   });
 
-  it("does not call a port faster by the time in which the original only waits", async () => {
+  it.skipIf(SHARED_MAC)("does not call a port faster by the time in which the original only waits", async () => {
     // Alone, a request waits for a timer. With 32 at one time the timers run side by side, and the work is what counts.
     const r = await measured("waits", SERVER(0), SERVER(25, 4));
     expect(said(r)).toMatchObject({ rate1: "same", half1: "same", requests: "same", rate32: "better" });

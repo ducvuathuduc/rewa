@@ -36,7 +36,7 @@ describe("a known difference", () => {
     await at.rewa("note", { known: "words of a JSON error", why: "each engine words them" });
     const b = await all({ decision: "passed" });
     expect([b.exitCode, b.text]).toEqual([0, expect.stringContaining("PASSED, 2 known differences   hello in TypeScript")]);
-    expect(b.text).toContain("Known differences, kept on purpose and not compared:\n  pages as modules: nobody writes them\n  words of a JSON error: each engine words them\n");
+    expect(b.text).toContain("Known differences, kept on purpose:\n  pages as modules: nobody writes them\n  words of a JSON error: each engine words them\n");
     expect(b.json).toMatchObject({ decision: "passed", knownDifferences: [{ what: "pages as modules", why: "nobody writes them" }, { what: "words of a JSON error", why: "each engine words them" }] });
     expect(at.read(`${HOME}/report.md`)).toMatch(/^# PASSED, 2 known differences: hello in TypeScript[\s\S]*words of a JSON error: each engine words them/);
   });

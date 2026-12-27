@@ -75,7 +75,7 @@ export function upgradeNode(options: NodeUpgradeOptions) {
     const env: NodeJS.ProcessEnv = { TZ: "UTC", LANG: "C", LC_ALL: "C" };
     if (process.platform === "win32") env.SystemRoot = process.env.SystemRoot;
     const run = (command: string, args: string[], cwd: string) => spawnSync(command, args, {
-      cwd, env, input, encoding: "utf8", windowsHide: true, timeout: 5000, maxBuffer: 1024 * 1024, killSignal: "SIGKILL",
+      cwd, env, input, encoding: "utf8", windowsHide: true, timeout: 20_000, maxBuffer: 1024 * 1024, killSignal: "SIGKILL",
     });
     const version = (command: string) => {
       const result = run(command, ["--version"], root);

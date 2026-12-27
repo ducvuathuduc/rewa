@@ -432,7 +432,7 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
     ])],
     s.library === undefined ? [] : [`Other programs can call this project as a library (${s.library}), and none of its functions was compared.`],
     ((taken) => (taken === undefined || s.functions.length > 0 ? [] : [`Taken out: ${LIBRARY}: ${taken}`]))(libraryOf(r)?.skipped),
-    ((known) => (known.length === 0 ? [] : ["Known differences, kept on purpose and not compared:", ...known.map((k) => `  ${k.what}: ${k.why}`)]))(readKnown(r)),
+    ((known) => (known.length === 0 ? [] : ["Known differences, kept on purpose:", ...known.map((k) => `  ${k.what}: ${k.why}`)]))(readKnown(r)),
     [...[...w.unread].map(([language, why]) => `REWA cannot read the ${languageName(language)} functions: ${why}`), ...notCompared(s.unchecked, full ? Infinity : 6)],
   ];
 }

@@ -135,6 +135,9 @@ const windowsFolders = (home: string): Record<string, string> => {
   return { APPDATA: at("Roaming"), LOCALAPPDATA: at("Local") };
 };
 
+/** Before version 3.15, Python on Windows writes to a pipe in the code page of the computer. Everywhere else it is UTF-8. */
+const PYTHON_UTF8 = { PYTHONIOENCODING: "utf-8:surrogateescape" };
+
 /**
  * What a program sees in its sandbox. Go, Rust and .NET do not read TZ on Windows, Node and Python do: there all of
  * them get the zone of the computer. Python must not write its compiled files next to the fresh ones: they hold a time.
@@ -144,7 +147,7 @@ export const programEnv = (box: Sandbox, own: Readonly<Record<string, string>> =
   childEnv({
     toolchainVars: RUN_ENV_VARS,
     keyValues: currentKeyValues(),
-    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home, ...(process.platform === "win32" ? windowsFolders(box.home) : {}), PYTHONDONTWRITEBYTECODE: "1", ...box.env, ...own },
+    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home, ...(process.platform === "win32" ? { ...windowsFolders(box.home), ...PYTHON_UTF8 } : {}), PYTHONDONTWRITEBYTECODE: "1", ...box.env, ...own },
   });
 
 /** What one run produced, after redaction and the configured normalizers. */

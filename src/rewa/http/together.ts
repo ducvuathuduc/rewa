@@ -3,6 +3,7 @@
 // for all of them at the same time.
 
 import { type Socket, connect } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Answer, type Outgoing, isFailure, isGood, send, statusAt } from "./client.js";
 import { type Difference, answerText, compareAnswer } from "./compare.js";
 import type { HttpRequest } from "./config.js";
@@ -14,6 +15,8 @@ import { outgoing } from "./run.js";
 export const CROWD = 40;
 /** Connections that are opened at one time: some servers have room for five that they have not taken yet. */
 const OPENED = 4;
+/** So often is one connection tried. */
+const TRIES = 10;
 /** An answer that takes this long waits for something, and does not only work. */
 const WAITS_MS = 100;
 /** A port is slow in a crowd when it needs so many times as long as the original, and so much more. */
@@ -21,12 +24,20 @@ const SLOW = { times: 2.5, ms: 300 } as const;
 
 /** Open connections to the server. Those that fail are left out. */
 async function connected(at: Asked, n: number): Promise<Socket[]> {
-  const one = (): Promise<Socket | undefined> => new Promise((done) => {
+  const opened = (): Promise<Socket | undefined> => new Promise((done) => {
     const s = connect(at.server.port, at.server.host);
     // For good: an open connection may break later, when nobody waits for it any more.
     s.once("connect", () => done(s)).on("error", () => done(undefined));
     s.setTimeout(3_000, () => done(undefined));
   });
+  // Windows refuses a new connection while others still wait to be taken. That says nothing about the program, and clients try again.
+  const one = async (): Promise<Socket | undefined> => {
+    for (let tried = 1; ; tried++) {
+      const s = await opened();
+      if (s !== undefined || tried === TRIES) return s;
+      await sleep(100);
+    }
+  };
   const out: Socket[] = [];
   for (let i = 0; i < n; i += OPENED) out.push(...(await Promise.all(Array.from({ length: Math.min(OPENED, n - i) }, one))).flatMap((s) => s ?? []));
   return out;

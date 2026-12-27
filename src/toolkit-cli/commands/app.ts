@@ -2,8 +2,9 @@
 // app with its exit code, output and file effects.
 
 import { relative } from "node:path";
-import { AppUsageError, EXAMPLE_CONFIG, loadAppConfig } from "../../rewa/app/config.js";
-import { resolveCommand } from "../../rewa/app/run.js";
+import { AppUsageError, exampleConfig, loadAppConfig } from "../../rewa/app/config.js";
+import { type BuildResult, resolveCommand } from "../../rewa/app/run.js";
+import { lastLines } from "../../rewa/http/record.js";
 import { appJUnit } from "../../rewa/junit.js";
 import { appSarif, writeCiFiles } from "../../rewa/sarif.js";
 import { recordApp } from "../../rewa/app/record.js";
@@ -14,6 +15,7 @@ import { AppRefusal } from "../../rewa/app/snapshot.js";
 import type { CommandContext, CommandSpec, FlagValues } from "../command.js";
 import { CliStop, configInFolder } from "../shared.js";
 import { rewaRunId, rewaRunsDir } from "./check.js";
+import { approveFlag } from "./http.js";
 
 /** Most bytes of the human summary on stdout; the full detail is on disk. */
 export const SUMMARY_LIMIT = 1024;
@@ -54,9 +56,12 @@ async function guarded<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The last lines of a compiler that refused the port. */
+const buildLines = (build: BuildResult | undefined): string[] => (build === undefined || build.ok ? [] : lastLines(build.output, 8).map((l) => `  ${l.slice(0, 110)}`));
+
 const CONFIG = "rewa.app.json";
 const RECORD_DEFAULT = "Default: .rewa/app-record next to the configuration, or .rewa/app-record-admin for one named rewa.app.admin.json.";
-const configOf = (flags: FlagValues, ctx: CommandContext): string => configInFolder(flags, ctx, CONFIG, EXAMPLE_CONFIG);
+const configOf = (flags: FlagValues, ctx: CommandContext): string => configInFolder(flags, ctx, CONFIG, exampleConfig(ctx.cwd));
 const configFlag = { name: "config", kind: "file", value: "<file>", description: `rewa.app/1 configuration (JSON). Default: ${CONFIG} in this folder.`, example: `--config ${CONFIG}` } as const;
 const jsonFlag = { name: "json", kind: "boolean", description: "Print one JSON document on stdout; progress goes to stderr." } as const;
 
@@ -67,6 +72,7 @@ export const appRecordCommand: CommandSpec = {
   flags: [
     configFlag,
     { name: "out", kind: "path", value: "<dir>", description: `Record folder. ${RECORD_DEFAULT}`, example: "--out .rewa/app-record" },
+    approveFlag,
     jsonFlag,
   ],
   examples: ["app record --config rewa.app.json", "app record --config rewa.app.json --out .rewa/app-record --json"],
@@ -99,6 +105,7 @@ export const appReplayCommand: CommandSpec = {
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: runs/ in this folder.", example: "--runs-dir runs" },
     { name: "junit", kind: "path", value: "<file>", description: "Also write JUnit XML of the result here. Never changes the exit code.", example: "--junit rewa.junit.xml" },
     { name: "sarif", kind: "path", value: "<file>", description: "Also write SARIF 2.1.0 of the result here. Never changes the exit code.", example: "--sarif rewa.sarif" },
+    approveFlag,
     jsonFlag,
   ],
   examples: ["app replay --config rewa.app.json", "app replay --config rewa.app.json --json"],
@@ -126,11 +133,11 @@ export const appReplayCommand: CommandSpec = {
       ctx.io.out(JSON.stringify(r, null, 2) + "\n");
       return r.exitCode;
     }
-    const items = r.cases.filter((c) => c.status === "failed").map((c) => `${c.name}   ${c.differences[0]?.witness ?? "differs"}${c.differences.length > 1 ? `   (+${c.differences.length - 1} more)` : ""}`);
+    const items = [...buildLines(r.build), ...r.cases.filter((c) => c.status === "failed").map((c) => `${c.name}   ${c.differences[0]?.witness ?? "differs"}${c.differences.length > 1 ? `   (+${c.differences.length - 1} more)` : ""}`)];
     ctx.io.out(boundedSummary(
       [`REWA app replay   ${r.decision.toUpperCase()}   ${r.passed}/${r.total} cases matched in ${r.ms} ms`, ...(r.reason ? [r.reason] : [])],
       items,
-      [...(r.traced === undefined ? [] : [`Stack traces were left out in ${r.traced.length} ${r.traced.length === 1 ? "case" : "cases"}: there REWA compares the error and its message`]), `Detail    ${display(ctx, r.reportFile)}`, ...(r.receiptFile ? [`Receipt   ${display(ctx, r.receiptFile)}`] : [])],
+      [...(r.traced === undefined ? [] : [`Stack traces were left out in ${r.traced.length} ${r.traced.length === 1 ? "case" : "cases"}: there REWA compares the error and its message`]), ...(r.borrowed === undefined ? [] : [`Warning: the port prints a line of the original's runtime in ${r.borrowed.case}: ${r.borrowed.line}`, "Remove such lines from the port. No user needs an imitated stack trace, and REWA does not compare them."]), `Detail    ${display(ctx, r.reportFile)}`, ...(r.receiptFile ? [`Receipt   ${display(ctx, r.receiptFile)}`] : [])],
     ));
     return r.exitCode;
   },
@@ -142,6 +149,7 @@ export const appVerifyCommand: CommandSpec = {
   usesLlm: false,
   flags: [
     { name: "receipt", kind: "file", value: "<file>", description: "rewa.app-receipt/1 file written by app replay.", required: true, example: "--receipt runs/app-ID/receipt.json" },
+    approveFlag,
     jsonFlag,
   ],
   examples: ["app verify --receipt runs/app-ID/receipt.json"],
@@ -168,6 +176,7 @@ export const appDriftCommand: CommandSpec = {
     configFlag,
     { name: "recorded", kind: "dir", value: "<dir>", description: `Record folder from app record. ${RECORD_DEFAULT}`, example: "--recorded .rewa/app-record" },
     { name: "source-only", kind: "boolean", description: "Run only the original." },
+    approveFlag,
     jsonFlag,
   ],
   examples: ["app drift --config rewa.app.json", "app drift --config rewa.app.json --source-only --json"],
@@ -182,7 +191,7 @@ export const appDriftCommand: CommandSpec = {
       ctx.io.out(JSON.stringify(r, null, 2) + "\n");
       return r.exitCode;
     }
-    const items = [...r.changed.map((d) => `changed   ${d.case}   ${d.verdict}   ${d.witness}`), ...r.failing.filter((d) => d.verdict === "candidate regression").map((d) => `failing   ${d.case}   ${d.verdict}   ${d.witness}`)];
+    const items = [...buildLines(r.build), ...r.changed.map((d) => `changed   ${d.case}   ${d.verdict}   ${d.witness}`), ...r.failing.filter((d) => d.verdict === "candidate regression").map((d) => `failing   ${d.case}   ${d.verdict}   ${d.witness}`)];
     ctx.io.out(boundedSummary(
       [`REWA app drift   ${r.decision === "passed" ? "NO DRIFT" : r.decision.toUpperCase()}   ${r.changed.length} of ${r.cases} cases changed in the source${r.candidateChecked ? `, ${r.failing.length} differ in the candidate` : ""}`, ...(r.reason ? [r.reason] : []), ...(r.stale ? ["The record is stale: replay and verify refuse it until you record again."] : [])],
       items,

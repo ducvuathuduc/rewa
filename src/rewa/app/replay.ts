@@ -9,8 +9,9 @@ import { type Difference, compareObservations } from "./compare.js";
 import { loadAppConfig, loadCases } from "./config.js";
 import { RECORD_SCHEMA, type RecordFile, commandFiles, defaultRecordDir, hasRecord, inputsDigest, loadStoredCase, originalDigest, recordApp, recordProblems, rewaVersion } from "./record.js";
 import { type AppReceipt, RECEIPT_SCHEMA, sealReceipt } from "./receipt.js";
-import { type BuildResult, observe, resolveCommand, runBuild, runCase, withProgram } from "./run.js";
+import { type BuildResult, observe, programName, resolveCommand, runBuild, runCase, withProgram } from "./run.js";
 import { AppRefusal } from "./snapshot.js";
+import { borrowedFrame } from "./traces.js";
 
 export const REPLAY_SCHEMA = "rewa.app-replay/1";
 
@@ -41,6 +42,8 @@ export interface ReplayOutcome {
   receiptFile?: string;
   /** Cases whose stack traces were left out: only the error with its message is compared there. */
   traced?: string[];
+  /** The port runs on another runtime than the original and prints a frame of the original's one. */
+  borrowed?: { case: string; line: string };
   ms: number;
 }
 
@@ -130,12 +133,16 @@ export async function replayApp(o: ReplayOptions): Promise<ReplayOutcome> {
     }
   }
   const traced = new Set<string>();
+  let borrowed: ReplayOutcome["borrowed"];
   const check = async ({ entry, expected }: (typeof stored)[number], argv: readonly string[]): Promise<CaseResult> => {
     const c = cases.find((x) => x.name === entry.name) ?? { name: entry.name, args: expected.stored.args, ...(expected.stored.stdin === undefined ? {} : { stdin: expected.stored.stdin }) };
     const t0 = Date.now();
     let differences: Difference[];
     try {
-      const actual = observe(await runCase(config, argv, c, config.source.cwd), config.normalize);
+      const raw = await runCase(config, argv, c, config.source.cwd);
+      const actual = observe(raw, config.normalize);
+      const line = actual.traced ? borrowedFrame(`${raw.stdout.toString("utf8")}\n${raw.stderr.toString("utf8")}`, programName(config.source.run[0]!), programName(config.candidate.run[0]!)) : undefined;
+      if (line !== undefined) borrowed ??= { case: c.name, line };
       if (actual.traced || expected.stored.traced) traced.add(c.name);
       differences = compareObservations(expected.expected, actual, ["source", "candidate"]);
       if (differences.length > 0) {
@@ -156,7 +163,7 @@ export async function replayApp(o: ReplayOptions): Promise<ReplayOutcome> {
   });
   for (const r of results) log(`${r.name}: ${r.status === "passed" ? "passed" : `failed (${r.differences[0].witness})`}`);
   const decision = results.every((r) => r.status === "passed") ? "passed" : "failed";
-  const out = finish({ decision, cases: results, ...(traced.size === 0 ? {} : { traced: [...traced] }), ...(build ? { build } : {}) });
+  const out = finish({ decision, cases: results, ...(traced.size === 0 ? {} : { traced: [...traced] }), ...(borrowed === undefined ? {} : { borrowed }), ...(build ? { build } : {}) });
   return withReceipt(out, o, config, record, recorded, source, candidate);
 }
 

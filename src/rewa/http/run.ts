@@ -62,12 +62,17 @@ export interface RunOptions {
   timeoutMs?: (step: number) => number;
   /** Called after the last request of a session, while its server still runs; `sent` holds the requests as they went out. */
   beforeEnd?: (session: string, server: HttpServer, sent: ReadonlyMap<number, Outgoing>) => Promise<void>;
+  /** Looks longer for a server that ends by itself after its last answer. A port is always looked at longer. */
+  untilLate?: true;
   /** The calls of an earlier run: other services are not asked again, and their stored answers come back. */
   tape?: readonly Call[];
 }
 
 /** A server that has gone away this often is not started again. */
 const MOST_CRASHES = 3;
+
+/** A job in the background may fail a moment after an answer that was right, and take the server with it. */
+const LATE_END_MS = 500;
 
 /** What a clock needs on top of its own step before a new time is another one for sure. */
 const MOVE_ON_MS = 40;
@@ -128,6 +133,7 @@ interface Session {
   box: Sandbox;
   server: HttpServer;
   line: Connection;
+  variant?: string;
   /** A launcher that ended leaves the server to another process. */
   launched: boolean;
 }
@@ -229,17 +235,19 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
   const project = canonicalDigest(freshDigests(config));
   const start = Date.now();
   let hung = false;
+  let answeredAt = 0;
 
-  const up = async (box: Sandbox, port?: number): Promise<Session> => {
-    const server = await startServer({ config, side, box, ask: asks, ...(port === undefined ? {} : { port }) });
+  const up = async (box: Sandbox, variant?: string, port?: number): Promise<Session> => {
+    const as = variant === undefined ? {} : { variant };
+    const server = await startServer({ config, side, box, ask: asks, ...as, ...(port === undefined ? {} : { port }) });
     run.startMs ||= server.startMs;
     const line = new Connection({ host: server.host, port: server.port, timeoutMs: config.limits.timeoutMs, bodyBytes: config.limits.bodyBytes });
-    return { box, server, line, launched: server.ended() !== undefined };
+    return { box, server, line, ...as, launched: server.ended() !== undefined };
   };
   const again = async (name: string, s: Session): Promise<Session> => {
     s.line.close();
     await s.server.stop();
-    const next = await up(s.box, s.server.port);
+    const next = await up(s.box, s.variant, s.server.port);
     sessions.set(name, next);
     return next;
   };
@@ -248,6 +256,7 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
     sessions.delete(name);
     try {
       await settleFiles(s.box.cwd);
+      if ((side === "candidate" || o.untilLate) && !s.launched) while (s.server.ended() === undefined && Date.now() < answeredAt + LATE_END_MS) await sleep(20);
       const how = s.launched || run.crashes.length >= MOST_CRASHES ? undefined : s.server.ended();
       if (how !== undefined) run.ended.set(name, { step, how: `it ended with ${how}`, log: s.server.tail() });
       await s.server.stop();
@@ -277,7 +286,7 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
         if (s === undefined) {
           const box = makeBox(config);
           try {
-            s = await up(box);
+            s = await up(box, r.variant);
           } catch (e) {
             box.dispose();
             throw e;
@@ -297,6 +306,7 @@ async function runSteps(o: RunOptions, services?: Services): Promise<SideRun> {
           sent.set(step, out);
           services?.during(step);
           const a = await s.line.send(out, hung ? o.timeoutMs?.(step) : undefined);
+          answeredAt = Date.now();
           hung ||= a.failure?.kind === "timeout" || a.failure?.kind === "endless";
           run.moments[step] = { start, at: a.at };
           clock?.after(r, a, run.moments[step]!);

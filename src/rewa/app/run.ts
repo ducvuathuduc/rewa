@@ -94,6 +94,9 @@ export function resolveCommand(dir: string, run: readonly string[], field: strin
   return { argv, files };
 }
 
+/** `python3.12` and `python.exe` are both `python`. */
+export const programName = (path: string): string => basename(path).toLowerCase().replace(/\.exe$/, "").replace(/(?<=[a-z])[\d.]+$/, "");
+
 /** True for a program that Windows starts under another name only: `go build -o cli` writes `cli` there too. */
 export function needsName(program: string): boolean {
   if (process.platform !== "win32" || extname(program) !== "") return false;

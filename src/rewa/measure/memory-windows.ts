@@ -1,9 +1,10 @@
-// Peak memory of a program on Windows. Node cannot ask for it, so one
-// PowerShell process that lives as long as the measurement answers requests:
-// one line in, one line out.
+// Peak memory and processor time of a program on Windows. Node cannot ask for
+// them, so one PowerShell process that lives as long as the measurement
+// answers requests: one line in, one line out.
 //
 //   run  FILE ARGS FOLDER ENVIRONMENT INPUT LIMIT   starts a program, waits, and says its peak
 //   tree PID                                        the peak of a running server and all below it
+//   time PID                                        the milliseconds that processors have worked for them
 //
 // Every field is base64. `run` holds the process open, so the peak of a
 // program that ends after three milliseconds is exact as well. A launcher such
@@ -26,6 +27,7 @@ public static class RewaMemory {
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
   [DllImport("kernel32.dll", EntryPoint = "K32GetProcessMemoryInfo")] static extern bool MemoryInfo(IntPtr process, out Counters counters, uint size);
+  [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr process, out long created, out long ended, out long kernel, out long user);
   [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32FirstW")] static extern bool First(IntPtr snapshot, ref Entry entry);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")] static extern bool Next(IntPtr snapshot, ref Entry entry);
@@ -35,10 +37,15 @@ public static class RewaMemory {
     return MemoryInfo(process, out c, (uint)Marshal.SizeOf(typeof(Counters))) ? (long)c.peak.ToUInt64() : 0;
   }
 
-  static long PeakOf(uint pid) {
+  static long Time(IntPtr process) {
+    long created, ended, kernel, user;
+    return GetProcessTimes(process, out created, out ended, out kernel, out user) ? (kernel + user) / 10000 : 0;
+  }
+
+  static long Of(uint pid, Func<IntPtr, long> what) {
     IntPtr h = OpenProcess(0x1000, false, pid);
     if (h == IntPtr.Zero) return 0;
-    try { return Peak(h); } finally { CloseHandle(h); }
+    try { return what(h); } finally { CloseHandle(h); }
   }
 
   // Everything that was started below a process and still runs.
@@ -59,9 +66,9 @@ public static class RewaMemory {
     return found;
   }
 
-  static long Tree(uint root) {
-    long sum = PeakOf(root);
-    foreach (uint pid in Below(root)) sum += PeakOf(pid);
+  static long Tree(uint root, Func<IntPtr, long> what) {
+    long sum = Of(root, what);
+    foreach (uint pid in Below(root)) sum += Of(pid, what);
     return sum;
   }
 
@@ -79,7 +86,7 @@ public static class RewaMemory {
       while (!p.WaitForExit(2)) {
         long sum = Peak(root);
         List<uint> below = Below((uint)p.Id);
-        foreach (uint pid in below) sum += PeakOf(pid);
+        foreach (uint pid in below) sum += Of(pid, Peak);
         most = Math.Max(most, sum);
         if (clock.ElapsedMilliseconds <= limit) continue;
         foreach (uint pid in below) Kill(pid);
@@ -101,7 +108,7 @@ public static class RewaMemory {
       string said;
       try {
         string[] w = line.Split(' ');
-        said = (w[0] == "run" ? Run(Text(w[1]), Text(w[2]), Text(w[3]), Text(w[4]), Bytes(w[5]), int.Parse(w[6])) : Tree(uint.Parse(w[1]))).ToString();
+        said = (w[0] == "run" ? Run(Text(w[1]), Text(w[2]), Text(w[3]), Text(w[4]), Bytes(w[5]), int.Parse(w[6])) : w[0] == "time" ? Tree(uint.Parse(w[1]), Time) : Tree(uint.Parse(w[1]), Peak)).ToString();
       } catch (Exception e) { said = "! " + e.Message.Replace('\\r', ' ').Replace('\\n', ' '); }
       Console.Out.WriteLine(said);
     }

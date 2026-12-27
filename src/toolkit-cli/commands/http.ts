@@ -11,7 +11,7 @@ import { AppRefusal } from "../../rewa/app/snapshot.js";
 import { type Capture, startCapture } from "../../rewa/http/capture.js";
 import { USUAL_EXTRA, checkHttp } from "../../rewa/http/check.js";
 import { asks } from "../../rewa/http/client.js";
-import { EXAMPLE_HTTP_CONFIG, type HttpConfig, HttpUsageError, type SideName, loadHttpConfig } from "../../rewa/http/config.js";
+import { type HttpConfig, HttpUsageError, type SideName, exampleHttpConfig, loadHttpConfig } from "../../rewa/http/config.js";
 import { withRealServices } from "../../rewa/http/outgoing.js";
 import { targetOf } from "../../rewa/http/proxy.js";
 import { verifyHttpReceipt } from "../../rewa/http/receipt.js";
@@ -30,13 +30,15 @@ const MOST_EXTRA = 5_000;
 
 const configFlag = { name: "config", kind: "file", value: "<file>", description: `rewa.http/1 configuration (JSON). Default: ${CONFIG} in this folder.`, example: `--config ${CONFIG}` } as const;
 const jsonFlag = { name: "json", kind: "boolean", description: "Print one JSON document and no progress." } as const;
+/** Agents add it to every command that runs code. */
+export const approveFlag = { name: "approve", kind: "boolean", description: "Accepted as in rewa gate. The configuration names what runs, so nothing changes without it.", example: "--approve" } as const;
 const RECORD_DEFAULT = "Default: .rewa/http-record next to the configuration, or .rewa/http-record-admin for one named rewa.http.admin.json.";
 const recordedFlag = { name: "recorded", kind: "dir", value: "<dir>", description: `Record folder from http record. ${RECORD_DEFAULT}`, example: "--recorded .rewa/http-record" } as const;
 
 function configOf(flags: FlagValues, ctx: CommandContext): string {
   if (flags.config !== undefined) return flags.config as string;
   const path = join(ctx.cwd, CONFIG);
-  if (!existsSync(path)) throw new CliStop(2, `there is no ${CONFIG} in this folder. Write one, for example:\n  ${EXAMPLE_HTTP_CONFIG}\nOr name another file with --config <file>`);
+  if (!existsSync(path)) throw new CliStop(2, `there is no ${CONFIG} in this folder. Write one, for example:\n  ${exampleHttpConfig(ctx.cwd)}\nOr name another file with --config <file>`);
   return path;
 }
 
@@ -91,6 +93,7 @@ export const httpRecordCommand: CommandSpec = {
   flags: [
     configFlag,
     { name: "out", kind: "path", value: "<dir>", description: `Record folder. ${RECORD_DEFAULT}`, example: "--out .rewa/http-record" },
+    approveFlag,
     jsonFlag,
   ],
   examples: [`http record --config ${CONFIG}`, `http record --config ${CONFIG} --out .rewa/http-record --json`],
@@ -112,6 +115,7 @@ export const httpCheckCommand: CommandSpec = {
     { name: "seed", kind: "int", value: "<n>", description: "Another number gives other extra requests. Default: 1.", example: "--seed 2" },
     recordedFlag,
     { name: "runs-dir", kind: "path", value: "<dir>", description: "Parent of the folder with the report and the receipt. Default: .rewa/runs next to the configuration.", example: "--runs-dir runs" },
+    approveFlag,
     jsonFlag,
   ],
   examples: [`http check --config ${CONFIG}`, `http check --config ${CONFIG} --extra 1000 --json`],
@@ -139,7 +143,7 @@ export const httpVerifyCommand: CommandSpec = {
   name: "http verify",
   summary: "check a receipt of http check against the files, and send the requests again when it says passed; exit 0 passed, 1 different, 3 incomplete, 4 invalid",
   usesLlm: false,
-  flags: [{ name: "receipt", kind: "file", value: "<file>", description: "receipt.json written by http check.", required: true, example: "--receipt .rewa/runs/http-ID/receipt.json" }, jsonFlag],
+  flags: [{ name: "receipt", kind: "file", value: "<file>", description: "receipt.json written by http check.", required: true, example: "--receipt .rewa/runs/http-ID/receipt.json" }, approveFlag, jsonFlag],
   examples: ["http verify --receipt .rewa/runs/http-ID/receipt.json"],
   async run(flags, ctx) {
     const r = await withProgress(flags, ctx, (log) => verifyHttpReceipt(flags.receipt as string, log));
@@ -167,11 +171,19 @@ async function startSide(config: HttpConfig, side: SideName): Promise<{ address:
   }
 }
 
-/** Waits for Ctrl+C. */
-async function untilInterrupted(): Promise<void> {
+/**
+ * Waits for Ctrl+C. Whoever presses it once more does not want to wait for the
+ * end of the answers: on Linux and macOS a server that REWA started would stay
+ * behind then. The function that comes back takes that rule away again.
+ */
+async function untilInterrupted(): Promise<() => void> {
   let done = (): void => undefined;
   await new Promise<void>((end) => (done = onInterrupt(() => end())));
   done();
+  return onInterrupt((code) => {
+    endServers();
+    process.exit(code);
+  });
 }
 
 /** What to do with a new requests file. */
@@ -185,7 +197,7 @@ function afterwards(ctx: CommandContext, file: string, notes: readonly string[])
     // There is none yet, or its own command says what is wrong with it.
   }
   const next = !existsSync(config)
-    ? `write ${CONFIG} next to it and run rewa http record. An example:\n  ${EXAMPLE_HTTP_CONFIG.replace("requests.jsonl", own)}`
+    ? `write ${CONFIG} next to it and run rewa http record. An example:\n  ${exampleHttpConfig(ctx.cwd).replace("requests.jsonl", own)}`
     : named === resolve(file)
       ? `rewa http record --config ${CONFIG} shows what the original answers.`
       : `write "requests": ${JSON.stringify(own)} in ${CONFIG}. Then rewa http record --config ${CONFIG} shows what the original answers.`;
@@ -201,6 +213,7 @@ export const httpCaptureCommand: CommandSpec = {
     configFlag,
     { name: "listen", kind: "int", value: "<port>", description: "Port to use instead of the original's. Default: 4000.", example: "--listen 4000" },
     { name: "out", kind: "path", value: "<file>", description: "Requests file to write; it must not exist yet. Default: the one of the configuration, or requests.jsonl.", example: "--out requests.jsonl" },
+    approveFlag,
   ],
   examples: ["http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl", `http capture --config ${CONFIG}`],
   async run(flags, ctx) {
@@ -210,13 +223,14 @@ export const httpCaptureCommand: CommandSpec = {
     const out = (flags.out as string | undefined) ?? own?.requestsFile ?? join(ctx.cwd, "requests.jsonl");
     let server: Awaited<ReturnType<typeof startSide>> | undefined;
     let capture: Capture | undefined;
+    let ended = (): void => undefined;
     try {
       capture = await guarded(async () => {
         if (own !== undefined) server = await startSide(own, "source");
         return startCapture({ to: (flags.to as string | undefined) ?? server!.address, listen, out, log: (l) => ctx.io.err(`${l}\n`) });
       });
       ctx.io.out(`${paint("good", `Listening on ${capture.url}`)}\nUse your app or run its tests with this address instead of the original's. Press Ctrl+C when you are done.\n\n`);
-      await untilInterrupted();
+      ended = await untilInterrupted();
       const s = await capture.stop();
       capture = undefined;
       if (s.requests === 0) {
@@ -229,6 +243,7 @@ export const httpCaptureCommand: CommandSpec = {
     } finally {
       await capture?.stop();
       await server?.stop();
+      ended();
     }
   },
 };
@@ -259,6 +274,7 @@ export const httpShadowCommand: CommandSpec = {
     { name: "writes", kind: "boolean", description: "Also send POST, PUT, PATCH and DELETE to the port. Only for a port with data of its own: otherwise everything is written twice." },
     { name: "keep-bodies", kind: "boolean", description: "Store the path and both values of the first difference of each kind. Without it, the report holds no data of your users." },
     { name: "report", kind: "boolean", description: `Print the report of the last or the running shadow from ${SHADOW_FILE} and end.` },
+    approveFlag,
     jsonFlag,
   ],
   examples: ["http shadow --to http://127.0.0.1:3000 --copy-to http://127.0.0.1:3001 --listen 4000", "http shadow --report"],
@@ -275,6 +291,7 @@ export const httpShadowCommand: CommandSpec = {
     const started: Awaited<ReturnType<typeof startSide>>[] = [];
     let shadow: Shadow | undefined;
     let saving: NodeJS.Timeout | undefined;
+    let ended = (): void => undefined;
     const save = (r: ShadowReport): boolean => saveLast(ctx.cwd, "http-shadow.json", document(r), currentKeyValues());
     try {
       shadow = await guarded(async () => {
@@ -295,7 +312,7 @@ export const httpShadowCommand: CommandSpec = {
       });
       if (flags.json !== true) ctx.io.out(`${paint("good", `Listening on ${shadow.url}`)}\nSend your users or your app to this address. The original answers, and the port gets a copy.\nrewa http shadow --report shows the differences so far. Press Ctrl+C to end.\n\n`);
       saving = setInterval(() => save(shadow!.report()), SAVE_EVERY_MS);
-      await untilInterrupted();
+      ended = await untilInterrupted();
       clearInterval(saving);
       const r = await shadow.stop();
       shadow = undefined;
@@ -307,6 +324,7 @@ export const httpShadowCommand: CommandSpec = {
       clearInterval(saving);
       await shadow?.stop();
       for (const s of started) await s.stop();
+      ended();
     }
   },
 };

@@ -26,7 +26,7 @@ export async function measureProgram(config: AppConfig, o: MeasureInput): Promis
 }
 
 async function numbers(config: AppConfig, argv: Pair<string[]>, o: MeasureInput): Promise<Numbers> {
-  const all = loadCases(config);
+  const all = loadCases(config).filter((c) => o.only?.has(c.name) ?? true);
   const cases = spread(all, MOST_CASES);
   const inBox = async <T>(f: (box: Sandbox, cwd: string) => Promise<T>): Promise<T> => {
     const box = makeSandbox(config);
@@ -46,7 +46,7 @@ async function numbers(config: AppConfig, argv: Pair<string[]>, o: MeasureInput)
       return ms;
     });
 
-  const notes = cases.length < all.length ? [`${cases.length} of the ${all.length} cases were measured, evenly chosen.`] : [];
+  const notes = cases.length < all.length ? [`${cases.length} of the ${all.length} cases${o.only === undefined ? "" : " that match"} were measured, evenly chosen.`] : [];
   // By side, case and run.
   const ms: Pair<number[][]> = { source: cases.map(() => []), candidate: cases.map(() => []) };
   o.log("Running both once, so that their files are in memory ...");

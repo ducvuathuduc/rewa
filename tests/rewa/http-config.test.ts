@@ -1,10 +1,10 @@
 // `rewa.http/1` and its requests: what is accepted, and what a mistake says.
 
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type HttpRequest, HttpUsageError, loadHttpConfig, loadRequests, parseRequest, placeholders } from "../../src/rewa/http/config.js";
+import { type HttpRequest, HttpUsageError, configShape, loadHttpConfig, loadRequests, parseRequest, placeholders } from "../../src/rewa/http/config.js";
 import { type Json, JsonNumber } from "../../src/rewa/http/json.js";
 import { outgoing, pick } from "../../src/rewa/http/run.js";
 import type { Answer } from "../../src/rewa/http/client.js";
@@ -92,6 +92,17 @@ describe("the requests", () => {
 
   it("finds every name that a request uses", () => {
     expect(placeholders(parseRequest('{"path":"/{{a}}","headers":{"x":"{{b}}"},"json":{"k":["{{ c }}"],"{{d}}":1}}', "x"))).toEqual(["a", "b", "c", "d"]);
+  });
+});
+
+describe("the JSON schema for editors", () => {
+  it("knows every key of the configuration", () => {
+    const schema = JSON.parse(readFileSync(join(__dirname, "../../schemas/rewa.http-1.json"), "utf8")) as { properties: object; $defs: Record<"side" | "variant", { properties: object }> };
+    const keys = (o: object): string[] => Object.keys(o).sort();
+    const { source, variants } = configShape.shape;
+    expect(keys(schema.properties)).toEqual(keys(configShape.shape));
+    expect(keys(schema.$defs.side.properties)).toEqual(keys(source.shape));
+    expect(keys(schema.$defs.variant.properties)).toEqual(keys(variants.unwrap().element.innerType().shape));
   });
 });
 

@@ -3,7 +3,7 @@
 // the error with its message and leaves the trace out, on both sides.
 
 /** Where a frame stands: a path, an address or a place inside the runtime. */
-const PLACE = String.raw`(?:file:|node:|https?:|data:|internal\/|[A-Za-z]:[\\/]|[\\/]|\[CWD\]|\[SANDBOX\]|<anonymous>|native\b|eval at )`;
+const PLACE = String.raw`(?:file:|node:|https?:|data:|internal\/|[A-Za-z]:[\\/]|[\\/]|\[CWD\]|\[SANDBOX\]|\[PROJECT\]|<anonymous>|native\b|eval at )`;
 const FRAME = new RegExp(
   [
     String.raw`^\s+at (?:async |new )*(?:[^\s(][^(]*\()?${PLACE}.*$`, // JavaScript
@@ -18,8 +18,30 @@ const FRAME = new RegExp(
 );
 /** The line of a program that threw, as Node.js shows it above the error. */
 const EXCERPT = new RegExp(String.raw`^${PLACE}.*:\d+$`);
+/** An error with its properties, as Node.js prints one that has no trace. With a trace they stand behind its last frame. */
+const WITH_PROPERTIES = /^(.*\b\w*Error\b.*?)\s\{$/;
+const PROPERTY = /^\s+\[?['\w$]+\]?: /;
 const PYTHON = /^\s*Traceback \(most recent call last\):$/;
 const GO = /^goroutine \d+ \[[^\]]*\]:$/;
+
+/** What only one runtime writes, and the names of the programs that start it. */
+const WRITTEN_BY: readonly (readonly [RegExp, RegExp])[] = [
+  [/\bat [^\n"]{0,200}(?:\bnode:[\w/]+|\.[cm]?[jt]sx?):\d+:\d+\)?/, /^(?:node|deno|bun|tsx|npx|npm)$/],
+  [/File \\?"[^"\n]{1,300}\.py\\?", line \d+/, /^(?:python|py|pypy)$/],
+  [/[^\s"]{1,300}\.rb:\d+:in [^\n"]{1,80}/, /^ruby$/],
+  [/#\d+ [^\n"]{1,300}\.php\(\d+\)/, /^php$/],
+  [/\bat [\w$.<>/]+\(\w+\.(?:java|kt|scala):\d+\)/, /^javaw?$/],
+];
+
+/**
+ * A frame of the original's runtime in a text of the port, which runs on
+ * another one: somebody wrote an imitation. `original` and `port` are the
+ * names of the programs that start them, such as `node` and `server`.
+ */
+export function borrowedFrame(text: string, original: string, port: string): string | undefined {
+  const found = WRITTEN_BY.flatMap(([frame, program]) => (program.test(original) && !program.test(port) ? (frame.exec(text)?.[0] ?? []) : []))[0];
+  return found === undefined || found.length <= 120 ? found : `${found.slice(0, 120)}...`;
+}
 
 const isBlank = (line: string | undefined): boolean => line === undefined || line.trim() === "";
 
@@ -53,6 +75,16 @@ export function withoutTraces(text: string): string {
       at++;
       while (/^- /.test(line(at))) at++;
       continue;
+    }
+    const [, error] = WITH_PROPERTIES.exec(l) ?? [];
+    if (error !== undefined && PROPERTY.test(line(at + 1))) {
+      let end = at + 1;
+      while (end < lines.length && line(end) !== "}") end++;
+      if (end < lines.length) {
+        out.push(`${error}${lines[at]!.endsWith("\r") ? "\r" : ""}`);
+        at = end + 1;
+        continue;
+      }
     }
     if (FRAME.test(l)) {
       at++;

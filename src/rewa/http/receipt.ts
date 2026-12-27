@@ -11,12 +11,11 @@ import { join } from "node:path";
 import { z } from "zod";
 import { removeTemp } from "../../temp.js";
 import type { InvalidField } from "../app/receipt.js";
-import { commandFiles, rewaVersion } from "../app/record.js";
+import { rewaVersion } from "../app/record.js";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
 import type { HttpCheckResult } from "./check.js";
 import { type HttpConfig, loadHttpConfig } from "./config.js";
-import { type Expected, HTTP_RECORD_SCHEMA, inputsDigest, sourceFiles } from "./record.js";
-import { sideCommand } from "./servers.js";
+import { type Expected, HTTP_RECORD_SCHEMA, filesOf, inputsDigest, sourceFiles } from "./record.js";
 
 export const HTTP_RECEIPT_SCHEMA = "rewa.http-receipt/1";
 export const HTTP_VERIFY_SCHEMA = "rewa.http-verify/1";
@@ -31,6 +30,8 @@ const receiptShape = z
     rewa: z.string(),
     config: z.object({ file: z.string(), sha256: hex }).strict(),
     requests: z.object({ file: z.string(), sha256: hex }).strict(),
+    /** The requests of each variant, by its name. */
+    variants: z.record(hex).optional(),
     record: z.object({ dir: z.string(), sha256: hex, runsSha256: hex, inputsSha256: hex }).strict(),
     source: z.object({ run: z.array(z.string()), files: z.record(hex) }).strict(),
     candidate: z.object({ run: z.array(z.string()), build: z.array(z.string()).optional(), files: z.record(hex) }).strict(),
@@ -46,12 +47,14 @@ export type HttpReceipt = z.infer<typeof receiptShape>;
 
 const candidateFiles = (config: HttpConfig): Record<string, string> => {
   try {
-    return commandFiles(sideCommand(config, config.candidate, "candidate"));
+    return filesOf(config, "candidate");
   } catch {
     // A build that failed leaves no program.
     return {};
   }
 };
+
+const variantRequests = (config: HttpConfig): Record<string, string> => Object.fromEntries(config.variants.map((v) => [v.name, fileSha(v.requestsFile)]));
 
 export function writeHttpReceipt(o: { config: HttpConfig; expected: Expected; result: HttpCheckResult; now?: () => Date }): string {
   const { config, expected, result } = o;
@@ -62,6 +65,7 @@ export function writeHttpReceipt(o: { config: HttpConfig; expected: Expected; re
     rewa: rewaVersion(),
     config: { file: config.file, sha256: sha256Hex(config.bytes) },
     requests: { file: config.requestsFile, sha256: sha256Hex(readFileSync(config.requestsFile)) },
+    ...(config.variants.length === 0 ? {} : { variants: variantRequests(config) }),
     record: { dir: expected.dir, sha256: sha256Hex(readFileSync(join(expected.dir, "record.json"))), runsSha256: expected.file.runsSha256, inputsSha256: expected.file.inputsSha256 },
     source: { run: config.source.run, files: sourceFiles(config) },
     candidate: { run: config.candidate.run, ...(config.candidate.build === undefined ? {} : { build: config.candidate.build }), files: candidateFiles(config) },
@@ -128,6 +132,7 @@ export async function verifyHttpReceipt(receiptPath: string, log?: (line: string
   try {
     const config = loadHttpConfig(r.config.file);
     same("inputs", r.record.inputsSha256, inputsDigest(config));
+    same("variants", JSON.stringify(r.variants ?? {}), JSON.stringify(variantRequests(config)));
     same("source.files", JSON.stringify(r.source.files), JSON.stringify(sourceFiles(config)));
     same("candidate.run", JSON.stringify(r.candidate.run), JSON.stringify(config.candidate.run));
     same("candidate.files", JSON.stringify(r.candidate.files), JSON.stringify(candidateFiles(config)));

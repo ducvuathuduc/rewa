@@ -6,6 +6,7 @@ import { Links, type Moment, type Timeline, endOf, maskText } from "./changing.j
 import type { Answer } from "./client.js";
 import { type Changing, type Difference, type Result, answerText, compareAnswer } from "./compare.js";
 import { type HttpIgnore, type HttpRequest, isSafe } from "./config.js";
+import type { ExtraKind } from "./extra.js";
 import { compareFiles } from "./files.js";
 import { type Call, callsBody, groupSizes } from "./outgoing.js";
 import type { SideRun, Step } from "./run.js";
@@ -27,6 +28,8 @@ export interface RunsInput {
   port: SideRun;
   /** False for a request whose answers of the original decide nothing. */
   counts?: (step: number) => boolean;
+  /** Whether any refusal will do when the original breaks down on this request. Without it, that holds for the extra requests. */
+  mayRefuse?: (step: number) => boolean;
   /** The files say nothing after a run that was cut short. */
   files?: boolean;
 }
@@ -36,6 +39,9 @@ const momentOf = (r: SideRun, step: number): Moment => ({ ...r.moments[step]!, e
 
 /** An answer that only shows that the original itself failed. */
 const failed = (status: number): boolean => status >= 500;
+
+/** Forms of a path that many servers refuse, or send on to a clean one, before the program sees the request. Each library has a status of its own for that. */
+const REFUSED_EARLY: ReadonlySet<string | undefined> = new Set<ExtraKind>(["a broken percent sign", "a doubled slash", "a parent folder in the path"]);
 
 /** When each request was answered, and which ones may have written something: a stored time comes from one of them. */
 const timeline = (steps: readonly Step[], originals: readonly SideRun[], port: SideRun): Timeline => ({
@@ -95,10 +101,14 @@ export function compareRuns(o: RunsInput): StepResult[] {
       add({ step: i, differences: [], changing: [], notCompared: [], skipped: port.skipped.get(i) ?? "the port was not running" });
       continue;
     }
-    // The original broke down on a request that nobody recorded: refusing it is enough.
-    const broke = extra !== undefined && samples.every((s) => failed(s.status));
+    // The original broke down on a request that nobody recorded, or on the data that one left behind: refusing it is enough.
+    const broke = (o.mayRefuse?.(i) ?? extra !== undefined) && samples.every((s) => failed(s.status));
     if (broke && own.status >= 400) {
-      add({ step: i, differences: [], changing: [{ part: "status", place: "", kind: `the original fails with ${samples[0]!.status}, so any refusal will do` }], notCompared: [] });
+      add({ step: i, differences: [], changing: [{ part: "status", place: "", kind: `the original fails with ${samples[0]!.status}${extra === undefined ? " after the extra requests" : ""}, so any refusal will do` }], notCompared: [] });
+      continue;
+    }
+    if (REFUSED_EARLY.has(step.kind) && own.status >= 300 && samples.every((s) => s.status >= 400)) {
+      if (samples.some((s) => s.status !== own.status)) add({ step: i, differences: [], changing: [{ part: "status", place: "", kind: "neither side takes it, each library in its own way" }], notCompared: [] });
       continue;
     }
     const r = compareAnswer({ request, name: stepName(step), samples, moments: asked.map((x) => momentOf(x, i)), port: own, portMoment: momentOf(port, i), links, ignore, ...(request.method === "HEAD" ? { length: keepsLength(step, steps, asked) } : {}) });

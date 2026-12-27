@@ -36,8 +36,9 @@ const PLACE = /\{outgoing:([\w-]+)\}/g;
 /** The configuration with an address for each `{outgoing:name}`. */
 export function withServices(config: HttpConfig, addressOf: (name: string) => string): HttpConfig {
   const fill = (w: string): string => w.replace(PLACE, (_, name: string) => addressOf(name));
-  const side = (s: HttpSide): HttpSide => ({ ...s, run: s.run.map(fill), env: Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, fill(v)])) });
-  return { ...config, source: side(config.source), candidate: side(config.candidate) };
+  const all = (env: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(env).map(([k, v]) => [k, fill(v)]));
+  const side = (s: HttpSide): HttpSide => ({ ...s, run: s.run.map(fill), env: all(s.env) });
+  return { ...config, source: side(config.source), candidate: side(config.candidate), variants: config.variants.map((v) => ({ ...v, args: v.args.map(fill), env: all(v.env) })) };
 }
 /** The configuration for a server that asks the real services. */
 export const withRealServices = (config: HttpConfig): HttpConfig => withServices(config, (name) => config.outgoing[name]!);

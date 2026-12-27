@@ -240,13 +240,14 @@ describe("servers of every kind", () => {
     expect(crash.next).toContain("Take this request out");
   });
 
-  it("finds a port that ends right after its last good answer", async () => {
-    const r = await checkHttp(project("late", [{ path: "/links" }, { path: "/text" }], inMode("late")), { extra: 0 });
+  it.each(["20", "350"])("finds a port that ends %s ms after its last good answer", async (LATE_MS) => {
+    const late = { env: { PORT: "{port}", MODE: "late", LATE_MS } };
+    const r = await checkHttp(project(`late-${LATE_MS}`, [{ path: "/links" }, { path: "/text" }], { candidate: late }), { extra: 0 });
     expect(r.decision).toBe("failed");
     expect(r.differences.map((d) => [d.requests[0], d.part, d.original, d.port])).toEqual([["GET /text", "answer", "the server goes on after it", "it ended with exit code 1 after it"]]);
     expect(r.differences[0]!.log!.join("\n")).toContain("the job in the background failed");
     // An original that ends there as well is no other server.
-    const same = await checkHttp(project("both-late", [{ path: "/text" }], { source: { env: { PORT: "{port}", MODE: "late" } }, ...inMode("late") }), { extra: 0 });
+    const same = await checkHttp(project(`both-late-${LATE_MS}`, [{ path: "/text" }], { source: late, candidate: late }), { extra: 0 });
     expect(same.decision, same.reason).toBe("passed");
   });
 

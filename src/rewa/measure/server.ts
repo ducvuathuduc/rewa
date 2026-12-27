@@ -9,7 +9,7 @@ import { type Outgoing, send } from "../http/client.js";
 import { type SideRun, runSide } from "../http/run.js";
 import { type HttpServer, ServerDown, copiesProgram, sideWords, sleep } from "../http/servers.js";
 import { type LoadResult, type Shot, load, shot } from "./load.js";
-import { type Bound, type MeasureInput, type Metric, type MetricId, type Numbers, type Pair, SIDES, inTurn, metric, progress } from "./metric.js";
+import { type Bound, type MeasureInput, type Metric, type MetricId, type Numbers, type Pair, SIDES, inTurn, metric, progress, waiting } from "./metric.js";
 import { series } from "./stats.js";
 
 const MANY = 32;
@@ -18,13 +18,20 @@ export const DEFAULT_LOAD = { warmUp: 1_000, window: 500 } as const;
 const SHARED = "Look for data that two requests change at the same time: a map, a list or a counter without a lock. Then run the same command again.";
 /** Share of the time in which the load client was busy. Above the first one the server could do more, above the second one answers wait for the client. */
 const BUSY = { rate: 0.85, wait: 0.7 } as const;
+/** A request waits when nobody works during most of it. A server that only lacks a free processor stays below this share, and a shorter time is the way through the system. */
+const WAITS = { share: 0.7, ms: 0.5 } as const;
+
+/** The answers of one kind of load, and the share of the time in which neither this client nor the server worked. */
+interface Load extends LoadResult {
+  idle?: number;
+}
 
 /** What one run of one side gave. */
 interface Round {
   requests: number;
   start: number;
-  one?: LoadResult;
-  many?: LoadResult;
+  one?: Load;
+  many?: Load;
   memory?: number;
 }
 
@@ -41,11 +48,11 @@ function mainSession(requests: readonly HttpRequest[]): string {
 const heldUp = (config: HttpConfig): SideName[] => (process.platform === "linux" ? [] : SIDES.filter((s) => copiesProgram(config, config[s])));
 
 /** Reading requests that still get a good answer after the last recorded one: a deleted item does not. */
-async function lasting(requests: readonly HttpRequest[], sent: ReadonlyMap<number, Outgoing>, session: string, server: HttpServer, config: HttpConfig): Promise<Map<number, number>> {
+async function lasting(requests: readonly HttpRequest[], counts: (i: number) => boolean, sent: ReadonlyMap<number, Outgoing>, session: string, server: HttpServer, config: HttpConfig): Promise<Map<number, number>> {
   const out = new Map<number, number>();
   for (const [i, r] of requests.entries()) {
     const again = sent.get(i);
-    if (again === undefined || r.session !== session || !isRead(r)) continue;
+    if (again === undefined || !counts(i) || r.session !== session || !isRead(r)) continue;
     const a = await send(again, { host: server.host, port: server.port, timeoutMs: config.limits.timeoutMs, bodyBytes: config.limits.bodyBytes });
     if (a.failure === undefined && !a.events && a.status < 400) out.set(i, a.status);
   }
@@ -54,8 +61,10 @@ async function lasting(requests: readonly HttpRequest[], sent: ReadonlyMap<numbe
 
 export async function measureServer(config: HttpConfig, o: MeasureInput): Promise<Numbers> {
   const requests = loadRequests(config);
+  // A request that differs still goes out, because later ones may need what it does. Its time counts for nobody.
   const steps = requests.map((request) => ({ request }));
-  const session = mainSession(requests);
+  const counts = (i: number): boolean => o.only?.has(requests[i]!.name) ?? true;
+  const session = mainSession(requests.filter((_, i) => counts(i)));
   const rounds: Pair<Round[]> = { source: [], candidate: [] };
   const notes: string[] = [];
   let reads: Map<number, number> | undefined;
@@ -63,7 +72,7 @@ export async function measureServer(config: HttpConfig, o: MeasureInput): Promis
 
   const underLoad = async (r: Round, server: HttpServer, sent: ReadonlyMap<number, Outgoing>): Promise<void> => {
     const launched = server.ended() !== undefined;
-    reads ??= await lasting(requests, sent, session, server, config);
+    reads ??= await lasting(requests, counts, sent, session, server, config);
     const shots: Shot[] = [...reads].flatMap(([i, status]) => (sent.has(i) ? [shot(sent.get(i)!, server.port, status)] : []));
     const peak = o.meter.watch(server.child.pid!);
     const ask = async (connections: number, ms: number): Promise<LoadResult> => {
@@ -72,10 +81,20 @@ export async function measureServer(config: HttpConfig, o: MeasureInput): Promis
       if (!launched && server.ended() !== undefined) throw new ServerDown(server.side, `${sideWords[server.side]} stopped (${server.ended()}) under load, with up to ${MANY} requests at one time`, server.tail(), server.side === "candidate" ? SHARED : "Start the original yourself and find out why. Without it nothing can be compared.");
       return l;
     };
+    const worked = async (): Promise<{ ms: number; at: number } | undefined> => {
+      const ms = await o.meter.worked(server.child.pid!).catch(() => 0);
+      return ms === 0 ? undefined : { ms, at: performance.now() };
+    };
+    const watched = async (connections: number): Promise<Load> => {
+      const before = await worked();
+      const l = await ask(connections, o.load.window);
+      const after = await worked();
+      return before === undefined || after === undefined ? l : { ...l, idle: 1 - l.busy - (after.ms - before.ms) / (after.at - before.at) };
+    };
     if (shots.length > 0) {
       await ask(MANY, o.load.warmUp);
-      r.one = await ask(1, o.load.window);
-      r.many = await ask(MANY, o.load.window);
+      r.one = await watched(1);
+      r.many = await watched(MANY);
     }
     if (noMemory === undefined) r.memory = await peak().catch((e: Error) => void (noMemory = e.message));
   };
@@ -88,7 +107,7 @@ export async function measureServer(config: HttpConfig, o: MeasureInput): Promis
       const run: SideRun = await runSide({ config, side, steps, beforeEnd: (name, server, sent) => (name === session ? underLoad(r, server, sent) : Promise.resolve()) });
       if (run.down !== undefined) throw run.down.error;
       if (run.crashes.length > 0) throw new Error(`${sideWords[side]} stopped while it was measured: ${run.crashes[0]!.how}`);
-      r.requests = run.answers.reduce((sum, a) => sum + (a?.ms ?? 0), 0);
+      r.requests = run.answers.reduce((sum, a, i) => sum + (counts(i) ? (a?.ms ?? 0) : 0), 0);
       r.start = run.startMs;
       rounds[side].push(r);
     }
@@ -97,11 +116,13 @@ export async function measureServer(config: HttpConfig, o: MeasureInput): Promis
   const both = (f: (r: Round) => number): Pair<ReturnType<typeof series>> => ({ source: series(rounds.source.map(f)), candidate: series(rounds.candidate.map(f)) });
   const metrics: Metric[] = [];
   let failed: Numbers["failed"];
+  /** Numbers of connections with which the original mostly waits. */
+  const waitsOver: number[] = [];
   const unmeasured = new Set<string>();
   if (reads === undefined || reads.size === 0) notes.push("Requests per second were not measured: no recorded reading request (GET) gets a good answer after the last recorded one.");
   else {
     for (const [key, connections, ids] of [["one", 1, ["rate1", "half1", "most1"]], ["many", MANY, ["rate32", "half32", "most32"]]] as const) {
-      const results = (side: SideName): LoadResult[] => rounds[side].flatMap((r) => r[key] ?? []);
+      const results = (side: SideName): Load[] => rounds[side].flatMap((r) => r[key] ?? []);
       const over = connections === 1 ? "1 connection" : `${connections} connections`;
       const bad = SIDES.filter((s) => results(s).some((l) => l.wrong > 0));
       if (bad.length > 0) {
@@ -114,18 +135,27 @@ export async function measureServer(config: HttpConfig, o: MeasureInput): Promis
         continue;
       }
       const bound = (what: keyof typeof BUSY): Bound => ({ sides: SIDES.filter((s) => series(results(s).map((l) => l.busy)).median >= BUSY[what]), true: what === "rate" ? "higher" : "lower" });
-      const add = (id: MetricId, f: (l: LoadResult) => number, what: keyof typeof BUSY): number => metrics.push(metric(id, both((r) => f(r[key]!)), { bound: bound(what) }));
+      const idle = results("source").map((l) => l.idle ?? 0);
+      const waits = series(idle).median > WAITS.share && series(results("source").map((l, i) => l.p50 * idle[i]!)).median > WAITS.ms;
+      if (waits) waitsOver.push(connections);
+      const add = (id: MetricId, f: (l: LoadResult) => number, what: keyof typeof BUSY): void => {
+        const m = metric(id, both((r) => f(r[key]!)), { bound: bound(what) });
+        metrics.push(waits ? waiting(m) : m);
+      };
       add(ids[0], (l) => l.perSecond, "rate");
       add(ids[1], (l) => l.p50, "wait");
       if (SIDES.every((s) => results(s).every((l) => l.p99 !== undefined))) add(ids[2], (l) => l.p99!, "wait");
       const limited = bound("wait").sides;
+      if (waits) notes.push(`Over ${over} the original waits ${Math.round(100 * series(idle).median)} % of the time, for example for a timer, a disk or another service. These numbers show how long it waits and not how fast either program works.`);
       if (limited.length > 0) notes.push(`Over ${over} the load client had little time left, so ${limited.length === 2 ? "both servers" : sideWords[limited[0]!]} can do more than the numbers show.`);
     }
   }
   notes.push(...unmeasured);
   const late = heldUp(config);
   if (late.length > 0) notes.push(`The program of ${late.map((s) => sideWords[s]).join(" and of ")} lies in a folder of "fresh", so every run starts a new copy of it. The system checks a new program first, so the true start time is lower.`);
-  metrics.push(metric("requests", both((r) => r.requests), { fill: String(requests.length) }), metric("start", both((r) => r.start), { bound: { sides: late, true: "lower" } }));
+  const inOrder = metric("requests", both((r) => r.requests), { fill: String(requests.filter((_, i) => counts(i)).length) });
+  // One request after another, as over one connection.
+  metrics.push(waitsOver.includes(1) ? waiting(inOrder) : inOrder, metric("start", both((r) => r.start), { bound: { sides: late, true: "lower" } }));
   if (noMemory !== undefined) notes.push(`Memory was not measured: ${noMemory}`);
   else metrics.push(metric("memory", both((r) => r.memory ?? 0)));
   return { metrics, notes, ...(failed === undefined ? {} : { failed }) };

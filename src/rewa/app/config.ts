@@ -6,8 +6,8 @@
 // into each case's sandbox, so they must hold only real folders and regular,
 // unlinked files (the same rule as Repair Guard snapshots).
 
-import { lstatSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 
 export const APP_SCHEMA = "rewa.app/1";
@@ -37,6 +37,41 @@ export class AppUsageError extends Error {
 
 export const EXAMPLE_CASE = '{"name":"help","args":["--help"],"stdin":""}';
 export const EXAMPLE_CONFIG = `{"schema":"${APP_SCHEMA}","source":{"run":["node","cli.mjs"]},"candidate":{"run":["./port/cli"]},"fresh":[],"cases":"cases.jsonl"}, with one case per line in cases.jsonl: ${EXAMPLE_CASE}`;
+
+/** What stands in the folder of a project -> the words that start a program of it; `#` is the name of the program. The first one that fits counts. */
+const STARTS: readonly (readonly [RegExp, readonly string[]])[] = [
+  [/^package\.json$/, ["node", "#.js"]],
+  [/^(?:pyproject\.toml|setup\.(?:py|cfg)|requirements\.txt)$/, ["python", "#.py"]],
+  [/^composer\.json$/, ["php", "#.php"]],
+  [/^(?:Gemfile|.*\.gemspec)$/, ["ruby", "#.rb"]],
+  [/^(?:pom\.xml|build\.gradle(?:\.kts)?)$/, ["java", "-jar", "#.jar"]],
+  [/\.(?:csproj|fsproj|sln)$/, ["dotnet", "#.dll"]],
+  [/^pubspec\.yaml$/, ["dart", "#.dart"]],
+  [/^(?:go\.mod|Cargo\.toml|CMakeLists\.txt|build\.zig)$/, ["./#"]],
+  [/\.py$/, ["python", "#.py"]],
+  [/\.php$/, ["php", "#.php"]],
+  [/\.rb$/, ["ruby", "#.rb"]],
+];
+
+/** How a program of the project in `dir` starts, for an example; undefined when nothing there tells its language. */
+export function startOf(dir: string, program: "cli" | "server"): string[] | undefined {
+  const files = existsSync(dir) ? readdirSync(dir) : [];
+  const run = STARTS.find(([marker]) => files.some((f) => marker.test(f)))?.[1];
+  if (run === undefined) return undefined;
+  if (program === "cli" && run[0] === "node") {
+    try {
+      const { bin } = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { bin?: unknown };
+      const [first] = typeof bin === "object" && bin !== null ? (Object.values(bin) as unknown[]) : [bin];
+      if (typeof first === "string") return ["node", first.replace(/^\.\//, "")];
+    } catch {
+      // The usual name will do.
+    }
+  }
+  return run.map((w) => w.replace("#", program));
+}
+
+/** The example with a start command that fits the project in `dir`. */
+export const exampleConfig = (dir: string): string => EXAMPLE_CONFIG.replace('["node","cli.mjs"]', () => JSON.stringify(startOf(dir, "cli") ?? ["node", "cli.mjs"]));
 
 const argv = z.array(z.string().min(1)).min(1).max(64);
 const configShape = z
@@ -135,7 +170,7 @@ export function loadAppConfig(path: string): AppConfig {
   const parsed = configShape.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `/${i.path.join("/")}: ${i.message}`).join("; ");
-    throw new AppUsageError(`${file} is not a ${APP_SCHEMA} configuration: ${issues}. A complete one: ${EXAMPLE_CONFIG}`);
+    throw new AppUsageError(`${file} is not a ${APP_SCHEMA} configuration: ${issues}. A complete one: ${exampleConfig(dir)}`);
   }
   const c = parsed.data;
   const fresh: string[] = [];
@@ -175,27 +210,37 @@ export function loadAppConfig(path: string): AppConfig {
   };
 }
 
-/** Reads the JSONL cases file: one `{name, args, stdin?}` object per non-blank line. */
+/** Wrong lines that are named in one message. */
+const MOST_WRONG = 20;
+
+/** Reads the JSONL cases file: one `{name, args, stdin?}` object per non-blank line. All wrong lines are named at once. */
 export function loadCases(config: AppConfig): AppCase[] {
   const text = readFileSync(config.casesFile, "utf8");
   const out: AppCase[] = [];
   const names = new Set<string>();
+  const wrong: string[] = [];
   for (const [i, line] of text.split(/\r?\n/).entries()) {
     if (line.trim() === "") continue;
     let raw: unknown;
     try {
       raw = JSON.parse(line);
     } catch {
-      throw new AppUsageError(`cases line ${i + 1} is not JSON`);
+      wrong.push(`cases line ${i + 1} is not JSON`);
+      continue;
     }
     const r = caseShape.safeParse(raw);
-    if (!r.success) throw new AppUsageError(`cases line ${i + 1}: ${r.error.issues.map((x) => `/${x.path.join("/")}: ${x.message}`).join("; ")}. A complete line: ${EXAMPLE_CASE}`);
+    if (!r.success) {
+      const given = (raw as { name?: unknown } | null)?.name;
+      wrong.push(`cases line ${i + 1}: ${r.error.issues.map((x) => `/${x.path.join("/")}${x.path[0] === "name" && typeof given === "string" ? ` ${JSON.stringify(given.slice(0, 80))}` : ""}: ${x.message}`).join("; ")}`);
+      continue;
+    }
     const key = r.data.name.toLowerCase();
-    if (names.has(key)) throw new AppUsageError(`cases line ${i + 1}: case name ${r.data.name} is used twice (names are compared without case)`);
+    if (names.has(key)) wrong.push(`cases line ${i + 1}: case name ${r.data.name} is used twice (names are compared without case)`);
     names.add(key);
     out.push(r.data);
     if (out.length > MAX_CASES) throw new AppUsageError(`the cases file holds more than ${MAX_CASES} cases`);
   }
+  if (wrong.length > 0) throw new AppUsageError(`${wrong.slice(0, MOST_WRONG).join("\n")}${wrong.length > MOST_WRONG ? `\nand ${wrong.length - MOST_WRONG} more lines` : ""}\nA complete line: ${EXAMPLE_CASE}`);
   if (out.length === 0) throw new AppUsageError("the cases file holds no cases");
   return out;
 }

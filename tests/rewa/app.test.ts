@@ -9,11 +9,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { AppUsageError, loadAppConfig } from "../../src/rewa/app/config.js";
+import { REWA } from "../../src/product.js";
+import { AppUsageError, exampleConfig, loadAppConfig, loadCases } from "../../src/rewa/app/config.js";
 import { recordApp } from "../../src/rewa/app/record.js";
 import { verifyAppReceipt } from "../../src/rewa/app/receipt.js";
 import { replayApp } from "../../src/rewa/app/replay.js";
-import { findGo, requireToolchain } from "../helpers/toolchains.js";
+import type { CommandSpec } from "../../src/toolkit-cli/command.js";
+import { appDriftCommand, appRecordCommand, appReplayCommand } from "../../src/toolkit-cli/commands/app.js";
+import { run as runCli } from "../../src/toolkit-cli.js";
+import { findGo, findPython, requireToolchain } from "../helpers/toolchains.js";
 
 const ROOT = join(__dirname, "..", "..");
 const FIXTURE = join(ROOT, "tests", "fixtures", "app", "mv");
@@ -40,6 +44,13 @@ function project(config: Record<string, unknown>): string {
 }
 
 const replay = (configPath: string) => replayApp({ configPath, runsDir: runs, runId: "r" + ++n });
+
+/** One command with what it prints. */
+async function cliOf(command: CommandSpec, argv: string[]): Promise<{ code: number; out: string }> {
+  let out = "";
+  const code = await runCli([...command.name.split(" "), ...argv], { out: (t) => (out += t), err: () => undefined }, REWA, () => "0", { commands: [command], context: { cwd: work } });
+  return { code, out };
+}
 
 describe("app record and replay (Node mv tool)", () => {
   it("fails a copy-instead-of-move port with a witness naming the file only the source removed", async () => {
@@ -170,6 +181,52 @@ if (what === "byte") process.stderr.write(Buffer.from([${byte}, 65]));
     expect(await replay(config)).toMatchObject({ decision: "passed", traced: ["bad"] });
     writeFileSync(join(dir, "plain.mjs"), "console.log('Error: unsupported source ' + process.argv[2]);\nprocess.exitCode = 1;\n");
     expect((await replay(config)).decision).toBe("failed");
+  });
+
+  it("warns when a port in another language prints frames of the original's runtime", async () => {
+    const config = project({ source: { run: ["node", "fails.mjs"] }, candidate: { run: [findPython(), "fake.py"] }, fresh: [], cases: "fails.jsonl", normalize: ["crlf"] });
+    const dir = join(config, "..");
+    writeFileSync(join(dir, "fails.mjs"), "console.log(new Error('bad'));\n");
+    writeFileSync(join(dir, "fails.jsonl"), '{"name":"bad","args":[]}\n');
+    writeFileSync(join(dir, "fake.py"), "print('Error: bad')\nprint('    at Module._compile (node:internal/modules/cjs/loader:1781:14)')\n");
+    const fake = await cliOf(appReplayCommand, ["--config", config, "--runs-dir", runs]);
+    expect(fake).toEqual({ code: 0, out: expect.stringContaining("Warning: the port prints a line of the original's runtime in bad: at Module._compile (node:internal/modules/cjs/loader:1781:14)\nRemove such lines from the port. No user needs an imitated stack trace, and REWA does not compare them.\n") });
+    writeFileSync(join(dir, "fake.py"), "print('Error: bad')\n");
+    expect((await cliOf(appReplayCommand, ["--config", config, "--runs-dir", runs])).out).not.toContain("Warning");
+  });
+
+  it("shows the last lines of the compiler when the port does not build, and accepts --approve", async () => {
+    const config = project({ candidate: { build: ["node", "build.mjs"], run: ["node", "good-move.mjs"] } });
+    writeFileSync(join(config, "..", "build.mjs"), "for (let i = 0; i < 50; i++) console.error('note ' + i);\nconsole.error('error[E0308]: mismatched types\\n --> src/main.rs:3:5');\nprocess.exit(101);\n");
+    const r = await cliOf(appReplayCommand, ["--config", config, "--runs-dir", runs, "--approve"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/^REWA app replay {3}FAILED .*\nthe candidate build failed \(exit 101\)\n {2}note 44\n[^]* {2}error\[E0308\]: mismatched types\n {3}--> src\/main\.rs:3:5\n/);
+    expect((await cliOf(appRecordCommand, ["--config", config, "--approve"])).code).toBe(0);
+    expect((await cliOf(appDriftCommand, ["--config", config, "--approve"])).out).toContain("error[E0308]");
+  });
+
+  it("names all wrong cases at once", () => {
+    const config = project({ candidate: { run: ["node", "good-move.mjs"] } });
+    writeFileSync(join(config, "..", "cases.jsonl"), ['{"name":"arg -f","args":[]}', '{"name":"a","args":[]}', '{"name":"A","args":[]}', "{", '{"name":"b"}'].join("\n"));
+    expect(() => loadCases(loadAppConfig(config))).toThrow(`cases line 1: /name "arg -f": letters, digits, '.', '_' or '-', at most 64, starting with a letter or digit
+cases line 3: case name A is used twice (names are compared without case)
+cases line 4 is not JSON
+cases line 5: /args: Required
+A complete line: {"name":"help","args":["--help"],"stdin":""}`);
+  });
+
+  it("starts its example in the language of the project", () => {
+    const run = (files: Record<string, string>): unknown => {
+      const dir = mkdtempSync(join(work, "example-"));
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+      return (JSON.parse(exampleConfig(dir).split(", with one case")[0]!) as { source: { run: unknown } }).source.run;
+    };
+    expect(run({ "pyproject.toml": "", "benchmark.py": "" })).toEqual(["python", "cli.py"]);
+    expect(run({ "package.json": '{"bin":{"semver":"./bin/semver.js"}}' })).toEqual(["node", "bin/semver.js"]);
+    expect(run({ "package.json": "{}" })).toEqual(["node", "cli.js"]);
+    expect(run({ "go.mod": "" })).toEqual(["./cli"]);
+    expect(run({ "tool.rb": "" })).toEqual(["ruby", "cli.rb"]);
+    expect(run({})).toEqual(["node", "cli.mjs"]);
   });
 
   it("rejects fresh folders and cases outside the configuration folder", () => {

@@ -2,6 +2,7 @@
 // the line end that Go's http.Error adds, and never a control sign of a server.
 import { describe, expect, it } from "vitest";
 import { Links, type Moment } from "../../src/rewa/http/changing.js";
+import type { HttpCheckResult } from "../../src/rewa/http/check.js";
 import { compareAnswer } from "../../src/rewa/http/compare.js";
 import type { HttpRequest } from "../../src/rewa/http/config.js";
 import { checkText } from "../../src/rewa/http/report.js";
@@ -18,9 +19,9 @@ function groups(original: string, port: string, type = "text/plain", names = ["r
   return groupDifferences(results, names.map((name) => ({ request: request(name) })));
 }
 
-const text = (differences: Group[]): string =>
+const text = (differences: Group[], more: Partial<HttpCheckResult> = {}): string =>
   checkText(
-    { schema: "rewa.http-check/1", decision: "failed", exitCode: 1, config: "rewa.http.json", recorded: "", runDir: "", reportFile: "", differences, notCompared: [], changing: [], ignore, hints: [], counts: { requests: 1, compared: 1, differing: 1, differingFiles: 0, extra: 0, differingExtra: 0, leftOut: 0 }, extra: 0, seed: 1, ms: 1_000 },
+    { ...more, schema: "rewa.http-check/1", decision: "failed", exitCode: 1, config: "rewa.http.json", recorded: "", runDir: "", reportFile: "", differences, notCompared: [], changing: more.changing ?? [], ignore, hints: [], counts: { requests: 1, compared: 1, differing: 1, differingFiles: 0, extra: 0, differingExtra: 0, leftOut: 0 }, extra: 0, seed: 1, ms: 1_000 },
     { cwd: ".", paint: (_, t) => t, saved: false },
   );
 /** The line about the values. */
@@ -43,6 +44,18 @@ describe("a difference that no eye sees is spelled out", () => {
 });
 
 describe("the text", () => {
+  it("says where traces were left out, that a port imitates one, and how each variant did", () => {
+    const shown = text(groups("a", "b"), {
+      changing: [{ part: "body", place: "", kind: "a stack trace of the original", requests: ["list", "form", "read", "more"] }],
+      borrowed: { request: "list", line: "at Module._compile (node:internal/modules/cjs/loader:1781:14)" },
+      variants: [{ name: "read-only", how: "--read-only", requests: 6, matching: 5 }, { name: "slow", how: "DELAY=9", requests: 1, matching: 1 }],
+    });
+    expect(shown).toContain("! Stack traces were left out in list, form, read and 1 more: each language writes its own.\n");
+    expect(shown).toContain("! The port sends a line of the original's runtime in list: at Module._compile (node:internal/modules/cjs/loader:1781:14)\n  Remove such lines from the port: no client needs an imitated stack trace.\n");
+    expect(shown).toContain("Both servers were also started in these ways:\n    read-only   --read-only   5 of 6 requests match\n    slow        DELAY=9   1 request matches\n");
+    expect(shown).not.toContain("compared by kind");
+  });
+
   it("lets no control sign of a server through", () => {
     const shown = text(groups("a\u001b[2Jb\u0007", "a\u001b]0;title\u0007c"));
     expect(shown).toContain("original a\\u001b[2Jb\\u0007, port a\\u001b]0;title\\u0007c");

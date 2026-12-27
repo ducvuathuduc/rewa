@@ -11,6 +11,7 @@ import { REWA } from "../../src/product.js";
 import { type LoadResult, load, shot } from "../../src/rewa/measure/load.js";
 import { type MeasureResult, measure } from "../../src/rewa/measure/measure.js";
 import { memoryMeter } from "../../src/rewa/measure/memory.js";
+import { measureMarkdown, measureText } from "../../src/rewa/measure/report.js";
 import { removeTemp } from "../../src/temp.js";
 import { measureCommand } from "../../src/toolkit-cli/commands/measure.js";
 import { run } from "../../src/toolkit-cli.js";
@@ -56,6 +57,10 @@ describe("memory", () => {
     const peak = meter.watch(child.pid!);
     await new Promise((up) => child.stdout!.once("data", up));
     expect(await peak()).toBeGreaterThan(150e6);
+    const before = await meter.worked(child.pid!);
+    expect(before).toBeGreaterThan(0);
+    await new Promise((later) => setTimeout(later, 400));
+    expect((await meter.worked(child.pid!)) - before).toBeLessThan(200);
     child.kill();
     await expect(meter.run(node("setInterval(()=>0,1000)", "", 700))).rejects.toThrow("did not end in time");
   });
@@ -131,6 +136,34 @@ describe("a program that runs and ends", () => {
     expect(r).toMatchObject({ decision: "failed", exitCode: 1, metrics: [], reason: "The port does not pass its check, so it was not measured. 2 of 2 cases differ, the first one is args.", next: "Run rewa app replay --config rewa.app.json and do what it says. Then measure again." });
   });
 
+  it("is measured with the cases that match when a few differ, and says so", async () => {
+    // "b" is the slow case, and the port answers it at once and wrongly: its time must not count.
+    const program = (slow: number, wrong: string) => `const w = process.argv[2]; const end = performance.now() + (w === "b" ? ${slow} : 100); while (performance.now() < end); console.log(w === "b" ? "${wrong}" : w);`;
+    put("part/old.mjs", program(3_000, "b"));
+    put("part/new.mjs", program(0, "B"));
+    put("part/cases.jsonl", ["a", "b", "c"].map((n) => `${JSON.stringify({ name: n, args: [n] })}\n`).join(""));
+    const file = put("part/rewa.app.json", { schema: "rewa.app/1", source: { run: ["node", "old.mjs"] }, candidate: { run: ["node", "new.mjs"] }, fresh: [], cases: "cases.jsonl" });
+    const r = await measure(file, { runs: 5 });
+    expect(r).toMatchObject({ decision: "measured", exitCode: 1, check: { decision: "failed" }, part: { reason: "1 of 3 cases differs, the first one is b.", measured: 2, of: 3 } });
+    const time = r.metrics.find((m) => m.id === "time")!;
+    expect(time.name).toBe("Time, 2 cases");
+    expect(time.original.median).toBeLessThan(1_500);
+    const text = measureText(r, { paint: (_, t) => t, saved: false });
+    expect(text).toMatch(/^! Measured in part: /);
+    expect(text).toContain("The port does not pass its check: 1 of 3 cases differs, the first one is b. Only 2 of 3 cases were\nmeasured, the ones that match.");
+    expect(text).toContain("Next: run rewa app replay --config rewa.app.json and do what it says. Then measure again.");
+    expect(measureMarkdown(r)).not.toContain("The port passed");
+  });
+
+  it("shows the last lines of a build that failed", async () => {
+    config("quick.mjs");
+    put("app/build.mjs", 'console.error("main.go:3:1: syntax error"); process.exit(2)');
+    const file = put("app/rewa.app.build.json", { schema: "rewa.app/1", source: { run: ["node", "slow.mjs"] }, candidate: { build: ["node", "build.mjs"], run: ["node", "quick.mjs"] }, fresh: [], cases: "cases.jsonl" });
+    const r = await measure(file, { runs: 5 });
+    expect(r).toMatchObject({ decision: "failed", exitCode: 1, log: ["main.go:3:1: syntax error"] });
+    expect(measureText(r, { paint: (_, t) => t, saved: false })).toContain("    main.go:3:1: syntax error\n");
+  });
+
   it("names mistakes on the command line", async () => {
     const cli = async (argv: string[], cwd = work): Promise<[number, string]> => {
       let err = "";
@@ -142,21 +175,24 @@ describe("a program that runs and ends", () => {
   });
 });
 
-/** A server whose answer needs `waitMs`; above `most` requests at one time it does what `then` says. */
-const SERVER = (waitMs: number, most = 1e9, then = "") => `import { createServer } from "node:http";
+/** A server that waits `waitMs` for each answer and then works `workMs`; above `most` requests at one time it does what `then` says. */
+const SERVER = (waitMs: number, workMs = 0, most = 1e9, then = "") => `import { createServer } from "node:http";
 let now = 0;
 createServer((q, s) => {
   s.on("close", () => now--);
   if (++now > ${most}) { ${then} }
-  const answer = () => s.writeHead(200, { "content-type": "text/plain" }).end("hello");
+  const answer = () => {
+    for (const end = performance.now() + ${workMs}; performance.now() < end; );
+    s.writeHead(200, { "content-type": "text/plain" }).end("hello");
+  };
   if (${waitMs} === 0) setImmediate(answer);
   else setTimeout(answer, ${waitMs});
 }).listen(process.env.PORT, "127.0.0.1");
 `;
 
 describe("a server", () => {
-  const measured = (name: string, port: string): Promise<MeasureResult> => {
-    put(`${name}/server.mjs`, SERVER(80));
+  const measured = (name: string, port: string, original = SERVER(0, 15)): Promise<MeasureResult> => {
+    put(`${name}/server.mjs`, original);
     put(`${name}/port.mjs`, port);
     put(`${name}/requests.jsonl`, '{"name":"hello","path":"/hello"}\n{"name":"send","method":"POST","path":"/hello","json":{"a":1}}\n');
     const side = (file: string) => ({ run: ["node", file], env: { PORT: "{port}" } });
@@ -171,17 +207,42 @@ describe("a server", () => {
     expect(said(r)).toMatchObject({ requests: "better", rate1: "better", half1: "better" });
     // With 32 connections at one time a small computer is the limit for both sides.
     expect(["better", "same"]).toContain(said(r).rate32);
-    expect(r.metrics.find((m) => m.id === "rate1")!.original.median).toBeLessThan(15);
+    expect(r.metrics.find((m) => m.id === "rate1")!.original.median).toBeLessThan(80);
+  });
+
+  it("does not call a port faster by the time in which the original only waits", async () => {
+    // Alone, a request waits for a timer. With 32 at one time the timers run side by side, and the work is what counts.
+    const r = await measured("waits", SERVER(0), SERVER(25, 4));
+    expect(said(r)).toMatchObject({ rate1: "same", half1: "same", requests: "same", rate32: "better" });
+    expect(r.metrics.find((m) => m.id === "rate1")!.said).toBe("mostly waiting");
+    expect(r.notes.join("\n")).toMatch(/^Over 1 connection the original waits \d\d % of the time, for example for a timer, a disk or another service\./);
+    expect(measureText(r, { paint: (_, t) => t, saved: false })).toMatch(/^✓ Measured: \S+x more requests per second/);
+  });
+
+  it("leaves out the requests that differ", async () => {
+    const server = (slow: number, wrong: string) => `import { createServer } from "node:http";
+createServer((q, s) => setTimeout(() => s.writeHead(200, { "content-type": "text/plain" }).end(q.url === "/slow" ? "${wrong}" : "hello"), q.url === "/slow" ? ${slow} : 0)).listen(process.env.PORT, "127.0.0.1");`;
+    put("some/server.mjs", server(400, "slow"));
+    put("some/port.mjs", server(0, "SLOW"));
+    put("some/requests.jsonl", '{"name":"a","path":"/a"}\n{"name":"slow","path":"/slow"}\n{"name":"b","path":"/b"}\n');
+    const side = (file: string) => ({ run: ["node", file], env: { PORT: "{port}" } });
+    const r = await measure(put("some/rewa.http.json", { schema: "rewa.http/1", source: side("server.mjs"), candidate: side("port.mjs"), fresh: [], requests: "requests.jsonl" }), { runs: 5, load: { warmUp: 100, window: 300 } });
+    expect(r).toMatchObject({ decision: "measured", exitCode: 1, part: { measured: 2, of: 3 } });
+    const all = r.metrics.find((m) => m.id === "requests")!;
+    expect(all.name).toBe("Time, 2 requests in order");
+    expect(all.original.median).toBeLessThan(300);
+    // The slow request is not among those of the load either: with it, one connection gets seven answers in a second.
+    expect(r.metrics.find((m) => m.id === "rate1")!.original.median).toBeGreaterThan(15);
   });
 
   it("fails a port that is right one by one and wrong under load", async () => {
-    const r = await measured("busy", SERVER(0, 8, "return s.writeHead(500).end()"));
+    const r = await measured("busy", SERVER(0, 0, 8, "return s.writeHead(500).end()"));
     expect(r).toMatchObject({ decision: "failed", exitCode: 1 });
     expect(r.reason).toMatch(/^The port is right when requests come one by one\. Under load \d+ answers over 32 connections were wrong \(status 500 instead of 200\), and none of the original\.$/);
   });
 
   it("shows the last lines of a port that stops under load", async () => {
-    const r = await measured("crash", SERVER(0, 8, 'console.error("two at one time"); process.exit(7);'));
+    const r = await measured("crash", SERVER(0, 0, 8, 'console.error("two at one time"); process.exit(7);'));
     expect(r).toMatchObject({ decision: "failed", exitCode: 1, reason: "The port stopped (exit code 7) under load, with up to 32 requests at one time." });
     expect(r.log).toContain("two at one time");
   });

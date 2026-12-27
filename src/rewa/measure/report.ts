@@ -6,7 +6,7 @@ import { type Paint, nextLines, wrap } from "../http/report.js";
 import type { SideName } from "../http/config.js";
 import { MOST_BUSY } from "./calm.js";
 import type { MeasureResult } from "./measure.js";
-import type { Metric, MetricId } from "./metric.js";
+import { type Metric, type MetricId, isWaiting } from "./metric.js";
 import type { Shipment } from "./ship.js";
 import { value, withSpread } from "./stats.js";
 
@@ -26,16 +26,17 @@ const share = (r: MeasureResult): string => `Other programs used ${Math.round(10
 function headline(r: MeasureResult): string {
   const find = (id: MetricId): Metric | undefined => r.metrics.find((m) => m.id === id);
   const of = (m: Metric | undefined, clear: (said: string) => string, unclear?: string): string[] => (m === undefined || (m.port === "same" && unclear === undefined) ? [] : [m.port === "same" ? unclear! : clear(m.said)]);
-  const rate = [find("rate32"), find("rate1")].filter((m) => m !== undefined);
+  const works = (m: Metric | undefined): m is Metric => m !== undefined && !isWaiting(m);
+  const rate = [find("rate32"), find("rate1")].filter(works);
   const speed = isBusy(r)
     ? []
     : rate.length > 0
       ? of(rate.find((m) => m.port !== "same") ?? rate[0], (said) => `${said} requests per second`, "no clear difference in requests per second")
-      : of(find("time") ?? find("requests"), (said) => said, "no clear difference in time");
+      : of([find("time"), find("requests")].find(works), (said) => said, "no clear difference in time");
   return [...speed, ...of(find("start"), (said) => `starts ${said}`), ...of(find("memory"), (said) => `${said} memory`, "no clear difference in memory"), ...of(find("size"), (said) => `${said} to ship`)].join(", ");
 }
 
-const shipped = (who: string, s: Shipment | undefined): string => `${who}: ${(s?.parts ?? []).map((p) => `${p.what} ${value(p.bytes, "bytes")}`).join(", ")}${s?.missing === undefined ? "" : `; ${s.missing} not counted`}.`;
+const shipped = (who: string, s: Shipment | undefined): string => `${who}: ${(s?.parts ?? []).map((p) => `${p.what} ${value(p.bytes, "bytes")}${p.from === undefined || p.from === "" ? "" : ` (${p.from})`}`).join(", ")}${s?.missing === undefined ? "" : `; ${s.missing} not counted`}.`;
 
 /** What a reader needs to judge the numbers, one sentence each. */
 function facts(r: MeasureResult): string[] {
@@ -47,6 +48,14 @@ function facts(r: MeasureResult): string[] {
     `Computer: ${c.processor}, ${c.threads} threads, ${Math.round(c.memory / 2 ** 30)} GB memory, ${c.system}.${isBusy(r) ? "" : ` ${share(r)}.`}`,
     `To ship. ${shipped("Original", r.shipped.original)} ${shipped("Port", r.shipped.port)}`,
   ];
+}
+
+/** What a port that does not pass its check was measured with. */
+function inPart(r: MeasureResult): string[] {
+  if (r.part === undefined) return [];
+  const { reason, measured, of } = r.part;
+  const what = r.kind === "server" ? "requests" : "cases";
+  return [`The port does not pass its check: ${reason[0]!.toLowerCase()}${reason.slice(1)} ${measured === of ? `The ${of} recorded ${what} match, and they were measured.` : `Only ${measured} of ${of} ${what} were measured, the ones that match.`}`];
 }
 
 /** Why a result says nothing about speed, and what to do. */
@@ -67,13 +76,14 @@ export function measureText(r: MeasureResult, { paint, saved }: { paint: Paint; 
     return `  ${x[0]!.padEnd(width[0]!)}   ${x[1]!.padEnd(width[1]!)}   ${m === undefined ? x[2]! : x[2]!.padEnd(width[2]!)}${m === undefined ? "" : `   ${said}`}`;
   };
   const out = [
-    `${isBusy(r) ? paint("warn", `! Measured in part: ${headline(r)}`) : paint("good", `✓ Measured: ${headline(r)}`)}   ${seconds}`,
+    `${isBusy(r) || r.part !== undefined ? paint("warn", `! Measured in part: ${headline(r)}`) : paint("good", `✓ Measured: ${headline(r)}`)}   ${seconds}`,
     "",
-    ...disturbance(r).flatMap((d) => [...wrap(d), ""]),
+    ...[...inPart(r), ...disturbance(r)].flatMap((d) => [...wrap(d), ""]),
     ...rows.map(line),
     "",
     ...facts(r).flatMap((f) => wrap(f)),
     ...(r.notes.length === 0 ? [] : ["", ...r.notes.flatMap((n) => wrap(`! ${n}`))].map((n) => n.replace(/^!/, paint("warn", "!")))),
+    ...(r.next === undefined ? [] : ["", ...nextLines(r.next)]),
     ...(saved ? ["", paint("dim", `For a pull request: ${LAST_MARKDOWN}   Everything: ${LAST_JSON}`)] : []),
   ];
   return `${out.join("\n")}\n`;
@@ -90,7 +100,7 @@ export function measureMarkdown(r: MeasureResult): string {
     "|---|---|---|---|",
     ...r.metrics.map((m) => `| ${connections(m)} | ${safe(cell(m, "source"))} | ${safe(cell(m, "candidate"))} | ${m.port === "same" ? m.said : `**${m.said}**`} |`),
     "",
-    ...[...disturbance(r), ...facts(r), ...r.notes].map((n) => `- ${n}`),
-    `- The port passed \`${r.check.command}\` right before. REWA ${r.rewa}, ${r.createdAt.slice(0, 10)}.`,
+    ...[...inPart(r), ...disturbance(r), ...facts(r), ...r.notes].map((n) => `- ${n}`),
+    `- ${r.part === undefined ? `The port passed \`${r.check.command}\` right before.` : `Checked with \`${r.check.command}\` right before.`} REWA ${r.rewa}, ${r.createdAt.slice(0, 10)}.`,
   ].join("\n")}\n`;
 }

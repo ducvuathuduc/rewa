@@ -9,7 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { redact } from "../../redact.js";
 import type { Style } from "../../ui.js";
 import type { HttpCheckResult } from "./check.js";
-import { nearTexts } from "./compare.js";
+import { TRACE, nearTexts } from "./compare.js";
 import type { HttpRequest } from "./config.js";
 import type { HttpVerifyResult } from "./receipt.js";
 import { type HttpRecordOutcome, defaultHttpRecordDir, plural } from "./record.js";
@@ -129,6 +129,8 @@ function sameIn(names: readonly string[]): string {
   return n === 0 ? plural(names.length, "more request") : andMore(names, n);
 }
 
+const isTrace = (c: { kind: string }): boolean => c.kind === TRACE;
+
 /** `body /user/id` */
 const placeText = (g: { part: string; place: string }): string => oneLine(`${g.part}${g.place === "" ? "" : ` ${g.place}`}`);
 
@@ -152,6 +154,12 @@ function places(list: readonly ChangingGroup[], max = PLACES): string[] {
   const rows = list.slice(0, max).map((c) => [placeText(c), cut(oneLine(c.kind), 80), andMore(c.requests)] as const);
   const width = (i: 0 | 1): number => Math.min(50, Math.max(...rows.map((r) => r[i].length)));
   return [...rows.map(([a, b, c]) => `    ${a.padEnd(width(0))}   ${b.padEnd(width(1))}   ${c}`), ...(list.length > max ? [`    and ${list.length - max} more`] : [])];
+}
+
+/** Each way in which the servers were started, with its own result. */
+function variantLines(variants: NonNullable<HttpCheckResult["variants"]>): string[] {
+  const width = Math.max(...variants.map((v) => v.name.length));
+  return ["Both servers were also started in these ways:", ...variants.map((v) => `    ${v.name.padEnd(width)}   ${cut(v.how, 80)}   ${v.matching === v.requests ? plural(v.requests, "request") : `${v.matching} of ${plural(v.requests, "request")}`} ${v.matching === 1 ? "matches" : "match"}`)];
 }
 
 /** What the configuration takes out of the comparison: never without a word. */
@@ -199,8 +207,12 @@ export function checkText(r: HttpCheckResult, f: ReportFacts): string {
   const more = r.differences.slice(SHOWN);
   if (more.length > 0) out.push("", `  and ${more.length} more, not shown:`, ...indent(named(more)));
 
+  if (r.variants !== undefined && r.counts.compared > 0) out.push("", ...variantLines(r.variants));
   const notes = [...leftOut(r)];
   if (r.decision === "failed" && r.counts.extra === 0 && r.extra > 0 && r.differences.length > 0) notes.push(`! The ${plural(r.extra, "extra request")} ${r.extra === 1 ? "was" : "were"} not sent: the recorded ones come first.`);
+  const traced = [...new Set(r.changing.filter(isTrace).flatMap((c) => c.requests))];
+  if (traced.length > 0) notes.push(`! Stack traces were left out in ${andMore(traced)}: each language writes its own.`);
+  if (r.borrowed !== undefined) notes.push(`! The port sends a line of the original's runtime in ${r.borrowed.request}: ${oneLine(r.borrowed.line)}`, "  Remove such lines from the port: no client needs an imitated stack trace.");
   if (r.counts.leftOut > 0) notes.push(`! ${plural(r.counts.leftOut, "extra request")} did not count: the original itself has no steady answer to ${r.counts.leftOut === 1 ? "it" : "them"}.`);
   if (r.calls !== undefined && r.counts.extra > 0) notes.push("! The calls to other services were compared for the recorded requests only.");
   // The reason of an incomplete check names the first one already.
@@ -210,8 +222,9 @@ export function checkText(r: HttpCheckResult, f: ReportFacts): string {
   if (r.decision === "passed") notes.push(...r.hints.map((h) => `! ${h}`));
   if (notes.length > 0) out.push("", ...notes.map((n) => n.replace(/^!/, paint("warn", "!"))));
 
-  if (r.changing.length > 0 && r.decision === "passed") out.push("", "Compared by kind and not by value, because the original changes them too:", ...places(r.changing));
-  else if (r.changing.length > 0 && r.differences.length > 0) out.push("", `${plural(r.changing.length, "place")} ${r.changing.length === 1 ? "was" : "were"} compared by kind and not by value, because the original changes ${r.changing.length === 1 ? "it" : "them"} too.`);
+  const changing = r.changing.filter((c) => !isTrace(c));
+  if (changing.length > 0 && r.decision === "passed") out.push("", "Compared by kind and not by value, because the original changes them too:", ...places(changing));
+  else if (changing.length > 0 && r.differences.length > 0) out.push("", `${plural(changing.length, "place")} ${changing.length === 1 ? "was" : "were"} compared by kind and not by value, because the original changes ${changing.length === 1 ? "it" : "them"} too.`);
   if (r.decision === "passed") out.push("", `${r.counts.extra === 0 ? "The requests of the file only" : "These requests only"}: this is strong evidence, not a proof.`);
 
   const next = nextStep(r);

@@ -20,6 +20,19 @@
       "description": "Folders and files that REWA copies for each run. A server starts in the folder that holds the copies, and what it writes there is compared after the last request."
     },
     "reset": { "$ref": "#/$defs/argv", "description": "Command that puts the test data back before each run, for data in a database server. It runs in the folder of this file and gets the env of the side that runs next." },
+    "outgoing": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[\\w-]{1,64}$" },
+      "additionalProperties": { "type": "string", "pattern": "^https?://[^\\s?#]+$" },
+      "description": "Other services that both servers ask, by name, such as {\"prices\": \"http://127.0.0.1:5000\"}. Write {outgoing:prices} where a server reads that address. The real service is asked once, and what each server sends to it is compared."
+    },
+    "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Headers of every request that does not name them itself, such as the key of an API." },
+    "variants": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/variant" },
+      "description": "Other ways to start both servers, such as {\"name\": \"read-only\", \"args\": [\"--read-only\"]}. Each one gets its requests with fresh data, and the result names it."
+    },
     "requests": { "type": "string", "minLength": 1, "description": "JSONL file: one request object per line, such as {\"name\", \"method\", \"path\", \"headers\", \"json\" | \"text\" | \"base64\", \"save\", \"restart\", \"session\"}. Only path is required." },
     "ignore": {
       "type": "object",
@@ -48,18 +61,30 @@
     "argv": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "type": "string", "minLength": 1 } },
     "names": { "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1, "maxLength": 200 } },
     "ready": { "type": "string", "pattern": "^(?:/|http://)" },
+    "env": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$" },
+      "additionalProperties": { "type": "string", "maxLength": 32768 }
+    },
+    "variant": {
+      "type": "object",
+      "required": ["name"],
+      "anyOf": [{ "required": ["args"] }, { "required": ["env"] }],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^\\w[\\w .=-]{0,59}$", "description": "Stands in front of its requests in the result: \"read-only: create\"." },
+        "args": { "type": "array", "maxItems": 64, "items": { "type": "string" }, "description": "Arguments behind the run command of both sides." },
+        "env": { "$ref": "#/$defs/env", "description": "Variables of both servers, added to those of each side." },
+        "requests": { "type": "string", "minLength": 1, "description": "JSONL file with its requests. Default: the requests of this configuration." }
+      }
+    },
     "side": {
       "type": "object",
       "required": ["run"],
       "additionalProperties": false,
       "properties": {
         "run": { "$ref": "#/$defs/argv", "description": "The command that starts the server. {port} becomes the port that REWA picked. Words that name files of this folder become absolute paths." },
-        "env": {
-          "type": "object",
-          "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$" },
-          "additionalProperties": { "type": "string", "maxLength": 32768 },
-          "description": "Variables of the server, such as {\"PORT\": \"{port}\"}."
-        },
+        "env": { "$ref": "#/$defs/env", "description": "Variables of the server, such as {\"PORT\": \"{port}\"}." },
         "build": { "$ref": "#/$defs/argv", "description": "Build command, run once in this folder before the first request." },
         "cwd": { "type": "string", "minLength": 1, "description": "Folder inside one of the fresh folders where the server starts. Default: the folder that holds the copies." },
         "ready": { "$ref": "#/$defs/ready", "description": "Path that REWA asks until this server answers." },

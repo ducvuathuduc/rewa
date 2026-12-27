@@ -18,6 +18,8 @@ export interface MeasureInput {
   /** Waits for a moment in which other programs leave room. */
   calm: Calm;
   log: (line: string) => void;
+  /** Names of the cases or requests that count, when the others differ from the original. */
+  only?: ReadonlySet<string>;
 }
 
 export interface Numbers {
@@ -73,6 +75,11 @@ const NOT_CLEAR = { port: "same", factor: 1, said: "not clear" } as const;
 
 /** A time or a rate that was read while other programs used the processors says nothing about either side. */
 export const disturbed = (m: Metric): Metric => (["time", "rate"].includes(KINDS[m.id][2]) ? { ...m, ...NOT_CLEAR } : m);
+
+/** The original waits for most of such a request: for a timer, a disk or another service. That is no measure of how fast either program works. */
+export const waiting = (m: Metric): Metric => ({ ...m, port: "same", factor: 1, said: MOSTLY_WAITS });
+const MOSTLY_WAITS = "mostly waiting";
+export const isWaiting = (m: Metric): boolean => m.said === MOSTLY_WAITS;
 
 /** A bound leaves a statement true only when it is the one of the side that stands out already. */
 function bounded(v: Verdict, both: Pair<Series>, b: Bound): Verdict {

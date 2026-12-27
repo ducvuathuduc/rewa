@@ -2,7 +2,7 @@
 // that only they show. Original and port are one small server; BUG gives the
 // port one mistake. Without it both sides must pass, whatever changes by itself.
 
-import { cpSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -170,5 +170,112 @@ describe("a port", () => {
     const whys = async (bug: string): Promise<string[]> => (await check(clock, bug, { extra: 0 })).differences.map((d) => `${d.requests[0]} ${d.place}: ${d.why}`);
     expect((await whys("touch"))[0]).toBe("change /updatedAt: the original sends a new time here, the port repeats the one of /createdAt of create");
     expect((await whys("renew"))[0]).toBe("change /createdAt: the original sends the value of /createdAt of create again, the port sends another one");
+  });
+});
+
+describe("forms that few people send", () => {
+  let work: string;
+  beforeAll(() => {
+    work = mkdtempSync(join(tmpdir(), "rewa-http-forms-"));
+    const put = (path: string, text: string): void => writeFileSync(join(work, path), text);
+    mkdirSync(join(work, "data"));
+    put("data/page.html", "<p>page</p>");
+    put("server.mjs", SERVER);
+    put("requests.jsonl", ['{"name":"list","path":"/items?title_like=ap"}', '{"name":"create","method":"POST","path":"/items","json":{"title":"apple"}}', '{"name":"read","path":"/items/1"}', '{"name":"page","path":"/page.html"}', '{"name":"delete","method":"DELETE","path":"/owners/7"}', '{"name":"all","path":"/items"}'].join("\n"));
+  });
+  afterAll(() => removeTemp(work));
+
+  /** Items with a filter, an id in the path, files and owners whose items go with them. BUG is the one mistake of the port. */
+  const SERVER = `import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { posix } from "node:path";
+const bug = (name) => process.env.BUG === name;
+let items = [{ id: 1, title: "apple", ownerId: 7, meta: { open: true } }, { id: 2, title: "pear", ownerId: 8, meta: { open: false } }];
+const matches = (v, text) => { try { return new RegExp(text).test(v); } catch { return false; } };
+const fits = (item, [name, value]) => {
+  if (name === "title_like") { if (bug("pattern") && value.includes("(?=")) throw new Error("look-around is not supported"); return matches(item.title, value); }
+  const keys = name.split(/[[\\].]+/).filter((k) => k !== "");
+  if (keys[0] !== "meta" || (bug("nested") && name.includes("["))) return true;
+  return String(item.meta?.[keys[1]]) === value;
+};
+const answer = (method, path, query, body) => {
+  // As the library of Go does: a broken path never reaches the program.
+  if (bug("early") && /%(?![0-9a-f]{2})/i.test(path)) return [404, "Not here"];
+  const id = path.split("/").filter((p) => p !== "")[1];
+  if (/^\\/owners\\//.test(path) && method === "DELETE") {
+    if (bug("null")) items = items.filter((i) => i.ownerId != null && String(i.ownerId) !== id);
+    else items = items.filter((i) => (i.ownerId === undefined ? true : i.ownerId.toString() !== id));
+    return [200, {}];
+  }
+  if (method === "GET" && /^\\/items\\/?$/.test(path)) return [200, items.filter((i) => [...query].every((q) => fits(i, q)))];
+  if (method === "GET" && (bug("slash") ? /^\\/items\\/[^/]+$/ : /^\\/+items\\/+[^/]+$/).test(path)) {
+    let plain = id;
+    try { plain = decodeURIComponent(id); } catch { return bug("percent") ? [200, items[0]] : [400, { error: "bad path" }]; }
+    return [404, { error: "no " + (bug("letters") ? id : plain) }].map((x, n) => { const item = items.find((i) => String(i.id) === plain); return item === undefined ? x : [200, item][n]; });
+  }
+  if (method === "POST" && path === "/items") {
+    const item = { id: items.length + 10, ownerId: 9, ...body };
+    items.push(item);
+    return [201, item, { location: "/items/" + (bug("location") ? String(item.id).replaceAll(" ", "+") : encodeURIComponent(item.id)) }];
+  }
+  if (method === "GET" && path.endsWith(".html")) {
+    const at = bug("parent") ? path.split("/").at(-1) : posix.normalize("." + decodeURIComponent(path));
+    if (at.startsWith("..")) return [403, { error: "forbidden" }];
+    if (at === "page.html") return [200, readFileSync("data/page.html", "utf8")];
+  }
+  return [404, { error: "not found" }];
+};
+createServer((req, res) => {
+  let text = "";
+  req.on("data", (d) => (text += d)).on("end", () => {
+    const [path, query = ""] = req.url.split("?", 2).length === 2 ? [req.url.slice(0, req.url.indexOf("?")), req.url.slice(req.url.indexOf("?") + 1)] : [req.url];
+    let said;
+    try {
+      said = answer(req.method, path, new URLSearchParams(query), text === "" ? {} : JSON.parse(text));
+    } catch (e) {
+      said = [500, { error: "internal error" }];
+    }
+    const [status, body, headers = {}] = said;
+    res.writeHead(status, { "content-type": typeof body === "string" ? "text/html" : "application/json", ...headers }).end(typeof body === "string" ? body : JSON.stringify(body));
+  });
+}).listen(process.env.PORT, "127.0.0.1");
+`;
+  const check = (bug: string): Promise<HttpCheckResult> => {
+    const side = (BUG: string): object => ({ run: ["node", "server.mjs"], env: { PORT: "{port}", BUG } });
+    writeFileSync(join(work, "rewa.http.json"), JSON.stringify({ schema: "rewa.http/1", source: side(""), candidate: side(bug), fresh: ["data"], requests: "requests.jsonl" }));
+    return checkHttp(join(work, "rewa.http.json"), { extra: 100 });
+  };
+
+  it("leave a right port right", async () => {
+    const r = await check("");
+    expect(r.differences).toEqual([]);
+    expect(r).toMatchObject({ decision: "passed", counts: { requests: 6, leftOut: 0 } });
+  });
+
+  it("are refused by each library in its own way", async () => {
+    const r = await check("early");
+    expect(r.differences).toEqual([]);
+    expect(r.changing).toContainEqual(expect.objectContaining({ part: "status", kind: "neither side takes it, each library in its own way" }));
+  });
+
+  // Each port is wrong in one form only.
+  it.each<[bug: string, request: RegExp, original: RegExp, port: RegExp]>([
+    ["nested", /^all with meta\[open\]=false$/, /^1 item$/, /^\d+ items$/],
+    ["pattern", /^list with title_like as the pattern \(\?=a\)$/, /^200 /, /^500 /],
+    ["slash", /^(?:read|list|all) with a doubled slash$/, /^200 /, /^404 /],
+    ["percent", /with (?:the id %zz|\/%zz at the end)$/, /^400 /, /^200 /],
+    ["letters", /with (?:the id|\/)a?.*%/, /no a(?:\/b| bé)/, /no a%2/],
+    ["location", /^create with the id a bé\/c$/, /^\/items\/a%20b%C3%A9%2Fc$/, /^\/items\/a\+bé\/c$/],
+    ["parent", /^page with \//, /^(?:200|403) /, /^(?:200|403) /],
+    ["null", /^delete$/, /^500 /, /^200 /],
+  ])("find the port that is wrong with %s", async (bug, request, original, port) => {
+    const r = await check(bug);
+    expect(r.decision).toBe("failed");
+    // Nothing that was recorded shows the mistake. After the item without an owner, the original cannot delete one any more.
+    if (bug !== "null") expect(r.counts.differing).toBe(0);
+    const d = r.differences.find((x) => x.requests.some((q) => request.test(q)));
+    expect(d, JSON.stringify(r.differences.map((x) => [x.requests, x.part, x.place, x.original, x.port]))).toBeDefined();
+    expect(d!.original).toMatch(original);
+    expect(d!.port).toMatch(port);
   });
 });

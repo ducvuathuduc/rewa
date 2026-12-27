@@ -49,7 +49,7 @@ const routes = {
     if (MODE === "late")
       setTimeout(() => {
         throw new Error("the job in the background failed");
-      }, 20);
+      }, Number(process.env.LATE_MS ?? 20));
   },
   "HEAD /text": (res) => res.writeHead(200, { "Content-Type": "text/plain", "Content-Length": "14" }).end(),
   "GET /bytes": (res) => res.writeHead(200, { "Content-Type": "application/octet-stream" }).end(Buffer.from([0, 1, 2, 254, 255])),

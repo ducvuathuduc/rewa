@@ -19,7 +19,7 @@ import { AppUsageError, insideRel } from "../app/config.js";
 import { BUILD_ENV_VARS, type BuildResult, type ResolvedCommand, resolveCommand } from "../app/run.js";
 import { type Sandbox, makeSandbox, walkTree } from "../app/snapshot.js";
 import { sha256Hex } from "../canonical.js";
-import { type HttpConfig, type HttpSide, HttpUsageError, type SideName } from "./config.js";
+import { type HttpConfig, type HttpSide, HttpUsageError, type SideName, startedAs } from "./config.js";
 
 /** Bytes of a server's output that are kept, and lines of it that are shown. */
 const LOG_KEEP = 16_384;
@@ -226,6 +226,8 @@ export interface StartOptions {
   config: HttpConfig;
   side: SideName;
   box: Sandbox;
+  /** Name of the variant to start; the side as it stands in the configuration without one. */
+  variant?: string;
   /** The port it had before a restart. */
   port?: number;
   /** Asks one path once and tells whether anything answered. */
@@ -312,7 +314,7 @@ function advice(side: HttpSide, name: SideName, config: HttpConfig, log: string,
 }
 
 async function startOnce(o: StartOptions, port: number): Promise<HttpServer> {
-  const side = o.config[o.side];
+  const side = startedAs(o.config, o.side, o.variant);
   const { argv } = sideCommand(o.config, side, o.side, port, o.box);
   const vars = Object.fromEntries(Object.entries(side.env).map(([k, v]) => [k, v.replaceAll("{port}", String(port))]));
   const env = childEnv({

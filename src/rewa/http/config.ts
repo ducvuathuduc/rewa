@@ -10,7 +10,7 @@ import { validateHeaderName, validateHeaderValue } from "node:http";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
-import { insideRel } from "../app/config.js";
+import { insideRel, startOf } from "../app/config.js";
 import { parseExact } from "../exact-json.js";
 
 export const HTTP_SCHEMA = "rewa.http/1";
@@ -41,13 +41,17 @@ const REQUESTS_FILE_MAX = 32 * 1_048_576;
 export const EXAMPLE_REQUEST = '{"name":"create","method":"POST","path":"/posts","json":{"title":"a"},"save":{"id":"/id"}}';
 export const EXAMPLE_HTTP_CONFIG = `{"schema":"${HTTP_SCHEMA}","source":{"run":["node","server.js"],"env":{"PORT":"{port}"}},"candidate":{"run":["./port/server"],"env":{"PORT":"{port}"}},"fresh":["data"],"requests":"requests.jsonl"}`;
 
+/** The example with a start command that fits the project in `dir`. */
+export const exampleHttpConfig = (dir: string): string => EXAMPLE_HTTP_CONFIG.replace('["node","server.js"]', () => JSON.stringify(startOf(dir, "server") ?? ["node", "server.js"]));
+
 const argv = z.array(z.string().min(1)).min(1).max(64);
 const names = z.array(z.string().min(1).max(200)).max(200);
 const readyShape = z.string().regex(/^(?:\/|http:\/\/)/, "a path such as /health");
+const envShape = z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_.]*$/, "letters, digits and '_'"), z.string().max(32_768));
 const sideShape = z
   .object({
     run: argv,
-    env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_.]*$/, "letters, digits and '_'"), z.string().max(32_768)).optional(),
+    env: envShape.optional(),
     build: argv.optional(),
     cwd: z.string().min(1).optional(),
     ready: readyShape.optional(),
@@ -55,7 +59,18 @@ const sideShape = z
   })
   .strict();
 
-const configShape = z
+const variantShape = z
+  .object({
+    name: z.string().regex(/^[\w][\w .=-]{0,59}$/, "a short name such as read-only"),
+    args: z.array(z.string()).max(64).optional(),
+    env: envShape.optional(),
+    requests: z.string().min(1).optional(),
+  })
+  .strict()
+  .refine((v) => v.args !== undefined || v.env !== undefined, 'give "args", "env" or both');
+
+/** The keys of the file; schemas/rewa.http-1.json describes the same ones. */
+export const configShape = z
   .object({
     $schema: z.string().optional(),
     schema: z.literal(HTTP_SCHEMA),
@@ -67,6 +82,7 @@ const configShape = z
     reset: argv.optional(),
     outgoing: z.record(z.string().regex(/^[\w-]{1,64}$/, "a name of letters, digits, '_' and '-'"), z.string().regex(/^https?:\/\/[^\s?#]+$/, "an address such as http://127.0.0.1:5000")).optional(),
     requests: z.string().min(1),
+    variants: z.array(variantShape).max(32).optional(),
     headers: z.record(z.string(), z.string()).optional(),
     ignore: z
       .object({
@@ -121,6 +137,17 @@ export interface HttpRequest {
   restart: boolean;
   /** Requests with the same name go to one server; another name starts another one with fresh data. */
   session: string;
+  /** Name of the variant whose server gets it. */
+  variant?: string;
+}
+
+/** Another way to start both servers: with more arguments or other variables. Its requests go to a server of its own. */
+export interface HttpVariant {
+  name: string;
+  /** Stand behind the command of each side. */
+  args: string[];
+  env: Record<string, string>;
+  requestsFile: string;
 }
 
 export interface HttpSide {
@@ -161,6 +188,7 @@ export interface HttpConfig {
   /** Name of another service that both servers ask -> its real address. */
   outgoing: Record<string, string>;
   requestsFile: string;
+  variants: HttpVariant[];
   /** Headers of every request that does not name them itself, such as the key of an API. Names in lower case. */
   headers: Record<string, string>;
   ignore: HttpIgnore;
@@ -217,6 +245,14 @@ function side(dir: string, s: z.infer<typeof sideShape>, field: SideName, ready:
   };
 }
 
+/** A side as a variant starts it; the side itself without one. */
+export function startedAs(config: Pick<HttpConfig, "source" | "candidate" | "variants">, name: SideName, variant?: string): HttpSide {
+  const v = config.variants.find((x) => x.name === variant);
+  return v === undefined ? config[name] : { ...config[name], run: [...config[name].run, ...v.args], env: { ...config[name].env, ...v.env } };
+}
+/** The side itself and the side as each variant starts it. */
+export const allStarts = (config: Pick<HttpConfig, "source" | "candidate" | "variants">, name: SideName): HttpSide[] => [undefined, ...config.variants.map((v) => v.name)].map((v) => startedAs(config, name, v));
+
 /** Text of a JSON file without the byte order mark that Windows editors put in front. */
 const withoutMark = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 
@@ -239,7 +275,7 @@ export function loadHttpConfig(path: string, { newRequests = false } = {}): Http
   const parsed = configShape.safeParse(raw);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `/${i.path.join("/")}: ${i.message}`).join("; ");
-    throw new HttpUsageError(`${file} is not a ${HTTP_SCHEMA} configuration: ${issues}. A complete one: ${EXAMPLE_HTTP_CONFIG}`);
+    throw new HttpUsageError(`${file} is not a ${HTTP_SCHEMA} configuration: ${issues}. A complete one: ${exampleHttpConfig(dir)}`);
   }
   const c = parsed.data;
   const fresh: string[] = [];
@@ -250,12 +286,18 @@ export function loadHttpConfig(path: string, { newRequests = false } = {}): Http
     if (fresh.some((x) => x === rel || x.startsWith(rel + "/") || rel.startsWith(x + "/"))) throw new HttpUsageError(`fresh[${i}]: ${rel} overlaps another entry`);
     fresh.push(rel);
   }
-  const requestsRel = insidePath(dir, c.requests, "requests");
-  const requestsFile = resolve(dir, requestsRel);
-  const st = lstatSync(requestsFile, { throwIfNoEntry: false });
-  if (st === undefined && !newRequests) throw new HttpUsageError(`requests: ${c.requests} does not exist. Write one request per line, for example ${EXAMPLE_REQUEST}, or make the file with rewa http capture or rewa http import`);
-  if (st !== undefined && !st.isFile()) throw new HttpUsageError(`requests: ${c.requests} must be a file, not a link or a folder`);
-  if (st !== undefined && st.size > REQUESTS_FILE_MAX) throw new HttpUsageError(`requests: ${c.requests} is larger than 32 MiB`);
+  const requestsAt = (given: string, field: string): string => {
+    const at = resolve(dir, insidePath(dir, given, field));
+    const st = lstatSync(at, { throwIfNoEntry: false });
+    if (st === undefined && !newRequests) throw new HttpUsageError(`${field}: ${given} does not exist. Write one request per line, for example ${EXAMPLE_REQUEST}, or make the file with rewa http capture or rewa http import`);
+    if (st !== undefined && !st.isFile()) throw new HttpUsageError(`${field}: ${given} must be a file, not a link or a folder`);
+    if (st !== undefined && st.size > REQUESTS_FILE_MAX) throw new HttpUsageError(`${field}: ${given} is larger than 32 MiB`);
+    return at;
+  };
+  const requestsFile = requestsAt(c.requests, "requests");
+  const variants = (c.variants ?? []).map((v, i): HttpVariant => ({ name: v.name, args: v.args ?? [], env: v.env ?? {}, requestsFile: v.requests === undefined ? requestsFile : requestsAt(v.requests, `variants[${i}].requests`) }));
+  const twice = variants.find((v, i) => variants.findIndex((x) => x.name === v.name) < i);
+  if (twice !== undefined) throw new HttpUsageError(`variants: two of them have the name ${twice.name}. Give each one a name of its own`);
   const ready = c.ready ?? "/";
   const ignore = c.ignore ?? {};
   const outgoing = c.outgoing ?? {};
@@ -275,6 +317,7 @@ export function loadHttpConfig(path: string, { newRequests = false } = {}): Http
     ...(c.reset === undefined ? {} : { reset: c.reset }),
     outgoing,
     requestsFile,
+    variants,
     headers: headersOf(c.headers ?? {}, "headers"),
     ignore: { headers: (ignore.headers ?? []).map((h) => h.toLowerCase()), json: ignore.json ?? [], files: ignore.files ?? [], bodies: ignore.bodies ?? [], extra: ignore.extra ?? [] },
     limits: { ...DEFAULT_HTTP_LIMITS, ...(c.limits ?? {}) },
@@ -370,9 +413,20 @@ export function parseRequest(line: string, where: string): HttpRequest {
   };
 }
 
-/** Reads the requests, one JSON object per line. Blank lines and lines that start with `//` or `#` are skipped. */
-export function loadRequests(config: Pick<HttpConfig, "requestsFile"> & Partial<Pick<HttpConfig, "headers">>): HttpRequest[] {
-  const text = withoutMark(readFileSync(config.requestsFile, "utf8"));
+/** Reads all requests: those of the configuration, then those of each variant with its name in front. */
+export function loadRequests(config: Pick<HttpConfig, "requestsFile"> & Partial<Pick<HttpConfig, "headers" | "variants">>): HttpRequest[] {
+  const variants = config.variants ?? [];
+  const own = readRequests(config.requestsFile, config.headers);
+  const mixed = own.find((r) => variants.some((v) => v.name === r.session));
+  if (mixed !== undefined) throw new HttpUsageError(`${mixed.name}: its session ${mixed.session} has the name of a variant. Give one of them another name`);
+  const all = [...own, ...variants.flatMap((v) => readRequests(v.requestsFile, config.headers).map((r): HttpRequest => ({ ...r, name: `${v.name}: ${r.name}`, session: r.session === "" ? v.name : `${v.name}: ${r.session}`, variant: v.name })))];
+  if (all.length > MAX_REQUESTS) throw new HttpUsageError(`the requests files hold more than ${MAX_REQUESTS} requests together`);
+  return all;
+}
+
+/** Reads one file with one JSON object per line. Blank lines and lines that start with `//` or `#` are skipped. */
+function readRequests(file: string, headers?: Record<string, string>): HttpRequest[] {
+  const text = withoutMark(readFileSync(file, "utf8"));
   const out: HttpRequest[] = [];
   const used = new Set<string>();
   const saved = new Set<string>();
@@ -386,7 +440,7 @@ export function loadRequests(config: Pick<HttpConfig, "requestsFile"> & Partial<
     for (let n = 2; used.has(name); n++) name = `${r.name} #${n}`;
     used.add(name);
     for (const s of Object.keys(r.save)) saved.add(s);
-    out.push({ ...r, name, headers: { ...config.headers, ...r.headers } });
+    out.push({ ...r, name, headers: { ...headers, ...r.headers } });
     if (out.length > MAX_REQUESTS) throw new HttpUsageError(`the requests file holds more than ${MAX_REQUESTS} requests`);
   }
   if (out.length === 0) throw new HttpUsageError(`the requests file holds no requests. A complete line: ${EXAMPLE_REQUEST}`);

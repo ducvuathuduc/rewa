@@ -28,6 +28,8 @@ export interface MemoryMeter {
   run(p: Program): Promise<number>;
   /** Watches a running server; the function that comes back says its peak so far. */
   watch(pid: number): () => Promise<number>;
+  /** Milliseconds that processors have worked for a running server so far, with everything it started. */
+  worked(pid: number): Promise<number>;
   close(): void;
 }
 
@@ -79,6 +81,10 @@ class WindowsMeter implements MemoryMeter {
     return () => this.ask(`tree ${pid}`);
   }
 
+  worked(pid: number): Promise<number> {
+    return this.ask(`time ${pid}`);
+  }
+
   close(): void {
     this.child?.stdin?.end();
     this.child = undefined;
@@ -113,6 +119,12 @@ async function follow(p: Program, during?: (pid: number) => void): Promise<strin
 /** `VmHWM` of /proc/<pid>/status in bytes; 0 when the process is gone. */
 export const highWater = (status: string): number => Number(/^VmHWM:\s+(\d+) kB$/m.exec(status)?.[1] ?? 0) * 1024;
 
+/** Processor time of /proc/<pid>/stat in milliseconds: a tick is 10 ms on every Linux. The name in front may hold spaces and brackets. */
+export function ticks(stat: string): number {
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return (Number(fields[11] ?? 0) + Number(fields[12] ?? 0)) * 10;
+}
+
 const read = (path: string): string => {
   try {
     return readFileSync(path, "utf8");
@@ -121,7 +133,8 @@ const read = (path: string): string => {
   }
 };
 
-function linuxTree(pid: number): number {
+/** The sum of what `of` says about a process and everything below it. */
+function linuxTree(pid: number, of: (folder: string) => number): number {
   let tasks: string[] = [];
   try {
     tasks = readdirSync(`/proc/${pid}/task`);
@@ -130,26 +143,30 @@ function linuxTree(pid: number): number {
   }
   // Any thread may have started a child.
   const below = tasks.flatMap((t) => read(`/proc/${pid}/task/${t}/children`).split(" ").filter((s) => s.trim() !== "").map(Number));
-  return below.reduce((sum, child) => sum + linuxTree(child), highWater(read(`/proc/${pid}/status`)));
+  return below.reduce((sum, child) => sum + linuxTree(child, of), of(`/proc/${pid}`));
 }
+const linuxPeak = (pid: number): number => linuxTree(pid, (folder) => highWater(read(`${folder}/status`)));
 
 const linuxMeter: MemoryMeter = {
   async run(p) {
     let most = 0;
-    await follow(p, (pid) => (most = Math.max(most, linuxTree(pid))));
+    await follow(p, (pid) => (most = Math.max(most, linuxPeak(pid))));
     if (most === 0) throw new Error("it ended before its memory could be read");
     return most;
   },
-  watch: (pid) => () => Promise.resolve(linuxTree(pid)),
+  watch: (pid) => () => Promise.resolve(linuxPeak(pid)),
+  worked: (pid) => Promise.resolve(linuxTree(pid, (folder) => ticks(read(`${folder}/stat`)))),
   close: () => undefined,
 };
 
-/** Memory now of `root` and all below it, in bytes, from `ps -axo pid=,ppid=,rss=`. */
+/** The sum of the third column for `root` and all below it, from `ps -axo pid=,ppid=,rss=`: kilobytes as bytes, and a time such as `0:01.25` as milliseconds. */
 export function macTree(table: string, root: number): number {
-  const rows = [...table.matchAll(/^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/gm)].map((m) => [Number(m[1]), Number(m[2]), Number(m[3]) * 1024] as const);
-  const sum = (pid: number, seen: number): number => (seen > 32 ? 0 : rows.reduce((s, [p, parent, bytes]) => s + (p === pid ? bytes : 0) + (parent === pid && p !== pid ? sum(p, seen + 1) : 0), 0));
+  const number = (s: string): number => (s.includes(":") ? Math.round(1_000 * s.split(":").reduce((sum, part) => sum * 60 + Number(part), 0)) : Number(s) * 1024);
+  const rows = [...table.matchAll(/^\s*(\d+)\s+(\d+)\s+([\d:.]+)\s*$/gm)].map((m) => [Number(m[1]), Number(m[2]), number(m[3]!)] as const);
+  const sum = (pid: number, seen: number): number => (seen > 32 ? 0 : rows.reduce((s, [p, parent, n]) => s + (p === pid ? n : 0) + (parent === pid && p !== pid ? sum(p, seen + 1) : 0), 0));
   return sum(root, 0);
 }
+const macTable = (column: "rss" | "time"): string => spawnSync("ps", ["-axo", `pid=,ppid=,${column}=`], { encoding: "utf8", timeout: 5_000 }).stdout ?? "";
 
 /** What `/usr/bin/time -l` says about the program it ran, in bytes. */
 export const macPeak = (said: string): number => Number(/(\d+)\s+maximum resident set size/.exec(said)?.[1] ?? 0);
@@ -163,7 +180,7 @@ const macMeter: MemoryMeter = {
   watch(pid) {
     let most = 0;
     const look = (): void => {
-      most = Math.max(most, macTree(spawnSync("ps", ["-axo", "pid=,ppid=,rss="], { encoding: "utf8", timeout: 5_000 }).stdout ?? "", pid));
+      most = Math.max(most, macTree(macTable("rss"), pid));
     };
     const timer = setInterval(look, 100).unref();
     return () => {
@@ -172,5 +189,6 @@ const macMeter: MemoryMeter = {
       return Promise.resolve(most);
     };
   },
+  worked: (pid) => Promise.resolve(macTree(macTable("time"), pid)),
   close: () => undefined,
 };

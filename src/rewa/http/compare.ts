@@ -7,6 +7,7 @@
 
 import { isUtf8 } from "node:buffer";
 import { STATUS_CODES } from "node:http";
+import { withoutTraces } from "../app/traces.js";
 import { type Kind, Links, type Moment, MOST_ASKS, aligned, asksFor, compareLines, compareText, endOf, isClock, maskText, numberKind, sameBag, sameRow } from "./changing.js";
 import type { Answer } from "./client.js";
 import type { HttpIgnore, HttpRequest } from "./config.js";
@@ -42,6 +43,9 @@ export interface Result {
 }
 
 export const MISSING = "(missing)";
+/** What is said of a place that holds a trace: the trace is left out on both sides. */
+export const TRACE = "a stack trace of the original";
+const LANGUAGE = "a message of the original's own language";
 const EMPTY = "(empty)";
 /** Differences of one answer beyond this number say nothing new. */
 const MOST = 50;
@@ -226,7 +230,7 @@ function jsonString(samples: readonly Sample[], port: string, path: string, c: C
     if (naming) c.o.links.steady(first, place);
     return;
   }
-  const own = STACK.test(first) ? "a stack trace of the original" : ENGINE.test(first) ? "a message of the original's own language" : undefined;
+  const own = STACK.test(first) || withoutTraces(first) !== first ? TRACE : ENGINE.test(first) ? LANGUAGE : undefined;
   if (own !== undefined && port !== "") {
     c.changes(path, own);
     return;
@@ -280,7 +284,7 @@ function jsonObject(samples: readonly Sample[], port: JsonObject, path: string, 
     const v = port.map.get(k);
     const theirs = maps[0]!.get(k)!;
     if (v !== undefined) compareJson(at(k), v, path + pathStep(k), c);
-    else if (typeof theirs === "string" && STACK.test(theirs)) c.changes(path + pathStep(k), "a stack trace of the original");
+    else if (typeof theirs === "string" && (STACK.test(theirs) || withoutTraces(theirs) !== theirs)) c.changes(path + pathStep(k), TRACE);
     else if (!ignored(path + pathStep(k), c)) {
       const other = rest.find((r) => !others.some((o) => o.includes(r)) && (plainKey(r) === plainKey(k) || (jsonType(theirs) === "text" && sameJson(theirs, port.map.get(r)!))));
       if (other === undefined) c.differ(path + pathStep(k), jsonText(theirs, false), MISSING, { cause: "missing" });
@@ -487,17 +491,15 @@ function compareBody(samples: readonly Answer[], moments: readonly Moment[], por
       c.differ("", seen(texts[0]!), bytesText(port.body), { why: "the original sends text, the port bytes that are not UTF-8", cause: "not text" });
       return;
     }
-    if (texts.every((t) => STACK.test(t)) && text !== "") {
-      c.changes("", "a stack trace of the original");
-      return;
+    // The error with its message stays, when it is one that the program wrote itself.
+    const errors = texts.map((t) => withoutTraces(t).trim());
+    const traced = texts.some((t, i) => t.trim() !== errors[i]);
+    if (traced && errors.every((e) => e !== "") && !errors.some((e) => ENGINE.test(e) || STACK.test(e))) {
+      c.changes("", TRACE);
+      return compareTexts(errors, withoutTraces(text).trim(), moments, c);
     }
-    const r = compareLines({ samples: texts, moments, port: text, portMoment: c.o.portMoment, links: c.o.links, place: `the body of ${c.o.name}` });
-    for (const k of r.changing) c.changes("", k);
-    if (r.mismatch === undefined) return;
-    const one = !texts[0]!.trimEnd().includes("\n") && !text.trimEnd().includes("\n");
-    const why = r.mismatch || lineEnd(texts[0]!, text);
-    if (one || r.line === undefined) c.differ("", seen(texts[0]!), seen(text), { why });
-    else c.differ(`line ${r.line}`, r.original ?? MISSING, r.portLine ?? MISSING, { why, cause: r.asks === undefined ? `line ${r.original} ${r.portLine}` : "order", at: "", ...(r.asks === undefined ? {} : { asks: r.asks }) });
+    if ((traced || texts.every((t) => STACK.test(t))) && text !== "") return c.changes("", TRACE);
+    compareTexts(texts, text, moments, c);
     return;
   }
   const [a, b] = [samples[0]!.body, port.body];
@@ -511,6 +513,16 @@ function compareBody(samples: readonly Answer[], moments: readonly Moment[], por
   let i = 0;
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
   c.differ(`byte ${i}`, `${hexAt(a, i)} (${bytesText(a)})`, `${hexAt(b, i)} (${bytesText(b)})`, { cause: "bytes" });
+}
+
+function compareTexts(texts: readonly string[], text: string, moments: readonly Moment[], c: Comparison): void {
+  const r = compareLines({ samples: texts, moments, port: text, portMoment: c.o.portMoment, links: c.o.links, place: `the body of ${c.o.name}` });
+  for (const k of r.changing) c.changes("", k);
+  if (r.mismatch === undefined) return;
+  const one = !texts[0]!.trimEnd().includes("\n") && !text.trimEnd().includes("\n");
+  const why = r.mismatch || lineEnd(texts[0]!, text);
+  if (one || r.line === undefined) c.differ("", seen(texts[0]!), seen(text), { why });
+  else c.differ(`line ${r.line}`, r.original ?? MISSING, r.portLine ?? MISSING, { why, cause: r.asks === undefined ? `line ${r.original} ${r.portLine}` : "order", at: "", ...(r.asks === undefined ? {} : { asks: r.asks }) });
 }
 
 /** Names what no eye sees: texts that part only in the ends of their lines. */

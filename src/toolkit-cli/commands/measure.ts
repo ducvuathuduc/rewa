@@ -11,7 +11,7 @@ import { paint } from "../../ui.js";
 import type { CommandContext, CommandSpec, FlagValues } from "../command.js";
 import { CliStop } from "../shared.js";
 import { rewaRunId } from "./check.js";
-import { document, print, withProgress } from "./http.js";
+import { approveFlag, document, print, withProgress } from "./http.js";
 
 const CONFIGS = ["rewa.http.json", "rewa.app.json"];
 
@@ -29,6 +29,7 @@ export const measureCommand: CommandSpec = {
   flags: [
     { name: "config", kind: "file", value: "<file>", description: "The configuration of http check (rewa.http/1) or app replay (rewa.app/1). Default: the one in this folder.", example: "--config rewa.http.json" },
     { name: "runs", kind: "int", value: "<n>", description: `Runs of each side, ${LEAST_RUNS} to ${MOST_RUNS}. Default: ${DEFAULT_RUNS}. More runs make small differences clear.`, example: "--runs 20" },
+    approveFlag,
     { name: "json", kind: "boolean", description: "Print one JSON document and no progress." },
   ],
   examples: ["measure --config rewa.http.json", "measure --config rewa.app.json --runs 20 --json"],

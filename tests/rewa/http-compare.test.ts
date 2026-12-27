@@ -491,3 +491,20 @@ describe("values that change between two runs of the original", () => {
     expect(compareAnswer({ request: request(), samples: [a!, b!], moments: m.slice(0, 2), port: c!, portMoment: m[2]!, links: new Links(), ignore: NOTHING }).notCompared).toEqual(["the body: server-sent events do not end"]);
   });
 });
+
+describe("the page of an error with its stack trace", () => {
+  const trace = "\n    at expand ([PROJECT]\\lib\\server.js:12:9)\n    at Layer.handle (C:\\app\\node_modules\\router\\layer.js:95:5)\n    at node:internal/process/task_queues:95:5\n";
+  const page = (text: string, status = 500): Given => ({ status, text, headers: { "content-type": "text/plain" } });
+  it.each<[string, Given, Given, string[]]>([
+    ["passes a port that sends the error alone", page(`Error: Unknown list x${trace}`), page("Error: Unknown list x"), []],
+    ["passes a port with a trace of its own language", page(`Error: Unknown list x${trace}`), page("Error: Unknown list x\n\tat shop.Lists.expand(Lists.java:12)\n"), []],
+    ["fails a port with another message", page(`Error: Unknown list x${trace}`), page("Error: no such list"), ["body"]],
+    ["fails a port that sends nothing", page(`Error: Unknown list x${trace}`), page(""), ["body"]],
+    ["takes any words for an error of the language itself", page(`TypeError: Cannot read properties of null (reading 'toString')${trace}`), page("internal error"), []],
+    ["leaves out the trace in a JSON field, and not the message next to it", { status: 500, json: { message: "bad", stack: "Error: bad\n    at x ([PROJECT]/a.js:1:2)" } }, { status: 500, json: { message: "worse" } }, ["body /message"]],
+  ])("%s", (_, original, port, found) => {
+    const r = compare(() => original, port);
+    expect(places(r)).toEqual(found);
+    if (found[0] !== "body") expect(r.changing).toContainEqual(expect.objectContaining({ kind: "a stack trace of the original" }));
+  });
+});

@@ -10,9 +10,10 @@
 
 import { Prng } from "../../engine/prng.js";
 import { ExactNumber } from "../exact-json.js";
-import { header } from "./compare.js";
+import type { Answer } from "./client.js";
+import { header, readBody } from "./compare.js";
 import { type HttpRequest, HttpUsageError, PLACEHOLDER, isSafe, routeOf } from "./config.js";
-import { JsonNumber } from "./json.js";
+import { type Json, JsonNumber, JsonObject } from "./json.js";
 import { type SideRun, type Step, pick } from "./run.js";
 
 /** Kinds in the order of their weight. The first ones try every field and value; each server checks those with code of its own. */
@@ -39,6 +40,12 @@ export const EXTRA_KINDS = [
   "another method",
   "an unknown path",
   "an id of another type",
+  "a nested query parameter",
+  "a pattern in the query",
+  "a broken percent sign",
+  "special letters in the path",
+  "a doubled slash",
+  "a parent folder in the path",
   "a request from another site",
   "a preflight request",
   "HEAD",
@@ -126,7 +133,7 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
     const name = shown(at);
     const set = (kind: ExtraKind, words: string, to: unknown): void => send(kind, `with ${name} ${words}`, withValue(body, at, to));
     send("a missing field", `without ${name}`, withValue(body, at, MISSING_FIELD));
-    if (v !== null) set("null in a field", "null", null);
+    if (v !== null) add("null in a field", `with ${name} null`, { ...r, body: { json: withValue(body, at, null) } }, REFERENCE.test(name) ? { first: true } : {});
     if (typeof v === "string") {
       set("a field of another type", "as a number", NUMBER("12345"));
       if (v !== "") set("an empty text", "empty", "");
@@ -162,6 +169,28 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
   add("JSON sent as text", "with the type text/plain", { ...r, headers: { ...r.headers, "content-type": "text/plain" } });
 }
 
+/** Things that an answer holds: itself, or the items of its list. */
+function thingsIn(a: Answer | undefined): JsonObject[] {
+  const body = a === undefined ? {} : readBody(a);
+  const v = "json" in body ? body.json : undefined;
+  return (Array.isArray(v) ? v : [v]).filter((x) => x instanceof JsonObject);
+}
+
+/** `author[name]=ada` and `author.name=ada`, for things that have another one inside. A value that they do not share comes first: as a filter it shows most. */
+function nestedPairs(things: readonly JsonObject[]): { pairs: string[]; parts: boolean } {
+  const plain = (v: Json): string | undefined => (typeof v === "string" ? encodeURIComponent(v.replace(/\p{Surrogate}/gu, "")) : v instanceof JsonNumber ? v.token : typeof v === "boolean" ? String(v) : undefined);
+  const values = things.map((t) => new Map([...t.map].flatMap(([key, inner]) => (inner instanceof JsonObject ? [...inner.map].flatMap(([k, v]): [string, string][] => (plain(v) === undefined ? [] : [[JSON.stringify([key, k]), plain(v)!]])) : []))));
+  const all = values.flatMap((m) => [...m]);
+  const apart = all.find(([place, v]) => values.some((m) => m.get(place) !== v));
+  const [place, value] = apart ?? all[0] ?? [];
+  if (place === undefined) return { pairs: [], parts: false };
+  const [key, k] = JSON.parse(place) as [string, string];
+  return { pairs: [`${key}[${k}]=${value}`, `${key}.${k}=${value}`], parts: apart !== undefined };
+}
+
+/** Names of the fields with which one thing points to another one. */
+const REFERENCE = /.(?:_id|Id|ID)$/;
+
 /** Changes of `a=1&b=2`, in a query or in the body of a form. */
 function pairExtras(text: string, add: (kind: ExtraKind, words: string, text: string) => void): void {
   const pairs = text.split("&").filter((p) => p !== "");
@@ -172,6 +201,11 @@ function pairExtras(text: string, add: (kind: ExtraKind, words: string, text: st
     add("a missing query parameter", `without ${name}`, only([]));
     add("an empty query value", `with ${name} empty`, only([`${name}=`]));
     add("a repeated query parameter", `with ${name} twice`, only([pair, `${name}=${/^\d+$/.test(value) ? "1" : "b"}`]));
+    add("a nested query parameter", `with ${name}[a]`, only([`${name}[a]=${value}`]));
+    add("a broken percent sign", `with a broken percent sign in ${name}`, only([`${name}=%zz`]));
+    // A search that takes a pattern takes the one of its own language: the first form is right in some and wrong in others.
+    add("a pattern in the query", `with ${name} as the pattern (?=${/^[a-z]/i.exec(value)?.[0] ?? "a"})`, only([`${name}=(?=${/^[a-z]/i.exec(value)?.[0] ?? "a"})`]));
+    add("a pattern in the query", `with ${name} as the broken pattern [`, only([`${name}=%5B`]));
     if (/^-?\d+$/.test(value)) {
       add("a query value of another type", `with ${name}=abc`, only([`${name}=abc`]));
       add("a negative number", `with ${name}=-1`, only([`${name}=-1`]));
@@ -180,7 +214,8 @@ function pairExtras(text: string, add: (kind: ExtraKind, words: string, text: st
   }
 }
 
-type Add = (kind: ExtraKind, words: string, request: HttpRequest, save?: Record<string, string>) => void;
+/** `first`: the request is tried before all others of its kind. */
+type Add = (kind: ExtraKind, words: string, request: HttpRequest, more?: { save?: Record<string, string>; first?: true }) => void;
 
 /** Everything that one recorded request can be changed into. */
 function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[], run: SideRun, add: Add): void {
@@ -190,7 +225,10 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
   const bare: HttpRequest = { ...r, method: "GET", body: undefined, headers: Object.fromEntries(Object.entries(r.headers).filter(([n]) => !n.startsWith("content-"))) };
 
   const type = r.headers["content-type"] ?? "";
-  if (r.body !== undefined && "json" in r.body) jsonExtras(r, r.body.json, add);
+  if (r.body !== undefined && "json" in r.body) {
+    jsonExtras(r, r.body.json, add);
+    if (isObject(r.body.json)) dataExtras(r, r.body.json, [a, ...requests.flatMap((q, i) => (q.method === "GET" && q.session === r.session && q.path.split("?")[0] === path ? [run.answers[i]] : []))], add);
+  }
   else if (r.body !== undefined && "text" in r.body && type.startsWith("application/x-www-form-urlencoded")) {
     const { text } = r.body;
     pairExtras(text, (kind, words, t) => add(kind === "a missing query parameter" ? "a missing field" : kind === "an empty query value" ? "an empty text" : kind, words, { ...r, body: { text: t } }));
@@ -209,6 +247,9 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     if (none === undefined || i === 0) continue;
     const other = (to: string): HttpRequest => at(segments.map((x, k) => (k === i ? to : x)).join("/"));
     add("an unknown id", `with the unknown id ${none}`, other(none));
+    add("special letters in the path", "with the id a%20b%C3%A9", other("a%20b%C3%A9"), { first: true });
+    add("special letters in the path", "with the id a%2Fb", other("a%2Fb"), { first: true });
+    add("a broken percent sign", "with the id %zz", other("%zz"), { first: true });
     if (/^\d+$/.test(id)) {
       add("an id of another type", "with the id abc", other("abc"));
       add("a negative number", "with the id -1", other("-1"));
@@ -217,13 +258,19 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
 
   if (query !== undefined && query !== "") pairExtras(query, (kind, words, q) => add(kind, words, at(path, q)));
   if (r.method === "GET") {
+    const { pairs, parts } = nestedPairs(thingsIn(a));
+    for (const pair of pairs) add("a nested query parameter", `with ${pair}`, at(path, query ? `${query}&${pair}` : pair), parts ? { first: true } : {});
+    if (path.length > 1) add("a doubled slash", "with a doubled slash", at(path.replace(/\/(?=[^/]*\/?$)/, "//")), segments.length > 2 ? { first: true } : {});
+    add("a broken percent sign", "with /%zz at the end", at(`${path.replace(/\/$/, "")}/%zz`));
+    add("special letters in the path", "with /a%20b%C3%A9 at the end", at(`${path.replace(/\/$/, "")}/a%20b%C3%A9`));
+    if (a?.status === 200 && isFile(path, a)) for (const up of ["/..", "/rewa/..", "/%2e%2e", "/rewa/..%2f"]) add("a parent folder in the path", `with ${up}`, at(`${up}${up.endsWith("f") ? path.slice(1) : path}`));
     add("an unknown query parameter", "with an unknown query parameter", at(path, query ? `${query}&unexpected=1` : "unexpected=1"));
     if (query === undefined) add("a repeated query parameter", "with an unknown query parameter twice", at(path, "unexpected=1&unexpected=2"));
     add("HEAD", "as HEAD", { ...r, method: "HEAD" });
     add("a request from another site", "from another site", { ...r, headers: { ...r.headers, origin: r.headers.origin ?? "https://example.com" } });
     if (a !== undefined && a.status === 200 && header(a, "etag") !== undefined) {
       const name = `rewa_version_${from}`;
-      add("the same version again", "again with If-None-Match", { ...r, headers: { ...r.headers, "if-none-match": `{{${name}}}` } }, { [name]: "header:etag" });
+      add("the same version again", "again with If-None-Match", { ...r, headers: { ...r.headers, "if-none-match": `{{${name}}}` } }, { save: { [name]: "header:etag" } });
     }
     if (a !== undefined && a.status === 200 && header(a, "accept-ranges") === "bytes" && a.body.length > 10) add("a part of the body", "with a Range", { ...r, headers: { ...r.headers, range: "bytes=2-6" } });
   }
@@ -240,6 +287,18 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     // The readable part of a token stays, and only its signature says that it was changed.
     add("a changed login", "with a changed end of the login", other((secret) => `${secret}0000`));
   }
+}
+
+/** An answer that comes from a file, as a server for static files gives it. */
+const isFile = (path: string, a: Answer): boolean => header(a, "last-modified") !== undefined || header(a, "accept-ranges") !== undefined || /\.[a-z0-9]{1,5}$/i.test(path);
+
+/** What the data may hold although no recorded request wrote it: a reference to nothing, and an id that is not only letters. */
+function dataExtras(r: HttpRequest, body: Record<string, unknown>, answers: readonly (Answer | undefined)[], add: Add): void {
+  const things = answers.flatMap(thingsIn);
+  const send = (kind: ExtraKind, words: string, json: object): void => add(kind, words, { ...r, body: { json } }, { first: true });
+  const pointers = [...new Set(things.flatMap((t) => [...t.map.keys()]))].filter((k) => REFERENCE.test(k) && !Object.hasOwn(body, k));
+  for (const k of pointers) send("null in a field", `with ${k} null`, { ...body, [k]: null });
+  if (r.method === "POST" && answers[0]?.status === 201 && things.some((t) => t.map.has("id"))) send("special letters in the path", "with the id a bé/c", { ...body, id: "a bé/c" });
 }
 
 /** `x-api-key`, `apikey`, `x-access-token` or `ocp-apim-subscription-key`; the `idempotency-key` of a write is none. */
@@ -284,10 +343,11 @@ function spread(list: readonly Extra[]): Extra[] {
  * keeps in memory, so the same is done right before one.
  */
 function repeats(requests: readonly HttpRequest[], worked: (i: number) => boolean): Extra[] {
-  const last = requests.length - 1;
   const seen = new Set<string>();
   return requests.flatMap((r, i) => {
     const kind = isSafe(r.method) ? "a read at the end" : "a write at the end";
+    // Behind the last request to the same server: another session has other data.
+    const last = requests.map((x) => x.session === r.session).lastIndexOf(true);
     const restart = requests.map((x) => x.restart && x.session === r.session).lastIndexOf(true) - 1;
     return [...new Set([restart, last])].flatMap((from): Extra[] => {
       const known = `${from} ${key(r)}`;
@@ -309,11 +369,11 @@ export function makeExtras(requests: readonly HttpRequest[], run: SideRun, n: nu
   // Two requests may lead to the same one: then it follows the one that worked.
   const order = [...requests.entries()].sort(([a], [b]) => Number(worked(b)) - Number(worked(a)));
   for (const [from, r] of order) {
-    changes(r, from, requests, run, (kind, words, request, save) => {
+    changes(r, from, requests, run, (kind, words, request, { save, first } = {}) => {
       const made = { ...request, name: r.name, save: {}, restart: false };
       if (!byKind.has(kind) || seen.has(key(made))) return;
       seen.add(key(made));
-      byKind.get(kind)!.push({ request: made, extra: words, kind, from, route: routeOf(r), rank: worked(from) ? 1 : 2, ...(save === undefined ? {} : { save }) });
+      byKind.get(kind)!.push({ request: made, extra: words, kind, from, route: routeOf(r), rank: !worked(from) ? 2 : first ? 0 : 1, ...(save === undefined ? {} : { save }) });
     });
   }
   for (const e of repeats(requests, worked)) byKind.get(e.kind)?.push(e);

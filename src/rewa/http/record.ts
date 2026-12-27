@@ -14,7 +14,7 @@ import { commandFiles, rewaVersion } from "../app/record.js";
 import { AppRefusal, type FileState } from "../app/snapshot.js";
 import { canonicalDigest, sha256Hex } from "../canonical.js";
 import type { Answer } from "./client.js";
-import { type HttpConfig, type HttpRequest, HttpUsageError, loadHttpConfig, loadRequests } from "./config.js";
+import { type HttpConfig, type HttpRequest, HttpUsageError, allStarts, loadHttpConfig, loadRequests } from "./config.js";
 import type { Call } from "./outgoing.js";
 import { type Crash, type SideRun, type Step, runSide } from "./run.js";
 import { type ChangingGroup, type Group, type StepResult, asksOf, compareRuns, groupChanging, groupDifferences, isChance, stepName } from "./runs.js";
@@ -101,10 +101,13 @@ export function inputsDigest(config: HttpConfig): string {
     fresh: freshDigests(config),
     ...(config.reset === undefined ? {} : { reset: config.reset }),
     ...(Object.keys(config.outgoing).length === 0 ? {} : { outgoing: config.outgoing }),
+    ...(config.variants.length === 0 ? {} : { variants: config.variants.map(({ name, args, env }) => ({ name, args, env })) }),
   });
 }
 
-export const sourceFiles = (config: HttpConfig): Record<string, string> => refusable(() => commandFiles(sideCommand(config, config.source, "source")));
+/** Digests of the files that a side names, in its command and in those of its variants. */
+export const filesOf = (config: HttpConfig, name: "source" | "candidate"): Record<string, string> => refusable(() => Object.assign({}, ...allStarts(config, name).map((s) => commandFiles(sideCommand(config, s, name)))) as Record<string, string>);
+export const sourceFiles = (config: HttpConfig): Record<string, string> => filesOf(config, "source");
 
 const requestsDigest = (config: HttpConfig, requests: readonly HttpRequest[]): string =>
   canonicalDigest({ requests: JSON.parse(JSON.stringify(requests)) as object, ignore: config.ignore, limits: config.limits });
@@ -128,7 +131,7 @@ function nearDigest(config: HttpConfig): string {
       if (left <= 0 || SKIPPED.has(e.name) || (rel === "" && ours.has(e.name)) || config.fresh.includes(at)) continue;
       const path = join(abs, e.name);
       if (e.isDirectory()) visit(path, at);
-      else if (e.isFile() && path !== config.file && path !== config.requestsFile && !e.name.endsWith(".log")) {
+      else if (e.isFile() && path !== config.file && ![config, ...config.variants].some((c) => path === c.requestsFile) && !e.name.endsWith(".log")) {
         left--;
         const { size } = statSync(path);
         const bytes = size > NEAR_BYTES ? undefined : readFileSync(path);
@@ -390,7 +393,7 @@ export function recordHints(config: HttpConfig, requests: readonly HttpRequest[]
     break;
   }
   const trace = answers.find((x) => x.a.status >= 500 && /\bat .+:\d+:\d+|Traceback/.test(x.a.body.toString("latin1")));
-  if (trace !== undefined) out.push(`${trace.r.name} answers with a stack trace. Set "NODE_ENV": "production" (or what your framework calls it) in both env parts to compare what clients see.`);
+  if (trace !== undefined) out.push(`${trace.r.name} answers with a stack trace. When the original hides traces in production, set that mode in both env parts, such as "NODE_ENV": "production".`);
   const writes = answers.some((x) => x.a.status < 400 && !["GET", "HEAD", "OPTIONS"].includes(x.r.method));
   const grows = changing.find((g) => /^a list of \d+ to \d+ items$/.test(g.kind));
   if (writes && config.reset === undefined && grows !== undefined)

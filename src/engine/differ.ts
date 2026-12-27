@@ -43,10 +43,12 @@ export interface DifferOptions {
   authored?: (message: string) => boolean;
   /** `AdapterPair.utf8Text`. */
   utf8Text?: true;
+  /** `AdapterPair.endlessInts`. */
+  endlessInts?: true;
 }
 
 /** Differ options for one Unit from its Adapter_Pair and the run configuration. */
-export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "utf8Text">, config: RunConfig, unit: string): DifferOptions {
+export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "utf8Text" | "endlessInts">, config: RunConfig, unit: string): DifferOptions {
   const t = config.floatTolerance[unit];
   const intBounds = intBoundsFromTypeMap(pair.typeMap);
   return {
@@ -57,6 +59,7 @@ export function differOptions(pair: Pick<AdapterPair, "typeMap" | "errorMap" | "
     },
     messageMatching: matchesMessages(config, unit),
     ...(pair.utf8Text === undefined ? {} : { utf8Text: pair.utf8Text }),
+    ...(pair.endlessInts === undefined ? {} : { endlessInts: pair.endlessInts }),
   };
 }
 
@@ -168,8 +171,43 @@ function mutationDiffs(c: CaseComparison, source: Observation, target: Observati
   return out;
 }
 
+/** Two whole numbers below this size have a sum of 64 bits. */
+const NEAR_THE_END = 1n << 62n;
+/** More than anything a program counts, and the product of two such numbers has more than 64 bits. */
+const HUGE = 1n << 53n;
+
+const holdsInt = (v: Canonical, which: (n: bigint) => boolean): boolean => {
+  if (v.t === "int") return which(BigInt(v.v));
+  if (v.t === "list" || v.t === "set") return v.v.some((x) => holdsInt(x, which));
+  return v.t === "map" && v.v.some(([k, x]) => holdsInt(k, which) || holdsInt(x, which));
+};
+const from = (size: bigint) => (n: bigint): boolean => n >= size || n <= -size;
+
+/**
+ * What a port does where only the end of its whole numbers keeps it from
+ * answering like the original: it stops with an error, or it goes on with
+ * another number. The first is all it can do. The second is a mistake, unless
+ * the input itself was that large and REWA made it up. An input of a real call
+ * counts in full.
+ */
+export function pastTheEnd(c: CaseComparison, opts: DifferOptions): "stops" | "goes on" | undefined {
+  const bounds = opts.policy.intBounds;
+  if (opts.endlessInts !== true || bounds === undefined || c.origin !== "generated" || c.target.kind === "missing") return undefined;
+  const stops = c.target.kind === "throw" && (c.source.kind === "return" || /overflow/i.test(`${c.target.error.kind} ${c.target.error.message}`));
+  // Two errors that differ have nothing to do with a size.
+  if (c.target.kind === "throw" && !stops) return undefined;
+  const answer = [...(c.source.kind === "return" ? [c.source.value] : []), ...c.source.mutated.map((m) => m.value)];
+  const outside = answer.some((v) => holdsInt(v, (n) => n < bounds.min || n > bounds.max));
+  if (!(outside && stops) && !c.case.some((v) => holdsInt(v, from(outside ? HUGE : NEAR_THE_END)))) return undefined;
+  return difference(c, opts) === undefined ? undefined : stops ? "stops" : "goes on";
+}
+
 /** Compare one Case. Returns its one Divergence, or undefined when the Observations agree. */
 export function compareCase(c: CaseComparison, opts: DifferOptions): Divergence | undefined {
+  return pastTheEnd(c, opts) === undefined ? difference(c, opts) : undefined;
+}
+
+function difference(c: CaseComparison, opts: DifferOptions): Divergence | undefined {
   const src = opts.utf8Text ? utf8Observation(c.source) : c.source;
   // An argument the port left alone comes back as it was sent, half a character included.
   const tgt = opts.utf8Text && c.target.kind !== "missing" ? utf8Observation(c.target) : c.target;

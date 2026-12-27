@@ -89,7 +89,7 @@ const LANGUAGES: Language[] = [
     title: "Python", file: "util.py", code: PYTHON, source: () => createPythonSource(),
     installed: spawnSync(pythonCommand(), ["--version"]).status === 0,
     types: {
-      slug: "str, int -> str",
+      slug: "str, int|undefined -> str",
       invoice: "{lines: [{price: float, qty: float}], coupon?: bool, id: int} -> {id: int, total: float}",
       average: "[float] -> float|null",
       by_city: "[{city: str, name: str}] -> map<str, [str]>",
@@ -136,7 +136,7 @@ exports.byCity = function (people) {
 end
 `,
     types: {
-      "Util.slug": "str, int -> null|str",
+      "Util.slug": "str, int|undefined -> null|str",
       "Util.invoice": "{lines: [{price: float, qty: float}], coupon?: bool, id: int} -> {id: int, total: float}",
       "Util.by_city": "[{city: str, name: str}] -> map<str, [str]>",
     },
@@ -154,7 +154,7 @@ function invoice($order) {
 function prices(array $rows) { return array_sum(array_column($rows, 'price')); }
 `,
     types: {
-      slug: "str, int -> str",
+      slug: "str, int|undefined -> str",
       invoice: "{lines: [{price: float, qty: float}], coupon?: bool, id: int} -> {id: int, total: float}",
       prices: "[{price: float}] -> float",
     },
@@ -191,7 +191,7 @@ describe.skipIf(!LANGUAGES[0]!.installed)("types that only a call can show", () 
 });
 
 describe.skipIf(!LANGUAGES[0]!.installed)("the gate on a port of untyped Python", () => {
-  const PORT = `export function slug(title: string, maxLength: number): string {
+  const PORT = `export function slug(title: string, maxLength = 40): string {
   const s = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   return maxLength < 0 ? s.slice(0, Math.max(s.length + maxLength, 0)) : s.slice(0, maxLength);
 }

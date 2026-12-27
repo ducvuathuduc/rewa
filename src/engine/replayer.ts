@@ -39,7 +39,7 @@
 import type { CaseEnv, SourceAdapter, TargetAdapter } from "../adapters/types.js";
 import type { AuditLog } from "../audit.js";
 import { type Canonical, hasHoles, hasUndefinedElement } from "./canonical.js";
-import { type CaseComparison, type DifferOptions, compareCases } from "./differ.js";
+import { type CaseComparison, type DifferOptions, compareCases, pastTheEnd } from "./differ.js";
 import { combinations } from "./pinned-env.js";
 import { type NondeterminismSignal, caseBatch, observationDiff, observePairs } from "./recorder.js";
 import { unitId } from "./run-config.js";
@@ -136,6 +136,8 @@ export type ReplayResult =
       byCombo: ReplayComboCount[];
       /** Answers of the port in one process depend on the calls made there before them. */
       orderMatters?: true;
+      /** Entries that count neither for nor against the port (`pastTheEnd`); not in `comparisons`. */
+      pastTheEnd?: { stops: CaseComparison[]; goesOn: CaseComparison[] };
     };
 
 // ---------------------------------------------------------------------------
@@ -273,7 +275,7 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
     }
     return c;
   };
-  const comparisons: CaseComparison[] = [];
+  const all: CaseComparison[] = [];
   const nondeterminism: NondeterminismSignal[] = [];
   const notReplayed: NotReplayedCase[] = [];
   const jobs: { e: RecordedEntry; cs: Case; env: CaseEnv }[] = [];
@@ -328,12 +330,18 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
         second,
       });
     }
-    comboOf(e.zone, e.locale)[e.origin]++;
-    comparisons.push({ case: e.args, origin: e.origin, zone: e.zone, locale: e.locale, source: e.obs, target: first });
+    all.push({ case: e.args, origin: e.origin, zone: e.zone, locale: e.locale, source: e.obs, target: first });
   }
 
   // 5. Differ.
+  const comparisons: CaseComparison[] = [];
+  const apart = { stops: [] as CaseComparison[], goesOn: [] as CaseComparison[] };
+  for (const c of all) {
+    const end = pastTheEnd(c, opts.differ);
+    (end === undefined ? comparisons : end === "stops" ? apart.stops : apart.goesOn).push(c);
+  }
   const divergences = compareCases(comparisons, opts.differ);
+  for (const c of comparisons) comboOf(c.zone, c.locale)[c.origin]++;
 
   const counts: ReplayCounts = { real: 0, generated: 0, unrecordable: notReplayed.length, replayed: comparisons.length, notReplayed: notReplayed.length };
   for (const c of comparisons) counts[c.origin]++;
@@ -361,6 +369,7 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
     counts,
     byCombo,
     ...(orderMatters ? { orderMatters } : {}),
+    ...(comparisons.length === all.length ? {} : { pastTheEnd: apart }),
   };
 }
 

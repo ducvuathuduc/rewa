@@ -5,7 +5,7 @@ import { CANONICAL_TAGS } from "../../engine/canonical.js";
 import type { Canonical } from "../../engine/canonical.js";
 import type { Case, CanonicalType, ObservationView, UnitRef, UnitSignature } from "../../engine/types.js";
 import { createGoTargetAdapter, goToolchain } from "../lang/go.js";
-import { type ErrorConcept, type LanguageKit, createKitSource, createKitTarget, kitStyle, matchFunction } from "../lang/kit.js";
+import { type ErrorConcept, type LanguageKit, createKitSource, createKitTarget, kitStyle, matchFunction, notGiven } from "../lang/kit.js";
 import { KITS } from "../lang/kits.js";
 import { NodeSourceAdapter, NodeTargetAdapter, nodeToolchain, tscToolchain } from "../lang/node.js";
 import { createPythonSource, pythonToolchain } from "../lang/python.js";
@@ -20,12 +20,16 @@ type Errors = Partial<Record<ErrorConcept, readonly string[]>>;
 
 interface Source {
   id: string;
-  create: () => SourceAdapter;
+  create: (target: Target) => SourceAdapter;
   types: Types;
   errors: Errors;
   toolchains: () => ToolchainReq[];
   scanner?: AdapterPair["scanner"];
   zeroEndsMessage?: true;
+  /** Its runner says which inputs the language cannot take or write. They have no outcome, and none is missing from a trace. */
+  answersAll?: true;
+  /** `AdapterPair.endlessInts`. */
+  endlessInts?: true;
 }
 
 interface Target {
@@ -41,6 +45,8 @@ interface Target {
   utf8Text?: true;
   sortedTables?: true;
   zeroEndsMessage?: true;
+  /** Its runner makes an object, calls its methods in turn and tells what the object shows. */
+  methods?: true;
 }
 
 const JS_TYPES: Types = { null: "null", undefined: "undefined", bool: "boolean", int: "bigint", float: "number", str: "string", bytes: "Uint8Array", datetime: "Date", list: "T[]", set: "Set<T>", map: "Map<K, V>" };
@@ -58,19 +64,22 @@ export const TYPESCRIPT_STYLE: PortStyle = { ...typescriptStyle, rules: [...type
 
 const as = (adapter: "source" | "target", t: Omit<ToolchainReq, "adapter">): ToolchainReq => ({ adapter, ...t });
 
-const node = (id: "typescript" | "javascript"): Source => ({ id, create: () => new NodeSourceAdapter(), types: JS_TYPES, errors: JS_ERRORS, toolchains: () => [nodeToolchain("source")], scanner: nodeScanner });
+const node = (id: "typescript" | "javascript"): Source => ({ id, create: (target) => new NodeSourceAdapter({ methods: target.methods === true }), types: JS_TYPES, errors: JS_ERRORS, toolchains: () => [nodeToolchain("source")], scanner: nodeScanner });
+
+/** Kits of languages with defaults, where a call may leave an argument out. */
+const DEFAULTS: ReadonlySet<string> = new Set(["kotlin", "csharp", "php", "ruby", "cpp", "dart"]);
 
 const SOURCES: readonly Source[] = [
   node("typescript"),
   node("javascript"),
-  { id: "python", create: () => createPythonSource(), types: PY_TYPES, errors: PY_ERRORS, toolchains: () => [pythonToolchain()], scanner: pythonScanner },
-  ...KITS.filter((k) => !k.targetOnly).map((k): Source => ({ id: k.id, create: () => createKitSource(k), types: k.types, errors: k.errors, toolchains: () => [as("source", k.toolchain())], zeroEndsMessage: k.zeroEndsMessage })),
+  { id: "python", create: (target) => createPythonSource({ methods: target.methods === true }), types: PY_TYPES, errors: PY_ERRORS, toolchains: () => [pythonToolchain()], scanner: pythonScanner, endlessInts: true },
+  ...KITS.filter((k) => !k.targetOnly).map((k): Source => ({ id: k.id, create: () => createKitSource(k), types: DEFAULTS.has(k.id) ? { ...k.types, undefined: "left out" } : k.types, errors: k.errors, toolchains: () => [as("source", k.toolchain())], zeroEndsMessage: k.zeroEndsMessage, answersAll: true, ...(k.id === "ruby" ? { endlessInts: true } : {}) })),
 ];
 
 const TARGETS: readonly Target[] = [
   { id: "typescript", create: () => byExportName(new NodeTargetAdapter()), types: { ...JS_TYPES, int: "number/bigint", decimal: "string" }, errors: JS_ERRORS, int: "unbounded", toolchains: () => [nodeToolchain("target"), tscToolchain("target")], style: TYPESCRIPT_STYLE, undefined: true },
   { id: "go", create: (errorMap) => createGoTargetAdapter({ errorMap }), types: GO_TYPES, errors: GO_ERRORS, int: GO_INT64_RANGE, toolchains: () => [goToolchain()], style: goStyle, utf8Text: true, sortedTables: true },
-  { id: "rust", create: () => ({ ...createKitTarget(rust), requiresCompleteTrace: true }), types: rust.types, errors: rust.errors, int: rust.int, toolchains: () => [rustToolchain()], style: rustStyle, utf8Text: true, sortedTables: true },
+  { id: "rust", create: () => ({ ...createKitTarget(rust), requiresCompleteTrace: true }), types: rust.types, errors: rust.errors, int: rust.int, toolchains: () => [rustToolchain()], style: rustStyle, utf8Text: true, sortedTables: true, methods: true },
   ...KITS.filter((k) => k !== rust && !k.sourceOnly).map((k): Target => ({ id: k.id, create: () => createKitTarget(k), types: k.types, errors: k.errors, int: k.int, toolchains: () => [as("target", k.toolchain())], style: kitStyle(k), utf8Text: k.utf8Text, sortedTables: k.sortedTables, zeroEndsMessage: k.zeroEndsMessage })),
 ];
 
@@ -179,8 +188,8 @@ function untilZero<A extends SourceAdapter | TargetAdapter>(adapter: A): A {
 /** A port in a language without `undefined`: an argument it leaves alone is null, as it is for the original above. */
 function onlyNullPort(target: TargetAdapter): TargetAdapter {
   const { runCase, runCases } = { runCase: target.runCase.bind(target), runCases: target.runCases?.bind(target) };
-  target.runCase = async (...a) => nullOnly(await runCase(...a));
-  if (runCases !== undefined) target.runCases = async (...a) => (await runCases(...a)).map((o) => (o === undefined ? undefined : nullOnly(o)));
+  target.runCase = async (...a) => nullOnly(notGiven(await runCase(...a), a[2]));
+  if (runCases !== undefined) target.runCases = async (...a) => (await runCases(...a)).map((o, i) => (o === undefined ? undefined : nullOnly(notGiven(o, a[2][i]!))));
   return target;
 }
 
@@ -223,7 +232,7 @@ export function byExportName(target: NodeTargetAdapter): TargetAdapter {
     const types = declared.get(`${portDir}|${unit.file}|${unit.symbol}`) ?? [];
     return { ...cs, args: cs.args.map((a, i) => (types[i] === undefined ? a : asDeclared(a, types[i]))) };
   };
-  const seen = (o: ObservationView, signature: UnitSignature): ObservationView => (takesUndefined(signature.returns) ? o : nullOnly(o));
+  const seen = (o: ObservationView, signature: UnitSignature, cs: Case): ObservationView => notGiven(takesUndefined(signature.returns) ? o : nullOnly(o), cs);
   return {
     supportsArrayHoles: true,
     async build(portDir, signature) {
@@ -234,12 +243,12 @@ export function byExportName(target: NodeTargetAdapter): TargetAdapter {
     },
     async runCase(portDir, signature, cs, env) {
       const s = await signatureIn(portDir, signature);
-      return typeof s === "string" ? { kind: "missing", reason: s } : seen(await target.runCase(portDir, s, sent(portDir, s.unit, cs), env), signature);
+      return typeof s === "string" ? { kind: "missing", reason: s } : seen(await target.runCase(portDir, s, sent(portDir, s.unit, cs), env), signature, cs);
     },
     async runCases(portDir, signature, cases, env) {
       const s = await signatureIn(portDir, signature);
       if (typeof s === "string") return cases.map(() => ({ kind: "missing", reason: s }));
-      return (await target.runCases(portDir, s, cases.map((c) => sent(portDir, s.unit, c)), env)).map((o) => (o === undefined ? undefined : seen(o, signature)));
+      return (await target.runCases(portDir, s, cases.map((c) => sent(portDir, s.unit, c)), env)).map((o, i) => (o === undefined ? undefined : seen(o, signature, cases[i]!)));
     },
     dispose() {
       reader.dispose();
@@ -251,13 +260,13 @@ export function byExportName(target: NodeTargetAdapter): TargetAdapter {
 function pairOf(source: Source, target: Target): AdapterPair {
   const errorMap = errorRows(source, target);
   const seen = <A extends SourceAdapter | TargetAdapter>(a: A): A => (source.zeroEndsMessage || target.zeroEndsMessage ? untilZero(a) : a);
-  const plain = (): SourceAdapter => seen(target.undefined ? source.create() : onlyNull(source.create()));
+  const plain = (): SourceAdapter => seen(target.undefined ? source.create(target) : onlyNull(source.create(target)));
   return {
     pair: `${source.id}->${target.id}`,
     sourceLang: source.id,
     targetLang: target.id,
     source: () => typedInputs(watchArguments(plain())),
-    target: () => seen(target.undefined ? target.create(errorMap) : onlyNullPort(target.create(errorMap))),
+    target: () => Object.assign(seen(target.undefined ? target.create(errorMap) : onlyNullPort(target.create(errorMap))), source.answersAll ? { requiresCompleteTrace: false } : {}),
     typeMap: typeRows(source, target),
     errorMap,
     toolchains: [...source.toolchains(), ...target.toolchains()],
@@ -265,6 +274,7 @@ function pairOf(source: Source, target: Target): AdapterPair {
     ...(target.utf8Text === undefined ? {} : { utf8Text: target.utf8Text }),
     ...(target.sortedTables === undefined ? {} : { sortedTables: target.sortedTables }),
     ...(source.scanner === undefined ? {} : { scanner: source.scanner }),
+    ...(source.endlessInts === undefined || target.int === "unbounded" ? {} : { endlessInts: source.endlessInts }),
   };
 }
 

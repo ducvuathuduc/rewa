@@ -7,6 +7,7 @@ import { isOpen } from "../adapters/lang/learn.js";
 import { bodyOf } from "../adapters/lang/literals.js";
 import { originalSignature } from "../adapters/pairs/style.js";
 import type { AdapterPair } from "../adapters/types.js";
+import { adviceFor } from "../catalog/advice.js";
 import { languageTitle } from "../catalog/targets.js";
 import { trapsFor } from "../catalog/traps.js";
 import { unitId } from "../engine/run-config.js";
@@ -141,8 +142,12 @@ function values(bindings: readonly Binding[]): string[] {
 
 /** The calls of the original that give another result in the language of the port, as one rule. */
 function traps(pair: AdapterPair, code: string): string[] {
-  const lines = trapsFor(pair.sourceLang, pair.targetLang, code);
-  return lines.length === 0 ? [] : [`Calls in this source that behave differently in ${languageTitle(pair.targetLang)}:\n${lines.map((line) => `  - ${line}`).join("\n")}`];
+  const title = languageTitle(pair.targetLang);
+  const list = (head: string, lines: readonly string[]): string[] => (lines.length === 0 ? [] : [`${head}:\n${lines.map((line) => `  - ${line}`).join("\n")}`]);
+  return [
+    ...list(`Calls in this source that behave differently in ${title}`, trapsFor(pair.sourceLang, pair.targetLang, code)),
+    ...list(`What this code needs in ${title} to be exact and fast`, adviceFor(pair.targetLang, code)),
+  ];
 }
 
 /** Conventions of the generated Go tests (templates/port-project/compare_test.go.tmpl). */

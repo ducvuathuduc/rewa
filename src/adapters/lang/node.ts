@@ -52,6 +52,7 @@ import type * as ts from "typescript";
 import { compiler } from "../../compiler.js";
 import { CANONICAL_TAGS, type Canonical, type CanonicalTag, entriesOf, floatText, object, parseFloatText } from "../../engine/canonical.js";
 import { childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
+import { holdsFields } from "../../engine/fuzzer.js";
 import type { Case, CanonicalType, ObjectField, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import { OPEN, learned, needsLearning } from "./learn.js";
 import { caseLetters, numberLiterals, stringsIn } from "./literals.js";
@@ -694,6 +695,16 @@ function callSignatures(checker: ts.TypeChecker, sym: ts.Symbol, decl: ts.Declar
   return checker.getTypeOfSymbolAtLocation(sym, decl).getCallSignatures();
 }
 
+/** Whether a function reads `this`: called alone it has no object, so every answer would come from that and not from its code. */
+function readsThis(decl: ts.Declaration): boolean {
+  const ts = compiler();
+  const fn = signatureDeclOf(decl) as (ts.SignatureDeclaration & { body?: ts.Node }) | undefined;
+  if (fn?.body === undefined || ts.isArrowFunction(fn)) return false;
+  const found = (node: ts.Node): boolean =>
+    node.kind === ts.SyntaxKind.ThisKeyword || (!(ts.isFunctionLike(node) && !ts.isArrowFunction(node)) && !ts.isClassLike(node) && ts.forEachChild(node, (c) => found(c) || undefined) === true);
+  return ts.forEachChild(fn.body, (c) => found(c) || undefined) === true;
+}
+
 /** How a Unit is reached from its file (the export the call shim must read). */
 export type UnitAccess = { kind: "named"; name: string } | { kind: "default" } | { kind: "module" } | { kind: "hidden"; name: string };
 
@@ -871,6 +882,21 @@ function evidenceTypes(absFile: string, unit: UnitRef, access: UnitAccess, ctx: 
   return positions.map((values) => typeShown(values));
 }
 
+/** The names in `{ a = 1, b } = {}` that the type of the parameter lacks: the compiler leaves out b, which the empty object does not have. */
+function droppedNames(checker: ts.TypeChecker, name: ts.BindingName, type: ts.Type): string[] {
+  const ts = compiler();
+  const named = ts.isObjectBindingPattern(name) ? name.elements.filter((e) => e.dotDotDotToken === undefined).map((e) => e.propertyName ?? e.name) : [];
+  return named.flatMap((n) => (ts.isIdentifier(n) && checker.getPropertyOfType(type, n.text) === undefined ? [n.text] : []));
+}
+
+/** The type of an object with more properties that a call may leave out. */
+function withNames(type: CanonicalType, names: readonly string[], any: CanonicalType): CanonicalType {
+  if (type.t === "union") return unionOf(type.of.map((m) => withNames(m, names, any)));
+  if (type.t !== "map") return type;
+  const fields = [...(type.fields ?? []), ...names.map((name): ObjectField => ({ name, type: any, optional: true }))];
+  return { ...type, value: unionOf(fields.map((f) => f.type)), fields };
+}
+
 /** `{ min, max }: Limits` has no name of its own: the name of its type, or what such a parameter stands for. */
 function patternName(type: ts.Type, list: boolean, taken: Set<string>): string {
   const symbol = type.aliasSymbol ?? type.getSymbol();
@@ -880,6 +906,94 @@ function patternName(type: ts.Type, list: boolean, taken: Set<string>): string {
   for (let n = 2; taken.has(name); n++) name = `${base}${n}`;
   taken.add(name);
   return name;
+}
+
+/** The exported class of a file by its name. */
+function classOf(checker: ts.TypeChecker, sf: ts.SourceFile, name: string): ts.ClassLikeDeclaration | undefined {
+  const ts = compiler();
+  const o = declaredIn(checker, sf).find((x) => x.name === name);
+  return [...(o?.sym.declarations ?? []), o?.decl].find((d): d is ts.ClassLikeDeclaration => d !== undefined && ts.isClassLike(d));
+}
+
+/** Members of a class that its users see: no static, private or protected ones. */
+function openMembers(cls: ts.ClassLikeDeclaration): ts.ClassElement[] {
+  const ts = compiler();
+  const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Static | ts.ModifierFlags.Abstract;
+  return cls.members.filter((m) => m.name !== undefined && ts.isIdentifier(m.name) && (ts.getCombinedModifierFlags(m) & hidden) === 0);
+}
+
+/**
+ * `Cart.add` as a function: what the constructor takes, the calls made on the
+ * object before, and what the method itself takes. After the call, the list of
+ * calls holds what the object shows: its getters and public fields.
+ */
+function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitRef): UnitSignature | undefined {
+  const ts = compiler();
+  const [owner, name] = unit.symbol.split(".");
+  const cls = classOf(checker, sf, owner!);
+  if (cls === undefined) return undefined;
+  const members = openMembers(cls);
+  const paramsOf = (d: ts.SignatureDeclaration | undefined, where: string): ParamSignature[] =>
+    (d?.parameters ?? []).map((p) => {
+      if (p.dotDotDotToken !== undefined || !ts.isIdentifier(p.name)) throw new SignatureError(`${where}: a parameter REWA cannot pass`);
+      const type = canonicalTypeOf(checker, checker.getTypeAtLocation(p), `${where} parameter ${p.name.text}`);
+      return { name: p.name.text, type: checker.isOptionalParameter(p) || p.initializer !== undefined ? unionOf([type, { t: "undefined" }]) : type };
+    });
+  const returnsOf = (d: ts.SignatureDeclaration, where: string): CanonicalType => {
+    const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(d)!);
+    // A method that gives the object back for the next call gives nothing new.
+    if ((type as { isThisType?: boolean }).isThisType === true || type.symbol?.valueDeclaration === cls) return { t: "null" };
+    return canonicalTypeOf(checker, checker.getAwaitedType(type) ?? type, `${where} return`);
+  };
+  const methods = members.filter((m): m is ts.MethodDeclaration => ts.isMethodDeclaration(m) && m.body !== undefined);
+  const own = methods.find((m) => (m.name as ts.Identifier).text === name);
+  if (own === undefined) return undefined;
+  const steps = methods.flatMap((m): CanonicalType[] => {
+    const called = (m.name as ts.Identifier).text;
+    try {
+      const fields: ObjectField[] = [{ name: ".", type: { t: "str", values: [called] } }, ...paramsOf(m, called)];
+      return [{ t: "map", key: { t: "str" }, value: unionOf(fields.map((f) => f.type)), object: true, fields }];
+    } catch (e) {
+      // A method that takes a callback is never part of the calls before.
+      if (e instanceof SignatureError) return [];
+      throw e;
+    }
+  });
+  const shown = members.flatMap((m): ObjectField[] => {
+    if (!ts.isGetAccessor(m) && !ts.isPropertyDeclaration(m)) return [];
+    try {
+      return [{ name: (m.name as ts.Identifier).text, type: canonicalTypeOf(checker, checker.getTypeAtLocation(m), "field") }];
+    } catch (e) {
+      if (e instanceof SignatureError) return [];
+      throw e;
+    }
+  });
+  const made = paramsOf(cls.members.find((m) => ts.isConstructorDeclaration(m)) as ts.ConstructorDeclaration | undefined, `new ${owner}`);
+  const state: CanonicalType = { t: "map", key: { t: "str" }, value: unionOf(shown.length === 0 ? [{ t: "null" }] : shown.map((f) => f.type)), object: true, fields: shown };
+  const calls: ParamSignature = { name: "calls", type: { t: "list", of: { t: "union", of: steps } }, mutable: true, after: { t: "list", of: state } };
+  return { unit, params: [...made.map((p) => ({ ...p, name: `new ${p.name}` })), calls, ...paramsOf(own, unit.symbol)], returns: returnsOf(own, unit.symbol), calls: made.length };
+}
+
+/** The methods of an exported class that REWA can call on an object, and the others with the reason. */
+function methodsOf(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, owner: string, cls: ts.ClassLikeDeclaration): { units: UnitRef[]; lost: { name: string; reason: string }[] } {
+  const ts = compiler();
+  const units: UnitRef[] = [];
+  const lost: { name: string; reason: string }[] = [];
+  const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected;
+  for (const m of cls.members) {
+    if (!ts.isMethodDeclaration(m) || ts.isPrivateIdentifier(m.name) || (ts.getCombinedModifierFlags(m) & hidden) !== 0) continue;
+    const name = m.name.getText(sf);
+    const unit = { file, symbol: `${owner}.${name}` };
+    if (units.some((u) => u.symbol === unit.symbol) || lost.some((l) => l.name === name)) continue;
+    try {
+      if (!openMembers(cls).includes(m) || methodSignature(checker, sf, unit) === undefined) lost.push({ name, reason: "REWA makes an object and calls its methods, and this one belongs to the class itself or has no body" });
+      else units.push(unit);
+    } catch (e) {
+      if (!(e instanceof SignatureError)) throw e;
+      lost.push({ name, reason: e.message });
+    }
+  }
+  return { units, lost };
 }
 
 /** Reads a Unit_Signature from a program; `absFile` must be one of its root files. */
@@ -892,6 +1006,8 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
   let sig: ts.Signature;
   let location: ts.Node = sf;
   let access: UnitAccess | undefined;
+  const method = unit.symbol.split(".").length === 2 ? methodSignature(checker, sf, unit) : undefined;
+  if (method !== undefined) return method;
   if (unit.symbol.includes(".")) {
     const found = offeredBy(checker, sf).find((o) => o.name === unit.symbol);
     if (found === undefined) throw new SignatureError(`${unit.file} exports no function ${unit.symbol}`);
@@ -930,7 +1046,7 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
     const optional =
       decl !== undefined && ts.isParameter(decl) && (untypedJs || checker.isOptionalParameter(decl) || decl.questionToken !== undefined || decl.initializer !== undefined);
     const anyUnknown: "any" | "unknown" | undefined = type.flags & ts.TypeFlags.Any ? "any" : type.flags & ts.TypeFlags.Unknown ? "unknown" : undefined;
-    return { name, type, optional, anyUnknown, used };
+    return { name, type, optional, anyUnknown, used, dropped: untypedJs && decl.initializer !== undefined ? droppedNames(checker, decl.name, type) : [] };
   });
   const evidence = infos.some((i) => i.anyUnknown !== undefined || i.used) ? evidenceTypes(absFile, unit, access ?? { kind: "named", name: unit.symbol }, ctx) : [];
   // What a member of an untyped value holds is a number or a text.
@@ -948,6 +1064,7 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
       if (loose) anyInside = ctx.open === true ? OPEN : { t: "union", of: [{ t: "float" }, { t: "str" }], open: true };
       try {
         canonical = canonicalTypeOf(checker, p.type, `${where} parameter ${p.name}`);
+        if (p.dropped.length > 0 && anyInside !== undefined) canonical = withNames(canonical, p.dropped, anyInside);
         // How the code uses it is a guess, and calling the original shows whether it is right.
         if (p.used && ctx.open === true) canonical = { t: "union", of: canonical.t === "union" ? canonical.of : [canonical], open: true };
       } catch (e) {
@@ -1037,7 +1154,8 @@ export function retag(value: Canonical, type: CanonicalType): Canonical {
     if (n !== undefined && Number.isFinite(n) && Number.isInteger(n)) return { t: "int", v: BigInt(n).toString() };
     return value;
   }
-  const member = memberWithTag(type, value.t);
+  // Of several objects, the one whose properties and tags the value has: `{ kind: "add" }` is no `{ kind: "clear" }`.
+  const member = (type.t === "union" && value.t === "map" ? type.of.find((m) => m.t === "map" && holdsFields(value, m)) : undefined) ?? memberWithTag(type, value.t);
   if (member === undefined) return value;
   if (value.t === "list" && member.t === "list") {
     const v = value.v.map((m) => retag(m, member.of));
@@ -1068,7 +1186,7 @@ export function retagObservation(obs: ObservationView, signature: UnitSignature)
   if (obs.kind === "missing") return obs;
   const mutated = obs.mutated.map((m) => {
     const p = signature.params[m.position];
-    return p === undefined ? m : { ...m, value: retag(m.value, p.type) };
+    return p === undefined ? m : { ...m, value: retag(m.value, p.after ?? p.type) };
   });
   return obs.kind === "return" ? { ...obs, value: retag(obs.value, signature.returns), mutated } : { ...obs, mutated };
 }
@@ -1650,6 +1768,8 @@ export interface NodeAdapterOptions {
   workDir?: string;
   /** Parent environment for the child; defaults to `process.env`. */
   parentEnv?: NodeJS.ProcessEnv;
+  /** Methods of classes are Units too, for a port whose runner can make an object and call it several times. */
+  methods?: boolean;
 }
 
 /** Programs a SignatureCache keeps (one per Unit file). */
@@ -1910,6 +2030,31 @@ export function call(...args) {
 `;
 }
 
+/**
+ * The call shim of a method: makes the object, makes the calls before on it,
+ * then the call that counts. What an earlier call throws belongs to the past
+ * of the object. The list of calls then holds what the object shows.
+ */
+function methodShim(spec: string, signature: UnitSignature): string {
+  const [owner, name] = signature.unit.symbol.split(".");
+  const at = signature.calls!;
+  const after = signature.params[at]!.after as { of: { fields: ObjectField[] } };
+  return `import * as m from ${JSON.stringify(spec)};
+const Class = m[${JSON.stringify(owner)}] ?? m.default?.[${JSON.stringify(owner)}] ?? m.default;
+export async function call(...args) {
+  const calls = args[${at}], past = calls.splice(0);
+  const me = new Class(...args.slice(0, ${at}));
+  try {
+    for (const { ".": name, ...given } of past) try { await me[name](...Object.values(given)); } catch {}
+    const r = await me[${JSON.stringify(name)}](...args.slice(${at + 1}));
+    return r === me || r === undefined ? ${signature.returns.t === "null" ? "null" : "r"} : r;
+  } finally {
+    calls.push(Object.fromEntries(${JSON.stringify(after.of.fields.map((f) => f.name))}.map((k) => [k, me[k]])));
+  }
+}
+`;
+}
+
 /** Writes the call shim for a Unit next to the tree root; returns its path relative to the tree. */
 function emitShim(tree: EmitTree, unitRel: string, access: UnitAccess, params: CanonicalType[]): string {
   const name = `__twinport_shim_${createHash("sha256").update(`${unitRel}\0${JSON.stringify(access)}\0${JSON.stringify(params)}`).digest("hex").slice(0, 16)}.mjs`;
@@ -1935,7 +2080,12 @@ async function runInTree(
   let symbol = signature.unit.symbol;
   try {
     tree = cache.tree(root);
-    if (!symbol.includes(".")) {
+    if (signature.calls !== undefined) {
+      const file = emitClosure(tree, absFile);
+      rel = `__twinport_shim_${createHash("sha256").update(JSON.stringify(signature)).digest("hex").slice(0, 16)}.mjs`;
+      if (!existsSync(join(tree.outDir, rel))) writeFileSync(join(tree.outDir, rel), methodShim(relSpec(rel, file), signature), "utf-8");
+      symbol = "call";
+    } else if (!symbol.includes(".")) {
       // Source: the given signature was read from this very file (inferred and omitted parameters included).
       // Target: convert number kinds to what the port declares, when it declares a Canonical signature.
       const access = sigs.access(absFile, symbol);
@@ -1983,13 +2133,18 @@ export class NodeSourceAdapter implements SourceAdapter {
       const sf = program.getSourceFile(file);
       if (sf === undefined) continue;
       const rel = toPosix(relative(root, file));
-      const names = declaredIn(checker, sf).filter((o) => !(o.sym.flags & ts.SymbolFlags.Class) && callSignatures(checker, o.sym, o.decl).length > 0).map((o) => o.name);
+      const names = declaredIn(checker, sf).filter((o) => !(o.sym.flags & ts.SymbolFlags.Class) && callSignatures(checker, o.sym, o.decl).length > 0 && !readsThis(o.decl)).map((o) => o.name);
       for (const n of names.sort()) units.push({ file: rel, symbol: n });
+      if (this.opts.methods !== true) continue;
+      for (const { name } of declaredIn(checker, sf)) {
+        const cls = classOf(checker, sf, name);
+        if (cls !== undefined) units.push(...methodsOf(checker, sf, rel, name, cls).units);
+      }
     }
     return units;
   }
 
-  /** Exported classes with public methods: only functions are Units. */
+  /** Public methods that are no Units, by class or one by one. */
   async leftOut(repoRoot: string): Promise<(UnitRef & { reason: string })[]> {
     const ts = compiler();
     const root = resolve(repoRoot);
@@ -2002,8 +2157,18 @@ export class NodeSourceAdapter implements SourceAdapter {
       if (sf === undefined) continue;
       for (const { name, sym, decl: first } of declaredIn(checker, sf)) {
         const assigned = ts.isBinaryExpression(first.parent) ? unwrap(first.parent.right) : ts.isPropertyAssignment(first) ? unwrap(first.initializer) : first;
+        if (!(sym.flags & ts.SymbolFlags.Class) && callSignatures(checker, sym, first).length > 0 && readsThis(first)) out.push({ file: toPosix(relative(root, file)), symbol: name, reason: "it reads `this`, and REWA calls it without an object" });
         const decl = [...(sym.declarations ?? []), assigned].find((d) => ts.isClassLike(d));
         if (decl === undefined || !ts.isClassLike(decl)) continue;
+        const rel = toPosix(relative(root, file));
+        const cls = this.opts.methods === true ? classOf(checker, sf, name) : undefined;
+        if (cls !== undefined) {
+          const { units, lost } = methodsOf(checker, sf, rel, name, cls);
+          const reasons = new Set(lost.map((l) => l.reason));
+          if (units.length === 0 && reasons.size === 1) out.push({ file: rel, symbol: name, reason: `its methods are not compared: ${lost.map((l) => l.name).sort().join(", ")}. ${[...reasons][0]}` });
+          else out.push(...lost.map((l) => ({ file: rel, symbol: `${name}.${l.name}`, reason: l.reason })));
+          continue;
+        }
         const methods = decl.members.filter((m) => ts.isMethodDeclaration(m) && !ts.isPrivateIdentifier(m.name) && (ts.getCombinedModifierFlags(m) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) === 0).map((m) => m.name!.getText(sf));
         if (methods.length > 0) out.push({ file: toPosix(relative(root, file)), symbol: name, reason: `REWA calls functions, so the methods of this class are not compared: ${[...new Set(methods)].sort().join(", ")}` });
       }

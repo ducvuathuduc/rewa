@@ -1,0 +1,53 @@
+// Manifests of crates that belong to a workspace. REWA builds a copy of a crate
+// in another folder. There, the paths to other crates and the values that the
+// crate takes over from its workspace have to hold too.
+
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+/** Each table of a manifest with its name; what stands above the first one has none. */
+function tables(manifest: string): { name: string; text: string }[] {
+  const out = [{ name: "", text: "" }];
+  for (const line of manifest.split("\n")) {
+    // A line of a list, such as `["a", "b"],`, begins with a quote or ends with a comma.
+    const name = /^\s*\[{1,2}\s*([A-Za-z][^\]]*?)\s*\]{1,2}\s*(?:#.*)?$/.exec(line)?.[1];
+    if (name === undefined) out.at(-1)!.text += `${line}\n`;
+    else out.push({ name, text: `${line}\n` });
+  }
+  return out;
+}
+
+const LISTS_CRATES = /(?:^|\.)(?:build-)?dependencies(?:\.|$)|^patch\./;
+/** A table with full paths to other crates. */
+const fullPaths = (table: { name: string; text: string }, dir: string): string =>
+  LISTS_CRATES.test(table.name) ? table.text.replace(/((?:^|[{,\s])path\s*=\s*)"([^"]*)"/g, (_, key: string, path: string) => `${key}"${resolve(dir, path).replaceAll("\\", "/")}"`) : table.text;
+
+/** What only the root of a workspace may have, and the programs, tests and examples of a crate: a copy of its library has none of them. */
+const NOT_IN_COPY = /^(?:workspace|patch|replace|profile|lints|bin|test|bench|example|badges)(?:\.|$)|(?:^|\.)dev-dependencies(?:\.|$)|^package\.metadata(?:\.|$)/;
+
+/** The manifest of the crate in `dir` for a copy of its library somewhere else. */
+export function manifestOfCopy(manifest: string, dir: string): string {
+  return tables(manifest)
+    .filter((t) => !NOT_IN_COPY.test(t.name))
+    .map((t) => (t.name === "package" ? t.text.replace(/^\s*(?:workspace|default-run)\s*=.*$/gm, "") : fullPaths(t, dir)))
+    .join("");
+}
+
+/** The tables that the crates of the workspace around `dir` take values from; empty outside a workspace. */
+export function workspaceTables(dir: string): string {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    const path = join(at, "Cargo.toml");
+    const all = existsSync(path) ? tables(readFileSync(path, "utf8")) : [];
+    if (all.some((t) => /^workspace(?:\.|$)/.test(t.name))) return all.filter((t) => /^(?:workspace\.(?:package|dependencies)|patch)(?:\.|$)/.test(t.name)).map((t) => fullPaths(t, at)).join("");
+    if (dirname(at) === at) return "";
+  }
+}
+
+/** Whether a crate needs others, for itself or for its build script. Only Cargo can build it then. */
+export const needsCrates = (manifest: string): boolean => tables(manifest).some((t) => !t.name.startsWith("patch") && LISTS_CRATES.test(t.name) && /^\s*[\w"'-]/m.test(t.text.slice(t.text.indexOf("\n"))));
+
+/** The edition of a crate, its own or that of its workspace. */
+export function editionOf(manifest: string, workspace: string): string {
+  const own = (text: string): string | undefined => /^\s*edition\s*=\s*"(\d{4})"/m.exec(text)?.[1];
+  return own(manifest) ?? (/^\s*edition\s*(?:\.\s*workspace\s*=\s*true|=\s*\{\s*workspace\s*=\s*true)/m.test(manifest) ? own(workspace) : undefined) ?? "2015";
+}

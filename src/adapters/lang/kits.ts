@@ -92,7 +92,7 @@ const java: LanguageKit = {
 };
 
 /** Folder of an installed Kotlin compiler: KOTLIN_HOME, or where the kotlinc on PATH lives. */
-function kotlinLib(): string | undefined {
+export function kotlinLib(): string | undefined {
   const homes = [process.env.KOTLIN_HOME ?? ""];
   for (const dir of (process.env.PATH ?? "").split(delimiter)) {
     for (const name of ["kotlinc", "kotlinc.bat"]) {

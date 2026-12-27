@@ -11,7 +11,9 @@
 //          "params":[{"name":"x","type":<CanonicalType>|null,"mutable"?:true}],"returns":<CanonicalType>|null,"error"?:"why it cannot be called"}
 //         `symbol` is unique in the program and is what `run` receives. A null type is one
 //         the program does not declare; "loose":true on a parameter marks one it declares
-//         only roughly (an array of anything), where values in tests say more.
+//         only roughly (an array of anything), where values in tests say more, and
+//         "optional":true one with a default, which a call may leave out. Such a call
+//         gives {"t":"undefined"} there, and the runner then leaves the argument out.
 //         "whole":true with "error" is a public class whose methods cannot be called.
 //   run   reads Case lines and writes one Observation line each, as in
 //         src/engine/harness-protocol.ts.
@@ -22,12 +24,12 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, join, relative, resolve } from "node:path";
 import { removeTemp } from "../../temp.js";
 import { PROJECT_ROOT, currentKeyValues } from "../../config.js";
-import { type Canonical, entriesOf, float } from "../../engine/canonical.js";
+import { type Canonical, entriesOf, float, undef } from "../../engine/canonical.js";
 import { type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import type { Case, CanonicalType, MutatedArg, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import type { BuildResult, CaseEnv, HarvestResult, InputDictionary, IntRange, PortStyle, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 import { bodyOf, caseLetters, literalCalls, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
-import { OPEN, isOpen, learned, needsLearning, opened } from "./learn.js";
+import { OPEN, isOpen, learned, mayBeLeftOut, needsLearning, opened, orLeftOut } from "./learn.js";
 import { NearReader } from "./near.js";
 
 /** What an error stands for, so an idiomatic port may use its own language's class. */
@@ -155,7 +157,7 @@ export function filesUnder(root: string, wanted: RegExp): string[] {
 }
 
 interface KitFunction {
-  params: { name: string; type: CanonicalType | null; mutable?: true; loose?: true }[];
+  params: { name: string; type: CanonicalType | null; mutable?: true; loose?: true; optional?: true }[];
   returns: CanonicalType | null;
   file: string;
   name: string;
@@ -305,7 +307,7 @@ const runner = (c: ChildCommand): ChildCommand => ({ ...c, args: [...c.args, "ru
 
 /** The plain values that test calls pass, for parameters whose type says little or nothing. */
 const shownCalls = (tests: readonly string[], f: KitFunction): Canonical[][] =>
-  tests.flatMap((text) => literalCalls(text, f.name, f.params.map((p) => (p.loose ? undefined : (p.type ?? undefined))), f.params.map((p) => p.name)).calls);
+  tests.flatMap((text) => literalCalls(text, f.name, f.params.map((p) => (p.loose ? undefined : (p.type ?? undefined))), f.params.map((p) => p.name), f.params.map((p) => p.optional === true)).calls);
 
 /** A type with what the runner lists as "anything" marked as open. In a language with one kind of array, a bare one is a list or a map. */
 function openType(kit: LanguageKit, type: CanonicalType): CanonicalType {
@@ -384,9 +386,10 @@ export function createKitSource(kit: LanguageKit): SourceAdapter {
       const file = readFileSync(join(resolve(root), f.file), "utf8");
       const calls = f.params.some((p) => p.type === null || p.loose) ? [...evidence.map((c) => c.args), ...shownCalls(tests(root), f)] : [];
       const code = kit.nullCheck === undefined ? "" : (bodyOf(file, f.name) ?? "");
-      const params = f.params.map(({ loose, ...p }): ParamSignature => {
-        const type = p.type === null ? OPEN : loose ? openType(kit, p.type) : p.type;
-        return { ...p, type: !isOpen(type) && takesNull(kit, code, p.name) ? orNull(type) : type };
+      const params = f.params.map(({ loose, optional, ...p }): ParamSignature => {
+        const own = p.type === null ? OPEN : loose ? openType(kit, p.type) : p.type;
+        const type = !isOpen(own) && takesNull(kit, code, p.name) ? orNull(own) : own;
+        return { ...p, type: optional ? orLeftOut(type) : type };
       });
       const signature: UnitSignature = { unit: { file: f.file, symbol: f.symbol }, params, returns: f.returns === null ? OPEN : f.returns };
       // A language whose files are loaded to list its functions has been approved to run by now.
@@ -509,12 +512,28 @@ function variantOf(value: Canonical, type: CanonicalType): [Canonical, Canonical
   return undefined;
 }
 
+/** What an object of the port shows, without what the original's object does not. */
+function shownOnly(value: Canonical, type: CanonicalType): Canonical {
+  const fields = type.t === "list" && type.of.t === "map" ? type.of.fields : undefined;
+  if (value.t !== "list" || fields === undefined) return value;
+  return { ...value, v: value.v.map((x) => (x.t === "map" ? { ...x, v: x.v.filter(([k]) => k.t === "str" && fields.some((f) => f.name === k.v)) } : x)) };
+}
+
 /** A port's Observation in the shape of the original's signature. */
 export function shaped(o: ObservationView, signature: UnitSignature, shared: Shared = {}): ObservationView {
   if (o.kind === "missing") return o;
-  const mutated: MutatedArg[] = o.mutated.map((m) => ({ ...m, value: signature.params[m.position] === undefined ? m.value : inShapeOf(m.value, signature.params[m.position]!.type, shared) }));
+  const mutated: MutatedArg[] = o.mutated.map((m) => {
+    const p = signature.params[m.position];
+    if (p === undefined) return m;
+    const value = inShapeOf(m.value, p.after ?? p.type, shared);
+    return { ...m, value: p.after === undefined ? value : shownOnly(value, p.after) };
+  });
   return o.kind === "return" ? { ...o, value: inShapeOf(o.value, signature.returns, shared), mutated } : { ...o, mutated };
 }
+
+/** An argument that the call leaves out is still not there after it, whatever default stood in for it. */
+export const notGiven = (o: ObservationView, cs: Case): ObservationView =>
+  o.kind === "missing" ? o : { ...o, mutated: o.mutated.map((m) => (cs.args[m.position]?.t === "undefined" ? { ...m, value: undef } : m)) };
 
 /** An argument with its records marked, so a runner can tell a record from a dictionary. */
 export function marked(value: Canonical, type: CanonicalType): Canonical {
@@ -680,7 +699,6 @@ export function portNames(params: readonly ParamSignature[], words: string, spel
 }
 
 export function kitStyle(kit: LanguageKit): PortStyle {
-  const left = (p: ParamSignature): boolean => p.type.t === "union" && p.type.of.some((m) => m.t === "undefined");
   return {
     signatures: () => {
       const types = new KitTypes(kit);
@@ -688,7 +706,7 @@ export function kitStyle(kit: LanguageKit): PortStyle {
         const symbol = nameInPort(sig.unit);
         types.begin(symbol);
         const names = portNames(sig.params, kit.paramWords ?? kit.words, (name) => inCase(name, kit.naming === "snake" ? "snake" : "camel"));
-        const params = sig.params.map((p, i) => ({ name: names[i]!, type: types.type(p.type, p.name), optional: sig.params.slice(i).every(left) }));
+        const params = sig.params.map((p, i) => ({ name: names[i]!, type: types.type(p.type, p.name), optional: sig.params.slice(i).every((q) => mayBeLeftOut(q.type)) }));
         const declared = kit.declare(notWord(inCase(symbol, kit.naming), kit.words), params, types.type(sig.returns, `${symbol}Result`));
         return [...types.take(), declared].join("\n");
       };

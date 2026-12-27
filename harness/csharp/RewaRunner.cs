@@ -329,6 +329,9 @@ public static class RewaRunner
         throw new Cannot($"a list does not fit {t.Name}");
     }
 
+    /// <summary>The default of a parameter. For an enum that may be null, reflection only gives the number.</summary>
+    static object? Default(ParameterInfo p) => p.DefaultValue is { } v && Nullable.GetUnderlyingType(p.ParameterType) is { IsEnum: true } e ? Enum.ToObject(e, v) : p.DefaultValue;
+
     static object Entries(List<object?> entries, Type t)
     {
         var pairs = entries.Select(e => (List<object?>)e!).ToList();
@@ -353,7 +356,7 @@ public static class RewaRunner
         var constructor = t.GetConstructors().Where(k => k.GetParameters().All(p => members.Any(m => Same(m.Own) == Same(p.Name!)))).OrderByDescending(k => k.GetParameters().Length).FirstOrDefault();
         if (constructor is null && !t.IsValueType) throw new Cannot($"{t.Name} has no constructor that takes its properties");
         var args = (constructor?.GetParameters() ?? []).Select(p =>
-            given.Remove(Same(p.Name!), out object? a) ? a : p.HasDefaultValue ? p.DefaultValue : p.ParameterType.IsValueType && Nullable.GetUnderlyingType(p.ParameterType) is null ? throw new Cannot($"{t.Name} needs a value for {p.Name}") : null).ToArray();
+            given.Remove(Same(p.Name!), out object? a) ? a : p.HasDefaultValue ? Default(p) : p.ParameterType.IsValueType && Nullable.GetUnderlyingType(p.ParameterType) is null ? throw new Cannot($"{t.Name} needs a value for {p.Name}") : null).ToArray();
         object made2 = constructor is null ? Activator.CreateInstance(t)! : constructor.Invoke(args);
         foreach (var (key, a) in given)
         {
@@ -453,7 +456,7 @@ public static class RewaRunner
                 catch (Cannot e) { error = $"{what}: {e.Message}"; return Any; }
             }
             var parameters = f.Method.GetParameters().Select(p =>
-                $"{{\"name\":{Quote(p.Name ?? "arg")},\"type\":{Shown($"parameter {p.Name}", Bare(p), p.ParameterType.IsByRef ? null : Nulls.Create(p))}{(Mutable(p.ParameterType) ? ",\"mutable\":true" : "")}}}").ToList();
+                $"{{\"name\":{Quote(p.Name ?? "arg")},\"type\":{Shown($"parameter {p.Name}", Bare(p), p.ParameterType.IsByRef ? null : Nulls.Create(p))}{(Mutable(p.ParameterType) ? ",\"mutable\":true" : "")}{(p.HasDefaultValue ? ",\"optional\":true" : "")}}}").ToList();
             string returns = Shown("result", f.Method.ReturnType, Nulls.Create(f.Method.ReturnParameter));
             o.Write($"{{\"owner\":{Quote(f.Owner)},\"name\":{Quote(f.Method.Name)},\"symbol\":{Quote(f.Symbol)},\"params\":[{string.Join(",", parameters)}],\"returns\":{returns}{(error is null ? "" : $",\"error\":{Quote(error)}")}}}\n");
         }
@@ -483,7 +486,7 @@ public static class RewaRunner
         try
         {
             if (given.Count != args.Length) throw new Cannot($"{f.Symbol} takes {args.Length} arguments, not {given.Count}");
-            for (int i = 0; i < args.Length; i++) args[i] = parameters[i].HasDefaultValue && (Tag(given[i]) == "undefined" || (Tag(given[i]) == "null" && parameters[i].ParameterType is { IsValueType: true } vt && Nullable.GetUnderlyingType(vt) is null)) ? parameters[i].DefaultValue : Decode(given[i], Bare(parameters[i]));
+            for (int i = 0; i < args.Length; i++) args[i] = parameters[i].HasDefaultValue && (Tag(given[i]) == "undefined" || (Tag(given[i]) == "null" && parameters[i].ParameterType is { IsValueType: true } vt && Nullable.GetUnderlyingType(vt) is null)) ? Default(parameters[i]) : Decode(given[i], Bare(parameters[i]));
         }
         catch (Cannot e)
         {

@@ -569,7 +569,7 @@ final class RewaRunner
             $t = self::types($f);
             $params = [];
             foreach ($f->getParameters() as $i => $p) {
-                $params[] = ['name' => $p->getName(), 'type' => $t['params'][$i] === null ? null : self::shown($t['params'][$i])] + ($p->isPassedByReference() || self::member($t['params'][$i], 'map')['class'] ?? false ? ['mutable' => true] : []) + (self::loose($t['params'][$i]) ? ['loose' => true] : []);
+                $params[] = ['name' => $p->getName(), 'type' => $t['params'][$i] === null ? null : self::shown($t['params'][$i])] + ($p->isPassedByReference() || self::member($t['params'][$i], 'map')['class'] ?? false ? ['mutable' => true] : []) + (self::loose($t['params'][$i]) ? ['loose' => true] : []) + ($p->isDefaultValueAvailable() ? ['optional' => true] : []);
             }
             $line = ['owner' => $owner, 'name' => $f->getShortName(), 'symbol' => (string) $symbol, 'file' => $file, 'params' => $params, 'returns' => $t['returns'] === null ? null : self::shown($t['returns'])];
             fwrite(STDOUT, json_encode($line + ($t['error'] === null ? [] : ['error' => $t['error']]), JSON_UNESCAPED_SLASHES) . "\n");
@@ -608,8 +608,14 @@ final class RewaRunner
             }
             foreach ($params as $i => $p) {
                 $w = $line['args'][$i];
-                $values[$i] = ($w['t'] === 'undefined' || ($w['t'] === 'null' && !$p->allowsNull())) && $p->isDefaultValueAvailable() ? $p->getDefaultValue() : self::decode($w, $types[$i]);
-                $refs[$i] = &$values[$i];
+                // A default stands for what is left out, and for null where the type has no null.
+                if ($p->isDefaultValueAvailable() && ($w['t'] === 'undefined' || ($w['t'] === 'null' && !$p->allowsNull()))) {
+                    $values[$i] = null;
+                    continue;
+                }
+                $values[$i] = self::decode($w, $types[$i]);
+                // An argument behind one that is left out goes by its name.
+                $refs[count($refs) === $i ? $i : $p->getName()] = &$values[$i];
             }
         } catch (RewaCannot $e) {
             return ['v' => 1, 'kind' => 'unbuildable', 'reason' => $e->getMessage()];
@@ -651,10 +657,6 @@ function mb_scrub_or(string $s): string
 }
 
 (function (array $argv): void {
-    if (getenv('REWA_STRICT') === '1') {
-        // While REWA finds out what a parameter takes, a warning means that this value is not it.
-        set_error_handler(fn (int $n, string $m) => error_reporting() & $n ? throw new ErrorException($m, 0, $n) : true);
-    }
     ini_set('serialize_precision', '-1');
     ini_set('precision', '14');
     [, $root, $list, $mode] = $argv;
@@ -664,6 +666,10 @@ function mb_scrub_or(string $s): string
         ob_start();
         RewaRunner::load($root, $files);
         ob_end_clean();
+        if (getenv('REWA_STRICT') === '1') {
+            // While REWA finds out what a parameter takes, a warning means that this value is not it. One about a file says nothing.
+            set_error_handler(fn (int $n, string $m) => error_reporting() & $n ? throw new ErrorException($m, 0, $n) : true);
+        }
         $functions = RewaRunner::functions($root, $files);
         if ($mode === 'list') {
             RewaRunner::list($functions);

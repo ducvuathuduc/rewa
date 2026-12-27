@@ -556,7 +556,28 @@ impl Write for Name { fn write(&self, o: &mut String) { o.push_str("{\"t\":\"str
 pub struct Ran { outcome: String, changed: Vec<(usize, String)> }
 
 impl Ran {
+    pub fn changed_text(&mut self, at: usize, o: String) { self.changed.push((at, o)); }
+    /// There is no object, so it shows nothing.
+    pub fn without(mut self, at: usize) -> Ran { self.changed_text(at, String::from("{\"t\":\"list\",\"v\":[]}")); self }
     pub fn changed<T: Write + ?Sized>(&mut self, at: usize, v: &T) { let mut o = String::new(); v.write(&mut o); self.changed.push((at, o)); }
+}
+
+/// What an object shows, as the one item of a list: it takes the place of the list of calls.
+pub fn state<F: FnOnce(&mut Object)>(f: F) -> String {
+    let mut o = String::from("{\"t\":\"list\",\"v\":[");
+    { let mut w = Object::new(&mut o); f(&mut w); w.end(); }
+    o.push_str("]}");
+    o
+}
+/// Whether two names are one in the naming styles of two languages.
+pub fn same(a: &str, b: &str) -> bool { plain(a) == plain(b) }
+/// The calls made on an object before the one that counts: their names and arguments.
+pub fn steps(v: &J) -> Result<Vec<(String, Vec<J>)>, String> {
+    let xs = match *v { J::List(ref xs) => xs, _ => return unfit(v, "calls") };
+    xs.iter().map(|x| match *x {
+        J::Map(ref m, _) if !m.is_empty() => Ok((if let J::Str(ref s) = m[0].1 { s.clone() } else { String::new() }, m[1..].iter().map(|e| copy(&e.1)).collect())),
+        _ => unfit(x, "a call"),
+    }).collect()
 }
 
 pub fn count(a: &[J], n: usize) -> Result<(), String> {

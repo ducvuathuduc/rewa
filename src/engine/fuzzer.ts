@@ -47,6 +47,7 @@ import {
   bool,
   bytes,
   canonicalEquals,
+  compareArgsSize,
   datetime,
   decimal,
   float,
@@ -82,8 +83,12 @@ export interface FuzzerOptions {
   dictionary?: InputDictionary;
   /** Seed of the extra random Cases (see the header); none without it. */
   secondSeed?: number;
+  /** Arguments the constructor of a method's object accepts, simplest first. */
+  constructors?: readonly (readonly Canonical[])[];
   /** Why the original or the port has no value for a part of an input (`adapters/limits.ts`); such a Case is left out. */
   cannotHold?: (value: Canonical) => string | undefined;
+  /** `AdapterPair.endlessInts`: random whole numbers stay so small that a list of them has a sum of 64 bits. */
+  endlessInts?: true;
 }
 
 export type PlannedKind = "edge" | "tuple" | "related" | "random" | "source";
@@ -138,6 +143,8 @@ export function validateFuzzOptions(opts: { seed: unknown; caseBudget?: unknown 
 
 const INT64_MIN = -(1n << 63n);
 const INT64_MAX = (1n << 63n) - 1n;
+/** Too many digits for a float, and 255 of them still have a sum of 64 bits. */
+const SUMMABLE = 1n << 55n;
 
 function rowsByTag(typeMap: readonly TypeMapRow[] | undefined): Map<string, TypeMapRow> | undefined {
   return typeMap === undefined ? undefined : new Map(typeMap.map((r) => [r.canonical, r]));
@@ -283,13 +290,27 @@ function clampRange(lo: bigint, hi: bigint, outer: IntRangeBig): IntRangeBig {
 class Generator {
   private readonly ints: IntRangeBig;
 
-  constructor(typeMap: readonly TypeMapRow[] | undefined) {
+  constructor(typeMap: readonly TypeMapRow[] | undefined, endlessInts?: true) {
     const b = typeMap === undefined ? undefined : intBoundsFromTypeMap(typeMap);
-    this.ints = b === undefined ? { lo: INT64_MIN, hi: INT64_MAX } : clampRange(b.min, b.max, { lo: INT64_MIN, hi: INT64_MAX });
+    const widest = endlessInts === undefined ? { lo: INT64_MIN, hi: INT64_MAX } : { lo: -SUMMABLE, hi: SUMMABLE };
+    this.ints = b === undefined ? widest : clampRange(b.min, b.max, widest);
+  }
+
+  /** Values the calls of one object share, by type: a key that no earlier call used shows nothing. */
+  pool: Map<string, Canonical[]> | undefined;
+
+  value(type: CanonicalType, rng: Prng, depth = 1, words?: readonly string[]): Canonical {
+    if (this.pool === undefined || !COMPARED.has(type.t) || type.t === "list") return this.fresh(type, rng, depth, words);
+    const key = JSON.stringify(type);
+    const known = this.pool.get(key) ?? [];
+    if (known.length > 0 && rng.chance(3, 4)) return rng.pick(known);
+    const made = this.fresh(type, rng, depth, words);
+    this.pool.set(key, [...known, made]);
+    return made;
   }
 
   /** `words`: strings come from this list, as they are or edited. */
-  value(type: CanonicalType, rng: Prng, depth = 1, words?: readonly string[]): Canonical {
+  private fresh(type: CanonicalType, rng: Prng, depth: number, words?: readonly string[]): Canonical {
     switch (type.t) {
       case "null":
         return nul;
@@ -366,7 +387,7 @@ class Generator {
       const change = next.t === "map" ? next.v[at] : undefined;
       const changed: Canonical = old.t === "map" && change !== undefined ? { ...old, v: old.v.map((e) => (canonicalEquals(e[0], change[0]) ? change : e)) } : old;
       // The tag of a circle with the sides of a rectangle is neither of them.
-      out.push(of.t === "union" && !of.of.some((m) => holdsFields(changed, m)) ? old : changed);
+      out.push(of.t === "union" && !of.of.some((m) => holdsFields(changed, m) && onlyFields(changed, m)) ? old : changed);
     }
     // The first element comes back at the end, so a repeat is never only a neighbour.
     if (n > 2) out[n - 1] = out[0];
@@ -468,7 +489,7 @@ class Generator {
 }
 
 /** Whether an object has every property that a member of a union asks for, with the values it allows. */
-function holdsFields(value: Canonical, type: CanonicalType): boolean {
+export function holdsFields(value: Canonical, type: CanonicalType): boolean {
   if (value.t !== "map" || type.t !== "map" || type.fields === undefined) return value.t === type.t;
   const own = new Map(value.v.map(([k, v]) => [k.t === "str" ? k.v : "", v]));
   return type.fields.every((f) => {
@@ -478,6 +499,12 @@ function holdsFields(value: Canonical, type: CanonicalType): boolean {
     return values === undefined || !("v" in v) || values.includes(String(v.v));
   });
 }
+
+/** Whether an object has no property that a member of a union does not know: a typed port has no place for it. */
+const onlyFields = (value: Canonical, type: CanonicalType): boolean => value.t !== "map" || type.t !== "map" || type.fields === undefined || value.v.every(([k]) => k.t === "str" && type.fields!.some((f) => f.name === k.v));
+
+const isObject = (t: CanonicalType): boolean => (t.t === "map" && t.fields !== undefined) || (t.t === "union" && t.of.some(isObject));
+const listsObjects = (t: CanonicalType): boolean => (t.t === "list" && isObject(t.of)) || (t.t === "union" && t.of.some(listsObjects));
 
 /** Types whose values code compares with each other. */
 const COMPARED: ReadonlySet<CanonicalType["t"]> = new Set(["int", "float", "decimal", "str", "datetime", "list"]);
@@ -543,7 +570,7 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
   if (issues.length > 0) throw new ConfigError(issues);
   const budget = opts.caseBudget ?? DEFAULT_CASE_BUDGET;
   const root = new Prng(opts.seed);
-  const gen = new Generator(opts.typeMap);
+  const gen = new Generator(opts.typeMap, opts.endlessInts);
   const params = signature.params;
   const planned: PlannedCase[] = [];
 
@@ -553,9 +580,23 @@ export function planCases(signature: UnitSignature, opts: FuzzerOptions): FuzzPl
     const list = own.length > 0 ? own : (dict?.strings ?? []);
     return list.length > 0 ? list : undefined;
   });
+  // Items such as events or rows mean something together only when some of their values are the same.
+  const listed = params.some((p) => listsObjects(p.type));
   const base = (index: number, known = false, from = root): Canonical[] => {
     const rng = from.derive(index);
-    return params.map((p, i) => gen.value(p.type, rng, 1, known ? words[i] : undefined));
+    const at = signature.calls;
+    if (at === undefined) {
+      gen.pool = listed && rng.chance(1, 2) ? new Map() : undefined;
+      const args = params.map((p, i) => gen.value(p.type, rng, 1, known ? words[i] : undefined));
+      gen.pool = undefined;
+      return args;
+    }
+    gen.pool = new Map();
+    const args = params.map((p, i) => (i === at && p.type.t === "list" ? gen.listOf(p.type.of, rng.chance(1, 8) ? rng.intIn(9, 30) : rng.intIn(0, 8), rng, 1, words[i]) : gen.value(p.type, rng, 1, known ? words[i] : undefined)));
+    const good = opts.constructors ?? [];
+    if (good.length > 0 && rng.chance(7, 8)) args.splice(0, at, ...good[Math.min(rng.intIn(0, good.length - 1), rng.intIn(0, good.length - 1), rng.intIn(0, good.length - 1))]!);
+    gen.pool = undefined;
+    return args;
   };
   const add = (kind: PlannedKind, args: Canonical[], param?: number, seed = opts.seed): void => {
     const index = planned.length;
@@ -728,16 +769,38 @@ export class Fuzzer implements CaseSource {
   }
 }
 
+const PROBE_ENV = { instant: "2026-01-15T12:00:00.000Z", zone: "UTC", locale: "en-US", seed: 1, vars: {} };
+
+/** Edge values of the constructor's parameters that make an object: most random ones only show its first check. */
+async function workingConstructors(source: Pick<SourceAdapter, "runCases">, repoRoot: string, signature: UnitSignature, { seed, endlessInts }: Pick<FuzzerOptions, "seed" | "endlessInts">): Promise<Canonical[][] | undefined> {
+  const at = signature.calls;
+  if (at === undefined || at === 0 || source.runCases === undefined) return undefined;
+  const gen = new Generator(undefined, endlessInts);
+  const rng = new Prng(seed);
+  const own = signature.params.map((p) => gen.value(p.type, rng));
+  const tries = signature.params.slice(0, at).flatMap((p, i) => [...edgeValues(p.type), ...Array.from({ length: 8 }, () => gen.value(p.type, rng))].map((v) => {
+    const args = signature.params.map((q, k) => (k < at && k !== i ? (edgeValues(q.type)[rng.intIn(0, 5)] ?? gen.value(q.type, rng)) : own[k]!));
+    args[i] = v;
+    args[at] = list([]);
+    return args;
+  }));
+  const seen = await source.runCases(repoRoot, signature, tries.map((args) => ({ origin: "generated" as const, args })), PROBE_ENV);
+  // The list of calls holds what the object shows only when there is an object.
+  const made = tries.filter((_, i) => { const o = seen[i]; return o !== undefined && o.kind !== "missing" && o.mutated.some((m) => m.position === at && m.value.t === "list" && m.value.v.length === 1); });
+  return made.map((args) => args.slice(0, at)).sort(compareArgsSize);
+}
+
 /** The plan for a Unit with the text its source side knows; every recording path uses this one. */
 export async function planForSource(
-  source: Pick<SourceAdapter, "harvestDictionary">,
+  source: Pick<SourceAdapter, "harvestDictionary" | "runCases">,
   repoRoot: string,
   signature: UnitSignature,
   opts: Omit<FuzzerOptions, "dictionary">,
 ): Promise<FuzzPlan> {
   const fuzzer = new Fuzzer(opts);
   const dictionary = await source.harvestDictionary?.(repoRoot, signature);
-  return planCases(signature, { ...fuzzer.opts, dictionary, secondSeed: opts.secondSeed, cannotHold: opts.cannotHold });
+  const constructors = await workingConstructors(source, repoRoot, signature, opts);
+  return planCases(signature, { ...fuzzer.opts, dictionary, constructors, secondSeed: opts.secondSeed, cannotHold: opts.cannotHold, endlessInts: opts.endlessInts });
 }
 
 /**

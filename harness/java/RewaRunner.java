@@ -301,12 +301,42 @@ public final class RewaRunner {
     if (marked(e.getParameterAnnotations()[i]) || marked(e.getAnnotatedParameterTypes()[i].getAnnotations())) return true;
     try {
       Object f = kotlin(e);
-      if (f == null) return false;
-      List<Object> values = new ArrayList<>();
-      for (Object p : (List<?>) get(f, "kotlin.reflect.KCallable", "getParameters")) if (get(p, "kotlin.reflect.KParameter", "getKind").toString().equals("VALUE")) values.add(p);
-      return (boolean) get(get(values.get(i), "kotlin.reflect.KParameter", "getType"), "kotlin.reflect.KType", "isMarkedNullable");
+      return f != null && (boolean) get(get(parameters(f, false).get(i), "kotlin.reflect.KParameter", "getType"), "kotlin.reflect.KType", "isMarkedNullable");
     } catch (ReflectiveOperationException | RuntimeException | LinkageError x) {
       return false;
+    }
+  }
+
+  /** Whether a call may leave a parameter out: Kotlin has defaults, Java has none. */
+  static boolean optional(Method m, int i) {
+    try {
+      Object f = kotlin(m);
+      return f != null && (boolean) get(parameters(f, false).get(i), "kotlin.reflect.KParameter", "isOptional");
+    } catch (ReflectiveOperationException | RuntimeException | LinkageError x) {
+      return false;
+    }
+  }
+
+  /** The parameters of a Kotlin function that stand for the object it is called on, or else those of the Java method, in its order. */
+  static List<Object> parameters(Object f, boolean object) throws ReflectiveOperationException {
+    List<Object> out = new ArrayList<>();
+    for (Object p : (List<?>) get(f, "kotlin.reflect.KCallable", "getParameters")) if (get(p, "kotlin.reflect.KParameter", "getKind").toString().equals("INSTANCE") == object) out.add(p);
+    return out;
+  }
+
+  /** A call as Kotlin makes it: an argument that is not given gets its default. */
+  static Object callWithout(boolean[] leftOut, Method m, Object on, Object[] args) throws ReflectiveOperationException {
+    Object f = kotlin(m);
+    Map<Object, Object> given = new HashMap<>();
+    // A static method of Java may be one of an object in Kotlin.
+    for (Object p : parameters(f, true)) given.put(p, on != null ? on : get(get(get(p, "kotlin.reflect.KParameter", "getType"), "kotlin.reflect.KType", "getClassifier"), "kotlin.reflect.KClass", "getObjectInstance"));
+    for (int i = 0; i < args.length; i++) if (!leftOut[i]) given.put(parameters(f, false).get(i), args[i]);
+    Class<?> callable = Class.forName("kotlin.reflect.KCallable");
+    Class.forName("kotlin.reflect.jvm.KCallablesJvm").getMethod("setAccessible", callable, boolean.class).invoke(null, f, true);
+    try {
+      return callable.getMethod("callBy", Map.class).invoke(f, given);
+    } catch (InvocationTargetException e) {
+      throw e.getCause() instanceof InvocationTargetException own ? own : e;
     }
   }
 
@@ -682,7 +712,7 @@ public final class RewaRunner {
         } catch (Cannot e) {
           error = "parameter " + f.method.getParameters()[i].getName() + ": " + e.getMessage();
         }
-        b.append(i > 0 ? "," : "").append("{\"name\":").append(quote(f.method.getParameters()[i].getName())).append(",\"type\":").append(type).append(mutable(types[i]) ? ",\"mutable\":true}" : "}");
+        b.append(i > 0 ? "," : "").append("{\"name\":").append(quote(f.method.getParameters()[i].getName())).append(",\"type\":").append(type).append(mutable(types[i]) ? ",\"mutable\":true" : "").append(optional(f.method, i) ? ",\"optional\":true}" : "}");
       }
       String returns = ANY;
       try {
@@ -706,9 +736,17 @@ public final class RewaRunner {
     List<?> given = (List<?>) line.get("args");
     Type[] types = f.method.getGenericParameterTypes();
     Object[] args = new Object[types.length];
+    boolean[] leftOut = new boolean[types.length];
+    boolean all = true;
     try {
       if (given.size() != types.length) throw new Cannot(f.symbol + " takes " + types.length + " arguments, not " + given.size());
-      for (int i = 0; i < types.length; i++) args[i] = decode(given.get(i), types[i]);
+      for (int i = 0; i < types.length; i++) {
+        String tag = tag(given.get(i));
+        // A default stands for what is left out, and for null where the type has no null.
+        leftOut[i] = (tag.equals("undefined") || tag.equals("null") && !nullable(f.method, i)) && optional(f.method, i);
+        if (leftOut[i]) all = false;
+        else args[i] = decode(given.get(i), types[i]);
+      }
     } catch (Cannot e) {
       return "{\"v\":1,\"kind\":\"unbuildable\",\"reason\":" + quote(e.getMessage()) + "}";
     }
@@ -727,7 +765,7 @@ public final class RewaRunner {
         Object r = receiver(f.method.getDeclaringClass());
         on = r instanceof Field k ? k.get(null) : ((Constructor<?>) r).newInstance();
       }
-      Object v = f.method.invoke(on, args);
+      Object v = all ? f.method.invoke(on, args) : callWithout(leftOut, f.method, on, args);
       outcome = "\"kind\":\"return\",\"value\":" + encode(v, 1);
     } catch (InvocationTargetException e) {
       Throwable t = e.getCause();

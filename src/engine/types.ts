@@ -46,6 +46,8 @@ export interface ParamSignature {
   type: CanonicalType;
   /** Post-call state is recorded and compared only for parameters marked mutable (Requirement 36.1). */
   mutable?: boolean;
+  /** Type of the post-call state where it is not that of the argument: the earlier calls of an object go in, what the object shows comes out. */
+  after?: CanonicalType;
 }
 
 /** The declared input and output types of a Unit, in Canonical_Value types. */
@@ -60,6 +62,8 @@ export interface UnitSignature {
    * the candidate no longer offers the same public access.
    */
   access?: "named" | "default" | "module" | "hidden";
+  /** A method: the parameters before this position go to the constructor, the one at it holds the calls made before, the rest are its own. */
+  calls?: number;
   /** Trailing optional parameters never passed: they have no Canonical_Value form. */
   omitted?: string[];
   /** Parameters typed `any`/`unknown` whose Canonical type was inferred from Real_Input values. */
@@ -298,8 +302,12 @@ export interface ParityReport {
   fuzz?: FuzzSummary;
   /** Set when every generated input gave the same answer in the original, which says little about a port. */
   oneAnswer?: true;
+  /** For a method: the place of the calls made on the object before, among the arguments. */
+  calls?: number;
   /** Forms of input that were made and that the original could not take, so a port that is wrong for one of them is not noticed. */
   untried?: Untried[];
+  /** Calls left out because the port's whole numbers end before the original's: how many, and one of them. */
+  pastTheEnd?: { stops: number; goesOn: number; args: Canonical[] };
   /** Digest of the final Trace_File; "" when none was written. */
   traceDigest: string;
   /** Non-literal test calls skipped while harvesting Real_Inputs. */

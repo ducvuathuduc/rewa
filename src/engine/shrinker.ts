@@ -256,6 +256,56 @@ export async function shrink(opts: ShrinkOptions): Promise<ShrinkResult> {
 }
 
 // ---------------------------------------------------------------------------
+// Calls on one object
+
+const CALLS_ROUNDS = 40;
+
+/** Every plain value of a Case once, the largest first. */
+function valuesIn(args: readonly Canonical[]): Canonical[] {
+  const seen = new Map<string, Canonical>();
+  const walk = (v: Canonical): void => {
+    if (v.t === "list" || v.t === "set") v.v.forEach(walk);
+    else if (v.t === "map") v.v.forEach(([k, x]) => k.t === "str" && k.v === "." ? undefined : walk(x));
+    else seen.set(JSON.stringify(v), v);
+  };
+  args.forEach(walk);
+  return [...seen.values()].sort((a, b) => compareSize(b, a));
+}
+
+/** A Case with one value replaced wherever it stands: two calls about one key stay about one key. */
+function everywhere(v: Canonical, from: Canonical, to: Canonical): Canonical {
+  if (v.t === "list") return { ...v, v: v.v.map((x) => everywhere(x, from, to)) };
+  if (v.t === "map") return { ...v, v: v.v.map(([k, x]): [Canonical, Canonical] => (k.t === "str" && k.v === "." ? [k, x] : [k, everywhere(x, from, to)])) };
+  return canonicalEquals(v, from) ? to : v;
+}
+
+const PLAIN: Partial<Record<Canonical["t"], Canonical[]>> = { str: ["", "a", "b", "c"].map((s) => str(s)), float: [0, 1, 2].map((n) => float(n)), int: [0, 1, 2].map((n) => int(n)) };
+
+/**
+ * Makes a differing call on an object shorter: leaves out half of the calls
+ * before it, then quarters, then single ones, and then writes simple values
+ * for the ones that are left. All tries of a round run in one process.
+ */
+export async function shortenCalls(d: Divergence, at: number, run: (cases: Canonical[][]) => Promise<(Divergence | undefined)[]>): Promise<Divergence> {
+  let best = d;
+  for (let round = 0; round < CALLS_ROUNDS; round++) {
+    const calls = (best.case[at] as { v: Canonical[] }).v;
+    const tries: Canonical[][] = [];
+    for (let size = calls.length; size >= 1; size = Math.floor(size / 2)) {
+      for (let i = 0; i < calls.length; i += size) tries.push(best.case.map((a, k) => (k === at ? list([...calls.slice(0, i), ...calls.slice(i + size)]) : a)));
+    }
+    const known = valuesIn(best.case);
+    for (const v of known) for (const to of PLAIN[v.t] ?? []) if (compareSize(to, v) < 0 && !known.some((o) => canonicalEquals(o, to))) tries.push(best.case.map((a) => everywhere(a, v, to)));
+    if (tries.length === 0) break;
+    const seen = await run(tries);
+    const next = seen.filter((x): x is Divergence => x !== undefined && x.fields.some((f) => d.fields.includes(f)) && compareArgsSize(x.case, best.case) < 0).sort((a, b) => compareArgsSize(a.case, b.case))[0];
+    if (next === undefined) break;
+    best = { ...next, shrunkFrom: d.case };
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
 // Replay check and recording
 
 export interface ReplayCheckOptions {

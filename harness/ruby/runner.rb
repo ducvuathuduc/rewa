@@ -339,9 +339,10 @@ module RewaRunner
   def list(functions)
     functions.each do |f|
       t = types_of(f)
-      params = f.method.parameters.each_with_index.map do |(_, name), i|
+      params = f.method.parameters.each_with_index.map do |(kind, name), i|
         { "name" => name.to_s, "type" => shown(t[:params][i]) }
           .merge(member(t[:params][i], "list", "map", "set") || t[:params][i].nil? ? { "mutable" => true } : {}).merge(loose?(t[:params][i]) ? { "loose" => true } : {})
+          .merge(%i[opt key].include?(kind) ? { "optional" => true } : {})
       end
       line = { "owner" => f.owner&.name.to_s, "name" => f.name, "symbol" => f.symbol, "file" => f.file, "params" => params, "returns" => shown(t[:returns]) }
       line["error"] = t[:error] if t[:error]
@@ -351,6 +352,12 @@ module RewaRunner
       line = { "owner" => mod.name, "name" => mod.name, "symbol" => mod.name, "file" => file, "params" => [], "returns" => nil, "whole" => true }
       OUT.write(JSON.generate(line.merge("error" => "REWA cannot create an object of this #{mod.class.name.downcase}, so its methods are not compared: #{names.join(", ")}")), "\n")
     end
+  end
+
+  # Whether the default of a parameter is nil: the first `name =` of a method is in its head.
+  def nil_default?(f, name)
+    file, line = f.method.source_location
+    File.readlines(file, encoding: "UTF-8").drop(line - 1).join[/\b#{name}\s*=\s*(\w+)/, 1] == "nil"
   end
 
   def call(f, line)
@@ -364,15 +371,22 @@ module RewaRunner
       params = f.method.parameters
       raise Cannot, "#{f.symbol} takes #{params.size} arguments, not #{line["args"].size}" if params.size != line["args"].size
 
-      params.each_with_index do |(kind, name), i|
+      # A parameter with a default that cannot be nil is left out where the original gets nothing.
+      left_out = params.each_with_index.map do |(kind, _), i|
         w = line["args"][i]
-        # A parameter with a default that cannot be nil is left out where the original gets nothing.
-        left_out = w["t"] == "undefined" || (w["t"] == "null" && !types[i].nil? && !types[i]["any"] && !member(types[i], "null"))
-        if left_out && %i[opt key].include?(kind)
+        %i[opt key].include?(kind) && (w["t"] == "undefined" || (w["t"] == "null" && !types[i].nil? && !types[i]["any"] && !member(types[i], "null")))
+      end
+      params.each_with_index do |(kind, name), i|
+        if left_out[i]
           args << nil
+          # Ruby gives values to these parameters from the left, so none is left out in front of a given one. nil says the same where it is the default.
+          later = params.each_index.find { |k| k > i && kind == :opt && params[k][0] == :opt && !left_out[k] } or next
+          raise Cannot, "Ruby cannot leave out #{name} and give #{params[later][1]}" unless nil_default?(f, name)
+
+          positional << nil
           next
         end
-        args << decode(w, types[i])
+        args << decode(line["args"][i], types[i])
         %i[key keyreq].include?(kind) ? named[name] = args[-1] : positional << args[-1]
       end
     rescue Cannot => e

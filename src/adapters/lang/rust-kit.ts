@@ -11,6 +11,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
 import type { CanonicalType, ObjectField } from "../../engine/types.js";
+import { editionOf, manifestOfCopy, needsCrates, workspaceTables } from "./cargo.js";
 import { type LanguageKit, KitBuildError, type Shell, findTool, harnessDir } from "./kit.js";
 
 type Node = ReturnType<typeof parser.parse>["topNode"];
@@ -219,6 +220,8 @@ interface Fn {
   owner?: string;
   /** Takes `self`. */
   method: boolean;
+  /** Takes `&self`: it cannot change the object. */
+  shared?: boolean;
   params: { name: string; type: Type }[];
   returns: Type;
   generics: Generics;
@@ -308,7 +311,7 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
     const vis = item.getChild("Vis");
     if (id === null || list === null || vis === null || code.slice(vis.from, vis.to) !== "pub") return undefined;
     const name = code.slice(id.from, id.to);
-    const f: Fn = { module, name, method: list.getChild("SelfParameter") !== null || /^\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b/.test(code.slice(list.from, list.to)), params: [], returns: { k: "tuple", of: [] }, generics: NO_GENERICS, public: module.open, ...(owner === undefined ? {} : { owner }) };
+    const f: Fn = { module, name, method: list.getChild("SelfParameter") !== null || /^\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b/.test(code.slice(list.from, list.to)), shared: /^\(\s*&\s*(?:'\w+\s+)?self\b/.test(code.slice(list.from, list.to)), params: [], returns: { k: "tuple", of: [] }, generics: NO_GENERICS, public: module.open, ...(owner === undefined ? {} : { owner }) };
     const head = code.slice(item.from, id.from);
     try {
       f.generics = new Reader(code.slice(id.to, list.from)).generics();
@@ -451,12 +454,12 @@ class Names {
     return t.k === "path" ? this.pick(this.program.data, t.name, from) : undefined;
   }
 
-  /** The type behind `type` aliases. */
-  real(t: Type, from: Module): Type {
+  /** The type behind `type` aliases. One is used once: `type Result<T> = std::result::Result<T, Error>` has the name of what it stands for. */
+  real(t: Type, from: Module, used: readonly object[] = []): Type {
     const a = t.k === "path" && this.pick(this.program.data, t.name, from) === undefined ? this.pick(this.program.aliases, t.name, from) : undefined;
-    if (a === undefined || t.k !== "path") return t;
+    if (a === undefined || t.k !== "path" || used.includes(a)) return t;
     const env = new Map(a.generics.types.map((g, i) => [g.name, t.args[i] ?? STRING]));
-    return this.real(replaced(a.type, env), from);
+    return this.real(replaced(a.type, env), from, [...used, a]);
   }
 
   canonical(type: Type, from: Module, env: ReadonlyMap<string, Type>, inside: readonly Data[] = []): CanonicalType {
@@ -596,6 +599,8 @@ interface Chunk {
 interface Wrapper {
   fn: Fn;
   symbol: string;
+  /** The function that makes the object, for a method called after other calls. */
+  made?: Fn;
   chunks: number[];
   env: ReadonlyMap<string, Type>;
 }
@@ -649,6 +654,7 @@ class Added {
         fn.error = e.message;
       }
     }
+    this.objects(reads, writes, faults);
     for (const d of faults) for (const f of d.fields ?? []) if (KIND_FIELD.test(f.name)) this.reach(f.type, d.module, writes);
     for (const d of reads) this.add(d.module, this.reading(d), { type: d.name });
     for (const d of writes) this.add(d.module, this.writing(d), { type: d.name });
@@ -674,6 +680,42 @@ class Added {
     else if (t.k === "path") [...t.args, ...(t.item === undefined ? [] : [t.item])].forEach((x) => this.reach(x, from, into));
   }
 
+  /**
+   * Methods once more, for an original whose class has a history: the wrapper
+   * takes what `new` takes, the calls made before, and the method's own
+   * arguments. `step` makes one call by its name, for both.
+   */
+  private objects(reads: Set<Data>, writes: Set<Data>, faults: Set<Data>): void {
+    const usable = this.program.functions.filter((f) => f.public && f.owner !== undefined && f.error === undefined && f.generics.types.length === 0);
+    for (const owner of new Set(usable.filter((f) => f.method).map((f) => f.owner!))) {
+      const own = usable.filter((f) => f.owner === owner);
+      const made = own.find((f) => f.name === "new" && !f.method);
+      const methods = own.filter((f) => f.method);
+      if (made === undefined) continue;
+      try {
+        for (const f of [made, ...methods]) {
+          for (const p of f.params) this.reach(p.type, f.module, reads);
+          if (f !== made) this.reach(f.returns, f.module, writes);
+          const e = f.returns.k === "path" && f.returns.name === "Result" ? this.names.data(this.names.real(f.returns.args[1] ?? STRING, f.module), f.module) : undefined;
+          if (e !== undefined) faults.add(e);
+        }
+        const err = `{ use ${W}::{NameFault as _, NamePair as _, NameDebug as _, NameAny as _, SaysDisplay as _, SaysPair as _, SaysFault as _, SaysDebug as _, SaysAny as _}; let w = ${W}::Of(&e); ${W}::threw((&&&w).name(), (&&&&w).says()) }`;
+        const fallible = made.returns.k === "path" && made.returns.name === "Result";
+        const build = `${W}::call(move || ${owner}::new(${made.params.map((_, i) => `v${i}`).join(", ")}))`;
+        const steps = this.add(made.module, `#[doc(hidden)] pub fn __rewa_step_$ID(me: &mut ${owner}, name: &str, a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${methods.map((f) => `if ${W}::same(name, ${text(bare(f.name))}) { ${this.body(f, new Map())} }`).join(" ")} ${RESULT}::Err(::std::format!("${owner} has no method for {}", name)) }`, { fn: made });
+        const shows = methods.filter((f) => f.shared === true && f.params.length === 0 && !(f.returns.k === "tuple" && f.returns.of.length === 0));
+        for (const f of shows) this.reach(f.returns, f.module, writes);
+        for (const f of methods) {
+          const n = made.params.length;
+          const code = `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${n + 1 + f.params.length})?; ${made.params.map((p, i) => `let v${i} = ${W}::arg(a, ${i}, ${text(p.name)})?;`).join(" ")} let mut me = match ${build} { ${RESULT}::Err(p) => return ${RESULT}::Ok(p.without(${n})), ${fallible ? `${RESULT}::Ok(${RESULT}::Err(e)) => return ${RESULT}::Ok(${err}.without(${n})), ${RESULT}::Ok(${RESULT}::Ok(x)) => x` : `${RESULT}::Ok(x) => x`} }; for (name, given) in ${W}::steps(&a[${n}])? { __rewa_step_${steps}(&mut me, &name, &given)?; } let mut ran = __rewa_step_${steps}(&mut me, ${text(bare(f.name))}, &a[${n + 1}..])?; ran.changed_text(${n}, ${W}::state(|w| { ${shows.map((s) => `w.put(${text(bare(s.name))}, &me.${s.name}());`).join(" ")} })); ${RESULT}::Ok(ran) }`;
+          this.wrappers.push({ fn: f, made, symbol: `${[...f.module.path, owner, f.name].join("::")} after calls`, chunks: [this.add(f.module, code, { fn: f })], env: new Map() });
+        }
+      } catch (e) {
+        if (!(e instanceof Cannot)) throw e;
+      }
+    }
+  }
+
   /** How to get the object of a method that needs none in particular, or undefined. */
   private receiver(fn: Fn): string | undefined {
     const d = this.program.data.find((x) => x.name === fn.owner && x.module === fn.module) ?? this.program.data.find((x) => x.name === fn.owner);
@@ -686,7 +728,12 @@ class Added {
   }
 
   private wrapper(fn: Fn, receiver: string, env: ReadonlyMap<string, Type>): string {
-    const lets: string[] = receiver === "" ? [] : [receiver];
+    return `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${receiver} ${fn.method ? "let me = &mut me;" : ""} ${this.body(fn, env)} }`;
+  }
+
+  /** One call: its arguments from `a`, the object of a method from `me`. */
+  private body(fn: Fn, env: ReadonlyMap<string, Type>): string {
+    const lets: string[] = [];
     const args: string[] = [];
     const changed: string[] = [];
     const open = (t: Type): boolean => some(t, (x) => x.k === "bounds" || (x.k === "path" && env.has(x.path)));
@@ -718,7 +765,7 @@ class Added {
     const err = `{ use ${W}::{NameFault as _, NamePair as _, NameDebug as _, NameAny as _, SaysDisplay as _, SaysPair as _, SaysFault as _, SaysDebug as _, SaysAny as _}; let w = ${W}::Of(&e); ${W}::threw((&&&w).name(), (&&&&w).says()) }`;
     const value = result ? `match r { ${RESULT}::Ok(x) => ${W}::gave(&x), ${RESULT}::Err(e) => ${err} }` : `${W}::gave(&r)`;
     // A method's object lives outside the closure, so a result may borrow from it.
-    return `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${fn.params.length})?; ${lets.join(" ")} ${fn.method ? "let me = &mut me;" : ""} let ${changed.length > 0 ? "mut " : ""}ran = match ${W}::call(${fn.method ? "|| " : "move || "}${body}) { ${RESULT}::Err(p) => p, ${RESULT}::Ok(r) => ${value} }; ${changed.join(" ")} ${RESULT}::Ok(ran) }`;
+    return `${W}::count(a, ${fn.params.length})?; ${lets.join(" ")} let ${changed.length > 0 ? "mut " : ""}ran = match ${W}::call(${fn.method ? "|| " : "move || "}${body}) { ${RESULT}::Err(p) => p, ${RESULT}::Ok(r) => ${value} }; ${changed.join(" ")} return ${RESULT}::Ok(ran);`;
   }
 
   private header(d: Data, trait: "Read" | "Write" | "Fault"): string {
@@ -811,7 +858,7 @@ class Added {
         name: bare(fn.name),
         symbol: w.symbol,
         file: fn.module.file,
-        params: fn.params.map((p) => ({ name: p.name, type: type(p.type), ...(mutable(p.type) ? { mutable: true } : {}) })),
+        params: [...(w.made === undefined ? [] : [...w.made.params, { name: "calls", type: path("String") }]), ...fn.params].map((p) => ({ name: p.name, type: type(p.type), ...(mutable(p.type) ? { mutable: true } : {}) })),
         returns: type(fn.returns),
         ...(error === undefined ? {} : { error }),
       })}\n`;
@@ -871,13 +918,14 @@ function insert(code: string, at: readonly { at: number; text: string }[]): stri
 async function prepare({ root, out, files, sh }: { root: string; out: string; files: string[]; sh: Shell }): Promise<{ command: string; args: string[]; cwd: string }> {
   const start = rustRoot(files);
   const manifest = files.includes("Cargo.toml") ? readFileSync(join(root, "Cargo.toml"), "utf8") : undefined;
-  const edition = manifest === undefined ? "2021" : (/^\s*edition\s*=\s*"(\d{4})"/m.exec(manifest)?.[1] ?? "2015");
+  const workspace = manifest === undefined ? "" : workspaceTables(root);
+  const edition = manifest === undefined ? "2021" : editionOf(manifest, workspace);
   const sources = new Map(files.filter((f) => f.endsWith(".rs")).map((f) => [f, readFileSync(join(root, f), "utf8")]));
   const program = readRustProgram(sources, start);
   const added = new Added(program);
   if (added.wrappers.length === 0) throw new KitBuildError(1, `no public function in ${start}: REWA calls top-level pub fn, and pub fn without self in an impl block`);
   // A package that needs other crates is built by Cargo, which downloads them as it does for the program itself.
-  const crates = manifest !== undefined && /^\s*\[(?:target\.[^\]]*\.)?dependencies(?:\.[^\]]+)?\]\s*(?:#.*)?$(?:\s*(?:#.*)?$)*^\s*[\w"]/m.test(manifest);
+  const crates = manifest !== undefined && needsCrates(manifest);
   const copy = join(out, "lib");
   mkdirSync(copy);
   for (const [f, code] of sources) {
@@ -894,11 +942,11 @@ async function prepare({ root, out, files, sh }: { root: string; out: string; fi
   if (crates) {
     const name = /^\s*\[package\][^[]*?^\s*name\s*=\s*"([^"]+)"/ms.exec(manifest)?.[1];
     if (name === undefined) throw new KitBuildError(1, "Cargo.toml has no [package] name");
-    writeFileSync(join(copy, "Cargo.toml"), manifest);
+    writeFileSync(join(copy, "Cargo.toml"), manifestOfCopy(manifest, root));
     for (const extra of ["build.rs", "Cargo.lock", ".cargo", "vendor"]) if (existsSync(join(root, extra))) cpSync(join(root, extra), join(copy, extra), { recursive: true });
     mkdirSync(join(out, "src"));
     writeFileSync(join(out, "src", "main.rs"), readFileSync(join(harnessDir("rust"), "main.rs"), "utf8"));
-    writeFileSync(join(out, "Cargo.toml"), `[package]\nname = "rewa-runner"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\nport = { path = "lib", package = "${name}" }\n[workspace]\n`);
+    writeFileSync(join(out, "Cargo.toml"), `[package]\nname = "rewa-runner"\nversion = "0.0.0"\nedition = "2021"\n[dependencies]\nport = { path = "lib", package = "${name}" }\n[workspace]\n${workspace}`);
     // Compiled dependencies stay between runs, in the system's temporary folder.
     cargo = { name, target: join(tmpdir(), "rewa-cargo", createHash("sha256").update(root).digest("hex").slice(0, 16)) };
   }
@@ -1009,5 +1057,6 @@ export const rust: LanguageKit = {
     "When the original can throw, return Result<T, (&'static str, String)> with the error name and the exact message. An error enum of your own works too, when its variants carry those names. A panic fails the check.",
     "Borrowed parameters (&str, &[T], Option<&T>), narrower integers and impl AsRef<str> are accepted. An argument the original changes in place is &mut.",
     "Objects are structs with the original names in snake_case, and Option for what may be missing. A value of several types is an enum with one variant per type.",
+    "A class is a struct with private fields and `pub fn new`. Each getter and each public field of the original is a method with `&self`. A `new` that can fail returns a Result.",
   ],
 };

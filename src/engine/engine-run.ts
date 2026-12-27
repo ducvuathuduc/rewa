@@ -48,7 +48,7 @@ import { untriedForms } from "./untried.js";
 import { currentKeyValues } from "../config.js";
 import { type CostEntry, SIE_CAPABILITIES, type SieCapability, formatUsd6, parseUsd6, readCostEntries } from "../cost.js";
 import { renderParityPatchArtifact } from "../patch.js";
-import { type DifferOptions, differOptions, utf8Observation } from "./differ.js";
+import { type DifferOptions, compareCase, differOptions, utf8Observation } from "./differ.js";
 import { LAST_DIGITS } from "./numeric-policy.js";
 import { authoredMessages } from "../adapters/authored.js";
 import { cannotHold } from "../adapters/limits.js";
@@ -57,12 +57,12 @@ import { type FuzzPlan, planForSource, unrepresentableDivergences } from "./fuzz
 import { GATE_ENGINE, type GateDecision, type GateInput, decideVerdict, stubCheck } from "./parity-gate.js";
 import { buildParityReport, parityReportJson, parityReportSummary, renderParityReportMarkdown } from "./parity-report.js";
 import { combinations } from "./pinned-env.js";
-import { record } from "./recorder.js";
+import { caseBatch, record } from "./recorder.js";
 import { type Scanner, fromRun, fromScan, mustRefuse, refuse } from "./refuse.js";
 import { type ReplayResult, UNCOMPARED_REASONS, lastLines, replay, replayInOneProcess } from "./replayer.js";
 import { type RunConfig, numericPolicy, unitId } from "./run-config.js";
 import { GuardBlockedError, type Sandbox } from "./sandbox.js";
-import { shrinkAndRecord } from "./shrinker.js";
+import { shortenCalls, shrinkAndRecord } from "./shrinker.js";
 import { type Toolchain, TRACE_LIMITS, parseTrace } from "./trace-codec.js";
 import type {
   Divergence,
@@ -92,7 +92,7 @@ export interface EngineRunOptions {
   /** Directory of the ported Unit; passed to the Target_Adapter and read for the Stub_Gate and the patch. */
   portDir: string;
   /** The Adapter_Pair's name and tables. */
-  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text" | "sortedTables">;
+  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text" | "sortedTables" | "endlessInts">;
   /** Validated run configuration (`loadRunConfig`). */
   config: RunConfig;
   sandbox: Sandbox;
@@ -276,6 +276,12 @@ function listFiles(root: string, dir = root): string[] {
   return out.sort();
 }
 
+/** The calls that `pastTheEnd` took out, with the shortest as the example. */
+function endOf({ stops, goesOn }: NonNullable<Extract<ReplayResult, { status: "replayed" }>["pastTheEnd"]>): NonNullable<ParityReport["pastTheEnd"]> {
+  const [first] = [...(goesOn.length > 0 ? goesOn : stops)].sort((a, b) => JSON.stringify(a.case).length - JSON.stringify(b.case).length);
+  return { stops: stops.length, goesOn: goesOn.length, args: first!.case };
+}
+
 function reported(e: { origin: ReportedCase["origin"]; args: ReportedCase["args"]; zone: string; locale: string; reason: string }): ReportedCase {
   return { origin: e.origin, args: e.args, zone: e.zone, locale: e.locale, reason: e.reason };
 }
@@ -380,7 +386,9 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       seed: opts.config.fuzzSeed,
       ...(facts.plan === undefined ? {} : { fuzz: facts.plan.summary }),
       ...(signature.params.length > 0 && sameEveryTime(final?.entries ?? []) ? { oneAnswer: true } : {}),
+      ...(signature.calls === undefined ? {} : { calls: signature.calls }),
       ...((untried) => (untried.length === 0 ? {} : { untried }))(untriedForms(signature.params.map((p) => p.name), final?.entries ?? [])),
+      ...(rr?.status !== "replayed" || rr.pastTheEnd === undefined ? {} : { pastTheEnd: endOf(rr.pastTheEnd) }),
       traceDigest: final?.digest ?? "",
       entries: final?.entries ?? [],
       combos,
@@ -505,6 +513,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
         caseBudget: opts.config.caseBudget,
         typeMap: opts.pair.typeMap,
         cannotHold: cannotHold(opts.pair.pair),
+        ...(opts.pair.endlessInts === undefined ? {} : { endlessInts: opts.pair.endlessInts }),
         // A port that is written after the recording has no text yet.
         ...(opts.beforeReplay === undefined ? { secondSeed: portSeed() } : {}),
       });
@@ -627,7 +636,17 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
 
   // ---- 5. fuzz: unrepresentable Cases and shrinking ------------------------
   const divergences: Divergence[] = [...replayRes.divergences, ...inOrder, ...(plan === undefined ? [] : unrepresentableDivergences(plan, combos))];
-  if (!traceOnly && opts.shrink !== false && tracePath !== undefined) {
+  const at = signature.calls;
+  const first = replayRes.divergences.find((d) => d.origin === "generated" && d.source.kind !== "missing");
+  const [original, port] = [caseBatch(opts.source, opts.repoRoot, signature), caseBatch(opts.target, portDir, signature)];
+  if (at !== undefined && first !== undefined && original !== undefined && port !== undefined) {
+    const env = combinations(replayRes.meta.env).find((c) => c.zone === first.zone && c.locale === first.locale)!;
+    divergences.unshift(await shortenCalls(first, at, async (cases) => {
+      const jobs = cases.map((args) => ({ cs: { origin: "generated" as const, args }, env }));
+      const [want, got] = [await original(jobs), await port(jobs)];
+      return cases.map((args, i) => (want[i] === undefined || want[i]!.kind === "missing" || got[i] === undefined ? undefined : compareCase({ case: args, origin: "generated", zone: env.zone, locale: env.locale, source: want[i] as Observation, target: got[i]! }, differ)));
+    }));
+  } else if (!traceOnly && opts.shrink !== false && tracePath !== undefined) {
     const s = opts.shrink ?? {};
     const maxCases = s.maxCases ?? Number.POSITIVE_INFINITY;
     let shrunkCases = 0;

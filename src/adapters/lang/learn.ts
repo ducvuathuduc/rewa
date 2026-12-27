@@ -5,7 +5,7 @@
 // texts, fail the same way each time, and every port of it would look right.
 
 import { createHash } from "node:crypto";
-import { type Canonical, bool, entriesOf, float, int, list, map, nul, object, str } from "../../engine/canonical.js";
+import { type Canonical, bool, entriesOf, float, int, list, map, nul, object, str, undef } from "../../engine/canonical.js";
 import { planCases } from "../../engine/fuzzer.js";
 import { DEFAULT_INSTANT } from "../../engine/pinned-env.js";
 import { Prng } from "../../engine/prng.js";
@@ -20,6 +20,18 @@ export const OPEN: CanonicalType = { t: "union", of: [{ t: "null" }, { t: "bool"
 const inside = (t: CanonicalType): CanonicalType[] => (t.t === "union" ? t.of : t.t === "list" ? [t.of, ...(t.items ?? [])] : t.t === "set" ? [t.of] : t.t === "map" ? [t.key, t.value, ...(t.fields ?? []).map((f) => f.type)] : []);
 /** Whether a type has a place that nothing declares. */
 export const isOpen = (t: CanonicalType): boolean => (t.t === "union" && t.open === true) || inside(t).some(isOpen);
+
+const isLeftOut = (t: { t: string }): boolean => t.t === "undefined";
+/** Whether a call may do without a parameter of this type. */
+export const mayBeLeftOut = (t: CanonicalType): boolean => t.t === "union" && t.of.some(isLeftOut);
+/** The type of a parameter that a call may do without. */
+export const orLeftOut = (t: CanonicalType): CanonicalType => (mayBeLeftOut(t) ? t : t.t === "union" ? { ...t, of: [...t.of, { t: "undefined" }] } : { t: "union", of: [t, { t: "undefined" }] });
+/** The type of such a parameter when the call does give it. */
+function whenGiven(t: CanonicalType): CanonicalType {
+  if (t.t !== "union" || !mayBeLeftOut(t)) return t;
+  const of = t.of.filter((m) => !isLeftOut(m));
+  return of.length === 1 ? of[0]! : { ...t, of };
+}
 
 /** The type with every open place as any plain value, for a signature nobody finds out more about. */
 export function closed(t: CanonicalType): CanonicalType {
@@ -283,7 +295,9 @@ export function learned(signature: UnitSignature, original: Original): Promise<U
   return known;
 }
 
-async function learn(signature: UnitSignature, original: Original): Promise<UnitSignature> {
+async function learn(declared: UnitSignature, original: Original): Promise<UnitSignature> {
+  // A call that leaves an argument out says nothing about what it is when it is there.
+  const signature = { ...declared, params: declared.params.map((p) => ({ ...p, type: whenGiven(p.type) })) };
   const openAt = signature.params.flatMap((p, i) => (isOpen(p.type) ? [i] : []));
   const where = `${signature.unit.file}#${signature.unit.symbol}`;
   const all = original.text;
@@ -298,7 +312,7 @@ async function learn(signature: UnitSignature, original: Original): Promise<Unit
   const guesses = new Guesses({ text: all, script });
   const names = new Set([...all.matchAll(/["'](\w+)["']|:(\w+)|\b(\w+):|\.(\w+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4]!));
   const choices = signature.params.map((p, i): Choice => {
-    const shown = openAt.includes(i) ? typeShown(original.calls.flatMap((c) => (c[i] === undefined ? [] : [asRecords(c[i], names)]))) : p.type;
+    const shown = openAt.includes(i) ? typeShown(original.calls.flatMap((c) => (c[i] === undefined || isLeftOut(c[i]) ? [] : [asRecords(c[i], names)]))) : p.type;
     if (shown !== undefined && !(shown.t === "null")) return { options: [{ type: "known", known: shown }], orNull: false };
     const h = header.find((x) => x.name.replace(/^\$/, "") === p.name);
     const expr = h?.name ?? p.name;
@@ -350,14 +364,18 @@ async function learn(signature: UnitSignature, original: Original): Promise<Unit
       if (a.out !== undefined) left.add(a.out);
     });
   }
-  const params = signature.params.map((p, i) => (openAt.includes(i) ? { ...p, type: typeOf(choices[i]!, best.picks, nulls, left) } : p));
+  const params = declared.params.map((p, i) => {
+    if (!openAt.includes(i)) return p;
+    const type = typeOf(choices[i]!, best.picks, nulls, left);
+    return { ...p, type: mayBeLeftOut(p.type) ? orLeftOut(type) : type };
+  });
   const found: UnitSignature = { ...signature, params, returns: free.returns, ...(openAt.length > 0 ? { inferred: [...new Set([...(signature.inferred ?? []), ...openAt.map((i) => signature.params[i]!.name)])] } : {}) };
   if (!isOpen(signature.returns)) return found;
   // Small values: with a large one, a function that counts up to it would not come back. Then an empty one in every place, and a length below zero.
   const rng = new Prng(23);
   const made = [...Array(32).keys()].map((): Case => ({ origin: "generated", args: choices.map((c) => valueOf(c, best.picks, rng.intIn(0, 9))) }));
   const withOne = (i: number, value: Canonical): Case => ({ origin: "generated", args: choices.map((c, k) => (k === i ? value : valueOf(c, best.picks, k))) });
-  const edges = params.flatMap((p, i) => [withOne(i, emptyOf(p.type)), ...(p.type.t === "int" ? [withOne(i, int(-1))] : [])]);
+  const edges = params.flatMap((p, i) => [withOne(i, emptyOf(p.type)), ...(whenGiven(p.type).t === "int" ? [withOne(i, int(-1))] : []), ...(mayBeLeftOut(p.type) ? [withOne(i, undef)] : [])]);
   return { ...found, returns: await resultOf(found, original, [...made, ...edges], (v) => asRecords(script ? oneNumber(v) : v, names)) };
 }
 

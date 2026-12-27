@@ -137,6 +137,18 @@ const oneAnswerNote = (names: readonly string[]): string[] =>
   names.length === 0 ? [] : [`${names.join(", ")}: every input gave the same answer in the original, so this says little about the port. Add a test there with the values it looks for`];
 const lastDigitsNote = (names: readonly string[]): string[] =>
   names.length === 0 ? [] : [`${names.join(", ")}: numbers are compared to ${LAST_DIGITS.value} significant digits, because every language rounds powers and functions such as sin its own way`];
+/** One sentence for all functions, with one call as the example. */
+const pastTheEndNote = (pair: AdapterPair, found: readonly { name: string; report: ParityReport }[]): string[] => {
+  if (found.length === 0) return [];
+  const titles: Record<string, string> = { python: "Python", ruby: "Ruby" };
+  const wrong = found.filter((f) => f.report.pastTheEnd!.goesOn > 0);
+  const [one] = wrong.length > 0 ? wrong : found;
+  const call = callText(one!.name.replace(/^.*[/#]/, ""), one!.report.pastTheEnd!.args, false, one!.report.calls);
+  const does = wrong.length > 0
+    ? `${wrong.map((f) => f.name).join(", ")} of the port ${wrong.length === 1 ? "goes" : "go"} on with a wrong number. REWA does not count such calls, for example ${call}`
+    : `the port stops with an error, which is right${pair.targetLang === "rust" ? ". A release build does so only with overflow-checks = true in Cargo.toml" : ""}. One such call: ${call}`;
+  return [`whole numbers of ${titles[pair.sourceLang] ?? pair.sourceLang} have no limit, those of the port end at 64 bits. Beyond that ${does}`];
+};
 const neverGiven = (api: string, names: readonly string[]): string => `no call of ${api} gives ${names.join(", ")}: REWA cannot write such a value`;
 
 /** The public functions of a TypeScript package as Units of the files that declare them. */
@@ -162,12 +174,23 @@ export async function gateUnits(pair: AdapterPair, source: SourceAdapter, repoRo
     const all = packageUnits(repoRoot, check);
     // A function that another call makes has no declaration to read, but its type says what it takes.
     const bindings = new Map(all.notChecked.some((n) => n.reason === NO_FUNCTION) ? analyze(snapshot(repoRoot, check).files).bindings.map((b) => [b.api, b.declared ?? { file: b.file, symbol: b.symbol }]) : []);
-    const made = new Map<string, UnitRef>();
-    for (const { api, reason } of all.notChecked) {
-      const unit = reason === NO_FUNCTION ? bindings.get(api) : undefined;
-      if (unit !== undefined && (await source.readSignature(repoRoot, unit).then(() => true, () => false))) made.set(api, unit);
+    const found = bindings.size === 0 ? [] : await source.discoverUnits(repoRoot);
+    const lost = bindings.size === 0 ? [] : ((await source.leftOut?.(repoRoot)) ?? []);
+    const units = [...all.units];
+    const notChecked: NotChecked[] = [];
+    for (const n of all.notChecked) {
+      const unit = n.reason === NO_FUNCTION ? bindings.get(n.api) : undefined;
+      const inClass = (u: UnitRef): boolean => u.file === unit?.file && u.symbol.startsWith(`${unit.symbol}.`);
+      const methods = found.filter(inClass);
+      if (unit !== undefined && (await source.readSignature(repoRoot, unit).then(() => true, () => false))) units.push({ api: n.api, unit });
+      else if (methods.length === 0) notChecked.push(n);
+      else {
+        const named = (u: UnitRef): string => `${n.api}.${u.symbol.slice(unit!.symbol.length + 1)}`;
+        units.push(...methods.map((u) => ({ api: named(u), unit: u })));
+        notChecked.push(...lost.filter(inClass).map((u) => ({ api: named(u), reason: u.reason })));
+      }
     }
-    return { ...all, units: [...all.units, ...[...made].map(([api, unit]) => ({ api, unit }))], notChecked: all.notChecked.filter((n) => !made.has(n.api)) };
+    return { ...all, units, notChecked };
   }
   const port = portDir === undefined ? undefined : `${relative(repoRoot, resolve(portDir)).replaceAll("\\", "/")}/`;
   const own = (u: UnitRef): boolean => port === undefined || !u.file.startsWith(port);
@@ -412,21 +435,45 @@ function valueText(c: Canonical, js: boolean): string {
   }
 }
 
-/** What one side did, limited to what the other side did differently. */
-function outcome(o: ObservationView, fields: readonly string[], js: boolean): string {
+/** `new Cart(2).add("a").total()`: the object, the calls before and the one that counts, in the order in which they are made. */
+function callOn(name: string, args: readonly Canonical[], at: number, js: boolean): string {
+  const [owner, method] = name.split(".");
+  // Arguments at the end that are left out are not written.
+  const list = (given: readonly Canonical[]): string => given.filter((_, i) => given.slice(i).some((c) => c.t !== "undefined")).map((c) => valueText(c, js)).join(", ");
+  const calls = args[at]?.t === "list" ? args[at].v : [];
+  const before = calls.map((c) => {
+    const [[, step] = [], ...given] = c.t === "map" ? c.v : [];
+    return `.${step?.t === "str" ? step.v : "?"}(${list(given.map(([, v]) => v))})`;
+  });
+  return `new ${owner}(${list(args.slice(0, at))})${before.join("")}.${method}(${list(args.slice(at + 1))})`;
+}
+
+/** One call as code. `at`: where the calls on an object stand. */
+const callText = (name: string, args: readonly Canonical[], js: boolean, at?: number): string =>
+  at === undefined ? `${name}(${cut(args.map((c) => valueText(c, js)).join(", "), TEXT_MAX)})` : cut(callOn(name, args, at, js), TEXT_MAX * 2);
+
+/** What an object shows after a call: its getters and public fields, in one order on both sides. */
+function objectText(v: Canonical, js: boolean): string {
+  const [shown] = v.t === "list" ? v.v : [];
+  if (shown?.t !== "map") return "makes no object";
+  return `leaves the object with ${valueText({ ...shown, v: [...shown.v].sort(([a], [b]) => (valueText(a, js) < valueText(b, js) ? -1 : 1)) }, js)}`;
+}
+
+/** What one side did, limited to what the other side did differently. `at`: where the calls on an object stand. */
+function outcome(o: ObservationView, fields: readonly string[], js: boolean, at?: number): string {
   if (o.kind === "missing") return `gives no result: ${o.reason}`;
   const said: string[] = [];
   if (fields.some((f) => f === "outcome" || f === "value" || f.startsWith("error"))) said.push(o.kind === "return" ? `returns ${valueText(o.value, js)}` : `throws ${o.error.kind}: ${JSON.stringify(o.error.message)}`);
   if (fields.includes("stdout")) said.push(`prints ${JSON.stringify(o.stdout)}`);
-  for (const m of o.mutated) if (fields.includes(`mutated[${m.position}]`)) said.push(`leaves ${m.name} as ${valueText(m.value, js)}`);
+  for (const m of o.mutated) if (fields.includes(`mutated[${m.position}]`)) said.push(m.position === at ? objectText(m.value, js) : `leaves ${m.name} as ${valueText(m.value, js)}`);
   return said.join(", ") || (o.kind === "return" ? `returns ${valueText(o.value, js)}` : `throws ${o.error.kind}`);
 }
 
 const NUMBERS = new Set(["int", "float", "decimal"]);
 
-export function example(name: string, d: Divergence, js: boolean, combos: number): GateExample & { real: boolean } {
+export function example(name: string, d: Divergence, js: boolean, combos: number, at?: number): GateExample & { real: boolean } {
   const unsent = d.detail?.unrepresentable;
-  let [original, port] = unsent === undefined ? [outcome(d.source, d.fields, js), outcome(d.target, d.fields, js)] : ["was not called", `cannot take ${unsent.name}: ${unsent.rule}`];
+  let [original, port] = unsent === undefined ? [outcome(d.source, d.fields, js, at), outcome(d.target, d.fields, js, at)] : ["was not called", `cannot take ${unsent.name}: ${unsent.rule}`];
   const v = d.detail?.value;
   const kinds = v !== undefined && v.sourceType !== v.targetType && NUMBERS.has(v.sourceType) && NUMBERS.has(v.targetType);
   if (v !== undefined && (kinds || original === port)) {
@@ -435,9 +482,10 @@ export function example(name: string, d: Divergence, js: boolean, combos: number
     port += ` (${kinds ? v.targetType : v.targetText})`;
   }
   [original, port] = nearDifference(original, port, TEXT_MAX);
-  const args = d.case.map((c) => valueText(c, js)).join(", ");
+  const call = callText(name, d.case, js, at);
+  if (at !== undefined) return { call, original, port, real: d.shrunkFrom !== undefined || d.origin === "real" };
   const after = d.after === undefined ? "" : ` after ${d.after} other call${d.after === 1 ? "" : "s"} in the same process`;
-  return { call: `${name}(${cut(args, TEXT_MAX)})${after}${combos > 1 ? ` in ${d.zone}, ${d.locale}` : ""}`, original, port, real: d.origin === "real" };
+  return { call: `${call}${after}${combos > 1 ? ` in ${d.zone}, ${d.locale}` : ""}`, original, port, real: d.origin === "real" };
 }
 
 /** One function's engine run. `build` is the whole output of its failed build; the engine keeps the last lines. */
@@ -467,7 +515,7 @@ function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): Ga
     cases,
     reason: rep.divergenceCount === 0 && run.failingCheck === "divergence" ? "two runs of the port on the same input give different results" : rep.reason,
     ...(run.failingCheck === "build" ? { build: build ?? rep.buildTail ?? rep.reason } : {}),
-    ...(rep.divergenceCount > 0 ? { differences: rep.divergenceCount, examples: simplestFirst(rep.divergences.map((d) => example(name, utf8 && d.source.kind !== "missing" ? { ...d, source: utf8Observation(d.source) } : d, js, rep.byCombo.length))) } : {}),
+    ...(rep.divergenceCount > 0 ? { differences: rep.divergenceCount, examples: simplestFirst(rep.divergences.map((d) => example(name, utf8 && d.source.kind !== "missing" ? { ...d, source: utf8Observation(d.source) } : d, js, rep.byCombo.length, rep.calls))) } : {}),
     ...files,
   };
 }
@@ -553,6 +601,13 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     if (run?.status !== "verdict" || (run.verdict !== "parity" && run.report.divergenceCount === 0)) continue;
     for (const u of run.report.untried ?? []) notChecked.push({ api: `${api} with ${u.place} as ${u.form}`, reason: `none of the ${u.inputs} inputs of this form could be used: ${u.reason}` });
   }
-  notes.push(...oneAnswerNote(named((r) => r.oneAnswer === true)), ...lastDigitsNote(named((r) => r.numericPolicy.kind === "digits")));
+  notes.push(
+    ...oneAnswerNote(named((r) => r.oneAnswer === true)),
+    ...lastDigitsNote(named((r) => r.numericPolicy.kind === "digits")),
+    ...pastTheEndNote(o.pair, units.flatMap(({ api }) => {
+      const run = runs.get(api)?.run;
+      return run?.status === "verdict" && run.report.pastTheEnd !== undefined ? [{ name: api, report: run.report }] : [];
+    })),
+  );
   return { ...gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked), ...(notes.length === 0 ? {} : { notes }) };
 }

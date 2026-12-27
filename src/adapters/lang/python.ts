@@ -30,7 +30,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { type Canonical, float } from "../../engine/canonical.js";
+import { type Canonical, float, str, undef } from "../../engine/canonical.js";
 import { CASE_TIME_LIMIT_MS, type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import { canonicalSchema } from "../../engine/harness-protocol.js";
 import type { Case, CanonicalType, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
@@ -127,6 +127,8 @@ export interface PythonAdapterOptions {
   caseTimeoutMs?: number;
   /** Limit of discover, signature and harvest calls; default PYTHON_TOOL_TIMEOUT_MS. */
   toolTimeoutMs?: number;
+  /** Methods of classes are Units too, for a port whose runner can make an object and call it several times. */
+  methods?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -164,12 +166,15 @@ const signatureSchema = z
           type: canonicalTypeSchema,
           annotation: z.string().nullable(),
           mutable: z.literal(true).optional(),
+          after: canonicalTypeSchema.optional(),
         })
         .strict(),
     ),
     returns: canonicalTypeSchema,
     untyped: z.array(z.string()),
     unsupported: z.array(z.object({ name: z.string(), annotation: z.string().nullable(), reason: z.string() }).strict()),
+    /** For a method: the place of the calls made on the object before. */
+    calls: z.number().int().min(0).optional(),
   })
   .strict();
 
@@ -195,6 +200,13 @@ function asFloats(value: Canonical, type: CanonicalType): Canonical {
   return { ...value, v: value.v.map(([k, x]): [Canonical, Canonical] => [asFloats(k, t.key), asFloats(x, t.fields?.find((f) => k.t === "str" && f.name === k.v)?.type ?? t.value)]) };
 }
 
+/** What an object shows, with exactly the properties of its type: one that is not there yet is undefined. */
+function shownAs(value: Canonical, type: CanonicalType): Canonical {
+  const fields = type.t === "list" && type.of.t === "map" ? (type.of.fields ?? []) : [];
+  if (value.t !== "list") return value;
+  return { ...value, v: value.v.map((x) => (x.t !== "map" ? x : { ...x, v: fields.map((f): [Canonical, Canonical] => x.v.find(([k]) => k.t === "str" && k.v === f.name) ?? [str(f.name), undef]) })) };
+}
+
 function checkUnitRef(unit: UnitRef): void {
   const file = unit.file;
   if (isAbsolute(file) || file.includes("\\") || file.split("/").includes("..") || !file.endsWith(".py")) {
@@ -213,6 +225,7 @@ export interface PythonSourceAdapter extends SourceAdapter {
 export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourceAdapter {
   const python = opts.python ?? pythonCommand(opts.parentEnv);
   const toolTimeout = opts.toolTimeoutMs ?? PYTHON_TOOL_TIMEOUT_MS;
+  const methods = opts.methods === true ? ["--methods"] : [];
 
   async function tool<T>(step: string, script: string, args: string[], repoRoot: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> {
     if (!existsSync(repoRoot)) throw new PythonToolError(step, `root ${repoRoot} does not exist`);
@@ -280,32 +293,33 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
   const runner = (repoRoot: string): ChildCommand => ({ command: python, args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
   const pinned = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars } });
   /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
-  const asRecords = (o: CaseResult, { params, returns }: UnitSignature): CaseResult => {
+  const asRecords = (o: CaseResult, { params, returns, calls }: UnitSignature, cs: Case): CaseResult => {
     if (o.kind === "missing") return o;
     const typed = (v: Canonical, t: CanonicalType): Canonical => asFloats(marked(v, t), t);
-    const mutated = o.mutated.map((m) => ({ ...m, value: params[m.position] === undefined ? m.value : typed(m.value, params[m.position]!.type) }));
+    // The runner tells the state of the default for an argument that nobody gave.
+    const mutated = o.mutated.map((m) => ({ ...m, value: m.position === calls ? typed(shownAs(m.value, params[calls]!.after!), params[calls]!.after!) : cs.args[m.position]?.t === "undefined" ? undef : params[m.position] === undefined ? m.value : typed(m.value, params[m.position]!.type) }));
     return o.kind === "return" ? { ...o, value: typed(o.value, returns), mutated } : { ...o, mutated };
   };
   const caseOptions: RunCaseOptions = { toolchainVars: PYTHON_ENV_VARS, parentEnv: opts.parentEnv, keyValues: opts.keyValues, timeoutMs: opts.caseTimeoutMs ?? CASE_TIME_LIMIT_MS };
   const runCases = async (repoRoot: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(CaseResult | undefined)[]> =>
-    (await runCasesInChild(runner(repoRoot), signature, cases, pinned(env), caseOptions)).map((o) => (o === undefined ? undefined : asRecords(o, signature)));
+    (await runCasesInChild(runner(repoRoot), signature, cases, pinned(env), caseOptions)).map((o, i) => (o === undefined ? undefined : asRecords(o, signature, cases[i]!)));
 
   return {
     async discoverUnits(repoRoot: string): Promise<UnitRef[]> {
-      return tool("discover", "twinport_signature.py", ["discover", repoRoot], repoRoot, discoverSchema);
+      return tool("discover", "twinport_signature.py", ["discover", repoRoot, ...methods], repoRoot, discoverSchema);
     },
 
     async leftOut(repoRoot: string) {
-      return tool("discover", "twinport_signature.py", ["left-out", repoRoot], repoRoot, leftOutSchema);
+      return tool("discover", "twinport_signature.py", ["left-out", repoRoot, ...methods], repoRoot, leftOutSchema);
     },
 
     readSignatureDetail,
 
     async readSignature(repoRoot: string, unit: UnitRef, evidence: readonly Case[] = [], run = false): Promise<UnitSignature> {
       const d = await readSignatureDetail(repoRoot, unit);
-      const params: ParamSignature[] = d.params.map((p) => (p.mutable ? { name: p.name, type: p.type, mutable: true } : { name: p.name, type: p.type }));
-      const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns };
-      if (!run || !needsLearning(signature)) return signature;
+      const params: ParamSignature[] = d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}), ...(p.after === undefined ? {} : { after: p.after }) }));
+      const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns, ...(d.calls === undefined ? {} : { calls: d.calls }) };
+      if (!run || d.calls !== undefined || !needsLearning(signature)) return signature;
       const own = readFileSync(join(repoRoot, d.unit.file), "utf8");
       const { cases } = await harvestDetail(repoRoot, signature);
       return learned(signature, { text: near.text(repoRoot, d.unit.file, own, d.unit.symbol), name: d.unit.symbol, calls: [...evidence, ...cases].map((c) => c.args), run: (s, list, env) => runCases(repoRoot, s, list, env) });
@@ -331,7 +345,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     },
 
     async runCase(repoRoot: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<CaseResult> {
-      return asRecords(await runCaseInChild(runner(repoRoot), signature, cs, pinned(env), caseOptions), signature);
+      return asRecords(await runCaseInChild(runner(repoRoot), signature, cs, pinned(env), caseOptions), signature, cs);
     },
 
     runCases,

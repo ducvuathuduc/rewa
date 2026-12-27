@@ -397,6 +397,23 @@ def _datetime(d) -> dict:
     return {"t": "datetime", "v": out}
 
 
+class Shown:
+    """What an object lets others read: its properties and public attributes, those that another language can hold."""
+
+    def __init__(self, x) -> None:
+        names = [n for k in type(x).__mro__ for n, v in vars(k).items() if isinstance(v, property) or hasattr(v, "func") and hasattr(v, "attrname")]
+        slots = [n for k in type(x).__mro__ for n in ([k.__slots__] if isinstance(getattr(k, "__slots__", None), str) else getattr(k, "__slots__", ()))]
+        pairs = []
+        for n in dict.fromkeys([*names, *slots, *getattr(x, "__dict__", {})]):
+            if n.startswith("_"):
+                continue
+            try:
+                pairs.append([encode(n), encode(getattr(x, n), 3)])
+            except BaseException:  # noqa: BLE001  (a value without a form, or a property that raises, is not shown)
+                pass
+        self.value = {"t": "map", "v": pairs, "object": True}
+
+
 def encode(x, depth: int = 1) -> dict:
     if depth > MAX_VALUE_DEPTH:
         raise HarnessError(f"result nests deeper than {MAX_VALUE_DEPTH} levels (or is cyclic)")
@@ -420,6 +437,8 @@ def encode(x, depth: int = 1) -> dict:
         return {"t": "decimal", "v": format(x, "f")}
     if isinstance(x, _dt.datetime):
         return _datetime(x)
+    if isinstance(x, Shown):
+        return x.value
     names = data_of(x)
     if names is not None:
         return {"t": "map", "v": [[encode(n), encode(getattr(x, n), depth + 1)] for n in names], "object": True}
@@ -510,8 +529,66 @@ def parameters(fn) -> list:
         return []
 
 
+def spread(values, params: list) -> tuple:
+    """The values of a signature as a call passes them: by place, and by name where the function asks for the name."""
+    pairs = list(zip(values, params))
+    return [x for x, (p, _) in pairs if p is None or p.kind is not p.KEYWORD_ONLY], {p.name: x for x, (p, _) in pairs if p is not None and p.kind is p.KEYWORD_ONLY}
+
+
+class Past:
+    """The calls that an object got before: the way to read them from a Case line."""
+
+    def __init__(self, cls) -> None:
+        self.cls = cls
+
+    def steps(self, a: dict) -> list:
+        out = []
+        for x in a.get("v", []):
+            (_, step), *rest = x["v"]
+            params = parameters(getattr(self.cls, step["v"]))[1:]
+            out.append((step["v"], *spread([given(v, p, hint) for (_, v), (p, hint) in zip(rest, params)], params)))
+        return out
+
+
+def method_unit(cls, name: str) -> tuple:
+    """A method as a function of the object's past, with its parameters: see method_signature in twinport_signature.py."""
+    made, own = parameters(cls), parameters(getattr(cls, name))[1:]
+    plain = [(p.replace(kind=p.POSITIONAL_ONLY) if p.kind is p.KEYWORD_ONLY else p, hint) for p, hint in [*made, *own]]
+
+    def call(*args):
+        past = args[len(made)]
+        steps = past[:]
+        past.clear()
+        positional, named = spread(args[: len(made)], made)
+        me = cls(*positional, **named)
+        try:
+            for step, by_place, by_name in steps:
+                try:
+                    finished(getattr(me, step)(*by_place, **by_name))
+                except Exception:  # noqa: BLE001  (what an earlier call raises belongs to the past of the object)
+                    pass
+            positional, named = spread(args[len(made) + 1 :], own)
+            r = finished(getattr(me, name)(*positional, **named))
+            return None if r is me else r
+        finally:
+            past.append(Shown(me))
+
+    return call, [*plain[: len(made)], (None, Past(cls)), *plain[len(made) :]]
+
+
+def finished(result):
+    """The result of a coroutine or a generator, once it has run."""
+    if hasattr(result, "__await__") and hasattr(result, "send"):
+        import asyncio
+
+        result = asyncio.run(result)
+    return list(result) if isinstance(result, _abc.Iterator) else result
+
+
 def given(a: dict, p, hint):
     """The value of an argument; one that the caller leaves out is the default itself."""
+    if isinstance(hint, Past):
+        return hint.steps(a)
     return p.default if a.get("t") == "undefined" and p is not None and p.default is not p.empty else build(a, hint)
 
 
@@ -529,14 +606,9 @@ def run(c: dict, fn, params: list) -> dict:
     sys.stdout = cap
     outcome: dict
     try:
-        by_name = [p is not None and p.kind is p.KEYWORD_ONLY for p, _ in listed]
-        result = fn(*[x for x, named in zip(args, by_name) if not named], **{p.name: x for x, named, (p, _) in zip(args, by_name, listed) if named})
-        if hasattr(result, "__await__") and hasattr(result, "send"):
-            import asyncio
-
-            result = asyncio.run(result)
-        if isinstance(result, _abc.Iterator):
-            result = list(result)  # a generator runs, prints and may raise while it is read
+        positional, named = spread(args, listed)
+        # A generator runs, prints and may raise while it is read.
+        result = finished(fn(*positional, **named))
         outcome = {"kind": "return", "value": None, "result": result}
     except BaseException as e:  # noqa: BLE001  (every Unit exception is an outcome)
         outcome = {"kind": "throw", "error": thrown(e)}
@@ -549,7 +621,9 @@ def run(c: dict, fn, params: list) -> dict:
     else:
         obs["error"] = outcome["error"]
     obs["stdout"] = cap.text()
-    obs["mutated"] = [{"position": m["position"], "value": encode(args[m["position"]])} for m in c["mutable"]]
+    # Nobody sees the default that stands in for an argument that was left out.
+    state = lambda i: {"t": "undefined"} if c["args"][i].get("t") == "undefined" else encode(args[i])  # noqa: E731
+    obs["mutated"] = [{"position": m["position"], "value": state(m["position"])} for m in c["mutable"]]
     if cap.overflow:
         obs["stdoutOverflow"] = True
     return obs
@@ -571,6 +645,11 @@ def main() -> None:
             if fn is None:
                 fn = load_unit(root, c["unit"])
                 params = parameters(fn)
+                owner, _, method = c["unit"]["symbol"].partition(".")
+                if method:
+                    cls = load_unit(root, {**c["unit"], "symbol": owner})
+                    if isinstance(cls, type) and not isinstance(_inspect.getattr_static(cls, method), (staticmethod, classmethod)):
+                        fn, params = method_unit(cls, method)
             _emit(run(c, fn, params))
     except (HarnessError, ValueError) as e:
         _STDERR.write(f"twinport runner: {e}\n")

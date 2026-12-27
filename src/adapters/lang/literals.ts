@@ -3,7 +3,7 @@
 // written out as plain values. A reader for values, not for programs: whatever
 // it does not know is skipped, never guessed.
 
-import { type Canonical, bytes, entriesOf, float, int, list, nul, set, str } from "../../engine/canonical.js";
+import { type Canonical, bytes, entriesOf, float, int, list, nul, set, str, undef } from "../../engine/canonical.js";
 import type { CanonicalType, ObjectField } from "../../engine/types.js";
 
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", a: "\x07", e: "\x1b", "0": "\0" };
@@ -228,6 +228,7 @@ type RowValues = Map<string, number | "zero">;
 
 /** What a parameter or field that is left out gets, when its type has a place for that. */
 const missing = (type: CanonicalType | undefined): Canonical => {
+  if (type?.t === "union" && type.of.some((m) => m.t === "undefined")) return undef;
   if (type?.t === "null" || (type?.t === "union" && type.of.some((m) => m.t === "null"))) return nul;
   throw new Unknown();
 };
@@ -566,8 +567,8 @@ function goRows(s: string, at: number, args: string): RowValues[] {
   return rows;
 }
 
-/** Argument lists of the calls to `name` whose arguments are all plain values of the declared types. */
-export function literalCalls(text: string, name: string, types: readonly (CanonicalType | undefined)[], names: readonly string[] = []): { calls: Canonical[][]; skipped: number } {
+/** Argument lists of the calls to `name` whose arguments are all plain values of the declared types. `optional` marks parameters without a type that a call may leave out. */
+export function literalCalls(text: string, name: string, types: readonly (CanonicalType | undefined)[], names: readonly string[] = [], optional: readonly boolean[] = []): { calls: Canonical[][]; skipped: number } {
   const calls: Canonical[][] = [];
   let skipped = 0;
   const call = new RegExp(`(?<![\\w$])${name.replace(/[^\w]/g, "\\$&")}\\s*(?:<[\\w<>,?\\s]*>)?\\s*\\(`, "g");
@@ -592,7 +593,7 @@ export function literalCalls(text: string, name: string, types: readonly (Canoni
         break;
       }
     }
-    return types.map((type, i) => args[i] ?? missing(type));
+    return types.map((type, i) => args[i] ?? (optional[i] ? undef : missing(type)));
   };
   const go = /^func\s/m.test(text);
   for (const m of text.matchAll(call)) {

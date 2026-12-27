@@ -1,11 +1,12 @@
 // How a port has to look so the gate can call it: the target signature of a
 // Unit and the few conventions a caller cannot guess. `plan` prints both.
 
-import type { CanonicalType, UnitSignature } from "../../engine/types.js";
+import type { CanonicalType, ParamSignature, UnitSignature } from "../../engine/types.js";
 import type { PortStyle } from "../types.js";
 import { go } from "../lang/go-kit.js";
 import { goName } from "../lang/go.js";
 import { NamedTypes, inCase, nameInPort, notWord, portNames, singular } from "../lang/kit.js";
+import { mayBeLeftOut } from "../lang/learn.js";
 import { snakeCase } from "../lang/rust.js";
 import { rust } from "../lang/rust-kit.js";
 
@@ -74,11 +75,11 @@ function tsType(t: CanonicalType): string {
   return names[t.t] ?? t.t;
 }
 
-/** `name?: T` for a parameter a call may leave out. */
-function tsParam(p: { name: string; type: CanonicalType }, name = p.name): string {
+/** `name?: T` for a parameter a call may leave out. In front of one that is always given (not `last`), TypeScript only takes `name: T | undefined`. */
+function tsParam(p: { name: string; type: CanonicalType }, name = p.name, last = true): string {
   const rest = p.type.t === "union" ? p.type.of.filter((m) => m.t !== "undefined") : [p.type];
   const optional = p.type.t === "union" && rest.length < p.type.of.length;
-  return `${name}${optional ? "?" : ""}: ${rest.map(tsType).join(" | ")}`;
+  return `${name}${optional && last ? "?" : ""}: ${[...rest.map(tsType), ...(optional && !last ? ["undefined"] : [])].join(" | ")}`;
 }
 
 /** `name: T = ...` for a parameter a call may leave out. */
@@ -91,8 +92,9 @@ function pythonParam(p: { name: string; type: CanonicalType }): string {
 /** The Unit as its own language writes it. */
 export function originalSignature(sourceLang: string, sig: UnitSignature): string {
   const type = sourceLang === "python" ? pythonType : tsType;
-  const list = sig.params.map((p) => (sourceLang === "python" ? pythonParam(p) : tsParam(p))).join(", ");
-  return `${last(sig.unit.symbol)}(${list})${sourceLang === "python" ? " ->" : ":"} ${type(sig.returns)}`;
+  // For a method, what makes the object and the calls before stand in front of its own parameters.
+  const list = sig.params.slice(sig.calls === undefined ? 0 : sig.calls + 1).map((p) => (sourceLang === "python" ? pythonParam(p) : tsParam(p))).join(", ");
+  return `${sig.calls === undefined ? last(sig.unit.symbol) : sig.unit.symbol}(${list})${sourceLang === "python" ? " ->" : ":"} ${type(sig.returns)}`;
 }
 
 export const goStyle: PortStyle = {
@@ -166,14 +168,32 @@ const rustName = (name: string): string => {
 export const rustStyle: PortStyle = {
   signatures: () => {
     const types = new RustTypes();
+    const classes = new Set<string>();
     return (sig, throws) => {
       const name = nameInPort(sig.unit);
       types.begin(name);
-      const names = portNames(sig.params, "", snakeCase);
-      const params = sig.params.map((p, i) => `${rustName(names[i]!)}: ${types.borrowed(p.type, p.name, sig.returns.t === "null" || sig.returns.t === "undefined")}`);
+      const list = (params: readonly ParamSignature[], first?: string): string => {
+        const names = portNames(params, "", snakeCase);
+        return [...(first === undefined ? [] : [first]), ...params.map((p, i) => `${rustName(names[i]!)}: ${types.borrowed(p.type, p.name, sig.calls === undefined && (sig.returns.t === "null" || sig.returns.t === "undefined"))}`)].join(", ");
+      };
       const returns = types.type(sig.returns, `${name}_result`);
       const result = throws ? `Result<${returns}, (&'static str, String)>` : returns;
-      return [...types.take(), `pub fn ${rustName(name)}(${params.join(", ")})${result === "()" ? "" : ` -> ${result}`}`].join("\n");
+      const fn = (params: string): string => `pub fn ${rustName(name)}(${params})${result === "()" ? "" : ` -> ${result}`}`;
+      if (sig.calls === undefined) {
+        const own = fn(list(sig.params));
+        return [...types.take(), own].join("\n");
+      }
+      // The first method of a class also shows how the object is made and what it lets others read.
+      const owner = sig.unit.symbol.split(".")[0]!;
+      const after = sig.params[sig.calls]?.after;
+      const shown = after?.t === "list" && after.of.t === "map" ? (after.of.fields ?? []) : [];
+      const made = classes.has(owner) ? [] : [
+        `pub fn new(${list(sig.params.slice(0, sig.calls).map((p) => ({ ...p, name: p.name.replace(/^new /, "") })))}) -> ${owner}`,
+        ...shown.map((f) => `pub fn ${rustName(snakeCase(f.name))}(&self) -> ${types.type(f.type, f.name)}`),
+      ];
+      classes.add(owner);
+      const lines = [...made, fn(list(sig.params.slice(sig.calls + 1), "&mut self"))];
+      return [...types.take(), `impl ${owner} { ${lines.join("; ")} }`].join("\n");
     };
   },
   rules: rust.rules,
@@ -184,7 +204,7 @@ const TS_WORDS = "arguments await break case catch class const continue debugger
 export const typescriptStyle: PortStyle = {
   signatures: () => (sig) => {
     const names = portNames(sig.params, TS_WORDS, (n) => n);
-    return `export ${sig.access === "default" || sig.access === "module" || sig.unit.symbol === "default" ? "default " : ""}function ${nameInPort(sig.unit)}(${sig.params.map((p, i) => tsParam(p, names[i])).join(", ")}): ${tsType(sig.returns)}`;
+    return `export ${sig.access === "default" || sig.access === "module" || sig.unit.symbol === "default" ? "default " : ""}function ${nameInPort(sig.unit)}(${sig.params.map((p, i) => tsParam(p, names[i], sig.params.slice(i).every((q) => mayBeLeftOut(q.type)))).join(", ")}): ${tsType(sig.returns)}`;
   },
   rules: [
     "Write each module at the same relative path as the original with a .ts extension, or as <name>.ts at the root of the port directory.",

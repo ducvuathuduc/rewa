@@ -156,7 +156,7 @@ def parse_file(path: str) -> ast.Module:
 
 # --- discover ----------------------------------------------------------------------------
 
-def discover(root: str) -> list:
+def discover(root: str, methods: bool = False) -> list:
     units = []
     for rel in walk_py(root, SKIP_DIRS):
         name = rel.rsplit("/", 1)[-1]
@@ -170,11 +170,14 @@ def discover(root: str) -> list:
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
                 units.append({"file": rel, "symbol": node.name})
+            elif methods and isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                known, _ = methods_of(Scope(root, rel, tree), node)
+                units += [{"file": rel, "symbol": f"{node.name}.{m}"} for m in known]
     return units
 
 
-def left_out(root: str) -> list:
-    """Public classes with public methods: only module functions are Units of an original."""
+def left_out(root: str, methods: bool = False) -> list:
+    """Public methods that are no Units, by class or one by one."""
     out = []
     for rel in walk_py(root, SKIP_DIRS):
         name = rel.rsplit("/", 1)[-1]
@@ -187,15 +190,24 @@ def left_out(root: str) -> list:
         for node in tree.body:
             if not isinstance(node, ast.ClassDef) or node.name.startswith("_"):
                 continue
-            methods = [
+            named = sorted({
                 m.name
                 for m in node.body
                 if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("_")
                 and not any(ast.unparse(d).split(".")[-1] in ("property", "cached_property", "setter", "abstractmethod", "overload") for d in m.decorator_list)
-            ]
-            if methods:
-                reason = "REWA calls functions of a module, so the methods of this class are not compared: " + ", ".join(sorted(set(methods)))
+            })
+            if not named:
+                continue
+            if not methods:
+                reason = "REWA calls functions of a module, so the methods of this class are not compared: " + ", ".join(named)
                 out.append({"file": rel, "symbol": node.name, "reason": reason})
+                continue
+            known, lost = methods_of(Scope(root, rel, tree), node)
+            lost = {m: lost.get(m, "it belongs to the class itself, and REWA calls the methods of an object") for m in named if m not in known}
+            if not known and len(set(lost.values())) == 1:
+                out.append({"file": rel, "symbol": node.name, "reason": f"its methods are not compared: {', '.join(lost)}. {next(iter(lost.values()))}"})
+            else:
+                out += [{"file": rel, "symbol": f"{node.name}.{m}", "reason": why} for m, why in lost.items()]
     return out
 
 
@@ -713,30 +725,12 @@ def optional_type(t: dict) -> dict:
     return {**t, "of": [*t["of"], missing]} if t["t"] == "union" else {"t": "union", "of": [t, missing]}
 
 
-def signature(root: str, rel: str, symbol: str) -> dict:
-    path = resolve_file(root, rel)
-    if module_parts(rel.replace("\\", "/")) is None:
-        raise RequestError(f"{rel} does not name an importable module under the root")
-    try:
-        tree = parse_file(path)
-    except SyntaxError as e:
-        raise RequestError(f"{rel} does not parse: {e}") from None
-    fn = next(
-        (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == symbol),
-        None,
-    )
-    if fn is None:
-        raise RequestError(f"{rel} has no top-level function {symbol}")
-
-    untyped: list = []
-    unsupported: list = []
-    params: list = []
-    at = Place(Scope(root, rel.replace("\\", "/"), tree))
-    a = fn.args
-    positional = list(getattr(a, "posonlyargs", [])) + list(a.args)
-    changed = mutated_names(fn)
+def described(a: ast.arguments, changed: set, at: Place, first: int = 0) -> tuple:
+    """The parameters of a function from number `first` on, the ones without a type, and those REWA cannot pass."""
+    untyped, unsupported, params = [], [], []
+    positional = [*getattr(a, "posonlyargs", []), *a.args]
     required = len(positional) - len(a.defaults)
-    listed = [(p, i >= required) for i, p in enumerate(positional)]
+    listed = [(p, i >= required) for i, p in enumerate(positional)][first:]
     listed += [(p, default is not None) for p, default in zip(a.kwonlyargs, a.kw_defaults)]
     for p, optional in listed:
         hint = ast.unparse(p.annotation) if p.annotation is not None else None
@@ -753,6 +747,157 @@ def signature(root: str, rel: str, symbol: str) -> dict:
         unsupported.append({"name": a.vararg.arg, "annotation": None, "reason": "*args parameters are not supported"})
     if a.kwarg is not None:
         unsupported.append({"name": a.kwarg.arg, "annotation": None, "reason": "**kwargs parameters are not supported"})
+    return params, untyped, unsupported
+
+
+# Marks of functions that are no methods of an object, or none that a user calls.
+NO_METHOD = frozenset({"property", "cached_property", "setter", "deleter", "getter", "abstractmethod", "overload", "staticmethod", "classmethod"})
+# Bases that bring no constructor and no state.
+PLAIN_BASES = frozenset({"object", "ABC", "Generic", "Protocol"})
+
+
+def typed(a: ast.arguments, changed: set, at: Place, first: int) -> list:
+    """The parameters of a function whose types are all declared; raises Unsupported with the reason."""
+    params, untyped, unsupported = described(a, changed, at, first)
+    if unsupported:
+        raise Unsupported(f"{unsupported[0]['name']}: {unsupported[0]['reason']}")
+    if untyped:
+        raise Unsupported(f"nothing declares what {', '.join(untyped)} {'is' if len(untyped) == 1 else 'are'}")
+    return params
+
+
+def constructor(at: Place, cls: ast.ClassDef, seen: tuple = ()) -> list:
+    """What a class is made from: the parameters of its `__init__`, of the one it inherits, or the fields of a dataclass."""
+    if record_kind(at.scope, cls) == "enum":
+        raise Unsupported("it is an Enum")
+    init = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"), None)
+    if init is not None:
+        return typed(init.args, set(), at, 1)
+    if record_kind(at.scope, cls) is not None:
+        out = []
+        for f in record_fields(at.scope, cls) or []:
+            t = convert(f.hint, [], f.name, at._replace(scope=f.scope))
+            out.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None})
+        return out
+    for b in cls.bases:
+        found = at.scope.find(dotted(b)) if dotted(b) else None
+        if isinstance(found, tuple) and isinstance(found[1], ast.ClassDef) and found[1] not in seen:
+            return constructor(Place(found[0]), found[1], (*seen, cls))
+        if last_name(at.scope, b) not in PLAIN_BASES:
+            raise Unsupported(f"its base class {ast.unparse(b)} comes from a library")
+    return []
+
+
+def literal_kind(node) -> dict | None:
+    v = node.value if isinstance(node, ast.Constant) else None
+    return {bool: {"t": "bool"}, int: {"t": "int"}, float: {"t": "float"}, str: {"t": "str"}}.get(type(v))
+
+
+def shown_by(at: Place, cls: ast.ClassDef) -> list:
+    """What an object lets others read: its properties and public attributes, as far as their types are known."""
+    out: dict = {}
+
+    def add(name: str, hint, kind: dict | None = None) -> None:
+        if name.startswith("_") or name in out:
+            return
+        try:
+            untyped: list = []
+            t = kind or convert(hint, untyped, name, at)
+            if not untyped:
+                out[name] = t
+        except Unsupported:
+            pass
+
+    for n in cls.body:
+        if isinstance(n, ast.FunctionDef) and any(last_name(at.scope, d) in ("property", "cached_property") for d in n.decorator_list):
+            add(n.name, n.returns)
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name):
+            add(n.target.id, n.annotation)
+        elif isinstance(n, ast.FunctionDef) and n.name == "__init__":
+            me = [*getattr(n.args, "posonlyargs", []), *n.args.args][0].arg
+            given = {p.arg: p.annotation for p in [*n.args.args, *n.args.kwonlyargs] if p.annotation is not None}
+            for s in ast.walk(n):
+                target = s.target if isinstance(s, ast.AnnAssign) else s.targets[0] if isinstance(s, ast.Assign) else None
+                if not isinstance(target, ast.Attribute) or dotted(target.value) != me:
+                    continue
+                if isinstance(s, ast.AnnAssign):
+                    add(target.attr, s.annotation)
+                elif isinstance(s.value, ast.Name) and s.value.id in given:
+                    add(target.attr, given[s.value.id])
+                elif literal_kind(s.value) is not None:
+                    add(target.attr, None, literal_kind(s.value))
+    return [{"name": n, "type": t} for n, t in out.items()]
+
+
+def methods_of(scope: Scope, cls: ast.ClassDef) -> tuple:
+    """({method: its node}, {method: why REWA cannot call it}) for the public methods of an object."""
+    at = Place(scope)
+    known, lost = {}, {}
+    nodes = {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_") and not any(last_name(scope, d) in NO_METHOD for d in n.decorator_list)}
+    try:
+        constructor(at, cls)
+    except (Unsupported, Recursive) as e:
+        return {}, {name: f"REWA cannot make such an object: {e}" for name in nodes}
+    for name, node in nodes.items():
+        try:
+            typed(node.args, set(), at, 1)
+            known[name] = node
+        except (Unsupported, Recursive) as e:
+            lost[name] = str(e)
+    return known, lost
+
+
+def method_signature(unit: dict, scope: Scope, cls: ast.ClassDef, name: str) -> dict:
+    """`Cart.add` as a function: what makes the object, the calls made on it before, and what the method takes.
+
+    After the call, the list of calls holds what the object shows.
+    """
+    at = Place(scope)
+    known, lost = methods_of(scope, cls)
+    if name not in known:
+        raise RequestError(f"{unit['file']} has no method {cls.name}.{name} that REWA can call{': ' + lost[name] if name in lost else ''}")
+    own = known[name]
+    made = [{**p, "name": f"new {p['name']}"} for p in constructor(at, cls)]
+    record = lambda fields: {"t": "map", "key": {"t": "str"}, "value": union([f["type"] for f in fields]) if fields else {"t": "null"}, "object": True, "fields": fields}  # noqa: E731
+    step = lambda m: record([{"name": ".", "type": {"t": "str", "values": [m]}}, *({"name": p["name"], "type": p["type"]} for p in typed(known[m].args, set(), at, 1))])  # noqa: E731
+    calls = {
+        "name": "calls", "annotation": None, "mutable": True,
+        "type": {"t": "list", "of": {"t": "union", "of": [step(m) for m in known]}},
+        "after": {"t": "list", "of": record(shown_by(at, cls))},
+    }
+    untyped: list = []
+    found = scope.find(dotted(own.returns)) if own.returns is not None and dotted(own.returns) else None
+    # A method that gives the object back for the next call gives nothing new.
+    same = own.returns is not None and (last_name(scope, own.returns) == "Self" or isinstance(found, tuple) and found[1] is cls or isinstance(own.returns, ast.Constant) and own.returns.value == cls.name)
+    returns = {"t": "null"} if same else convert(own.returns, untyped, "<return>", at._replace(returned=True))
+    return {
+        "unit": unit, "params": [*made, calls, *typed(own.args, mutated_names(own), at, 1)], "returns": returns,
+        "untyped": untyped, "unsupported": [], "calls": len(made),
+    }
+
+
+def signature(root: str, rel: str, symbol: str) -> dict:
+    path = resolve_file(root, rel)
+    if module_parts(rel.replace("\\", "/")) is None:
+        raise RequestError(f"{rel} does not name an importable module under the root")
+    try:
+        tree = parse_file(path)
+    except SyntaxError as e:
+        raise RequestError(f"{rel} does not parse: {e}") from None
+    owner, _, method = symbol.partition(".")
+    cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner), None) if method else None
+    if cls is not None:
+        file = rel.replace("\\", "/")
+        return method_signature({"file": file, "symbol": symbol}, Scope(root, file, tree), cls, method)
+    fn = next(
+        (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == symbol),
+        None,
+    )
+    if fn is None:
+        raise RequestError(f"{rel} has no top-level function {symbol}")
+
+    at = Place(Scope(root, rel.replace("\\", "/"), tree))
+    params, untyped, unsupported = described(fn.args, mutated_names(fn), at)
     try:
         returns = convert(fn.returns, untyped, "<return>", at._replace(returned=True))
     except Unsupported as e:
@@ -769,10 +914,13 @@ def signature(root: str, rel: str, symbol: str) -> dict:
 
 def main(argv: list) -> int:
     try:
+        methods = argv[-1] == "--methods"
+        if methods:
+            argv = argv[:-1]
         if len(argv) == 3 and argv[1] == "discover":
-            out = discover(os.path.abspath(argv[2]))
+            out = discover(os.path.abspath(argv[2]), methods)
         elif len(argv) == 3 and argv[1] == "left-out":
-            out = left_out(os.path.abspath(argv[2]))
+            out = left_out(os.path.abspath(argv[2]), methods)
         elif len(argv) == 5 and argv[1] == "signature":
             out = signature(os.path.abspath(argv[2]), argv[3], argv[4])
         else:

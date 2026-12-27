@@ -95,6 +95,18 @@ describe("the version that passed", () => {
     expect([...usable(r, state)]).toEqual(["cart"]);
   });
 
+  it("is what the others build with, also when only a module became public", () => {
+    const r = rewrite("rust", { text: "src/lib.rs src/text.rs", tool: "src/bin/tool.rs < text" });
+    const state: State = {};
+    write(r, "src/text.rs", "pub fn a() {}\n");
+    write(r, "src/lib.rs", "mod text;\n");
+    passed(r, state, "text", ["src/lib.rs", "src/text.rs"]);
+    write(r, "src/lib.rs", "pub mod text;\n");
+    write(r, "src/bin/tool.rs", "fn main() { text::text::a() }\n");
+    passed(r, state, "text", ["src/lib.rs", "src/text.rs"]);
+    expect(readFileSync(stageFiles(r, pack(r, "tool")).files.get("src/lib.rs")!, "utf8")).toBe("pub mod text;\n");
+  });
+
   it("does not take a file for checked that was changed while the check ran", () => {
     const r = rewrite("go", { cart: "cart/cart.go" }, { "cart/cart.go": "package cart // new\n" });
     const copy = project({ "cart/cart.go": "package cart // old\n" });

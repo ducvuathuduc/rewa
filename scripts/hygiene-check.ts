@@ -44,6 +44,7 @@ export const EVIDENCE_PREFIXES = ["docs/evidence/", "examples/"] as const;
 /** Files outside the evidence trees whose local-path matches were reviewed. */
 export const PATH_ALLOWLIST: Record<string, string> = {
   "src/setup/catalog.ts": "computes the per-user AppData config directory of each agent",
+  "src/rewa/app/run.ts": "points APPDATA at the home folder of the sandbox",
   "tests/setup/setup.test.ts": "points APPDATA at a temporary fake home",
   "tests/setup/doctor.test.ts": "points APPDATA at a temporary fake home",
   "tests/setup/tier1-dry-run.test.ts": "points APPDATA at a temporary fake home",

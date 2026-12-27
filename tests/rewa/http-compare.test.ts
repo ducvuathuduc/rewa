@@ -151,6 +151,18 @@ describe("values that never change", () => {
     expect(places(compare(json({ t: "&#039;" }), { json: { t: "&#39;" } }))).toEqual(["body /t"]);
   });
 
+  it("are text like any other inside of a script or a style, where a browser reads no escapes", () => {
+    const at = (original: string, port: string, type = "text/html; charset=utf-8"): string[] => places(compare(() => ({ headers: { "content-type": type }, text: original }), { headers: { "content-type": type }, text: port }));
+    expect(at("<script>if (a < b) say('x')</script>", "<script>if (a &lt; b) say(&#39;x&#39;)</script>")).toEqual(["body"]);
+    expect(at("<p>a</p>\n<SCRIPT type=module>\nsay('x')\n</SCRIPT>", "<p>a</p>\n<SCRIPT type=module>\nsay(&#39;x&#39;)\n</SCRIPT>")).toEqual(["body line 3"]);
+    expect(at("<style>a > b { }</style>", "<style>a &gt; b { }</style>")).toEqual(["body"]);
+    // One spelling of a sign is as good as another only where a browser reads it as the sign.
+    expect(at("<script>x = '&#39;'</script>", "<script>x = '&#039;'</script>")).toEqual(["body"]);
+    // Around them, in the tag itself and in XML the escapes are signs.
+    expect(at("<p>&#39;</p><script src='/a?b&amp;c'>1</script><p>&#39;</p><style>i{}</style><p>&#39;</p>", "<p>&#x27;</p><script src='/a?b&#38;c'>1</script><p>&#039;</p><style>i{}</style><p>&apos;</p>")).toEqual([]);
+    expect(at("<svg><style>a &gt; b { }</style></svg>", "<svg><style>a &#62; b { }</style></svg>", "image/svg+xml")).toEqual([]);
+  });
+
   it("compares a redirect by its status, place and cookies, not by the words that the framework adds", () => {
     const to = (more: Given): Given => ({ status: 302, ...more, headers: { location: "/", ...more.headers } });
     const express = to({ headers: { "content-type": "text/plain; charset=utf-8" }, text: "Found. Redirecting to /" });
@@ -452,6 +464,20 @@ describe("values that change between two runs of the original", () => {
     const to = (path: string): Given => ({ status: 201, headers: { location: `http://localhost:{port}${path}/${randomUUID()}` } });
     expect(compare(() => to("/posts"), to("/posts")).differences).toEqual([]);
     expect(places(compare(() => to("/posts"), to("/post")))).toEqual(["header location"]);
+  });
+
+  it.each([
+    ["end with the same letter", "buau7qySrecTefrAR7e58f+H", "Vfn2o46+26hVfiyTE58dxJ/H", "MaXkAeqpwE98835xYX0nIxUi"],
+    ["have no digit", "lTepTqKnIhUAAPREOCAXcY/m", "HejzdGF/JzibwwNZukZntJCu", "3cm0rUuAVVjkcxR3cq2+Sz0M"],
+  ])("takes two tokens for random that %s", (_, a, b, port) => {
+    const page = (token: string): Given => ({ text: `<meta name="csrf" content="${token}">` });
+    expect(compare((n) => page([a, b][n]!), page(port)).differences).toEqual([]);
+  });
+
+  it("takes no letter of a path for a part of the random id behind it", () => {
+    const link = (folder: string): Given => ({ text: `<a href="/${folder}/${randomBytes(16).toString("base64url")}">` });
+    expect(compare(() => link("p"), link("p")).differences).toEqual([]);
+    expect(compare(() => link("p"), link("q")).differences).toHaveLength(1);
   });
 
   it("reads the claims of a JSON web token", () => {

@@ -55,7 +55,8 @@ function onPath(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform)
 function resolveWord(dir: string, word: string): string {
   if (word.startsWith("-")) return word;
   const path = resolve(dir, word);
-  if ((/[\\/]/.test(word) || isFile(path)) && existsSync(path)) return realpathSync.native(path);
+  // A link stays one: `.venv/bin/python` is the system's Python, and only by its own place it finds the packages.
+  if ((/[\\/]/.test(word) || isFile(path)) && existsSync(path)) return join(realpathSync.native(dirname(path)), basename(path));
   return word;
 }
 

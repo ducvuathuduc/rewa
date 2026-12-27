@@ -448,24 +448,42 @@ function pieces(runs: readonly (readonly string[])[], join: string): Piece[] {
   return out;
 }
 
+/** Random bytes in base64: whole groups of four, or the lengths of 16, 20, 32 and 64 bytes without the `=` behind them. */
+const isWholeBase64 = (s: string): boolean => s.length >= 16 && (s.length % 4 === 0 || [22, 27, 43, 86].includes(s.length));
+
 /** Whether changing texts of several parts are random letters, digits and signs, as base64 is. */
 function areTokens(samples: readonly string[]): boolean {
   const all = samples.join("");
-  return samples.every((s) => s.length >= 12 && /^[\w+/-]+$/.test(s)) && /[A-Z]/.test(all) && /[a-z]/.test(all) && /\d/.test(all);
+  return samples.every((s) => s.length >= 12 && /^[\w+/-]+$/.test(s)) && /[A-Z]/.test(all) && /[a-z]/.test(all) && (/\d/.test(all) || (/[+/]/.test(all) && samples.every(isWholeBase64)));
 }
 
 /** Base64 text falls apart at its + and /: changing parts with nothing but such signs between them are one token. */
 function joinTokens(list: readonly Piece[]): Piece[] {
   const out: Piece[] = [];
-  const inToken = (p: Piece | undefined): boolean => (typeof p === "string" ? /^[+/]$/.test(p) : p !== undefined);
+  const isSlot = (p: Piece | undefined): p is Slot => p !== undefined && typeof p !== "string";
+  // Two tokens may have a letter at the same place by chance: it stands beside a changing part, and the length fits.
+  const byChance = (at: number): boolean => /^[^\W_]$/.test(list[at] as string) && (isSlot(list[at - 1]) || isSlot(list[at + 1]));
+  const token = (from: number, letters: boolean): [token: Slot, end: number] | undefined => {
+    const inside = (at: number): boolean => at < list.length && (isSlot(list[at]) || /^[+/]$/.test(list[at] as string) || (letters && byChance(at)));
+    let end = from;
+    while (inside(end)) end++;
+    const stretch = list.slice(from, end);
+    const slot = stretch.find(isSlot);
+    if (slot === undefined || (stretch.length === 1 && !slot.open)) return undefined;
+    const samples = slot.samples.map((_, k) => stretch.map((p) => (typeof p === "string" ? p : p.samples[k]!)).join(""));
+    return areTokens(samples) && (!letters || samples.every(isWholeBase64)) ? [{ samples, open: false }, end] : undefined;
+  };
+  let last = 0;
   for (let i = 0; i < list.length; ) {
-    let end = i;
-    while (inToken(list[end])) end++;
-    const stretch = list.slice(i, end);
-    const samples = (stretch.find((p) => typeof p !== "string") as Slot | undefined)?.samples.map((_, k) => stretch.map((p) => (typeof p === "string" ? p : p.samples[k]!)).join(""));
-    if (samples !== undefined && (stretch.length > 1 || (stretch[0] as Slot).open) && areTokens(samples)) out.push({ samples, open: false });
-    else out.push(...(end === i ? [list[end++]!] : stretch));
-    i = end;
+    // Each stretch is tried from its start only.
+    const found = i < last ? undefined : (token(i, true) ?? token(i, false));
+    if (found !== undefined) {
+      out.push(found[0]);
+      i = last = found[1];
+      continue;
+    }
+    if (i >= last) while (last < list.length && (isSlot(list[last]) || /^[+/]$/.test(list[last] as string))) last++;
+    out.push(list[i++]!);
   }
   return out;
 }

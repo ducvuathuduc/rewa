@@ -142,7 +142,7 @@ export function usable(r: Rewrite, state: State): Set<string> {
 
 const stampOf = (path: string): string => ((s) => (s === undefined ? "" : `${s.size}:${s.mtimeMs}`))(statSync(path, { throwIfNoEntry: false }));
 /** The lines that REWA adds are no change of the package. */
-const ownText = (path: string, bytes: Buffer): Buffer | string => (path.endsWith(".rs") ? bytes.toString("utf8").split("\n").filter((l) => moduleOf(l) === undefined).join(" ").replace(/\s+/g, " ").trim() : bytes);
+const ownText = (path: string, bytes: Buffer): Buffer | string => (path.endsWith(".rs") ? bytes.toString("utf8").split("\n").filter((l) => !/^pub mod \w+;\s*$/.test(l)).join(" ").replace(/\s+/g, " ").trim() : bytes);
 
 export function digest(root: string, files: readonly string[]): string {
   const hash = createHash("sha256");
@@ -155,11 +155,11 @@ export function keepGood(r: Rewrite, p: PlannedPackage, from: string, files: rea
   const dir = goodDir(r, p.id);
   const now = new Set(files);
   const hash = digest(from, files);
-  if (digest(dir, files) !== hash) {
-    for (const f of files) {
-      mkdirSync(dirname(join(dir, f)), { recursive: true });
-      replaceFile(join(dir, f), readFileSync(join(from, f)));
-    }
+  for (const f of files) {
+    const text = readFileSync(join(from, f));
+    if (existsSync(join(dir, f)) && text.equals(readFileSync(join(dir, f)))) continue;
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    replaceFile(join(dir, f), text);
   }
   for (const f of inside(dir)) if (!now.has(f)) rmSync(join(dir, f), { force: true });
   // Somebody may have changed the port while it was compared: then its times say nothing, and the digest tells later.

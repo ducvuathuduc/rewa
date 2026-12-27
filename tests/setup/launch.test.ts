@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { expect, test } from "vitest";
 import { mcpLaunch, toolchainDirs, withLocalPaths } from "../../src/setup/launch.js";
+import { removeTemp } from "../../src/temp.js";
 
 test("npm cache setup records a release tarball instead of a temporary binary path", () => {
   const root = mkdtempSync(join(tmpdir(), "rewa-npx-"));
@@ -27,7 +28,7 @@ test("npm cache setup records a release tarball instead of a temporary binary pa
     write("https://example.com/rewa.tgz?token=private");
     expect(() => mcpLaunch({ npm_execpath: cli }, installed)).toThrow("cannot identify");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemp(root);
   }
 });
 
@@ -55,7 +56,7 @@ test("npx rewa-agents setup pins the public package and ignores unrelated cached
     write("https://example.com/rewa-agents/-/rewa-agents-0.2.0-beta.1.tgz");
     expect(() => mcpLaunch({npm_execpath:cli},installed)).toThrow();
   } finally {
-    rmSync(root,{recursive:true,force:true});
+    removeTemp(root);
   }
 });
 
@@ -83,6 +84,6 @@ test("toolchain directories follow the documented order and keep only existing o
     expect(env.PATH!.split(delimiter)).toEqual([join(home, ".local", "go", "bin"), join(home, "go", "bin"), join(home, ".cargo", "bin"), "inherited"]);
     expect(Object.keys(env).filter((key) => key.toLowerCase() === "path")).toEqual(["PATH"]);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    removeTemp(root);
   }
 });

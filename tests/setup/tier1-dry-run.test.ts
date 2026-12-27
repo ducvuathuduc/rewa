@@ -4,15 +4,16 @@
  * key, prints no twinport name, and writes nothing.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { agents } from "../../src/setup/catalog.js";
+import { removeTemp } from "../../src/temp.js";
 
 const cli = resolve("dist/rewa-cli.js");
 const root = mkdtempSync(join(tmpdir(), "rewa-tier1-"));
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => removeTemp(root));
 
 const tier1 = agents.filter((agent) => agent.tier === 1 && agent.available !== false);
 

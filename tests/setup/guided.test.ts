@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -7,6 +7,7 @@ import { setupCommand } from "../../src/setup/commands.js";
 import { REWA } from "../../src/product.js";
 import { run } from "../../src/toolkit-cli.js";
 import { snapshot } from "../../src/port-project/analyze.js";
+import { removeTemp } from "../../src/temp.js";
 
 const roots: string[] = [];
 
@@ -27,7 +28,7 @@ function fixture() {
 }
 
 afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) removeTemp(root);
 });
 
 test("guided setup previews multiple selected clients before it changes either", async () => {

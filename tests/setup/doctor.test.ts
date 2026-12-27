@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createDefaultRegistry } from "../../src/adapters/index.js";
 import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText } from "../../src/setup/doctor.js";
+import { removeTemp } from "../../src/temp.js";
 
 const base = { home: resolve("no-home"), env: {}, platform: "win32" as const };
 const present = (versions: Record<string, string>) => (command: string) => versions[command];
@@ -78,7 +79,7 @@ describe("doctorReport", () => {
       });
       expect(seen[0]!.startsWith(join(home, ".local", "go", "bin"))).toBe(true);
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      removeTemp(home);
     }
   });
 });
@@ -97,7 +98,7 @@ describe("rewa doctor --task --json", () => {
         env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData", "Roaming") }, encoding: "utf8", timeout: 120000,
       });
     } finally {
-      rmSync(home, { recursive: true, force: true });
+      removeTemp(home);
     }
   };
 

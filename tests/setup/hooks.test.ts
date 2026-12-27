@@ -1,14 +1,15 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, test, vi } from "vitest";
 import { HOOK_MARKER, checkHook, hookArgv, hookOutput, hookTargets, packageSpec, stopAlreadyActive } from "../../src/setup/hooks.js";
+import { removeTemp } from "../../src/temp.js";
 
 const cli = resolve("dist/rewa-cli.js");
 const roots: string[] = [];
 afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) removeTemp(root);
 });
 function temp(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));

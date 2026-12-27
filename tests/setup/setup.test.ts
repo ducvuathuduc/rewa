@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -7,6 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterEach, expect, test } from "vitest";
 import { agents } from "../../src/setup/catalog.js";
 import { entry } from "../../src/setup/config.js";
+import { removeTemp } from "../../src/temp.js";
 
 const roots: string[] = [];
 const cli = resolve("dist/rewa-cli.js");
@@ -33,7 +34,7 @@ function run(ctx: ReturnType<typeof sandbox>, args: string[], code: number | num
 }
 
 afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  for (const root of roots.splice(0)) removeTemp(root);
 });
 
 test("setup dry run writes nothing and doctor reports the current Node", () => {

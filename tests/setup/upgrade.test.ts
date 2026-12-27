@@ -1,13 +1,14 @@
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { setup, type Target } from "../../src/setup/installer.js";
+import { removeTemp } from "../../src/temp.js";
 
 const roots: string[] = [];
 afterEach(() => {
   for (const path of roots.splice(0))
-    rmSync(path, { recursive: true, force: true });
+    removeTemp(path);
 });
 
 function fixture() {

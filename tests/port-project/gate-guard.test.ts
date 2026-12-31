@@ -229,6 +229,34 @@ describe("gate guard", () => {
     expect(whole.units[0]!.failingCheck).toBe("hard-coded-table");
   });
 
+  it("leaves a port alone when the original itself holds those constants", async () => {
+    setup();
+    const project: FixtureProject = { units: [nameUnit()] };
+    put(join(root, "source"), "src/names.fx", 'export const names = ["alpha", "beta", "gamma"]\nexport const name = (n: number) => names[((n % 3) + 3) % 3]\n');
+    put(
+      join(root, "port"),
+      "src/lib.rs",
+      [
+        "pub fn name(n: i64) -> String {",
+        "    match n {",
+        '        0 => "alpha".to_string(),',
+        '        1 => "beta".to_string(),',
+        '        _ => "gamma".to_string(),',
+        "    }",
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const unit: UnitRef = { file: "src/names.fx", symbol: "name" };
+    const single = await singleGate(project, "name");
+    expect(single.checked.violations).toEqual([]);
+    expect(single.gated.decision).toBe("passed");
+
+    const whole = await packageGate(project, [{ api: "name", unit }]);
+    expect(whole.units[0]).toMatchObject({ api: "name", verdict: "parity" });
+    expect(whole.decision).toBe("passed");
+  });
+
   it("fails a port that inspects the harness", async () => {
     setup();
     const project: FixtureProject = { units: [addUnit("add")] };

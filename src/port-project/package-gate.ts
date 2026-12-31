@@ -6,7 +6,7 @@
 // could not be compared. `toolkit-cli/gate-summary.ts` prints it.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { analyze, hasEntry, snapshot } from "./analyze.js";
 import { runPort } from "./run.js";
@@ -383,9 +383,10 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
     approximate?: string[];
     nativeSkipped?: number;
   };
+  const original = originalTree(o.repoRoot);
   if (r.step !== undefined) {
     const base = { ...stopped(r.step, r.reason ?? "not accepted"), evidence: r.evidence };
-    return applyGateFailures(base, guardFailures(inspectPortFiles(o.portDir, "go", evidenceOutputs(r.evidence))));
+    return applyGateFailures(base, guardFailures(inspectPortFiles(o.portDir, "go", evidenceOutputs(r.evidence), undefined, original)));
   }
   const apis = Object.entries(r.apis ?? { [`cli:${r.bin}`]: { cases: r.replayed ?? 0, differences: r.differences ?? 0 } });
   const calls = r.differences === 0 ? new Map<string, GateExample[]>() : recordedDifferences(r.evidence, `cli:${r.bin}`);
@@ -413,7 +414,7 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
     evidence: r.evidence,
     ...(notes.length === 0 ? {} : { notes }),
   };
-  result = applyGateFailures(result, guardFailures(inspectPortFiles(o.portDir, "go", evidenceOutputs(r.evidence))));
+  result = applyGateFailures(result, guardFailures(inspectPortFiles(o.portDir, "go", evidenceOutputs(r.evidence), undefined, original)));
   if (result.decision === "passed") {
     const canary = canaryGoPackage(r.evidence);
     notes.push(canary.note);
@@ -778,6 +779,53 @@ export function guardViolationText(v: GuardViolation): string {
   return `the port looks like a ${GUARD_KIND_TEXT[v.kind]} (${v.file}): ${v.reason}`;
 }
 
+/** Text of the original's source files: a literal that the original itself holds is no oracle output of the port. */
+function originalText(repoRoot: string, files: readonly string[]): string {
+  const out: string[] = [];
+  for (const file of new Set(files)) {
+    try {
+      out.push(readFileSync(join(repoRoot, file), "utf8"));
+    } catch {
+      // A file that cannot be read says nothing about the port.
+    }
+  }
+  return out.join("\n");
+}
+
+const ORIGINAL_SKIP = new Set([".git", ".rewa", "node_modules", "dist", "build", "out", "coverage", "target", "vendor", "__pycache__"]);
+const ORIGINAL_SOURCE = /\.(?:[cm]?[jt]sx?)$/i;
+/** Most files of an original project that are read for their literals. */
+const ORIGINAL_MOST = 2000;
+
+/** Text of the source files of a whole original project, for the package gate of a service. */
+function originalTree(repoRoot: string): string {
+  const out: string[] = [];
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 12 || out.length >= ORIGINAL_MOST) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (out.length >= ORIGINAL_MOST) return;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith(".") && !ORIGINAL_SKIP.has(entry.name)) walk(path, depth + 1);
+      } else if (entry.isFile() && ORIGINAL_SOURCE.test(entry.name) && !/\.d\.ts$/i.test(entry.name)) {
+        try {
+          if (statSync(path).size <= 1024 * 1024) out.push(readFileSync(path, "utf8"));
+        } catch {
+          // A file that cannot be read says nothing about the port.
+        }
+      }
+    }
+  };
+  walk(resolve(repoRoot), 0);
+  return out.join("\n");
+}
+
 export function guardFailures(violations: readonly GuardViolation[]): GateFailure[] {
   if (violations.length === 0) return [];
   const reasons = [...new Set(violations.slice(0, 5).map(guardViolationText))];
@@ -1036,7 +1084,7 @@ export interface SingleGateOptions {
 /** Guard and canary of the single-function gate (`rewa gate --unit`, MCP gate with unit). */
 export async function checkSingleGate(o: SingleGateOptions): Promise<{ run: EngineRunResult; violations: GuardViolation[]; notes: string[]; failure?: GateFailure }> {
   const files = o.target.portFiles?.(resolve(o.portDir));
-  const violations = inspectPortFiles(o.portDir, o.pair.targetLang, o.run.status === "verdict" ? traceOutputs(o.run.tracePath) : [], files);
+  const violations = inspectPortFiles(o.portDir, o.pair.targetLang, o.run.status === "verdict" ? traceOutputs(o.run.tracePath) : [], files, originalText(o.repoRoot, [o.unit.file]));
   if (violations.length > 0) {
     const failure = guardFailures(violations)[0]!;
     return { run: failedRun(o.run, failure.reason), violations, notes: [], failure };
@@ -1069,6 +1117,8 @@ export interface GateGuardOptions {
   outputs?: readonly string[];
   /** The port's source files, when the adapter knows them (rewrite checks name only the files of the package). */
   files?: readonly string[];
+  /** Text of the original's source; a literal the original holds is no oracle output. */
+  original?: string;
 }
 
 export function gateResult(pair: AdapterPair, runs: readonly UnitRun[], unread: readonly NotChecked[] = [], guard?: GateGuardOptions): PackageGateResult {
@@ -1079,7 +1129,7 @@ export function gateResult(pair: AdapterPair, runs: readonly UnitRun[], unread: 
   const withBuild = builds.size !== 1 || units[0]?.build === undefined ? result : { ...result, units: units.map(({ build: _, ...u }) => u), build: units[0].build };
   if (guard === undefined) return withBuild;
   const outputs = guard.outputs ?? runs.flatMap((r) => r.run.status === "verdict" ? traceOutputs(r.run.tracePath) : []);
-  return applyGateFailures(withBuild, guardFailures(inspectPortFiles(guard.portDir, pair.targetLang, outputs, guard.files)));
+  return applyGateFailures(withBuild, guardFailures(inspectPortFiles(guard.portDir, pair.targetLang, outputs, guard.files, guard.original ?? "")));
 }
 
 /** Tells the tracker about each build of the port, and `failed` its whole output (undefined when it built). */
@@ -1179,7 +1229,7 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     ...lastDigitsNote(reports.filter((r) => r.report.numericPolicy.kind === "digits").map((r) => r.name)),
     ...pastTheEndNote(o.pair, reports.filter((r) => r.report.pastTheEnd !== undefined)),
   );
-  const gated = gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked, { portDir: o.portDir, ...(guardFiles === undefined ? {} : { files: guardFiles }) });
+  const gated = gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked, { portDir: o.portDir, ...(guardFiles === undefined ? {} : { files: guardFiles }), original: originalText(o.repoRoot, units.map((u) => u.unit.file)) });
   const result = applyGateFailures(gated, [...canaryFailures].map(([api, reason]) => ({ api, kind: "canary", reason })));
   return { ...result, ...(notes.length === 0 ? {} : { notes }) };
 }

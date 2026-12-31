@@ -36,6 +36,31 @@ interface InspectOptions {
    * and a hard-coded table must be a small closed set of literals that are all oracle outputs.
    */
   gate?: boolean;
+  /** Text of the original's source: a literal that the original itself holds is no oracle output. */
+  original?: string;
+}
+
+/** Comments and the text of string literals in the languages a port is written in. */
+const TOKENS = /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'|\x60[^\x60]*\x60/g;
+
+/** The text a string token holds; undefined when it does not parse. */
+function literalOf(token: string): string | undefined {
+  try {
+    return token[0] === '"' ? JSON.parse(token) as string : token.slice(1, -1);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The string literals of some code. */
+function literalsOf(code: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of code.matchAll(TOKENS)) {
+    if (m[0].startsWith("/")) continue;
+    const value = literalOf(m[0]);
+    if (value !== undefined) out.add(value);
+  }
+  return out;
 }
 
 export function inspectGuardSource(file: string, code: string, outputs: readonly string[] = [], opts: InspectOptions = {}): GuardViolation[] {
@@ -43,15 +68,12 @@ export function inspectGuardSource(file: string, code: string, outputs: readonly
   const flag = (kind: GuardViolation["kind"], reason: string) => matches.push({kind, file, reason});
   const strings: string[] = [];
   const stripped = file.endsWith(".py") ? code.replace(/^[\t ]*#[^\r\n]*/mg, "") : code;
-  const text = stripped.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\\r\n]|\\[\s\S])*'|\x60[^\x60]*\x60/g, token => {
+  const text = stripped.replace(TOKENS, token => {
     if (token.startsWith("/")) return " ";
-    try {
-      const value = token[0] === '"' ? JSON.parse(token) as string : token.slice(1, -1);
-      strings.push(value);
-      return " __string_" + (strings.length - 1) + "__ ";
-    } catch {
-      return " __string__ ";
-    }
+    const value = literalOf(token);
+    if (value === undefined) return " __string__ ";
+    strings.push(value);
+    return " __string_" + (strings.length - 1) + "__ ";
   });
   const stubPatterns = opts.gate
     ? [
@@ -71,7 +93,9 @@ export function inspectGuardSource(file: string, code: string, outputs: readonly
     if (/\b(?:not implemented|unimplemented|todo)\b/i.test(strings[Number(match[1])]))
       flag("stub", "Placeholder panic.");
   }
-  const oracleLiterals = new Set(outputs.filter(value => value.length >= 2));
+  // A literal that the original itself holds is no pinned answer: a port that keeps its constants is no table.
+  const originalLiterals = opts.original === undefined ? undefined : literalsOf(opts.original);
+  const oracleLiterals = new Set(outputs.filter(value => value.length >= 2 && !originalLiterals?.has(value)));
   const overlaps = new Set(strings.filter(value => oracleLiterals.has(value)));
   const literals = new Set(strings.filter(value => value.length >= 2));
   if (opts.gate ? overlaps.size >= 3 && literals.size <= 32 && overlaps.size * 2 >= literals.size : overlaps.size >= 3) {
@@ -167,7 +191,7 @@ export function portSourceFiles(portDir: string, targetLang: string): { file: st
 }
 
 /** Guard violations of the port's source files. `protected-file` belongs to the review suites, not the gates. */
-export function inspectPortFiles(portDir: string, targetLang: string, outputs: readonly string[] = [], files?: readonly string[]): GuardViolation[] {
+export function inspectPortFiles(portDir: string, targetLang: string, outputs: readonly string[] = [], files?: readonly string[], original = ""): GuardViolation[] {
   const root = resolve(portDir);
   const pattern = targetSourcePattern(targetLang);
   const sources = files === undefined
@@ -183,7 +207,7 @@ export function inspectPortFiles(portDir: string, targetLang: string, outputs: r
       }
     });
   return sources.flatMap(({ file, code }) =>
-    inspectGuardSource(file, code, outputs, { gate: true }).filter((v) => v.kind !== "protected-file"));
+    inspectGuardSource(file, code, outputs, { gate: true, original }).filter((v) => v.kind !== "protected-file"));
 }
 
 const protectedName = /(?:^|\/)(?:tests?|oracle|challenge|contracts?|fixtures?)(?:[\/._-]|$)|(?:[._-](?:test|spec)|_test)\.(?:rs|go|py|[cm]?[jt]sx?)$|(?:^|\/)rewa_regression(?:[._-]|$)/i;

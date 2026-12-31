@@ -639,7 +639,12 @@ export function createKitTarget(kit: LanguageKit): TargetAdapter {
   const sent = (signature: UnitSignature, c: Case, fit: Fit | undefined, portParams: readonly KitFunction["params"][number][]): Case => {
     const args = c.args.map((a, i) => {
       const p = signature.params[i];
-      const given = a.t === "undefined" && p?.default !== undefined && !admitsMissing(portParams[i]?.type ?? null) ? p.default : a;
+      // Where the port takes an argument of the original: a plain parameter, a field of a struct, or nowhere.
+      const place = fit?.taken(i);
+      const own = fit === undefined || typeof place === "number";
+      const type = fit === undefined ? (portParams[i]?.type ?? null) : typeof place === "number" ? (portParams[place]?.type ?? null) : null;
+      // A missing value becomes the original's default unless the port has its own: Option<T>, a nullable type or a field of a struct with Default.
+      const given = a.t === "undefined" && p?.default !== undefined && own && !admitsMissing(type) ? p.default : a;
       if (p === undefined) return given;
       return marked(fit === undefined ? inPortType(given, portParams[i]?.type ?? null) : given, p.type);
     });

@@ -56,6 +56,8 @@ export interface Fit {
   signature: UnitSignature;
   args(args: readonly Canonical[]): Canonical[];
   back(o: ObservationView, args: readonly Canonical[]): ObservationView;
+  /** Where an argument of the original goes in the port: the position of a parameter, "field" of a struct, or nowhere. */
+  taken(i: number): number | "field" | undefined;
 }
 
 /**
@@ -92,8 +94,17 @@ export function fitted(signature: UnitSignature, port: { params: readonly PortPa
   const how: Taken[] = [...(calls === undefined ? [] : [...(making ?? one(at, 0)), at]), ...shifted(called ?? one(params.length - own, 0), own)];
   if (called === undefined && (calls === undefined || (making === undefined && port.calls !== calls))) return undefined;
   const direct = how.map((t) => (typeof t === "number" ? params[t]! : { name: "", type: { t: "null" as const } }));
+  const taken = (i: number): number | "field" | undefined => {
+    for (const [pos, t] of how.entries()) {
+      if (typeof t === "number") {
+        if (t === i) return pos;
+      } else if (t.fields.some(([, at]) => at === i)) return "field";
+    }
+    return undefined;
+  };
   return {
     signature: { ...signature, params: direct, ...(calls === undefined ? {} : { calls: port.calls! }) },
+    taken,
     // One argument too many is what the runner then refuses, and `back` says why.
     args: (args) => [...put(args, how).map((v, i) => (calls !== undefined && i === port.calls && v.t === "list" ? { ...v, v: v.v.map(before) } : v)), ...extra(args, how).map((i) => args[i]!)],
     back: (o, args) => {

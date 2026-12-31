@@ -3,8 +3,10 @@
 // to tell every one of them from the original.
 import { describe, expect, it } from "vitest";
 import { saidIn } from "../../src/adapters/lang/literals.js";
-import type { Canonical } from "../../src/engine/canonical.js";
+import { type Canonical, int } from "../../src/engine/canonical.js";
 import { planCases } from "../../src/engine/fuzzer.js";
+import { Prng } from "../../src/engine/prng.js";
+import { documentedBoundaries, documentedLimits, sourceInputs } from "../../src/engine/source-inputs.js";
 import type { CanonicalType } from "../../src/engine/types.js";
 
 interface Program { name: string; params: any[]; text: string; right: (...a: any[]) => unknown; wrong: Record<string, (...a: any[]) => unknown> }
@@ -116,5 +118,34 @@ describe("inputs from what a program says", () => {
   it("never write a decimal zero with a sign", () => {
     const values = casesOf([{ t: "list", of: { t: "decimal" } }], "0.5").flatMap((c) => plain(c.args[0]) as string[]);
     expect(values.filter((v) => /^-[0.]+$/.test(v))).toEqual([]);
+  });
+
+  it("reads limits stated in documentation and gives their neighbours", () => {
+    expect(documentedLimits("Count must be between 1 and 50.")).toEqual([1, 50]);
+    expect(documentedLimits("at most 100 items, max 100")).toEqual([100]);
+    expect(documentedLimits("up to 50; minimum 2; must be <= 100")).toEqual([2, 50, 100]);
+    expect(documentedLimits("range 1..10 and 1 to 50")).toEqual([1, 10, 50]);
+    expect(documentedLimits("at least 3, no more than 25, max length is 32")).toEqual([3, 25, 32]);
+    expect(documentedLimits("must be > 0 and must be less than 10")).toEqual([0, 10]);
+    expect(documentedLimits("from 4 to 8, minimum of 6")).toEqual([4, 6, 8]);
+    expect(documentedLimits("Version 2 of the tool uses 4 workers.")).toEqual([]);
+    expect(documentedBoundaries("between 1 and 50")).toEqual([0, 1, 2, 49, 50, 51]);
+    expect(documentedBoundaries("max 100")).toEqual([99, 100, 101]);
+    expect(documentedBoundaries("at most 10.5")).toEqual([10.4, 10.5, 10.6]);
+  });
+
+  it("puts documented limit boundaries among the source inputs of a unit", () => {
+    const said = saidIn('"""Count must be between 1 and 50."""');
+    const root = new Prng(1);
+    const rows = sourceInputs(
+      [{ name: "n", type: { t: "int" } }],
+      { params: [], strings: said.strings, numbers: said.numbers, near: said },
+      20,
+      root,
+      (n) => root.derive(n),
+      () => int(0),
+    );
+    const values = rows.filter((r) => r.param === 0).map((r) => (r.args[0] as { v: string }).v);
+    for (const v of ["0", "1", "2", "49", "50", "51"]) expect(values).toContain(v);
   });
 });

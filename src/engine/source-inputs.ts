@@ -51,6 +51,48 @@ export function around(numbers: readonly string[], max = NUMBERS): number[] {
   }))];
 }
 
+const LIMIT_NUMBER = String.raw`(-?\d+(?:\.\d+)?)`;
+const LIMIT_WORDS = String.raw`(?:\s+[A-Za-z]+){0,2}\s*[:=]?\s*`;
+/** Ways documentation states a limit: "between 1 and 50", "at most 100", "max 100", "must be <= 100", "range 1..10", "1 to 50". */
+const LIMIT_PATTERNS: readonly RegExp[] = [
+  new RegExp(String.raw`\bbetween\s+${LIMIT_NUMBER}\s+and\s+${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`\bfrom\s+${LIMIT_NUMBER}\s+(?:to|through)\s+${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`\brange(?:\s+(?:of|is|from))?\s+${LIMIT_NUMBER}\s*(?:\.\.|to|through|[-–—])\s*${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`(?<![\w.-])${LIMIT_NUMBER}\s*(?:\.\.|to|through)\s*${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`\b(?:at\s+most|up\s+to|no\s+(?:more|larger|bigger|greater|higher)\s+than|not\s+more\s+than|(?:cannot|can't|must\s+not|should\s+not|does\s+not|may\s+not)\s+(?:exceed|be\s+(?:more|larger|bigger|greater|higher)\s+than)|max(?:imum)?)${LIMIT_WORDS}${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`\b(?:at\s+least|no\s+(?:less|fewer|smaller|lower)\s+than|not\s+less\s+than|(?:must\s+not|should\s+not|cannot|can't)\s+be\s+(?:less|fewer|smaller|lower)\s+than|min(?:imum)?)${LIMIT_WORDS}${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`\b(?:must|should|may|can)\s+(?:not\s+)?be\s*(<=|>=|≤|≥|<|>)\s*${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`\b(?:must|should)\s+be\s+(?:less|fewer|smaller|lower)\s+than\s+${LIMIT_NUMBER}\b`, "gi"),
+  new RegExp(String.raw`\b(?:must|should)\s+be\s+(?:greater|more|larger|bigger|higher)\s+than\s+${LIMIT_NUMBER}\b`, "gi"),
+];
+
+/** The numbers that documentation, comments or error messages state as limits. */
+export function documentedLimits(text: string): number[] {
+  const out = new Set<number>();
+  for (const re of LIMIT_PATTERNS) {
+    re.lastIndex = 0;
+    for (const m of text.matchAll(re)) {
+      for (const g of m.slice(1)) {
+        if (g === undefined || !/^-?\d+(?:\.\d+)?$/.test(g)) continue;
+        const n = Number(g);
+        if (Number.isFinite(n) && Math.abs(n) <= 1e12) out.add(n);
+      }
+    }
+  }
+  return [...out].sort((a, b) => a - b).slice(0, 40);
+}
+
+/** Each documented limit and its neighbours: N-1, N and N+1, with the step of its last digit. */
+export function documentedBoundaries(text: string): number[] {
+  const out = new Set<number>();
+  for (const n of documentedLimits(text)) {
+    const digits = (String(n).split(".")[1] ?? "").length;
+    const step = 10 ** -digits;
+    for (const v of [n - step, n, n + step]) out.add(Number(v.toFixed(digits)));
+  }
+  return [...out].sort((a, b) => a - b).slice(0, 80);
+}
+
 // ---------------------------------------------------------------------------
 // The stock
 
@@ -147,7 +189,9 @@ function stockOf(d: InputDictionary, param: number, rng: Prng): Stock {
   const texts = [own, near.lookedFor ?? [], fits, days, madeOf([...own, ...found], rng), counts, far, TYPICAL].map((g) => [...new Set(g)]).filter((g) => g.length > 0);
   const scales = [1, 10, 100, ...[...near.numbers, ...(d.numbers ?? [])].map(Number).filter((n) => /^10+$/.test(String(n)) && n > 100 && n <= 1e9)];
   const others = (d.numbers ?? []).filter((n) => !near.numbers.includes(n));
-  const limits = around(near.numbers);
+  // Limits the function's texts state in words, next to the numbers written as literals.
+  const documented = documentedBoundaries([...near.strings, ...d.strings].join("\n"));
+  const limits = [...new Set([...around(near.numbers), ...documented])];
   const numbers = [limits, halves(scales), SMALL, around(others, 20)].filter((g) => g.length > 0);
   return { own, limits, texts, numbers, days };
 }

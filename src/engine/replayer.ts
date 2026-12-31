@@ -44,7 +44,7 @@ import { combinations } from "./pinned-env.js";
 import { type NondeterminismSignal, caseBatch, observationDiff, observePairs } from "./recorder.js";
 import { unitId } from "./run-config.js";
 import { TRACE_FORMAT_VERSION, type TraceError, type TraceMeta, parseTrace, traceDigest } from "./trace-codec.js";
-import type { Case, CaseOrigin, Divergence, Observation, ObservationView, TraceEntry, UnitSignature } from "./types.js";
+import type { Case, CaseOrigin, Divergence, Observation, TraceEntry, UnitSignature } from "./types.js";
 
 /** Audit_Log `engine` field of every Replayer event. */
 export const REPLAYER_ENGINE = "replayer";

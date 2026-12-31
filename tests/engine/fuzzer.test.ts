@@ -78,8 +78,8 @@ describe("Edge_Set values in the plan", () => {
   it("puts every string edge, in order, into a str parameter (7.4)", () => {
     const plan = planCases(sig(STR), { seed: 1, caseBudget: 0 });
     const strs = at(plan, 0, 6, 0).map((c) => (c as { v: string }).v);
-    // The 40 of the Edge_Set, and the text with all signs.
-    expect(plan.planned).toHaveLength(41);
+    // The 45 of the Edge_Set, and the text with all signs.
+    expect(plan.planned).toHaveLength(46);
     expect(strs[0]).toBe("");
     expect(strs[1]).toBe("\u0020");
     // Decomposed "Việt": "e", U+0323, U+0302; not the precomposed U+1EC7.
@@ -89,7 +89,7 @@ describe("Edge_Set values in the plan", () => {
     expect([...strs[4]].map((ch) => ch.codePointAt(0))).toEqual([0x5e9, 0x5dc, 0x5d5, 0x5dd]);
     expect(strs[5]).toBe("a".repeat(10_000));
     // Notations of numbers that languages read differently.
-    const rest = at(plan, 6, 40, 0).map((c) => (c as { v: string }).v);
+    const rest = at(plan, 6, 45, 0).map((c) => (c as { v: string }).v);
     for (const s of ["0x10", "1e3", "1_000", " 12 ", "12px", "Infinity", ".5"]) expect(rest).toContain(s);
   });
 
@@ -115,9 +115,9 @@ describe("Edge_Set values in the plan", () => {
       { t: "list", of: INT }, { t: "map", key: STR, value: FLOAT }, { t: "set", of: STR },
     ];
     const plan = planCases(sig(STR, ...others, FLOAT), { seed: 2, caseBudget: 3 });
-    expect(plan.summary).toMatchObject({ edgeCases: 40 + 2 + 27, tupleCases: 0, randomCases: 3 });
+    expect(plan.summary).toMatchObject({ edgeCases: 45 + 2 + 27, tupleCases: 0, randomCases: 3 });
     expect(plan.planned.filter((p) => p.kind === "edge").map((p) => p.param)).toEqual([
-      ...Array(40).fill(0),
+      ...Array(45).fill(0),
       // A list has no Edge_Set; it gets a short and a long list with repeated elements.
       ...Array(2).fill(6),
       ...Array(27).fill(others.length + 1),
@@ -181,7 +181,7 @@ describe("strings a program needs", () => {
     const plan = planCases(sig(STR, INT, STR), { seed: 1, caseBudget: 0, dictionary: { params: [], strings: [], edges: ["\u0130", "abc"] } });
     for (const i of [0, 2]) expect(plan.planned.filter((p) => p.kind === "edge" && p.param === i && (p.case.args[i] as { v: string }).v === "\u0130")).toHaveLength(1);
     // "abc" is in the Edge_Set already.
-    expect(plan.planned.filter((p) => p.param === 0 && p.kind === "edge")).toHaveLength(41);
+    expect(plan.planned.filter((p) => p.param === 0 && p.kind === "edge")).toHaveLength(46);
   });
 });
 
@@ -193,14 +193,14 @@ describe("integer tuples", () => {
 
   it("apply to the first two int parameters only, even with a third", () => {
     const plan = planCases(sig(FLOAT, INT, STR, INT, INT), { seed: 1, caseBudget: 0 });
-    expect(plan.summary).toMatchObject({ edgeCases: 27 + 10 + 40 + 10 + 10 + 4, tupleCases: 4 });
+    expect(plan.summary).toMatchObject({ edgeCases: 27 + 10 + 45 + 10 + 10 + 4, tupleCases: 4 });
     const tuples = plan.planned.filter((p) => p.kind === "tuple");
     expect(tuples.map((p) => [p.case.args[1], p.case.args[3]])).toEqual(TUPLES);
     // The third int parameter keeps its seeded random value.
     expect(tuples.every((p) => p.case.args[4].t === "int")).toBe(true);
     expect(tuples.map((p) => p.param)).toEqual([undefined, undefined, undefined, undefined]);
     // Tuples follow every edge Case and come before the random Cases.
-    expect(plan.planned.findIndex((p) => p.kind === "tuple")).toBe(27 + 10 + 40 + 10 + 10);
+    expect(plan.planned.findIndex((p) => p.kind === "tuple")).toBe(27 + 10 + 45 + 10 + 10);
   });
 
   it("are absent with fewer than two parameters declared exactly int", () => {
@@ -468,7 +468,7 @@ describe("unrepresentable per Type_Map", () => {
     const long = plan.unrepresentable[5].unrepresentable!;
     expect(long.valueText).toBe(`${`{"t":"str","v":"${"a".repeat(10_000)}"}`.slice(0, 200)}...`);
     expect(plan.unrepresentable[0].unrepresentable!.valueText).toBe('{"t":"str","v":""}');
-    expect(plan.summary.unrepresentable).toBe(41);
+    expect(plan.summary.unrepresentable).toBe(46);
     expect(plan.cases).toEqual([]);
   });
 });
@@ -578,8 +578,8 @@ describe("golden Cases for seed 1", () => {
 
   it("cover every Case kind of the fixed signature", () => {
     const doc = JSON.parse(readFileSync(GOLDEN_PATH, "utf8"));
-    expect(doc.summary).toEqual({ seed: 1, edgeCases: 10 + 10 + 27 + 40 + 8 + 2 + 4, tupleCases: 4, relatedCases: 1 + 3, randomCases: 12, unrepresentable: 0 });
-    expect(doc.cases).toHaveLength(117);
-    expect(doc.cases.map((c: { kind: string }) => c.kind)).toEqual([...Array(97).fill("edge"), ...Array(4).fill("tuple"), "related", ...Array(12).fill("random"), ...Array(3).fill("related")]);
+    expect(doc.summary).toEqual({ seed: 1, edgeCases: 10 + 10 + 27 + 45 + 8 + 2 + 4, tupleCases: 4, relatedCases: 1 + 3, randomCases: 12, unrepresentable: 0 });
+    expect(doc.cases).toHaveLength(122);
+    expect(doc.cases.map((c: { kind: string }) => c.kind)).toEqual([...Array(102).fill("edge"), ...Array(4).fill("tuple"), "related", ...Array(12).fill("random"), ...Array(3).fill("related")]);
   });
 });

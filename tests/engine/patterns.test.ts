@@ -30,4 +30,18 @@ describe("matching", () => {
     expect(sizes?.length).toBeGreaterThan(3);
     expect(sizes?.filter((s) => !/^-?\d+px$/.test(s))).toEqual([]);
   });
+
+  it("writes letters with their combining vowel signs", () => {
+    const rng = new Prng(13);
+    const texts = Array.from({ length: 80 }, (_, i) => matching("\\p{L}+", rng.derive(i)));
+    // Devanagari vowel sign and virama, Thai vowel and tone mark.
+    expect(texts.some((t) => /[\u093f\u094d\u0e38\u0e49]/.test(t))).toBe(true);
+    expect(texts.filter((t) => !/\p{L}/u.test(t))).toEqual([]);
+  });
+
+  it("writes a combining mark for `.` without changing its width", () => {
+    const texts = Array.from({ length: 60 }, (_, i) => matching("^.{3,20}$", new Prng(7).derive(i)));
+    expect(texts.filter((t) => !/^.{3,20}$/.test(t))).toEqual([]);
+    expect(texts.some((t) => t.includes("\u0301"))).toBe(true);
+  });
 });

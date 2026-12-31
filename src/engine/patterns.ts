@@ -10,9 +10,11 @@ import type { CanonicalType } from "./types.js";
 const WORD = "abcxyzABZ019_";
 const DIGIT = "0123456789";
 const SPACE = " ";
-/** What `.` and an excluding class pick from. */
-const ANY = "ab1 -Z.,/:_@é";
-const LETTER = "abcxyzABZé";
+/** What `.` and an excluding class pick from; the combining mark stands alone so it counts as one. */
+const ANY = "\u0301ab1 -Z.,/:_@é";
+/** Letters, with vowel signs kept on the letter they belong to: one choice is one letter with its marks. */
+const ALPHA = "abcxyzABZé";
+const LETTER = `${ALPHA}किस्त्रीสรุปน้ำe\u0301`;
 /** Repeats of `*`, `+` and `{2,}` beyond the least number, and the longest repeat written out. */
 const MORE = 3;
 const LONGEST = 64;
@@ -20,7 +22,7 @@ const MAX_LENGTH = 400;
 
 const CLASSES: Record<string, string> = { d: DIGIT, w: WORD, s: SPACE, h: SPACE, v: "\n", D: "ab -Z", W: " -.,/:@", S: "ab1-Z", H: "ab1", V: "ab1", R: "\n", X: "a" };
 const CONTROL: Record<string, string> = { n: "\n", t: "\t", r: "\r", f: "\f", e: "\x1b", a: "\x07", "0": "\0" };
-const POSIX: Record<string, string> = { alpha: LETTER, digit: DIGIT, alnum: WORD.replace("_", ""), space: SPACE, upper: "ABXYZ", lower: "abxyz", punct: "-.,/:;!?", word: WORD, xdigit: "0123456789abcdefABCDEF", blank: SPACE };
+const POSIX: Record<string, string> = { alpha: ALPHA, digit: DIGIT, alnum: WORD.replace("_", ""), space: SPACE, upper: "ABXYZ", lower: "abxyz", punct: "-.,/:;!?", word: WORD, xdigit: "0123456789abcdefABCDEF", blank: SPACE };
 /** Unicode groups by the first letter of their name: `\p{L}`, `\p{Lu}`, `\p{Nd}`. */
 const group = (name: string): string => (/^(?:Lu|Upper)/.test(name) ? "ABXÉ" : /^(?:Ll|Lower)/.test(name) ? "abxé" : /^(?:N|Digit|IsDigit)/.test(name) ? DIGIT : /^(?:Z|White|IsWhite|Space)/.test(name) ? SPACE : /^(?:P|S)/.test(name) ? "-.,!?" : LETTER);
 
@@ -186,6 +188,16 @@ export function allowed(type: CanonicalType): readonly string[] | undefined {
 /** The longest list of characters or ways written out one by one. */
 const FEW = 12;
 
+/** The choices a text node offers: a letter and the marks that follow it stay one choice. */
+function choices(of: string): string[] {
+  const out: string[] = [];
+  for (const c of of) {
+    if (out.length > 0 && /\p{M}/u.test(c)) out[out.length - 1] += c;
+    else out.push(c);
+  }
+  return out;
+}
+
 /**
  * A text the pattern accepts, as far as its dialect is known here. With `turn`
  * 0, 1, 2 ... every one of a few ways and characters gets its turn: `[smhd]`
@@ -197,7 +209,7 @@ export function matching(pattern: string, rng: Prng, turn?: number): string {
   const write = (n: Node): string => {
     switch (n.kind) {
       case "text":
-        return pick([...n.of]);
+        return pick(choices(n.of));
       case "either":
         return write(pick(n.of));
       case "row":

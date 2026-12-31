@@ -118,6 +118,12 @@ export const STRING_EDGES: readonly Canonical[] = [
   "\uff11\uff12",
   "\u00b2",
   "\ufeffab\u0085",
+  // Combining vowel signs and marks, which `is_alphabetic()` rejects one code point at a time.
+  "कि",
+  "स्त्री",
+  "สรุป",
+  "น้ำ",
+  "e\u0301",
 ].map((s) => str(s));
 
 /** Requirement 7.5: date-time instants, as milliseconds since the epoch. */

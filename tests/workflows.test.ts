@@ -12,7 +12,7 @@ import { parse } from "yaml";
 
 const DIR = join(dirname(fileURLToPath(import.meta.url)), "..", ".github", "workflows");
 type Step = { uses?: string; run?: string; name?: string; env?: Record<string, string> };
-type Job = { permissions?: Record<string, string>; needs?: string | string[]; steps: Step[]; strategy?: { matrix?: { os?: string[] } } };
+type Job = { permissions?: Record<string, string>; needs?: string | string[]; steps: Step[]; strategy?: { matrix?: { os?: string[]; part?: number[] } } };
 type Workflow = { on: Record<string, unknown>; permissions?: Record<string, string>; jobs: Record<string, Job> };
 
 /** The steps every job shares: compilers, fixtures, the test browser and a fresh build. */
@@ -75,12 +75,20 @@ describe("workflows", () => {
     expect(Object.keys(w.on)).toEqual(["push"]);
     expect(w.on.push).toEqual({ tags: ["v*"] });
     const verify = runs(w.jobs.verify);
-    for (const cmd of ["npm ci", "npm run typecheck", "npm run build", "npx vitest run", "node scripts/release-check.mjs"]) {
+    for (const cmd of ["npm ci", "npm run typecheck", "npm run build", "npm test"]) {
       expect(verify, cmd).toContain(cmd);
     }
+    // Every part of the suite runs, in parallel; the release waits for all of them.
+    const parts = w.jobs.verify.strategy?.matrix?.part ?? [];
+    expect(parts).toEqual(parts.map((_, i) => i + 1));
+    expect(parts.length).toBeGreaterThan(1);
+    expect(verify).toContain(`--shard=\${{ matrix.part }}/${parts.length}`);
     expect(w.jobs.verify.permissions).toBeUndefined();
+    expect(w.jobs.provenance.needs).toBe("verify");
+    expect(runs(w.jobs.provenance)).toContain("node scripts/release-check.mjs");
+    expect(w.jobs.provenance.permissions).toBeUndefined();
     const publish = w.jobs.publish;
-    expect(publish.needs).toBe("verify");
+    expect(publish.needs).toEqual(["verify", "provenance"]);
     const steps = runs(publish);
     expect(steps).toMatch(/"\$TAG" != "v\$version"/);
     expect(steps).toContain("npm publish ./rewa-agents-*.tgz --provenance --access public");

@@ -15,13 +15,19 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify the tagged commit
+    name: Verify the tagged commit · part ${{ matrix.part }} of 3
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/prepare
       - name: Typecheck
@@ -29,13 +35,25 @@ jobs:
       - name: Full test suite
         env:
           REWA_REQUIRE_TOOLCHAINS: '1'
-        run: npx vitest run
+        run: npm test -- --shard=${{ matrix.part }}/3 --maxWorkers=3 --minWorkers=1
+
+  provenance:
+    name: Release provenance check (clean tree, reproducible tarball, installed demo)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/prepare
       - name: Release provenance check (clean tree, reproducible tarball, installed demo)
         run: node scripts/release-check.mjs
 
   publish:
     name: Publish to npm and attach the tarball
-    needs: verify
+    needs: [verify, provenance]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release

@@ -123,9 +123,10 @@ export function pairs(text: string): number { let n = 0; for (const a of text) f
 `,
     "count.test.ts": 'import { fib, rounds } from "./count";\ntest("count", () => { expect(fib(10)).toBe(55); expect(rounds(10, 3)).toBe(4); });\n',
   });
+  // `pairs` counts each character once and squares the counts: the original is the slow one here, not the port.
   const port = (base: string): string => `pub fn fib(n: f64) -> f64 { if n < ${base} { n } else { fib(n - 1.0) + fib(n - 2.0) } }
 pub fn rounds(n: f64, step: f64) -> f64 { let (mut r, mut left) = (0.0, n); while left > 0.0 { r += 1.0; left -= step; } r }
-pub fn pairs(text: &str) -> f64 { let mut n = 0.0; for a in text.chars() { for b in text.chars() { if a == b { n += 1.0; } } } n }
+pub fn pairs(text: &str) -> f64 { let mut counts = std::collections::HashMap::new(); for c in text.chars() { *counts.entry(c).or_insert(0.0) += 1.0; } counts.values().fold(0.0, |acc, n| acc + n * n) }
 `;
   const started = Date.now();
   const right = gate("typescript->rust", slow, put("slow-right", { "Cargo.toml": cargo, "src/lib.rs": port("2.0") }));

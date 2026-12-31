@@ -8,6 +8,7 @@ import { conforms } from "../adapters/pairs/shared.js";
 import type { InputDictionary } from "../adapters/types.js";
 import { type Canonical, bool, float, list, nul, object, parseFloatText, str } from "../engine/canonical.js";
 import { planCases } from "../engine/fuzzer.js";
+import { documentedBoundaries } from "../engine/source-inputs.js";
 import type { CanonicalType } from "../engine/types.js";
 import type { Binding, Param, Sources } from "./analyze.js";
 export type Data =
@@ -222,13 +223,13 @@ export function mine(files: Sources) {
 /** Letters of both cases and digits around every ASCII sign: what a port splits, keeps, joins or escapes differently shows in one call. */
 const SIGNS = "aB1 c,D;e:F.g/H\\i-J_k|l&m=n+o*p?q!r(s)t[u]v{w}x<y>z\"A'B`C~D^E%F$G#H@I";
 
-function domain(p: Param, words: string[]): Data[] {
+function domain(p: Param, words: string[], extra: readonly number[] = []): Data[] {
   if (p.literals) return p.literals;
   const ty = p.type.replace(/\s/g, "");
   if (p.fields?.length) {
     const members = p.fields.map((f) => ({
       ...f,
-      domain: domain({ ...f, rest: false, properties: [] }, words),
+      domain: domain({ ...f, rest: false, properties: [] }, words, extra),
     }));
     const required = members.filter((f) => !f.optional);
     const base = Object.fromEntries(required.map((f) => [f.name, f.domain[0]]));
@@ -245,20 +246,21 @@ function domain(p: Param, words: string[]): Data[] {
     ];
   }
   if (ty === "any")
-    return [...words, 0, 1, -1, true, false, null, [], {}, ["x"], { value: 1 }];
+    return [...words, ...extra, 0, 1, -1, true, false, null, [], {}, ["x"], { value: 1 }];
   if (p.rest)
-    return domain({ ...p, rest: false, type: ty.replace(/\[\]$/, "") }, words);
+    return domain({ ...p, rest: false, type: ty.replace(/\[\]$/, "") }, words, extra);
   if (ty.includes("|"))
     return ty
       .split("|")
       .flatMap((t) =>
-        t === "undefined" ? [] : domain({ ...p, type: t }, words),
+        t === "undefined" ? [] : domain({ ...p, type: t }, words, extra),
       );
   if (/^['"]/.test(ty)) return [ty.slice(1, -1)];
   if (ty.endsWith("[]") || ty.startsWith("Array<")) {
     const values = domain(
       { ...p, type: ty.endsWith("[]") ? ty.slice(0, -2) : ty.slice(6, -1) },
       words,
+      extra,
     );
     return [
       [],
@@ -277,7 +279,7 @@ function domain(p: Param, words: string[]): Data[] {
     return [
       0, 1, -1, 2, 10, 0.5, -2.75, 255, 65536, 1e6, -0.5, -2.5, 1.5, 2.675,
       1.005, 0.1, 1e-7, 1e21, 123456789.125, 2147483648, 4294967295,
-      9007199254740991,
+      9007199254740991, ...extra,
     ];
   if (ty === "boolean") return [false, true];
   const keys = p.properties.filter(
@@ -459,14 +461,33 @@ export function probes(
   for (const args of corpus.calls.get(b.symbol) ?? [])
     add(args, fitsAll(b.params, args) ? "test-literal" : UNTYPED);
   const own = b.params && corpus.files.get((b.declared ?? b).file) || "";
+  // Limits written in the unit's comments and docstrings, and in the package README.
+  const readmes = [...corpus.files]
+    .filter(([name]) => /(^|\/)readme\.md$/i.test(name))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, text]) => text);
+  const documented = documentedBoundaries([own, ...readmes].join("\n"));
+  const documentedText = documented.map(String);
   const strings = [...new Set([...corpus.strings, ...stringLiterals(own).filter((s) => s.length <= 64)])];
-  const dictionary: InputDictionary = { params: [], strings, edges: [...words, ...caseLetters(own)], numbers: numberLiterals(own), near };
+  const nearWith =
+    near === undefined ? undefined : { ...near, numbers: [...new Set([...documentedText, ...near.numbers])] };
+  const dictionary: InputDictionary = {
+    params: [],
+    strings,
+    edges: [...words, ...caseLetters(own)],
+    numbers: [...new Set([...documentedText, ...numberLiterals(own)])],
+    near: nearWith,
+  };
   if (params.length && params.every((p) => p.form)) {
     if (params.every((p) => p.optional || p.rest)) add([], "arity");
     for (const args of typedCalls(params, dictionary, seed)) add(args, "generated");
     return [...rows.values()];
   }
-  const domains = params.map((p) => (p.form ? typedCalls([{ ...p, optional: false, rest: false }], dictionary, seed).map(([v]) => v) : domain(p, words)));
+  const domains = params.map((p) =>
+    p.form
+      ? typedCalls([{ ...p, optional: false, rest: false }], dictionary, seed).map(([v]) => v)
+      : domain(p, words, documented),
+  );
   const rest = params.at(-1)?.rest;
   const required = params.filter((p) => !p.optional && !p.rest).length;
   if (!required) add([], "arity");

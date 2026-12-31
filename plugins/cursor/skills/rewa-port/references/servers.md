@@ -19,7 +19,7 @@ REWA sends the same requests to the original server and to the port. It compares
    - Data in a database server: add `"reset": ["node", "reset-data.mjs"]`, a command that puts the test data back.
    - Variables of the shell that both servers need go into `"passEnv": ["DATABASE_URL"]`.
    - A key that every request needs goes into `"headers": {"x-api-key": "test"}`.
-   - Options of the server: add `"variants": [{"name": "read-only", "args": ["--read-only"], "env": {"READ_ONLY": "1"}}]`. Each variant starts both servers in that way, with its `args` behind the command and its `env` added to both sides, and sends the same requests, or those of its own `"requests"` file. Cover every option that changes an answer.
+   - Options of the server: add `"variants": [{"name": "read-only", "args": ["--read-only"], "env": {"READ_ONLY": "1"}}]`. Each variant starts both servers in that way. Its `args` follow the command and its `env` is added to both sides. It sends the same requests, or those of its own `"requests"` file. Cover every option that changes an answer.
    - Other services that the server asks: add `"outgoing": {"prices": "http://127.0.0.1:5000"}`, and write `{outgoing:prices}` where each server reads that address. REWA asks the real service once and compares what both servers send to it.
 
 2. Write one request per line in `requests.jsonl`. Take them from the original's routes and tests, and cover every route and every error:

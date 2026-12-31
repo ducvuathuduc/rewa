@@ -35,6 +35,24 @@ export class AppUsageError extends Error {
   }
 }
 
+/** Half of a surrogate pair on its own: UTF-8 text has no place for it, and Node writes U+FFFD instead. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+export const hasLoneSurrogate = (text: string): boolean => LONE_SURROGATE.test(text);
+
+/** The fields of a case that hold half of a surrogate pair. */
+export function loneFields(c: AppCase & { files?: Record<string, unknown> }): string[] {
+  const out: string[] = [];
+  c.args.forEach((a, i) => {
+    if (hasLoneSurrogate(a)) out.push(`args[${i}]`);
+  });
+  if (c.stdin !== undefined && hasLoneSurrogate(c.stdin)) out.push("stdin");
+  for (const [k, v] of Object.entries(c.env ?? {})) if (hasLoneSurrogate(v)) out.push(`env.${k}`);
+  for (const [k, v] of Object.entries(c.files ?? {})) {
+    if (hasLoneSurrogate(k) || (typeof v === "string" && v !== "folder" && hasLoneSurrogate(v))) out.push(`files[${JSON.stringify(k)}]`);
+  }
+  return out;
+}
+
 export const EXAMPLE_CASE = '{"name":"help","args":["--help"],"stdin":""}';
 export const EXAMPLE_CONFIG = `{"schema":"${APP_SCHEMA}","source":{"run":["node","cli.mjs"]},"candidate":{"run":["./port/cli"]},"fresh":[],"cases":"cases.jsonl"}, with one case per line in cases.jsonl: ${EXAMPLE_CASE}`;
 
@@ -189,6 +207,14 @@ export function loadAppConfig(path: string): AppConfig {
     throw new AppUsageError(`${file} is not a ${APP_SCHEMA} configuration: ${issues}. A complete one: ${exampleConfig(dir)}`);
   }
   const c = parsed.data;
+  const lone: string[] = [];
+  for (const [i, w] of c.source.run.entries()) if (hasLoneSurrogate(w)) lone.push(`/source/run/${i}`);
+  for (const [i, w] of c.candidate.run.entries()) if (hasLoneSurrogate(w)) lone.push(`/candidate/run/${i}`);
+  for (const [field, vars] of [["/env", c.env], ["/source/env", c.source.env], ["/candidate/env", c.candidate.env]] as const)
+    for (const [k, v] of Object.entries(vars ?? {})) if (hasLoneSurrogate(v)) lone.push(`${field}/${k}`);
+  if (lone.length > 0) {
+    throw new AppUsageError(`${file} is not a ${APP_SCHEMA} configuration: ${lone.map((f) => `${f}: half of a surrogate pair (a lone surrogate) cannot be passed as UTF-8 text`).join("; ")}. A complete one: ${exampleConfig(dir)}`);
+  }
   const fresh: string[] = [];
   for (const [i, f] of c.fresh.entries()) {
     const rel = insidePath(dir, f, `fresh[${i}]`);
@@ -250,6 +276,11 @@ export function loadCases(config: AppConfig): AppCase[] {
     if (!r.success) {
       const given = (raw as { name?: unknown } | null)?.name;
       wrong.push(`cases line ${i + 1}: ${r.error.issues.map((x) => `/${x.path.join("/")}${x.path[0] === "name" && typeof given === "string" ? ` ${JSON.stringify(given.slice(0, 80))}` : ""}: ${x.message}`).join("; ")}`);
+      continue;
+    }
+    const lone = loneFields(r.data);
+    if (lone.length > 0) {
+      wrong.push(`cases line ${i + 1}: case ${r.data.name}: ${lone.join(", ")} ${lone.length === 1 ? "holds" : "hold"} half of a surrogate pair (a lone surrogate), which UTF-8 text has no place for; write raw bytes as stdinBase64`);
       continue;
     }
     const key = r.data.name.toLowerCase();

@@ -5,7 +5,7 @@
 // refuses, or stop to serve.
 
 import { connect } from "node:net";
-import { type Outgoing, isGood } from "./client.js";
+import { isGood } from "./client.js";
 import type { HttpRequest } from "./config.js";
 import type { Asked, Question } from "./last-round.js";
 

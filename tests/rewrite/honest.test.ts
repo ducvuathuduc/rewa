@@ -57,8 +57,8 @@ describe("a build that fails only together with the calls of REWA", () => {
     at.write("go/sub/more.go", 'package sub\n\nimport "two"\n\nfunc Twice(n float64) float64 { return two.Up(two.Up(n)) - 1 + n }\n');
     const output = "go: downloading\nup.go:3:9: undefined: Upp\nup.go:4:1: missing return\n";
     const a = await all(at, withPort(() => ({ build: async (): Promise<BuildResult> => ({ exitCode: 1, output }) })));
-    expect(a.exitCode, a.text).toBe(1);
-    expect(a.text).toContain("FAILED   two in Go builds, but not together with the calls that compare its functions");
+    expect(a.exitCode, a.text).toBe(3);
+    expect(a.text).toContain("INCOMPLETE   two in Go builds, but not together with the calls that compare its functions");
     expect(a.text).toContain("does not build\n    up.go:3:9: undefined: Upp\n    up.go:4:1: missing return\n");
     expect(a.text.split("undefined: Upp")).toHaveLength(2);
     expect(a.text).not.toContain("the target build exited with code 1");

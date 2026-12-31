@@ -215,6 +215,17 @@ cases line 5: /args: Required
 A complete line: {"name":"help","args":["--help"],"stdin":""}`);
   });
 
+  it("refuses a case that holds half of a surrogate pair, naming the case and the field", async () => {
+    const config = project({ candidate: { run: ["node", "good-move.mjs"] } });
+    const dir = join(config, "..");
+    writeFileSync(join(dir, "cases.jsonl"), [
+      '{"name":"half","args":["ok","\\ud800"],"stdin":"\\udc00","env":{"X":"a\\ud800"}}',
+      '{"name":"fine","args":["\\ud83d\\ude00"]}',
+    ].join("\n"));
+    expect(() => loadCases(loadAppConfig(config))).toThrow("cases line 1: case half: args[1], stdin, env.X hold half of a surrogate pair (a lone surrogate)");
+    expect((await cliOf(appReplayCommand, ["--config", config, "--runs-dir", runs])).code).toBe(2);
+  });
+
   it("gives a case bytes on standard input that are no text", async () => {
     const config = project({ source: { run: ["node", "hex.mjs"] }, candidate: { run: ["node", "hex-text.mjs"] }, fresh: [], cases: "bytes.jsonl" });
     const dir = join(config, "..");

@@ -35,6 +35,18 @@ describe("functions that REWA compared and the port does not use", () => {
     expect(unusedInPort(["parse"], map({ "src/a.rs": helpers, "src/b.rs": "/* parse(x) */\n// parse(x)\npub fn view(x: &'static str) -> &'static str {\n    x\n}\n#[cfg(test)]\nmod tests {\n    fn a() { super::parse(\"\"); }\n}\n" }), before)).toEqual(["parse"]);
   });
 
+  it("are named when the name stands only in a comment at the end of a line, also beside a text that holds //", () => {
+    const before = map({ "a.py": "def parse(x):\n    return x\n", "b.py": "from a import parse\ndef view(x):\n    return parse(x)\n" });
+    const of = (files: Record<string, string>) => unusedInPort(["parse"], map(files), before);
+    const rust = "pub fn parse(x: &str) -> String {\n    x.into()\n}\n";
+    expect(of({ "src/a.rs": rust, "src/b.rs": "pub fn view(x: &str) -> String {\n    x.to_string() // parse(x)\n}\n" })).toEqual(["parse"]);
+    expect(of({ "a.ts": "export const parse = (x: string) => x;\n", "b.ts": "export const view = (x: string) => x; // parse(x)\n" })).toEqual(["parse"]);
+    expect(of({ "a.py": "def parse(x):\n    return x\n", "b.py": "def view(x):\n    return x  # parse(x)\n" })).toEqual(["parse"]);
+    // A text with // is no comment: the call after it still counts, and // in Python is floor division.
+    expect(of({ "a.ts": "export const parse = (x: string) => x;\n", "b.ts": 'const url = "http://x";\nexport const view = (x: string) => parse(url + x);\n' })).toEqual([]);
+    expect(of({ "a.py": "def parse(x):\n    return x\n", "b.py": "def view(x):\n    return parse(x) // 2\n" })).toEqual([]);
+  });
+
   it("are not named when the port calls them with types, under another name, or beside a text in single quotes", () => {
     const before = map({ "a.py": "def parse(x):\n    return x\n", "b.py": "from a import parse\ndef view(x):\n    return parse(x)\n" });
     const of = (files: Record<string, string>) => unusedInPort(["parse"], map(files), before);

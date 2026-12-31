@@ -423,7 +423,7 @@ const TRIED = {
 
 function createResolver(texts: ReadonlyMap<string, string>, manifests: ReadonlyMap<string, string>, program: ReadonlySet<string>, homeOf: (path: string) => string): (path: string) => Found & { optional: string[] } {
   const known = (path: string): string | undefined => (texts.has(path) ? path : undefined);
-  const scripts = scriptResolver(texts, manifests, known);
+  const scripts = scriptResolver(manifests, known);
   const meant = meantBy(homeOf);
   const python = pythonResolver(texts, meant);
   const rust = rustResolver(texts, manifests);
@@ -450,7 +450,7 @@ function createResolver(texts: ReadonlyMap<string, string>, manifests: ReadonlyM
 const SCRIPT_ENDS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".astro"];
 const NODE_PARTS = new Set("assert async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns domain events fs http http2 https inspector module net os path perf_hooks process punycode querystring readline repl stream string_decoder sys timers tls trace_events tty url util v8 vm wasi worker_threads zlib test sqlite".split(" "));
 
-function scriptResolver(texts: ReadonlyMap<string, string>, manifests: ReadonlyMap<string, string>, known: (p: string) => string | undefined) {
+function scriptResolver(manifests: ReadonlyMap<string, string>, known: (p: string) => string | undefined) {
   /** `path` as a module: with an ending, or the index file of a folder. */
   const file = (path: string): string | undefined => {
     const bare = path.replace(/\.[cm]?js(x?)$/, "");

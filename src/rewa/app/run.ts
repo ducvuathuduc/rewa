@@ -10,11 +10,11 @@ import { currentKeyValues } from "../../config.js";
 import { childEnv, runChild } from "../../engine/child-runner.js";
 import { removeTemp } from "../../temp.js";
 import type { AppCase, AppConfig, Normalizer } from "./config.js";
-import { AppUsageError, inputOf } from "./config.js";
+import { AppUsageError, inputOf, loneFields } from "./config.js";
 import type { OtherFiles } from "./extra.js";
 import { type Redaction, normalizeBytes, pathForms } from "./normalize.js";
 import { withoutTraces, withoutWarnings } from "./traces.js";
-import { AppRefusal, type Contents, type FileEffects, type FileState, type FreshCopies, type Sandbox, contentsOf, diffTrees, withCopies } from "./snapshot.js";
+import { AppRefusal, type Contents, type FileEffects, type FileState, type FreshCopies, type Sandbox, contentsOf, diffTrees, tmpKeys, withCopies } from "./snapshot.js";
 
 /** Most stdout bytes one run may print; more is refused. */
 export const OUTPUT_LIMIT = 1_048_576;
@@ -141,13 +141,14 @@ const PYTHON_UTF8 = { PYTHONIOENCODING: "utf-8:surrogateescape" };
 /**
  * What a program sees in its sandbox. Go, Rust and .NET do not read TZ on Windows, Node and Python do: there all of
  * them get the zone of the computer. Python must not write its compiled files next to the fresh ones: they hold a time.
- * What the configuration says wins, and in it `own`, the variables of one side.
+ * What the configuration says wins, and in it `own`, the variables of one side. A TypeScript runner's cache is
+ * kept out of the temp folder, so the files there are the program's own.
  */
 export const programEnv = (box: Sandbox, own: Readonly<Record<string, string>> = {}): Record<string, string> =>
   childEnv({
     toolchainVars: RUN_ENV_VARS,
     keyValues: currentKeyValues(),
-    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home, ...(process.platform === "win32" ? { ...windowsFolders(box.home), ...PYTHON_UTF8 } : {}), PYTHONDONTWRITEBYTECODE: "1", ...box.env, ...own },
+    vars: { ...(process.platform === "win32" ? {} : { TZ: "UTC" }), LANG: "C.UTF-8", LC_ALL: "C.UTF-8", TMP: box.tmp, TEMP: box.tmp, TMPDIR: box.tmp, HOME: box.home, USERPROFILE: box.home, ...(process.platform === "win32" ? { ...windowsFolders(box.home), ...PYTHON_UTF8 } : {}), PYTHONDONTWRITEBYTECODE: "1", TSX_DISABLE_CACHE: "1", ...box.env, ...own },
   });
 
 /** What one run produced, after redaction and the configured normalizers. */
@@ -180,6 +181,19 @@ function normalizeState(s: FileState, redaction: Redaction, normalizers: readonl
 
 const hash = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 
+/** A tmp key from `contentsOf`: the first 12 letters of a digest, with a counter when equal content repeats. */
+const TMP_KEY = /^tmp\/[0-9a-f]{12}(?:-\d+)?$/;
+
+/** Keys files of tmp by their content again, after redaction and normalizers changed their bytes. */
+function rekeyTmp(m: Map<string, FileState>): Map<string, FileState> {
+  const rest: [string, FileState][] = [];
+  const tmp: [string, FileState][] = [];
+  for (const [p, s] of m) (TMP_KEY.test(p) ? tmp : rest).push([p, s]);
+  if (tmp.length === 0) return m;
+  for (const [k, s] of tmpKeys(tmp)) rest.push([k, s]);
+  return new Map(rest);
+}
+
 /** The observation the comparison sees, with `normalizers` applied to output and file text. */
 export function observe(raw: RawRun, normalizers: readonly Normalizer[]): Observation {
   const map = (m: Map<string, FileState>) => new Map([...m].map(([p, s]) => [p, normalizeState(s, raw.redaction, normalizers)] as const));
@@ -193,7 +207,7 @@ export function observe(raw: RawRun, normalizers: readonly Normalizer[]): Observ
     exit: raw.exit,
     stdout: out,
     stderr: err,
-    effects: { written: map(raw.effects.written), modified: map(raw.effects.modified), removed: raw.effects.removed },
+    effects: { written: rekeyTmp(map(raw.effects.written)), modified: rekeyTmp(map(raw.effects.modified)), removed: raw.effects.removed },
     ms: raw.ms,
   };
 }
@@ -217,6 +231,8 @@ function putFiles(box: Sandbox, files: OtherFiles): void {
  * then another one than that of `other`, a run to compare with. Throws AppRefusal when the run cannot be captured.
  */
 export async function runCase(config: AppConfig, argv: readonly string[], c: AppCase & { files?: OtherFiles }, cwdRel = "", copies?: FreshCopies, other?: Pick<RawRun, "root">): Promise<RawRun> {
+  const lone = loneFields(c);
+  if (lone.length > 0) throw new AppUsageError(`${c.name}: ${lone.join(", ")} ${lone.length === 1 ? "holds" : "hold"} half of a surrogate pair (a lone surrogate), which UTF-8 text has no place for`);
   if (copies === undefined) return withCopies(config, (own) => runCase(config, argv, c, cwdRel, own));
   const copy = copies.take(other?.root);
   const { box } = copy;

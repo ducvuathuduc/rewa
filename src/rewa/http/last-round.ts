@@ -3,6 +3,7 @@
 // this round, which may leave any data behind: nobody looks at it any more.
 
 import { availableParallelism } from "node:os";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type Answer, type Outgoing, isFailure, isGood, send, statusAt } from "./client.js";
 import type { Result } from "./compare.js";
 import { type HttpConfig, type HttpRequest, type SideName, placeholders, routeOf } from "./config.js";
@@ -27,6 +28,8 @@ export interface Question<T = unknown> {
   ask(at: Asked, own: Outgoing): Promise<T>;
   /** What is wrong when the port says `port` and the original `original`. */
   compare?(original: T, port: T): Pick<Result, "differences"> & Partial<Result>;
+  /** False for a question that only names what it saw and never refuses a port, so a slow answer afterwards says nothing about it. */
+  mayStop?: boolean;
 }
 
 /** Longest wait for a server that may be gone. */
@@ -38,7 +41,13 @@ export const ask = (at: Asked, out: Outgoing, timeoutMs = at.config.limits.timeo
 /** What is wrong with the server now; undefined when it still serves. `works` is a request that it answered well before. */
 async function wrongWith(at: Asked, works: Outgoing | undefined): Promise<string | undefined> {
   const { server, config } = at;
-  const status = works === undefined ? await statusAt(server.host, server.port, config[server.side].ready.replaceAll("{port}", String(server.port)), GONE_MS) : (await ask(at, works, GONE_MS)).status;
+  const statusNow = (): Promise<number> => works === undefined ? statusAt(server.host, server.port, config[server.side].ready.replaceAll("{port}", String(server.port)), GONE_MS) : ask(at, works, GONE_MS).then((a) => a.status);
+  let status = await statusNow();
+  // A busy computer may hold an answer back for a moment: ask once more before calling the server gone.
+  if (status === 0) {
+    await sleep(250);
+    status = await statusNow();
+  }
   if (status === 0) return server.ended() === undefined ? "it does not answer any more" : `it ended with ${server.ended()}`;
   return works !== undefined && isFailure(status) ? `it answers ${status} from then on` : undefined;
 }
@@ -61,6 +70,7 @@ async function askSide(o: LastRoundInput, side: SideName, questions: readonly Qu
       if (q.step.request.session !== session || own === undefined) continue;
       if (stopped !== undefined) return;
       values.set(q, await q.ask(at, own));
+      if (q.mayStop === false) continue;
       const how = await wrongWith(at, sent.get(works));
       if (how !== undefined) stopped = { after: q, how, log: server.tail() };
     }

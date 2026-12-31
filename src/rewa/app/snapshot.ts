@@ -2,10 +2,12 @@
 //
 // Each run gets a new temporary root with `cwd/` (the copy of the fresh
 // folders, where the program runs), `tmp/` (TMP, TEMP and TMPDIR) and `home/`
-// (HOME and USERPROFILE). After the run the tree under `cwd/` is walked again
+// (HOME and USERPROFILE). After the run the three folders are walked again
 // and compared with the copy: files written (new paths), modified (same path,
-// other bytes) and removed. Adapted from Go Anything internal/app
-// (takeSnapshot, runCaseIn and the `.removed` list; MIT).
+// other bytes) and removed. Paths in `home/` keep their names; paths in `tmp/`
+// are keyed by content, because programs give temporary files random names.
+// Adapted from Go Anything internal/app (takeSnapshot, runCaseIn and the
+// `.removed` list; MIT).
 
 import { createHash } from "node:crypto";
 import { closeSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync } from "node:fs";
@@ -79,6 +81,8 @@ export function makeSandbox(config: Pick<AppConfig, "dir" | "fresh"> & Partial<P
   };
   try {
     for (const d of [box.cwd, box.tmp, box.home]) mkdirSync(d);
+    // The settings and data folders of Windows belong to the empty sandbox, not to the run.
+    if (process.platform === "win32") for (const name of ["Roaming", "Local"]) mkdirSync(join(box.home, "AppData", name), { recursive: true });
     const count = { entries: 0, bytes: 0 };
     for (const f of config.fresh) copyFresh(join(config.dir, ...f.split("/")), join(box.cwd, ...f.split("/")), f, count);
   } catch (e) {
@@ -128,15 +132,36 @@ export function walkTree(dir: string, fileBytes: number, times?: Map<string, num
   return tree;
 }
 
-/** What stands in the working folder of a sandbox, and when each file changed last. */
+/** What stands in the working, home and temporary folders of a sandbox, and when each file changed last. */
 export interface Contents {
   tree: Tree;
   times: Map<string, number>;
 }
 
+/** Keys files of `tmp` by their content digest, with a counter for files of equal content, sorted by their old name first. */
+export function tmpKeys<T extends { sha256: string }>(files: readonly [string, T][]): [string, T][] {
+  const seen = new Map<string, number>();
+  return [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, state]) => {
+    const short = state.sha256.slice(0, 12);
+    const n = (seen.get(short) ?? 0) + 1;
+    seen.set(short, n);
+    return [`tmp/${short}${n === 1 ? "" : `-${n}`}`, state] as const;
+  });
+}
+
 export const contentsOf = (box: Sandbox, fileBytes = -1): Contents => {
   const times = new Map<string, number>();
-  return { tree: walkTree(box.cwd, fileBytes, times), times };
+  const tree: Tree = walkTree(box.cwd, fileBytes, times);
+  const homeTimes = new Map<string, number>();
+  for (const [p, s] of walkTree(box.home, fileBytes, homeTimes)) {
+    tree.set("home/" + p, s);
+    const t = homeTimes.get(p);
+    if (t !== undefined) times.set("home/" + p, t);
+  }
+  // An empty folder in tmp holds no content, and random folder names differ too.
+  const tmpFiles: [string, FileState][] = [...walkTree(box.tmp, fileBytes)].filter(([p]) => !p.endsWith("/"));
+  for (const [key, s] of tmpKeys(tmpFiles)) tree.set(key, s);
+  return { tree, times };
 };
 
 const sameContents = (a: Contents, b: Contents): boolean =>
@@ -149,6 +174,7 @@ function emptied(box: Sandbox): boolean {
       rmSync(d, { recursive: true });
       mkdirSync(d);
     }
+    if (process.platform === "win32") for (const name of ["Roaming", "Local"]) mkdirSync(join(box.home, "AppData", name), { recursive: true });
     return readdirSync(box.root).length === 3;
   } catch {
     return false;

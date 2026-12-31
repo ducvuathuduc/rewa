@@ -397,7 +397,8 @@ function changes(k: Known, c: AppCase, r: StoredCase, add: Add): void {
   }
   for (const [kind, said, to] of [...forms(inputOf(c)), ...contentForms(inputOf(c))]) add(kind, `with the input ${said}`, `input of ${names.sort().join(" ")}`, asInput(to));
   for (const name of k.vars) for (const value of ENV_VALUES) if ((c.env ?? {})[name] !== value) add("a variable in the environment", `with ${name} ${value === "" ? "empty" : `as ${value}`}`, name, { env: { ...c.env, [name]: value } });
-  for (const [path, file] of Object.entries(r.written)) if (!path.endsWith("/")) add("an output file that exists", `with ${path} there already`, names.join(" "), { files: { [path]: Buffer.from("old text\n".repeat(Math.ceil(file.size / 9) + 10)) } });
+  // Files in the home or temp folder do not stand in the working folder, so a case there cannot place them.
+  for (const [path, file] of Object.entries(r.written)) if (!path.endsWith("/") && !/^(?:home|tmp)\//.test(path)) add("an output file that exists", `with ${path} there already`, names.join(" "), { files: { [path]: Buffer.from("old text\n".repeat(Math.ceil(file.size / 9) + 10)) } });
   add("an unknown option", "with --rewa-unknown", command ?? "", { args: atEnd(c.args, ["--rewa-unknown"]) });
 }
 

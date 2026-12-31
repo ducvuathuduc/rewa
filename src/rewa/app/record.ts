@@ -29,8 +29,8 @@ export function defaultRecordDir(config: Pick<AppConfig, "dir" | "file">): strin
   return join(config.dir, ".rewa", name === "rewa.app" ? "app-record" : `app-record-${name.replace(/^rewa\.app\./, "")}`);
 }
 
-/** The way outputs are read. A record from before stack traces and warnings of a runtime were left out is made again. */
-const READING = 3;
+/** The way outputs are read. A record from before the home and temporary folders were compared is made again. */
+const READING = 4;
 
 /** What a folder named in a command may hold besides the program: installed packages, history and REWA's own records. */
 const NOT_PROGRAM = ["node_modules/", ".git/", ".rewa/"];

@@ -68,6 +68,7 @@ export async function compareFunctions(ctx: CommandContext, r: Rewrite, pair: Ad
   };
   // Unfinished places are named by the check itself. Here they would fail every function of the package.
   const whole = own.filter((f) => stubCheck([{ file: f, text: readFileSync(join(dir, f), "utf8") }]).length === 0);
+  const ranWith = pair.source().ranWith?.(r.root);
   const result = await gatePackage(
     {
       repoRoot: r.root,
@@ -83,12 +84,13 @@ export async function compareFunctions(ctx: CommandContext, r: Rewrite, pair: Ad
     },
     { units: [...apiNames(call)].map(([d, api]) => ({ api, unit: d.unit })), notChecked: [] },
   );
+  const said = ranWith === undefined ? result : { ...result, ranWith };
   // Then each of them is missing, which only some of them may be.
   if (result.build !== undefined && NO_FUNCTION.test(result.build)) return { decision: "failed", exitCode: 1, units: [...apiNames(call).values()].map((api) => ({ api, verdict: "failed", cases: 0, reason: `the ${languageName(pair.targetLang)} port has no public function for ${api}` })), notChecked: [] };
-  if (!result.notChecked.some((n) => NO_ANSWER.test(n.reason))) return result;
+  if (!result.notChecked.some((n) => NO_ANSWER.test(n.reason))) return said;
   const files = new Set(call.map((d) => d.unit.file));
   const why = await lacks(r, r.plan.packages.filter((p) => p.files.some((f) => files.has(f.path))));
-  return why === undefined ? result : { ...result, notChecked: result.notChecked.map((n) => (NO_ANSWER.test(n.reason) ? { ...n, reason: why } : n)) };
+  return why === undefined ? said : { ...said, notChecked: result.notChecked.map((n) => (NO_ANSWER.test(n.reason) ? { ...n, reason: why } : n)) };
 }
 
 /** The port's side: each function is looked up where the plan put it, and only finished files count. */

@@ -296,11 +296,9 @@ function shortly(f: Found, failing: readonly GateRow[]): string {
   return failing.length > 0 ? `${failing.length} of ${count(f.gate.units.length, "function")} ${failing.length === 1 ? "differs" : "differ"}` : (f.gate.reason ?? "cannot be checked").split("\n")[0]!;
 }
 
-/** One line per reason for what no call compared: the first ones, or with `most` as Infinity all of them with every name. */
+/** One line per reason for what no call compared; with `most` as Infinity every name is written out. */
 export function notCompared(unchecked: readonly Uncalled[], most = 6): string[] {
-  const all = byReason(unchecked);
-  const lines = all.map(([reason, of]) => `${paint("warn", "!")} not compared: ${few(of.map((u) => u.name), most === Infinity ? Infinity : 8)}: ${reason}`);
-  return lines.length <= most ? lines : [...lines.slice(0, most), `${paint("warn", "!")} not compared: ${count(all.slice(most).flatMap(([, of]) => of).length, "more", "more")} for other reasons`];
+  return byReason(unchecked).map(([reason, of]) => `${paint("warn", "!")} not compared: ${few(of.map((u) => u.name), most === Infinity ? Infinity : 8)}: ${reason}`);
 }
 
 function passed(p: PlannedPackage, f: Found, facts: GateFacts): string[] {

@@ -134,6 +134,7 @@ const HALF = 12;
 export function slowClients(r: HttpRequest): Question<number> {
   return {
     step: { request: r, extra: `while ${HALF} clients have sent half a request`, kind: "several requests at once" },
+    mayStop: false,
     ask: async (at, own) => {
       const sockets = await connected(at, HALF);
       try {

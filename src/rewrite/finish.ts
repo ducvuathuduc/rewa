@@ -247,11 +247,13 @@ async function checkParts(ctx: CommandContext, r: Rewrite, line: ProgressLine): 
       continue;
     }
     try {
-      const result = await run(join(r.root, file), { runsDir, runId: ctx.newRunId().replace(/^cli-/, `${kind}-`), log: () => undefined });
+      const said: string[] = [];
+      const result = await run(join(r.root, file), { runsDir, runId: ctx.newRunId().replace(/^cli-/, `${kind}-`), log: (l) => { if (/recording what is new|unstable|refused|changed/i.test(l)) said.push(l); } });
       const { decision, reason, reportFile } = result;
       const differs = differing(result);
       const { extra, notes = [] } = ABOUT[kind]?.(result) ?? {};
-      out.push({ ...base, decision, ...(reason === undefined ? {} : { reason }), ...(reportFile === undefined ? {} : { reportFile }), ...(differs.length === 0 ? {} : { differs }), ...(result.build?.ok === false ? { notBuilt: true as const } : {}), ...(extra === undefined ? {} : { extra }), ...(notes.length === 0 ? {} : { notes }) });
+      const allNotes = [...new Set([...notes, ...said])];
+      out.push({ ...base, decision, ...(reason === undefined ? {} : { reason }), ...(reportFile === undefined ? {} : { reportFile }), ...(differs.length === 0 ? {} : { differs }), ...(result.build?.ok === false ? { notBuilt: true as const } : {}), ...(extra === undefined ? {} : { extra }), ...(allNotes.length === 0 ? {} : { notes: allNotes }) });
     } catch (error) {
       // A wrong file, or a program that does not start: the functions are compared nevertheless.
       out.push({ ...base, decision: "incomplete", reason: (error as Error).message.split("\n")[0]! });
@@ -312,6 +314,8 @@ function sumUp(r: Rewrite, w: Whole): Sum {
   const functions = found.flatMap((f) => f.gate.units).filter((u) => callsReached(u) > 0);
   const unchecked = found.flatMap((f) => f.unchecked);
   const failed = w.build !== undefined || differ.length > 0 || blocked.some((p) => w.state[p.id]!.differs.length > 0) || w.parts.some((x) => x.decision === "failed");
+  // The port builds, but not together with the calls that compare its functions: nothing was compared, so it is not a failure.
+  const uncallable = w.build === undefined && functions.length === 0 && differ.length > 0 && differ.every((p) => !w.results.get(p)!.compiles) && !w.parts.some((x) => x.decision === "failed");
   const missing = w.offered.flatMap((o) => o.offers).filter(isOpen);
   const own = libraryOf(r);
   const library = own === undefined || own.skipped !== undefined || functions.length > 0 || w.parts.length === 0 || triedBy(w) ? undefined : own.why;
@@ -319,7 +323,7 @@ function sumUp(r: Rewrite, w: Whole): Sum {
   const covered = missing.length > 0 || library !== undefined ? false : w.parts.length > 0 ? w.parts.every((x) => x.decision === "passed") : functions.length > 0 && !unchecked.some(isGap) && w.unread.size === 0;
   const [run, built] = [usedByProgram(r, w), done.filter((p) => status(p) === "built")];
   return {
-    decision: failed ? "failed" : covered && blocked.length === 0 && open.length === 0 ? "passed" : "incomplete",
+    decision: uncallable ? "incomplete" : failed ? "failed" : covered && blocked.length === 0 && open.length === 0 ? "passed" : "incomplete",
     packages: code.length, done, differ, blocked, open, onlyBuilt: built.filter((p) => !run(p)), byProgram: built.filter(run), functions, calls: functions.reduce((n, u) => n + callsReached(u), 0), unchecked, missing,
     ...(library === undefined ? {} : { library }),
   };
@@ -436,6 +440,7 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
   const most = full ? Infinity : 8;
   const ids = (list: readonly PlannedPackage[]): string => few(list.map((p) => p.id), most);
   const shown = new Set<string>();
+  const ranWith = [...new Set([...w.results.values()].map((f) => f.gate.ranWith).filter((x): x is string => x !== undefined))];
   return [
     [
       `${s.done.length} of ${count(s.packages, "package")} done, ${count(s.functions.length, ...whatTheyAre(r.plan.packages))} compared in ${count(s.calls, "call")}, ${(w.ms / 1000).toFixed(1)} s.`,
@@ -445,6 +450,7 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
       ...(w.unused.length === 0 ? [] : [`Compared, but nothing in the port uses ${w.unused.length === 1 ? "it" : "them"}: ${few(w.unused, most)}. When the program does this work in another place, no call compared that code.`]),
       ...w.lacking.line,
     ],
+    ...(ranWith.length === 0 ? [] : [ranWith.map((x) => `The original ran with ${x}.`)]),
     w.build === undefined ? [] : compilerLines(w.build).map((l) => (l === "" ? "" : `    ${l}`)),
     s.differ.length === 0 ? [] : [
       "Differs:",
@@ -475,7 +481,7 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
   const next = whatNext(ctx, r, w, s);
   const said = TITLES[s.decision];
   const known = readKnown(r);
-  const title = noneCallable(w, s) ? `FAILED   ${plan.name} in ${languageName(plan.to)} builds, but not together with the calls that compare its functions` : nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : s.library !== undefined && s.decision === "incomplete" && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed") ? "INCOMPLETE   nothing differs, but no function of the library was compared" : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`, known.length) : "The whole port does not build, so nothing was compared";
+  const title = noneCallable(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} builds, but not together with the calls that compare its functions` : nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : s.library !== undefined && s.decision === "incomplete" && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed") ? "INCOMPLETE   nothing differs, but no function of the library was compared" : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`, known.length) : "The whole port does not build, so nothing was compared";
   const keys = currentKeyValues();
   const json = {
     schema: "rewa.rewrite-report/1", name: plan.name, to: plan.to, decision: s.decision, ms: w.ms, functions: s.functions.length, calls: s.calls,

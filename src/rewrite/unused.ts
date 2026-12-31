@@ -8,16 +8,23 @@ import { blockAt } from "./units.js";
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|specs?)\/|[._-](?:test|spec)\.\w+$|Tests?\.\w+$/;
 /** Lines that only bring a name in or hand it to other files. */
 const PASSED_ON = /^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:use|mod)\b[^;]*;|^[ \t]*(?:import|export)\b[^;\n(]*\bfrom\b.*$|^[ \t]*from[ \t]+\S+[ \t]+import[ \t]+(?:\([^)]*\)|.*$)|^[ \t]*export\s*\{[^}]*\}|\bmodule\.exports\s*=\s*\{[^{}()]*\}/gm;
+/** In these languages `//` starts a comment anywhere; in Python, Ruby, Elixir and Perl it is an operator or a literal. */
+const SLASH_COMMENTS = /\.(?:[cm]?[jt]sx?|vue|svelte|java|kt|kts|scala|groovy|cs|php|dart|go|rs|c|cc|cpp|cxx|h|hh|hpp|hxx|swift|zig|proto)$/i;
+/** In these languages `#` starts a comment anywhere; `#[` stays (PHP attributes) and `$#` stays (Perl). */
+const HASH_COMMENTS = /\.(?:py|rb|php|pl|pm|exs?|r)$/i;
 /** A text and a comment. What looks like the begin of a comment may stand in a text: `"image/*"`. `quoted`: what may stand between single quotes. */
-const textOrComment = (quoted: string): RegExp => new RegExp(String.raw`("(?:\\[\s\S]|[^"\\])*"|'(?:\\[^\n]|[^'\\\n])${quoted}'|${"`"}(?:\\[\s\S]|[^${"`"}\\])*${"`"})|\/\*[\s\S]*?\*\/|^[ \t]*(?:\/\/|#(?!\[|include|define)).*$`, "gm");
+const textOrComment = (quoted: string, slash: boolean, hash: boolean): RegExp => {
+  const line = [slash ? String.raw`\/\/[^\n]*` : String.raw`^[ \t]*\/\/.*$`, hash ? String.raw`(?<!\$)#(?!\[)[^\n]*` : String.raw`^[ \t]*#(?!\[|include|define).*$`].join("|");
+  return new RegExp(String.raw`("(?:\\[\s\S]|[^"\\])*"|'(?:\\[^\n]|[^'\\\n])${quoted}'|${"`"}(?:\\[\s\S]|[^${"`"}\\])*${"`"})|\/\*[\s\S]*?\*\/|${line}`, "gm");
+};
 /** In these languages a text may stand between single quotes. In the others one character does, and Rust begins a lifetime with one. */
 const SINGLE_QUOTED = /\.(?:[cm]?[jt]sx?|vue|svelte|py|php|rb|dart|lua|p[lm]|exs?|groovy)$/;
-const [TEXTS, CHARACTERS] = [textOrComment("*"), textOrComment("")];
+const patternFor = (file: string): RegExp => textOrComment(SINGLE_QUOTED.test(file) ? "*" : "", SLASH_COMMENTS.test(file), HASH_COMMENTS.test(file));
 /** A module of tests ends with the brace below its first line. */
 const TESTS = /^([ \t]*)#\[cfg\(test\)\]\s*mod\b[^{;]*(?:;|\{(?:[\s\S]*?^\1\}|[\s\S]*))/gm;
 /** The text of a file without its tests, its comments and the lines that only bring names in. A name that comes in as another one stays when the file uses that. */
 function code(file: string, text: string): string {
-  const all = text.replace(TESTS, "").replace(SINGLE_QUOTED.test(file) ? TEXTS : CHARACTERS, (_, kept: string | undefined) => kept ?? "");
+  const all = text.replace(TESTS, "").replace(patternFor(file), (_, kept: string | undefined) => kept ?? "");
   const rest = all.replace(PASSED_ON, "");
   const renamed = [...all.matchAll(PASSED_ON)].flatMap(([line]) => [...line.matchAll(/([\w$]+)\s+as\s+([\w$]+)/g)]).filter((m) => new RegExp(String.raw`(?<![\w$])${escaped(m[2]!)}(?![\w$])`).test(rest));
   return [rest, ...renamed.map((m) => m[1]!)].join("\n");

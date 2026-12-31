@@ -100,6 +100,7 @@
 <li>Check only code you trust, or use a virtual machine or container without secrets.</li>
 <li>Nothing runs before you allow it with <code>--approve</code>. <code>rewa app</code> and <code>rewa web</code> run the commands in your own configuration file.</li>
 <li>Reports in <code>.rewa/</code> and <code>runs/</code> contain the inputs and answers. Do not commit them when they hold private data.</li>
+<li>One run of a function has a time limit, a limit on what it prints and a memory limit: 2 GB of heap for a Node original or port, a soft limit of 2 GiB for Go and 1 GB for PHP. Set <code>REWA_NODE_MAX_OLD_SPACE_MB</code> or <code>REWA_GO_MEMORY_LIMIT</code> to change it. A function that needs more fails instead of slowing the computer down.</li>
 </ul>
 <h2 id="tested-on">Tested on</h2>
 <p>The published measurements ran on Windows only. See <a href="../benchmark/">benchmarks</a> for the details.</p>

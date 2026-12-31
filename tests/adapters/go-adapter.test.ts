@@ -11,6 +11,7 @@ import {
   GO_INSTALL_HINT,
   buildsHere,
   createGoTargetAdapter,
+  goMemoryLimit,
   goToolchain,
   maxGoVersion,
   renderRunnerTemplate,
@@ -222,5 +223,13 @@ describe("Go Target_Adapter against a built port", () => {
     const r = await adapter.build(fixtures);
     expect(r.exitCode).toBe(1);
     expect(r.output).toMatch(/go\.mod not found/);
+  });
+});
+
+describe("the soft memory limit of a Go runner", () => {
+  it("is 2 GiB by default, and an environment variable changes it", () => {
+    expect(goMemoryLimit({})).toBe("2GiB");
+    expect(goMemoryLimit({ REWA_GO_MEMORY_LIMIT: "512MiB" })).toBe("512MiB");
+    for (const bad of ["", "2 GB", "big", "-1GiB", "2GiB; rm"]) expect(goMemoryLimit({ REWA_GO_MEMORY_LIMIT: bad })).toBe("2GiB");
   });
 });

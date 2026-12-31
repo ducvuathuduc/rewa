@@ -15,6 +15,7 @@ Only the newest version of [`rewa-agents`](https://www.npmjs.com/package/rewa-ag
 REWA compares two programs by running them. It is not a sandbox.
 
 - The original and the port run with your rights. They can read files and use the network, like any program that you start.
+- One run of a function has a time limit, a limit on what it prints and a memory limit: 2 GB of heap for a Node original or port, a soft limit of 2 GiB for Go and 1 GB for PHP. Set `REWA_NODE_MAX_OLD_SPACE_MB` or `REWA_GO_MEMORY_LIMIT` to change it.
 - `rewa gate`, `rewa plan` and `rewa rewrite` run no code of a project before you allow it with `--approve`.
 - `rewa app`, `rewa http` and `rewa web` run the commands in your own configuration file. Read a file of somebody else before you use it.
 - The MCP server runs no code unless you start it with `--approve`. An agent cannot give this approval itself.

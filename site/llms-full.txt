@@ -2141,6 +2141,7 @@ The checks run the original and the port on your computer with your rights. REWA
 - Check only code you trust, or use a virtual machine or container without secrets.
 - Nothing runs before you allow it with `--approve`. `rewa app` and `rewa web` run the commands in your own configuration file.
 - Reports in `.rewa/` and `runs/` contain the inputs and answers. Do not commit them when they hold private data.
+- One run of a function has a time limit, a limit on what it prints and a memory limit: 2 GB of heap for a Node original or port, a soft limit of 2 GiB for Go and 1 GB for PHP. Set `REWA_NODE_MAX_OLD_SPACE_MB` or `REWA_GO_MEMORY_LIMIT` to change it. A function that needs more fails instead of slowing the computer down.
 
 ## Tested on
 

@@ -66,6 +66,8 @@ The answer goes to stdout and the progress to stderr. REWA writes the full list 
 
 Before it reports a pass, the gate reads the source files of the port and runs a canary. It fails the result with exit code 1 when the port is a stub, keeps a small table of the original's answers, or reads the harness (a `REWA_*` variable, a call counter, a trace file). The canary replays a few recorded calls with a changed expected answer; a port that returns the changed answer read the answers instead of computing them. `rewa gate --unit`, the MCP gate and `rewa rewrite check` run the same checks.
 
+One run of a function has a time limit, a limit on what it prints and a memory limit: 2 GB of heap for a Node original or port (`REWA_NODE_MAX_OLD_SPACE_MB`), a soft limit of 2 GiB for Go (`REWA_GO_MEMORY_LIMIT`) and 1 GB for PHP.
+
 A function usually gets 250 to 350 inputs. They come from these sources:
 
 - calls in the tests of the original

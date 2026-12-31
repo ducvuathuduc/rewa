@@ -73,6 +73,12 @@ export const NODE_TOOLCHAIN_VARS: readonly string[] = ["SYSTEMROOT", "PATH"];
 /** Wall-clock limit of one `tsc --noEmit` run. */
 export const TSC_TIMEOUT_MS = 300_000;
 
+/** Most heap a Node runner of one Case may use. A runaway function stops instead of taking the machine with it. */
+export function nodeMaxOldSpaceMb(env: Readonly<Record<string, string | undefined>> = process.env): number {
+  const set = Number((env.REWA_NODE_MAX_OLD_SPACE_MB ?? "").trim());
+  return Number.isInteger(set) && set >= 128 && set <= 65536 ? set : 2048;
+}
+
 const SOURCE_EXTS = [".ts", ".tsx", ".mts", ".js", ".mjs", ".jsx"];
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "coverage"]);
 const TEST_DIRS = new Set(["test", "tests", "__tests__"]);
@@ -2695,7 +2701,7 @@ async function runInTree(
     return cases.map(() => ({ kind: "missing", reason }));
   }
   const runSig: UnitSignature = { ...signature, unit: { file: rel, symbol } };
-  const cmd = { command: process.execPath, args: [opts.runnerPath ?? NODE_RUNNER_PATH, tree.outDir], cwd: tree.outDir };
+  const cmd = { command: process.execPath, args: [`--max-old-space-size=${nodeMaxOldSpaceMb()}`, opts.runnerPath ?? NODE_RUNNER_PATH, tree.outDir], cwd: tree.outDir };
   const how = { toolchainVars: opts.toolchainVars ?? NODE_TOOLCHAIN_VARS, timeoutMs: opts.timeoutMs, parentEnv: opts.parentEnv };
   const seen = together ? await runCasesInChild(cmd, runSig, cases, env, how) : [await runCaseInChild(cmd, runSig, cases[0], env, how)];
   return seen.map((obs) => (obs === undefined ? undefined : retagObservation(obs, signature)));

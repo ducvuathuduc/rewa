@@ -56,6 +56,15 @@ const HARNESS_MODULE = "twinport/harness";
 /** Parent variables a Case's child may see: Go binaries on Windows need SYSTEMROOT. */
 export const GO_CASE_ENV_VARS = ["SYSTEMROOT"];
 
+/** Soft memory limit of a Go runner of one Case: a runaway function stops growing instead of taking the machine with it. */
+export function goMemoryLimit(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  const set = (env.REWA_GO_MEMORY_LIMIT ?? "").trim();
+  return /^\d+(?:\.\d+)?(?:B|KiB|MiB|GiB|TiB)?$/.test(set) ? set : "2GiB";
+}
+
+/** The environment of a Go Case run, with the soft memory limit set. */
+const limited = (env: CaseEnv): CaseEnv => ({ ...env, vars: { ...env.vars, GOMEMLIMIT: goMemoryLimit() } });
+
 /** Parent variables `go build` may see. Provider key variables never pass (childEnv drops them). */
 const GO_BUILD_ENV_VARS = [
   "PATH",
@@ -602,13 +611,13 @@ export function createGoTargetAdapter(opts: GoTargetOptions): GoTargetAdapter {
 
     async runCase(portDirIn: string, signature: UnitSignature, cs: Case, env: CaseEnv): Promise<ObservationView> {
       const port = runnerFor(portDirIn, signature);
-      return "reason" in port ? { kind: "missing", reason: port.reason } : shaped(await runCaseInChild(port.cmd, port.signature, cs, env, caseOptions()), signature, SHARED);
+      return "reason" in port ? { kind: "missing", reason: port.reason } : shaped(await runCaseInChild(port.cmd, port.signature, cs, limited(env), caseOptions()), signature, SHARED);
     },
 
     async runCases(portDirIn: string, signature: UnitSignature, cases: readonly Case[], env: CaseEnv): Promise<(ObservationView | undefined)[]> {
       const port = runnerFor(portDirIn, signature);
       if ("reason" in port) return cases.map(() => ({ kind: "missing", reason: port.reason }));
-      return (await runCasesInChild(port.cmd, port.signature, cases, env, caseOptions())).map((o) => (o === undefined ? undefined : shaped(o, signature, SHARED)));
+      return (await runCasesInChild(port.cmd, port.signature, cases, limited(env), caseOptions())).map((o) => (o === undefined ? undefined : shaped(o, signature, SHARED)));
     },
 
     dispose(): void {

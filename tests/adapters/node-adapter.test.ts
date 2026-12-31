@@ -18,6 +18,7 @@ import {
   SignatureCache,
   SignatureError,
   isTestPath,
+  nodeMaxOldSpaceMb,
   nodeToolchain,
   retag,
   tscToolchain,
@@ -635,5 +636,13 @@ describe("signature reading over many Unit files", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the heap limit of a Node runner", () => {
+  it("is 2 GB by default, and an environment variable changes it", () => {
+    expect(nodeMaxOldSpaceMb({})).toBe(2048);
+    expect(nodeMaxOldSpaceMb({ REWA_NODE_MAX_OLD_SPACE_MB: "512" })).toBe(512);
+    for (const bad of ["", "0", "-1", "1.5", "64", "lots", "999999999"]) expect(nodeMaxOldSpaceMb({ REWA_NODE_MAX_OLD_SPACE_MB: bad })).toBe(2048);
   });
 });

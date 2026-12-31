@@ -45,6 +45,7 @@ export const EVIDENCE_PREFIXES = ["docs/evidence/", "examples/"] as const;
 export const PATH_ALLOWLIST: Record<string, string> = {
   "src/setup/catalog.ts": "computes the per-user AppData config directory of each agent",
   "src/rewa/app/run.ts": "points APPDATA at the home folder of the sandbox",
+  "src/rewa/app/snapshot.ts": "creates the AppData folders of the sandbox home on Windows",
   "tests/setup/setup.test.ts": "points APPDATA at a temporary fake home",
   "tests/setup/doctor.test.ts": "points APPDATA at a temporary fake home",
   "tests/setup/tier1-dry-run.test.ts": "points APPDATA at a temporary fake home",

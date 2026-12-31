@@ -43,8 +43,7 @@ export async function main(argv: readonly string[]): Promise<number> {
   const digests = new Map(manifest.tasks.flatMap((e) => "digest" in e ? [[e.id, e.digest] as const] : []));
   const suites = parseSourceTests(readFileSync(join(root, SOURCE_TESTS_PATH), "utf8"), tasks.filter((t) => digests.has(t.id)), { optional: true });
   const common = join(root, ".env");
-  const raw = process.env[HELDOUT_KEY_ENV]?.trim() || readEnvFileValue(common, HELDOUT_KEY_ENV)
-    || readEnvFileValue(join(root, "..", "..", "inferathon-migration-agent", ".env"), HELDOUT_KEY_ENV);
+  const raw = process.env[HELDOUT_KEY_ENV]?.trim() || readEnvFileValue(common, HELDOUT_KEY_ENV);
   if (!raw) throw new Error(`${HELDOUT_KEY_ENV} is unavailable`);
   const key = parseHeldOutKey(raw);
   const ledger = join(paths.runs, "run-records.jsonl");

@@ -45,7 +45,7 @@ function armHome(arm: "baseline" | "toolkit" = "baseline", cli?: CodexCli): ArmH
     realHome,
     forbiddenRoots: [snapshot],
     heldOutPaths: [heldOut],
-    toolkit: arm === "toolkit" ? { marketplaceRoot: "C:/repo", pluginId: "twinport@twinport", mcpName: "twinport", mcpCommand: "node", mcpArgs: ["dist/mcp/main.js"] } : undefined,
+    toolkit: arm === "toolkit" ? { marketplaceRoot: "C:/repo", pluginId: "rewa@rewa", mcpName: "rewa", mcpCommand: "node", mcpArgs: ["dist/mcp/main.js"] } : undefined,
     cli,
   });
 }
@@ -140,8 +140,8 @@ describe("arm home", () => {
   it("installs the plugin, its marketplace and the MCP server for the Toolkit_Arm", () => {
     const calls: { args: string[]; home?: string }[] = [];
     const h = armHome("toolkit", (args, env) => (calls.push({ args, home: env.CODEX_HOME }), { status: 0, stderr: "" }));
-    expect(calls.map((c) => c.args.slice(0, 3))).toEqual([["plugin", "marketplace", "add"], ["plugin", "add", "twinport@twinport"], ["mcp", "add", "twinport"]]);
-    expect(calls[2].args).toEqual(["mcp", "add", "twinport", "--", "node", "dist/mcp/main.js"]);
+    expect(calls.map((c) => c.args.slice(0, 3))).toEqual([["plugin", "marketplace", "add"], ["plugin", "add", "rewa@rewa"], ["mcp", "add", "rewa"]]);
+    expect(calls[2].args).toEqual(["mcp", "add", "rewa", "--", "node", "dist/mcp/main.js"]);
     expect(calls.every((c) => c.home === h.codexHome)).toBe(true);
   });
 

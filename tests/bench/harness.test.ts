@@ -26,8 +26,8 @@ const task = (id: string): BenchmarkTask => ({
   file: "unit.ts", symbol: "example", spdx: "MIT", tags: [],
 });
 const toolkit = [
-  { scope: "user", kind: "plugin", name: "twinport@twinport" },
-  { scope: "user", kind: "mcp", name: "twinport" },
+  { scope: "user", kind: "plugin", name: "rewa@rewa" },
+  { scope: "user", kind: "mcp", name: "rewa" },
 ] as const;
 
 function setup() {

@@ -21,6 +21,7 @@ import { howToInstall, lacks } from "./libraries.js";
 import { kindsOf, repeated } from "./patterns.js";
 import { type Stage, type Staged, fillStage, keepGood, leaveStage, linked, ownership, planned, stageFiles, takeStage, usable, writeModuleLists } from "./port.js";
 import { sameMistakes, standings } from "./progress.js";
+import { INTERNAL, onlyInside } from "./reach.js";
 import { declareAll } from "./start.js";
 import { type PackageState, type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, packageOf, readState, replaceFile } from "./state.js";
 import { chooseToolchain } from "./targets.js";
@@ -178,20 +179,37 @@ export function readableOutput(ctx: CommandContext, r: Rewrite, stage: Stage, ou
 /** Whether a function failed only because it, or one that it calls, has no body yet. */
 const answersNothing = (u: GateRow): boolean => u.examples !== undefined && u.examples.length > 0 && u.examples.every((e) => /not ?(?:yet )?implemented|unimplemented/i.test(e.port));
 
+/** How a language says that the port does not have a function, and that several could be meant. */
+const NOT_THERE = / port has (?:no public function|\d+ functions) for | does not export \S+ as the /;
+const absence = (u: GateRow): string | undefined => [u.reason, u.build, ...(u.examples ?? []).map((e) => e.port)].find((t) => t !== undefined && NOT_THERE.test(t));
+/** Whether no call reached a function, because the port does not have it or has several that could be meant. */
+export const isAbsent = (u: GateRow): boolean => absence(u) !== undefined;
+const isTwice = (u: GateRow): boolean => / port has \d+ functions for /.test(absence(u) ?? "");
+
+/** What a call gives in the port when its values have no place in the parameters there: nothing of the port ran. */
+const NOT_TAKEN = /^gives no result: input cannot be built/;
+const isRefused = (u: GateRow): boolean => u.examples !== undefined && u.examples.length > 0 && u.examples.every((e) => NOT_TAKEN.test(e.port));
+/** The calls of a function that reached the port. The others compared nothing. */
+export const callsReached = (u: GateRow): number => (isAbsent(u) ? 0 : Math.max(0, u.cases - (isRefused(u) ? Math.max(u.differences ?? 0, u.examples!.length) : (u.examples ?? []).filter((e) => NOT_TAKEN.test(e.port)).length)));
+
 /** What the results say about the package. */
 export function judge(r: Rewrite, p: PlannedPackage, state: State, gate: PackageGateResult, declared: readonly Declared[], holes: StubHit[], unknown: string | undefined, compiles: boolean): Found {
-  const names = new Map(declared.map((d) => [d.name, d]));
+  const names = new Map(declared.flatMap((d) => [[`${d.unit.file}#${d.name}`, d], [d.name, d]] as const));
+  // A port may do the work of such a function in another way. The ones that users call reach it.
+  const needless = new Set(gate.units.filter((u) => u.verdict !== "parity" && (isAbsent(u) || isRefused(u)) && names.has(u.api) && onlyInside(r)(names.get(u.api)!.unit)));
   const unchecked: Uncalled[] = [
     ...(unknown === undefined ? [] : [{ name: `the functions of ${p.id}`, reason: `REWA cannot read them now: ${unknown}` }]),
     ...(p.uncalled ?? []),
     ...declared.filter((d) => d.error !== undefined).map((d) => ({ name: d.name, reason: d.error! })),
     ...gate.notChecked.map((n) => ({ name: names.get(n.api)?.name ?? n.api, reason: plainReason(n.reason) })),
+    ...[...needless].map((u) => ({ name: u.api, reason: `${INTERNAL}only the original itself calls this code, and the port ${isTwice(u) ? "has several functions with this name. Keep one of them public to compare it" : isAbsent(u) ? "has no such function" : "takes other values there"}` })),
   ];
   // The bodies of a circle are written side by side: one that calls an empty body of another can only wait for it.
   const others = r.plan.packages.filter((q) => q !== p && q.part === "code" && !/^(?:passed|built)$/.test(state[q.id]!.status) && q.uses.some((u) => p.uses.includes(u) && r.plan.packages.some((o) => o.id === u && o.part === "outline")));
   // A place of its own that has no body is named by its line, so nothing more is said about the functions that need it.
-  const rows = gate.units.filter((u) => u.verdict === "parity" || !(holes.length > 0 || others.length > 0) || !answersNothing(u));
-  if (holes.length === 0) for (const u of gate.units) if (!rows.includes(u)) unchecked.push({ name: u.api, reason: `it calls a function that has no body yet. Check ${p.id} again when ${few(others.map((q) => q.id))} ${others.length === 1 ? "is" : "are"} done` });
+  const called = gate.units.filter((u) => !needless.has(u));
+  const rows = called.filter((u) => u.verdict === "parity" || !(holes.length > 0 || others.length > 0) || !answersNothing(u));
+  if (holes.length === 0) for (const u of called) if (!rows.includes(u)) unchecked.push({ name: u.api, reason: `it calls a function that has no body yet. Check ${p.id} again when ${few(others.map((q) => q.id))} ${others.length === 1 ? "is" : "are"} done` });
   const failed = rows.some((u) => u.verdict !== "parity") || !compiles || gate.reason !== undefined || holes.length > 0;
   return { status: failed ? "differs" : rows.length > 0 ? "passed" : "built", gate: { ...gate, units: rows, notChecked: [] }, unchecked, unwritten: holes, compiles };
 }
@@ -314,16 +332,13 @@ function failure(f: Found, facts: GateFacts, report: string | undefined, next: s
 }
 
 /** What the writer does after a failed check. The more of them there were, the bigger the step. */
-/** How a language says that the port does not have a function. */
-const NOT_THERE = / port has no public function for | does not export \S+ as the /;
-
 function nextRepair(ctx: CommandContext, r: Rewrite, p: PlannedPackage, f: Found, failing: readonly GateRow[], s: PackageState, facts: GateFacts): string {
   const where = failing.length > 0 ? few(failing.map((u) => u.api), 4) : "the part with these errors";
   if (f.unwritten.length > 0) return `finish ${f.unwritten.length === 1 ? "it" : "them"}${failing.length > 0 ? `, repair ${where}` : ""}, then ${facts.again}`;
   if (s.tries >= GIVE_UP) return `${count(s.tries, "check")} failed. Block the package and stop, so that others go on: ${command(ctx, r.root, `block ${p.id} --why "<what is in the way>"`)}`;
   if (s.tries >= WRITE_ANEW) return `write ${where} again from the original instead of repairing ${failing.length > 1 ? "them" : "it"}, then ${facts.again}`;
   const install = !f.compiles && r.plan.to === "typescript" && !existsSync(join(r.port, "node_modules")) && existsSync(join(r.port, "package.json")) ? `run \`npm install\` in ${here(ctx, r, r.plan.out)} if it was not run yet, ` : "";
-  const absent = failing.find((u) => [u.reason, u.build, ...(u.examples ?? []).map((e) => e.port)].some((t) => t !== undefined && NOT_THERE.test(t)));
+  const absent = failing.find((u) => isAbsent(u) && !isTwice(u));
   const needless = absent === undefined ? "" : `\n  When the new program does not need ${absent.api}: ${command(ctx, r.root, `note --skip ${JSON.stringify(absent.api)} --why "<what does its work>"`)}`;
   return !f.compiles ? `${install}fix these errors in ${here(ctx, r, r.plan.out)}, then ${facts.again}` : `fix ${where}${failing.length > 1 ? " (several may share one cause)" : ""}, then ${facts.again}${needless}`;
 }

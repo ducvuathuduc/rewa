@@ -173,6 +173,7 @@ export function gateText(r: PackageGateResult, f: GateFacts, paint: Paint, saved
   if (r.notChecked.length === 1 && r.notChecked[0].allFailed && r.units.length === 0) {
     out.push("", sentence(r.notChecked[0].reason), "A right port and a wrong port look the same, so this says nothing about your port.");
   } else if (r.notChecked.length > 0) out.push("", ...unchecked(r.notChecked, paint));
+  if (r.ranWith !== undefined) out.push("", `The original ran with ${r.ranWith}.`);
   const notes = r.notes ?? [];
   if (notes.length > 0) out.push("", ...notes.slice(0, SHOWN).map((n) => `${paint("warn", "!")} ${cut(n, 300)}`));
   if (r.decision === "passed") {
@@ -212,7 +213,7 @@ function markdown(r: PackageGateResult, f: GateFacts): string {
     const border = "`".repeat(Math.max(0, ...[...s.matchAll(/`+/g)].map(([run]) => run.length)) + 1);
     return border === "`" ? `\`${s}\`` : `${border} ${s} ${border}`;
   };
-  const out = [`# ${headline(r)[1].replace(/^\S+ /, "")}`, "", `${f.pair}, ${count(casesOf(r), "case")}, ${(f.ms / 1000).toFixed(1)} s, port ${f.portDir}`];
+  const out = [`# ${headline(r)[1].replace(/^\S+ /, "")}`, "", `${f.pair}, ${count(casesOf(r), "case")}, ${(f.ms / 1000).toFixed(1)} s, port ${f.portDir}${r.ranWith === undefined ? "" : `, the original ran with ${r.ranWith}`}`];
   if (r.reason !== undefined) out.push("", "```text", r.reason, "```");
   if (r.build !== undefined) out.push("", "Compiler output: build.txt");
   for (const u of failing(r)) {

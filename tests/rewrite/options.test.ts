@@ -6,6 +6,15 @@ import { choicesIn, choicesOfHelp, isHelp } from "../../src/rewrite/options.js";
 const inHelp = (text: string): string[] => choicesOfHelp(text, "").map((c) => `${c.kind} ${c.names.join(" ")}`);
 const inSource = (file: string, text: string, ...own: string[]): string[] => choicesIn(new Map([[file, text]]), new Set(own)).map((c) => `${c.kind} ${c.names.join(" ")}`);
 
+describe("a program of several files", () => {
+  it("declares the options that a module adds to the parser of another one", () => {
+    const of = (more: string) => choicesIn(new Map([["tool.py", 'import argparse\nfrom more import add\np = argparse.ArgumentParser()\np.add_argument("--width")\nadd(p)\n'], ["more.py", more]]), new Set()).map((c) => c.names.join(" "));
+    expect(of('def add(parser):\n    parser.add_argument("-d", "--deep")\n')).toEqual(["--width", "--deep -d"]);
+    // The options of a browser that the program starts are none of its own.
+    expect(of('from selenium import webdriver\noptions = webdriver.ChromeOptions()\noptions.add_argument("--headless")\n')).toEqual(["--width"]);
+  });
+});
+
 describe("the help text of a program", () => {
   it("reads what commander prints", () => {
     expect(inHelp(`Usage: todo [options] [command]

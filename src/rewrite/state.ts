@@ -134,13 +134,15 @@ export const readKnown = (r: Pick<Rewrite, "dir">): KnownDifference[] => ((path)
 
 /** How the reason of a function begins that a person took out. */
 export const TAKEN = "taken out: ";
-/** Whether somebody means this function: by its name, or with its file in front. */
-export const meansUnit = (u: PlannedUnit, said: string): boolean => [u.name, u.symbol, `${u.file}#${u.symbol}`, `${u.file}#${u.name}`].includes(said);
+/** Whether somebody means this function: by its name, with its file in front, or by the file alone. */
+export const meansUnit = (u: PlannedUnit, said: string): boolean => [u.name, u.symbol, `${u.file}#${u.symbol}`, `${u.file}#${u.name}`].includes(said) || u.file === said.replaceAll("\\", "/").replace(/^\.\//, "");
 
 /** Functions that a person took out are not called any more. Every brief, check and report names them with the reason. */
 function leaveOut(plan: Plan, taken: readonly Skipped[]): void {
   for (const p of plan.packages) {
-    const out = (p.units ?? []).flatMap((u) => ((t) => (t === undefined ? [] : [{ u, why: t.why }]))(taken.find((t) => meansUnit(u, t.name))));
+    // Its own name says more than the one of its file.
+    const meant = (u: PlannedUnit): Skipped | undefined => ((all) => all.find((t) => t.name.includes(u.symbol) || t.name === u.name) ?? all[0])(taken.filter((t) => meansUnit(u, t.name)));
+    const out = (p.units ?? []).flatMap((u) => ((t) => (t === undefined ? [] : [{ u, why: t.why }]))(meant(u)));
     if (out.length === 0) continue;
     p.units = p.units!.filter((u) => !out.some((o) => o.u === u));
     p.uncalled = [...(p.uncalled ?? []), ...out.map(({ u, why }) => ({ name: u.name ?? u.symbol, reason: `${TAKEN}${why}` }))];

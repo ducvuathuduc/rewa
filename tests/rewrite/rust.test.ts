@@ -61,6 +61,6 @@ describe.skipIf(!rustLinks())("a rewrite in Rust by several agents", () => {
     expect(a.exitCode, a.text).toBe(0);
     expect(a.text).toContain("PASSED   shop in Rust does what the original does in every compared case");
     expect(a.text).toMatch(/5 of 5 packages done, 8 functions compared in [\d,]+ calls/);
-    expect(a.text).toContain("Only compiled, nothing in them was called: labels, main");
+    expect(a.text).toContain("Compared as part of the finished program, not function by function: main\nOnly compiled, nothing in them was called: labels");
   });
 });

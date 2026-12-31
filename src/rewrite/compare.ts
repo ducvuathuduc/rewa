@@ -12,6 +12,7 @@ import type { StubHit, UnitRef, UnitSignature } from "../engine/types.js";
 import { type PackageGateResult, gatePackage } from "../port-project/package-gate.js";
 import type { CommandContext } from "../toolkit-cli/command.js";
 import type { ProgressLine } from "../toolkit-cli/gate-progress.js";
+import { languageName } from "../toolkit-cli/languages.js";
 import { checkToolchains, loadRunConfigFile, openRunSandbox, reportFiles, requireWrites, sourceCommit } from "../toolkit-cli/shared.js";
 import { lacks } from "./libraries.js";
 import { inModules } from "./modules.js";
@@ -19,18 +20,22 @@ import { HOME, type PlannedPackage, type Rewrite } from "./state.js";
 import { TARGETS, plainBuild } from "./targets.js";
 import { type Declared, NO_ANSWER } from "./units.js";
 
+/** What a build for calling functions says about a port that has none. It may compile nevertheless. */
+const NO_FUNCTION = /^\s*no public function in /;
+
 /** Compiles the port in `dir`. `calls`: its functions are called afterwards, so what is built for that comes first. */
 export async function buildPort(pair: AdapterPair, dir: string, own: readonly string[], calls: boolean): Promise<BuildResult> {
   if (calls) {
     const adapter = pair.target();
     try {
       const built = await adapter.build(dir);
-      if (built.exitCode !== 0) return built;
+      if (built.exitCode !== 0 && !NO_FUNCTION.test(built.output)) return built;
+      calls = built.exitCode === 0;
     } finally {
       adapter.dispose?.();
     }
     // The build for calling functions leaves out the files in which a program begins.
-    if (!own.some((f) => TARGETS[pair.targetLang]!.program.test(f))) return { exitCode: 0, output: "" };
+    if (calls && !own.some((f) => TARGETS[pair.targetLang]!.program.test(f))) return { exitCode: 0, output: "" };
   }
   return plainBuild(pair, dir, own);
 }
@@ -78,6 +83,8 @@ export async function compareFunctions(ctx: CommandContext, r: Rewrite, pair: Ad
     },
     { units: [...apiNames(call)].map(([d, api]) => ({ api, unit: d.unit })), notChecked: [] },
   );
+  // Then each of them is missing, which only some of them may be.
+  if (result.build !== undefined && NO_FUNCTION.test(result.build)) return { decision: "failed", exitCode: 1, units: [...apiNames(call).values()].map((api) => ({ api, verdict: "failed", cases: 0, reason: `the ${languageName(pair.targetLang)} port has no public function for ${api}` })), notChecked: [] };
   if (!result.notChecked.some((n) => NO_ANSWER.test(n.reason))) return result;
   const files = new Set(call.map((d) => d.unit.file));
   const why = await lacks(r, r.plan.packages.filter((p) => p.files.some((f) => files.has(f.path))));

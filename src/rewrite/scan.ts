@@ -10,6 +10,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { KITS } from "../adapters/lang/kits.js";
 import { CliStop } from "../toolkit-cli/shared.js";
+import { SHIPPING, isGiven, notShipped } from "./shipped.js";
 
 export interface SourceFile {
   /** Relative to the project, "/" separators. */
@@ -27,6 +28,8 @@ export interface SourceFile {
   starts?: true;
   /** Folder of its module, the nearest one with a manifest, when that is not the project itself. */
   home?: string;
+  /** A page of HTML loads it, or it lies beside such a page and nothing uses it. */
+  page?: true;
 }
 
 export type PartKind = "library" | "command" | "service" | "web" | "desktop" | "mobile";
@@ -92,7 +95,7 @@ function keptByGit(root: string): ((path: string) => boolean) | undefined {
 
 const COMPILED = /^((?:.*\/)?)(?:lib|es|esm|cjs|umd|commonjs|module)\/(.+)\.[cm]?js$/;
 /** The source that a compiled script was made from: `src/cli/run.ts` for `lib/cli/run.js`. */
-const sourceOf = (path: string, has: (path: string) => boolean): string | undefined => {
+export const sourceOf = (path: string, has: (path: string) => boolean): string | undefined => {
   const m = COMPILED.exec(path);
   return m === null ? undefined : ["ts", "tsx", "mts", "js", "jsx", "mjs", "coffee"].map((end) => `${m[1]}src/${m[2]}.${end}`).find(has);
 };
@@ -155,8 +158,16 @@ const inTests = (l: Language, path: string): boolean => l.test.test(path) || /(^
 /** Files that are opened at the same time. Most of the time a computer checks each file that is opened, and it can check several. */
 const AT_ONCE = 32;
 
-/** Reads the project in `root`; `except` are files and folders, relative to it, that hold the rewrite or belong to its checks. `most`: how many source files it may have. */
-export async function scanProject(root: string, except: readonly string[] = [], most = MAX_FILES): Promise<Project> {
+/** How the reason of code begins that no user of the package gets. */
+export const UNSHIPPED = "users of the package do not get this code";
+/** Files that say how the program is started on a server. */
+const DEPLOYS = /(?:^|\/)(?:(?:docker-)?compose[\w.-]*\.ya?ml|(?:Dockerfile|Procfile)[\w.-]*)$/i;
+
+/**
+ * Reads the project in `root`; `except` are files and folders, relative to it, that hold the rewrite or belong to its checks. `most`: how many source files it may have.
+ * `wanted`: leave out what users of a package do not get, except these files and folders. "" is everything.
+ */
+export async function scanProject(root: string, except: readonly string[] = [], most = MAX_FILES, wanted?: readonly string[]): Promise<Project> {
   const texts = new Map<string, string>();
   const manifests = new Map<string, string>();
   const aside = new Map<string, string[]>();
@@ -167,7 +178,7 @@ export async function scanProject(root: string, except: readonly string[] = [], 
     if (!/(?:^|\/)(?:tests?|__tests__|specs?|e2e|testdata)\//.test(before(path)) && !TOOL_DIR.test(before(path))) assets.set(dir, (assets.get(dir) ?? 0) + 1);
   };
   const kept = keptByGit(root);
-  const [code, settings, unknown, scripts]: string[][] = [[], [], [], []];
+  const [code, settings, unknown, scripts, shipping, pages]: string[][] = [[], [], [], [], [], []];
   const visit = (dir: string, depth: number): void => {
     const entries = readdirSync(join(root, dir), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
     const names = entries.map((e) => e.name);
@@ -177,7 +188,12 @@ export async function scanProject(root: string, except: readonly string[] = [], 
         if (depth < 24 && !skipped(root, path, names) && !except.includes(path)) visit(path, depth + 1);
         continue;
       }
+      if (e.isFile() && SHIPPING.test(e.name)) {
+        shipping!.push(path);
+        continue;
+      }
       if (!e.isFile() || e.name.startsWith(".") || except.includes(path)) continue;
+      if (/\.html?$/i.test(e.name) && !tooling(path)) pages!.push(path);
       const language = languageOf(path);
       if (kept?.(path) === false) {
         if (language !== undefined) leave(path, "Git ignores these files: they are built from others or belong to this computer");
@@ -209,15 +225,40 @@ export async function scanProject(root: string, except: readonly string[] = [], 
 
   const forTools = settingsOfTools(texts, manifests);
   const helps = (p: string): boolean => tooling(p) || forTools.has(p);
-  const program = [...texts.keys()].filter((p) => !helps(p) && !inTests(languageOf(p)!, p));
+  const candidates = [...texts.keys()].filter((p) => !helps(p) && !inTests(languageOf(p)!, p));
   for (const p of texts.keys()) if (helps(p) && !inTests(languageOf(p)!, p) && !/\.d\.[cm]?ts$|-info\.java$/.test(p)) leave(p, "these help the developers of the project, users do not get them");
   const tests = [...texts.keys()].filter((p) => inTests(languageOf(p)!, p) && !/(^|\/)_*(?:fixtures?|mocks?)_*\//.test(p));
   // Every folder of a C++ project has a CMakeLists.txt, and settings of a tool make no module.
   const homeOf = nearest([...manifests.keys()].filter((m) => !/config[\w.]*\.json$|CMakeLists\.txt$/.test(m)));
-  const uses = createResolver(texts, manifests, new Set(program), homeOf);
-  const found = new Map(program.map((path) => [path, uses(path)]));
+  const uses = createResolver(texts, manifests, new Set(candidates), homeOf);
+  const found = new Map(candidates.map((path) => [path, uses(path)]));
+  const said = new Map((await texted(scripts!)).flatMap(([path, text]) => (text === undefined ? [] : [[path, text] as const])));
+  if (wanted !== undefined) {
+    const rules = (await texted(shipping!)).map(([path, text]) => [path, text ?? ""] as const);
+    const left = notShipped({ uses: new Map([...found].map(([path, { files }]) => [path, files])), manifests: new Map([...manifests, ...rules]), deploys: [...said].filter(([path]) => DEPLOYS.test(path)).map(([, text]) => text), wanted: (path) => wanted.some((d) => d === "" || path === d || path.startsWith(`${d}/`)) });
+    for (const [path, manifest] of left) {
+      found.delete(path);
+      if (linesOf(texts.get(path)!) > 0) leave(path, `${UNSHIPPED}: ${manifest} leaves it out, and nothing that is shipped loads it`);
+    }
+  }
+  const program = [...found.keys()];
+  // Pictures and styles beside code that nobody gets belong to it.
+  const folders = new Set(program.map((p) => posix.dirname(p)));
+  for (const p of candidates) if (!found.has(p) && !folders.has(posix.dirname(p))) assets.delete(posix.dirname(p));
+  const loading = (await texted(pages!)).map(([path, text]) => ({ dir: posix.dirname(path), scripts: scriptsOf(path, text ?? "", (p) => found.has(p)) })).filter((p) => p.scripts.length > 0);
   const used = new Set([...found].flatMap(([path, { files }]) => files.filter((f) => f !== path)));
   const parts = partsOf(program, texts, manifests);
+  /** A page may only show the package that it lies in, as the demo page of a library does. */
+  const givenBy = new Map<string, (path: string) => boolean>();
+  const shown = (path: string): boolean => {
+    const home = homeOf(path);
+    const manifest = manifests.get(posix.join(home, "package.json"));
+    if (manifest !== undefined && !givenBy.has(home)) givenBy.set(home, isGiven(manifest, program.filter((p) => homeOf(p) === home).map((p) => posix.relative(home, p))));
+    return givenBy.get(home)?.(posix.relative(home, path)) === true;
+  };
+  const byPages = new Set(loading.flatMap((p) => p.scripts).filter((path) => !shown(path)));
+  /** Folders that hold a page and what belongs to it, but no part of its own. */
+  const beside = loading.map((p) => p.dir).filter((dir) => dir !== "." && !parts.some((p) => p.dir === dir));
   const listed = new Set(parts.flatMap((p) => (p.file === undefined || p.calls !== undefined ? [] : [p.file])));
   /** A module with a function that starts a command: the command gets a file of its own, and this one stays a module. */
   const modules = new Set(parts.flatMap((p) => (p.calls === undefined ? [] : [p.file!])));
@@ -225,6 +266,7 @@ export async function scanProject(root: string, except: readonly string[] = [], 
     const language = languageOf(path)!.id;
     const text = texts.get(path)!;
     const home = homeOf(path);
+    const starts = !used.has(path) && !modules.has(path) && (/^#!/.test(text) || listed.has(path) || beginsHere(language, path, text) || LISTENS[language]?.test(text) === true);
     return {
       path,
       language,
@@ -232,8 +274,9 @@ export async function scanProject(root: string, except: readonly string[] = [], 
       uses: found.get(path)!.files.filter((f) => f !== path),
       packages: found.get(path)!.packages,
       ...(found.get(path)!.optional.length === 0 ? {} : { optional: found.get(path)!.optional }),
-      ...(!used.has(path) && !modules.has(path) && (/^#!/.test(text) || listed.has(path) || beginsHere(language, path, text) || LISTENS[language]?.test(text)) ? { starts: true as const } : {}),
+      ...(starts ? { starts: true as const } : {}),
       ...(home === "" ? {} : { home }),
+      ...(byPages.has(path) || (!starts && !used.has(path) && beside.some((dir) => path.startsWith(`${dir}/`))) ? { page: true as const } : {}),
     };
   });
   const own = new Set(program);
@@ -246,10 +289,13 @@ export async function scanProject(root: string, except: readonly string[] = [], 
     parts,
     leftOut: [...aside].flatMap(([why, paths]) => [...groupBy(paths, (p) => p.split("/").slice(0, -1).slice(0, 2).join("/") || p)].map(([path, all]) => ({ path: all.length === 1 ? all[0]! : path, files: all.length, why }))),
     unknown: unknown!,
-    scripts: new Map((await texted(scripts!)).flatMap(([path, text]) => (text === undefined ? [] : [[path, text] as const]))),
+    scripts: said,
     texts: new Map(program.map((path) => [path, texts.get(path)!])),
   };
 }
+
+/** The project files that a page of HTML loads. An address that begins with a slash is one below the folder of the page. */
+const scriptsOf = (page: string, text: string, has: (path: string) => boolean): string[] => [...text.matchAll(/<script\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)].map((m) => posix.join(posix.dirname(page), m[1]!.replace(/[?#].*$/, ""))).filter(has);
 
 /** Tools of developers that have their settings in package.json. */
 const TOOL_KEY = /^(?:tap|jest|nyc|c8|ava|mocha|vitest|jasmine|karma|cypress|babel|eslintConfig|xo|standard|prettier|stylelint|lint-staged|husky|size-limit|release|commitlint|tsd)$/;
@@ -371,7 +417,7 @@ function meantBy(homeOf: (path: string) => string): Meant {
 
 /** Code that only tries to load something: `try` with `except ImportError`, and `require` in `try` with `catch`. */
 const TRIED = {
-  python: /^([ \t]*)try:[^\n]*\n(?:(?:\1[ \t]+[^\n]*|[ \t]*)\r?\n)+?\1except(?:[ \t]*:|[^\n]*\b(?:ImportError|ModuleNotFoundError|Exception)\b)/gm,
+  python: /^([ \t]*)try:[^\n]*\n(?:(?:\1[ \t]+\S[^\n]*|[ \t\r]*)\n)+?\1except(?:[ \t]*:|[^\n]*\b(?:ImportError|ModuleNotFoundError|Exception)\b)/gm,
   script: /\btry\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*catch\b/g,
 };
 
@@ -813,6 +859,8 @@ const LISTENS: Readonly<Record<string, RegExp>> = {
 /** A main function, or a file that a tool takes for one. */
 const beginsHere = (language: string, path: string, text: string): boolean => COMMAND[language]?.test(text) === true || /(?:^|\/)main\.rs$|(?:^|\/)src\/bin\/[^/]+\.rs$|(?:^|\/)__main__\.py$/.test(path);
 
+const slugOf = (name: string): string => name.replace(/[-_.]+/g, "-").toLowerCase();
+
 /** The commands of a package.json, each with its file. */
 const commandsOf = (json: Record<string, unknown> | undefined, name = ""): Record<string, string> => (typeof json?.bin === "string" ? { [name.split("/").at(-1)!]: json.bin } : ((json?.bin as Record<string, string> | undefined) ?? {}));
 
@@ -827,6 +875,14 @@ function partsOf(program: readonly string[], texts: ReadonlyMap<string, string>,
   const home = (path: string): string => known(path) || (others && path.includes("/") && !/^(?:src|lib|app|cmd|bin|internal|pkg|source|scripts)\//i.test(path) ? path.split("/")[0]! : "");
   const named = (dir: string): string => (dir === "" ? "the project" : dir);
   const listed = new Set<string>();
+  /** A command of a Python project. One with the name of its package that has a `__main__.py` is the same program as `python -m` starts. */
+  const addScript = (dir: string, manifest: string, name: string, module?: string, calls?: string): void => {
+    const path = module?.replaceAll(".", "/");
+    const own = ["", "src", "lib"].flatMap((d) => [`${path}.py`, `${path}/__init__.py`].map((f) => posix.join(dir, d, f))).find((f) => program.includes(f));
+    const main = own === undefined ? undefined : posix.join(posix.dirname(own), "__main__.py");
+    const same = main !== undefined && main !== own && program.includes(main) && slugOf(posix.basename(posix.dirname(main))) === slugOf(name);
+    add({ kind: "command", name, dir, why: `${manifest} lists it as a script`, ...(own === undefined ? {} : same ? { file: main } : { file: own, ...(calls === undefined ? {} : { calls }) }) });
+  };
 
   for (const [path, text] of [...manifests].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const dir = posix.dirname(path) === "." ? "" : posix.dirname(path);
@@ -853,13 +909,12 @@ function partsOf(program: readonly string[], texts: ReadonlyMap<string, string>,
       listed.add(dir);
     } else if (file === "pyproject.toml") {
       const scripts = /^\[(?:project|tool\.poetry)\.scripts\]\s*$([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(text)?.[1] ?? "";
-      for (const m of all(scripts, /^\s*["']?([\w.-]+)["']?\s*=\s*(?:["']([\w.]+)(?::(\w+))?)?/gm)) {
-        const path = m[2]?.replaceAll(".", "/");
-        const own = ["", "src", "lib"].flatMap((d) => [`${path}.py`, `${path}/__init__.py`].map((f) => posix.join(dir, d, f))).find((f) => program.includes(f));
-        add({ kind: "command", name: m[1]!, dir, why: "pyproject.toml lists it as a script", ...(own === undefined ? {} : { file: own, ...(m[3] === undefined ? {} : { calls: m[3] }) }) });
-      }
+      for (const m of all(scripts, /^\s*["']?([\w.-]+)["']?\s*=\s*(?:["']([\w.]+)(?::(\w+))?)?/gm)) addScript(dir, file, m[1]!, m[2], m[3]);
       const name = /^\s*name\s*=\s*["']([^"']+)["']/m.exec(text)?.[1];
       if (name !== undefined && /^\[build-system\]/m.test(text)) add({ kind: "library", name, dir, why: "pyproject.toml builds a package" });
+    } else if (file === "setup.py" || file === "setup.cfg") {
+      const listed = /\bconsole_scripts["']?\s*[:=]\s*(\[[^\]]*\]|[^\n]*(?:\n[ \t]+[^\n]*)*)/.exec(text)?.[1] ?? "";
+      for (const m of all(listed, /([\w.-]+)\s*=\s*([\w.]+):(\w+)/g)) addScript(dir, file, m[1]!, m[2]!, m[3]);
     } else if (file === "Cargo.toml") {
       const name = /^\s*name\s*=\s*"([^"]+)"/m.exec(text)?.[1] ?? named(dir);
       if (texts.has(posix.join(dir, "src/lib.rs"))) add({ kind: "library", name, dir, why: "it has src/lib.rs" });
@@ -872,8 +927,10 @@ function partsOf(program: readonly string[], texts: ReadonlyMap<string, string>,
     const dir = home(path);
     const serves = SERVES.find(([re]) => re.test(text));
     if (serves !== undefined && !parts.some((p) => p.kind === "service" && p.dir === dir)) add({ kind: "service", name: named(dir), dir, why: `${path}: ${serves[1]}` });
+    // `python -m shop` starts its __main__.py. What __init__.py does when it is started is the same program.
+    if (/(?:^|\/)__init__\.py$/.test(path) && program.includes(path.replace(/__init__\.py$/, "__main__.py"))) continue;
     if (beginsHere(language, path, text) && !parts.some((p) => p.file === path || ((p.kind === "service" || p.kind === "mobile") && p.dir === dir)))
-      add({ kind: "command", file: path, name: language === "go" || /(^|\/)(?:main|index|__main__|program|app)\.\w+$/i.test(path) ? posix.basename(posix.dirname(path) === "." ? dir || "main" : posix.dirname(path)) : posix.basename(path).replace(/\.\w+$/, ""), dir, why: `${path} has a main function` });
+      add({ kind: "command", file: path, name: language === "go" || /(^|\/)(?:main|index|__main__|__init__|program|app)\.\w+$/i.test(path) ? posix.basename(posix.dirname(path) === "." ? dir || "main" : posix.dirname(path)) : posix.basename(path).replace(/\.\w+$/, ""), dir, why: `${path} has a main function` });
   }
   if (parts.length === 0 && program.length > 0) add({ kind: "library", name: named(""), dir: "", why: "nothing in it starts by itself" });
   return parts;

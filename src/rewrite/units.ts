@@ -458,7 +458,7 @@ function bodyIn(source: Source, name: string): string | undefined {
 }
 
 /** The line `at` of a text and what is indented deeper: a class, or a member of one. */
-function blockAt(text: string, at: number): string {
+export function blockAt(text: string, at: number): string {
   const lines = text.split(/\r?\n/);
   const deep = (l: string): number => l.length - l.trimStart().length;
   const end = lines.findIndex((l, i) => i > at && l.trim() !== "" && deep(l) <= deep(lines[at]!) && !/^\s*[)\]}]/.test(l));

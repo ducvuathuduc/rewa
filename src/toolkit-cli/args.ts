@@ -24,6 +24,10 @@ export function parseFlags(spec: CommandSpec, argv: readonly string[], cwd: stri
     const eq = a.indexOf("=");
     const name = a.slice(2, eq < 0 ? undefined : eq);
     const f = byName.get(name);
+    if (f === undefined && spec.positional !== undefined && flags[spec.positional] === undefined && /\s/.test(a)) {
+      flags[spec.positional] = a;
+      continue;
+    }
     if (f === undefined) return { ok: false, reason: `unknown flag: --${name}`, unknown: name };
     if (flags[name] !== undefined) return { ok: false, reason: `flag given twice: --${name}` };
     if (f.kind === "boolean") {
@@ -35,7 +39,8 @@ export function parseFlags(spec: CommandSpec, argv: readonly string[], cwd: stri
     if (eq >= 0) raw = a.slice(eq + 1);
     else {
       raw = argv[i + 1];
-      if (raw === undefined || raw.startsWith("--")) return { ok: false, reason: `missing value for --${name}` };
+      // A text may begin with the name of an option that it is about. A flag of this command stays a flag.
+      if (raw === undefined || (raw.startsWith("--") && (f.kind !== "string" || raw === "--" || byName.has(raw.slice(2).split("=")[0]!)))) return { ok: false, reason: `missing value for --${name}` };
       i++;
     }
     if (raw === "" && !f.allowEmpty) return { ok: false, reason: `empty value for --${name}` };

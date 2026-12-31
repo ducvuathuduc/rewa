@@ -19,7 +19,7 @@ import { filesOfRewa, howToWrite, partChecks, startOf } from "./parts.js";
 import { planRewrite } from "./plan.js";
 import { type LinkMap, aboutMap, findLinks, notYet } from "./links.js";
 import { ownership } from "./port.js";
-import { MAX_FILES, type Project, scanProject } from "./scan.js";
+import { MAX_FILES, type Project, UNSHIPPED, scanProject } from "./scan.js";
 import { HOME, type Plan, type PlannedPackage, type Rewrite, changeState, newState, openRewrite, readState, writeJson } from "./state.js";
 import { TARGETS, projectName } from "./targets.js";
 import { type Declared, type Found, type Unread, addLacking, assignUnits, declarations, findLacking, findUnits, howMany, namesOf, readable } from "./units.js";
@@ -57,10 +57,7 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   const open = args.again === true || unused ? undefined : old;
   const out = args.out === undefined && old?.plan.to === to ? old.plan.out : fromRoot(root, args.out ?? to);
   if (out === "" || isAbsolute(out)) throw new CliStop(2, "the rewrite needs a folder of its own beside or below the original: choose another --out");
-  if (open !== undefined && only === undefined && open.plan.to === to && open.plan.out === out) {
-    const added = await addFunctions(ctx, open, args.approve === true, line);
-    if (added !== undefined) return added;
-  }
+  if (open !== undefined && only === undefined && open.plan.to === to && open.plan.out === out) return addFunctions(ctx, open, args.approve === true, line);
   // Another folder joins the open rewrite. Anything else would be a second one.
   if (open !== undefined && (only === undefined || open.plan.folders === undefined || open.plan.to !== to || open.plan.out !== out)) throw openAlready(ctx, open);
   // `--only .` is everything.
@@ -68,7 +65,8 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
 
   line.say("Reading the project ...");
   // The folder of a rewrite that was open before holds no original either.
-  const project = await scanProject(root, [out, ...(old === undefined ? [] : [old.plan.out]), ...filesOfRewa(root, old?.plan)], folders === undefined ? MAX_FILES : Infinity);
+  const wanted = [...(only === undefined ? [] : [only]), ...(folders ?? []), ...(open?.plan.packages.flatMap((p) => p.files.map((f) => f.path)) ?? [])];
+  const project = await scanProject(root, [out, ...(old === undefined ? [] : [old.plan.out]), ...filesOfRewa(root, old?.plan)], folders === undefined ? MAX_FILES : Infinity, wanted);
   const called = project.name ?? basename(root);
   const name = open?.plan.name ?? projectName(to, called);
   const map: LinkMap = { schema: "rewa.rewrite-map/1", links: findLinks(project), unknown: project.unknown ?? [] };
@@ -111,22 +109,27 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   return summary(ctx, r, project, { created, missing: tools.missing, libraries, optional: tried.filter((n) => !libraries.includes(n)), declared, large, lines, added, map, ...(open === undefined || only === undefined ? {} : { joined: only === "" ? "the rest of the project" : only }) });
 }
 
-/** Adds what this version of REWA finds and an older one did not. Everything that is written, checked and noted stays. Undefined when there is nothing to add. */
-async function addFunctions(ctx: CommandContext, r: Rewrite, approved: boolean, line: ProgressLine): Promise<Answer | undefined> {
+/** Adds what this version of REWA finds and an older one did not. Everything that is written, checked and noted stays. */
+async function addFunctions(ctx: CommandContext, r: Rewrite, approved: boolean, line: ProgressLine): Promise<Answer> {
   line.say("Looking for functions that the plan lacks ...");
   const lacking = await findLacking(ctx.registry(), r, r.plan.packages, approved);
   await addLacking(r, lacking);
   line.end();
-  if (lacking.of.size === 0) return undefined;
   const names = namesOf(lacking);
   const packages = [...lacking.of.keys()];
+  const about = { schema: "rewa.rewrite-start/1", name: r.plan.name, to: r.plan.to, out: r.plan.out, addedFunctions: names, packages: packages.map((p) => p.id) };
+  if (names.length === 0) {
+    const next = command(ctx, r.root, "status");
+    const looked = lacking.all ? "The plan lacks no function that REWA finds now." : `REWA added no function, and could not look at all of the original${approved ? "" : ". Add --approve to let it load the files"}.`;
+    return { exitCode: 0, text: paragraphs([`${looked} The rewrite in ${languageName(r.plan.to)} is open, ${doneIn(r)} of ${count(r.plan.packages.length, "package")} done.${howToAdd(ctx, r)} To plan it anew, add --again: the files written so far stay.`], [`Next: ${next}`]), json: { ...about, next } };
+  }
   const state = readState(r);
   const written = packages.find((p) => state[p.id]!.status !== "open");
   const next = written === undefined ? command(ctx, r.root, "next") : checkCommand(ctx, r, written);
   return {
     exitCode: 0,
     text: paragraphs([`Added ${count(names.length, "function")} that the plan lacked: ${few(names, 12)}. ${packages.length === 1 ? "It belongs" : "They belong"} to ${few(packages.map((p) => p.id), 8)}.`, "What is written, checked and noted stays. The next check of these packages compares the new functions too."], [`Next: ${next}`]),
-    json: { schema: "rewa.rewrite-start/1", name: r.plan.name, to: r.plan.to, out: r.plan.out, addedFunctions: names, packages: packages.map((p) => p.id), next },
+    json: { ...about, next },
   };
 }
 
@@ -159,10 +162,12 @@ const fromRoot = (root: string, path: string): string => relative(root, resolve(
 
 const doneIn = (r: Rewrite): number => ((state) => r.plan.packages.filter((p) => /^(?:passed|built)$/.test(state[p.id]?.status ?? "")).length)(readState(r));
 
+/** How an open rewrite of some folders gets another one. */
+const howToAdd = (ctx: CommandContext, r: Rewrite): string => (({ to, folders }) => (folders === undefined ? "" : ` It has ${folders.length === 1 ? "one folder" : "these folders"} so far: ${few(folders)}. To add another one: ${command(ctx, r.root, `start --to ${to} --only <folder>`)}.`))(r.plan);
+
 function openAlready(ctx: CommandContext, r: Rewrite): CliStop {
-  const { to, folders, packages } = r.plan;
-  const add = folders === undefined ? "" : ` It has ${folders.length === 1 ? "one folder" : "these folders"} so far: ${few(folders)}. To add another one: ${command(ctx, r.root, `start --to ${to} --only <folder>`)}.`;
-  return new CliStop(2, `a rewrite in ${languageName(to)} is open here already, ${doneIn(r)} of ${count(packages.length, "package")} done. Go on with it: ${command(ctx, r.root, "status")}.${add} To plan it anew, add --again: the files written so far stay.`);
+  const { to, packages } = r.plan;
+  return new CliStop(2, `a rewrite in ${languageName(to)} is open here already, ${doneIn(r)} of ${count(packages.length, "package")} done. Go on with it: ${command(ctx, r.root, "status")}.${howToAdd(ctx, r)} To plan it anew, add --again: the files written so far stay.`);
 }
 
 function nothingToDo(plan: Plan, where: string, to: string): string {
@@ -284,7 +289,10 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
       ...(f.optional.length === 0 ? [] : [`Optional and not installed: ${few(f.optional, 8)}. The original behaves differently with ${f.optional.length === 1 ? "it" : "them"}. Install ${f.optional.length === 1 ? "it" : "them"} only when the port has to do the same as with ${f.optional.length === 1 ? "it" : "them"}.`]),
     ],
     copied.length === 0 ? [] : [`These stay as they are. Copy what the new program needs into ${out}/, unchanged:`, ...copied.slice(0, 8), ...(copied.length > 8 ? [`  and ${count(copied.length - 8, "more place")}: "leftOut", "stays" and "assets" in ${HOME}/plan.json`] : [])],
-    [...new Set(plan.leftOut.map((l) => l.why))].map((why) => `Not rewritten: ${few(plan.leftOut.filter((l) => l.why === why).map((l) => l.path), 4)}. ${why[0]!.toUpperCase()}${why.slice(1)}.`),
+    [
+      ...[...new Set(plan.leftOut.map((l) => l.why))].map((why) => `Not rewritten: ${few(plan.leftOut.filter((l) => l.why === why).map((l) => l.path), 4)}. ${why[0]!.toUpperCase()}${why.slice(1)}.`),
+      ...(plan.leftOut.some((l) => l.why.startsWith(UNSHIPPED)) ? [`  To rewrite the code that users do not get too: ${command(ctx, r.root, `start --to ${plan.to} --only .`)}`] : []),
+    ],
     checks.length === 0 ? [] : [
       `At the end REWA compares the finished program with the original.${missing.length === 0 ? "" : " Write the missing files and record the original now, before anybody changes it:"}`,
       ...checks.map(({ part, kind, file, exists }) => `  ${part.name} (${part.kind}): ${kind === undefined ? "REWA has no check for it, so try it by hand" : `${file} is ${exists ? "there" : "missing"}`}`),

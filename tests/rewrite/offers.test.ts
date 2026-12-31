@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { checkHttp } from "../../src/rewa/http/check.js";
 import type { Answer } from "../../src/rewrite/answer.js";
 import { HOME } from "../../src/rewrite/state.js";
-import { type Place, place } from "./run.js";
+import { pythonAvailable } from "../helpers/toolchains.js";
+import { type Place, opened, place } from "./run.js";
 
 type Json = Record<string, any>;
 const TSC = createRequire(import.meta.url).resolve("typescript/bin/tsc");
@@ -129,5 +130,21 @@ Options:
     const a = await all(at);
     expect(a.exitCode, a.text).toBe(0);
     expect(a.text).toContain("Compared by the cases: 2 of 2 commands, 2 of 2 options");
+  });
+});
+
+describe.skipIf(!pythonAvailable())("a script beside the command", () => {
+  it("has options of its own, which no case of the command can reach", async () => {
+    // tabulate: a benchmark beside the package.
+    const parse = (option: string): string => `import argparse\ndef main():\n    p = argparse.ArgumentParser()\n    p.add_argument("${option}")\n    p.parse_args()\nif __name__ == "__main__":\n    main()\n`;
+    const at = await opened({ "pyproject.toml": '[project]\nname = "tab"\n[project.scripts]\ntab = "tab:main"\n', "tab/__init__.py": parse("--grid"), "bench.py": parse("--onlyself"), "cases.jsonl": '{"name":"grid","args":["--grid","x"]}\n' });
+    at.write("rewa.app.tab.json", JSON.stringify({ schema: "rewa.app/1", source: { run: ["python", "-m", "tab"] }, candidate: { run: ["rust/target/release/tab"] }, fresh: [], cases: "cases.jsonl" }));
+    const said = async (): Promise<string> => (await at.rewa("status")).text;
+    expect(await said()).toContain("rewa.app.bench.json is missing");
+    expect(await said()).not.toContain("--onlyself");
+    // Once there is a file for its check, it is asked for.
+    at.write("bench.jsonl", '{"name":"none","args":[]}\n');
+    at.write("rewa.app.bench.json", JSON.stringify({ schema: "rewa.app/1", source: { run: ["python", "bench.py"] }, candidate: { run: ["rust/target/release/bench"] }, fresh: [], cases: "bench.jsonl" }));
+    expect(await said()).toContain("--onlyself");
   });
 });

@@ -57,12 +57,14 @@ describe("the check of the whole port", () => {
     expect(a.exitCode, a.text).toBe(0);
     expect(a.text).toContain("PASSED   tiny in TypeScript does what the original does in every compared case");
     expect(a.text).toMatch(/tiny \(command\): passed.*\n {4}2 recorded cases compared, and \d+ extra ones that REWA made from them\./);
+    expect(a.text).toContain("Compared as part of the finished program, not function by function: cli");
+    expect(a.text).not.toContain("Only compiled");
     // Also then it says what no call compared.
     expect(a.text).toContain("not compared: each: show is a function");
     expect(a.text).not.toContain("nothing in the port uses");
     expect(last(a)).toContain("Next: the port is ready. Tell the user what was compared, and what was not");
     expect(at.read(`${HOME}/report.md`)).toMatch(/^# PASSED: tiny in TypeScript[\s\S]*## Functions\n\n- round: matches in \d+ calls\n/);
-    expect(JSON.parse(at.read(`${HOME}/report.json`))).toMatchObject({ schema: "rewa.rewrite-report/1", decision: "passed", functions: 3, blocked: [], open: [], onlyCompiled: ["cli"], parts: [{ decision: "passed", file: "rewa.app.json", extra: { made: expect.any(Number), differing: 0 }, notes: [expect.stringContaining("2 recorded cases compared, and ")] }] });
+    expect(JSON.parse(at.read(`${HOME}/report.json`))).toMatchObject({ schema: "rewa.rewrite-report/1", decision: "passed", functions: 3, blocked: [], open: [], onlyCompiled: [], byProgram: ["cli"], parts: [{ decision: "passed", file: "rewa.app.json", extra: { made: expect.any(Number), differing: 0 }, notes: [expect.stringContaining("2 recorded cases compared, and ")] }] });
     expect(at.read(`${HOME}/report.md`)).toContain("2 recorded cases compared, and ");
   });
 
@@ -138,6 +140,9 @@ describe("the check of the whole port", () => {
     expect(b.exitCode).toBe(1);
     expect(b.text).toContain("2 of 3 packages done, 3 functions compared");
     expect(b.text).toMatch(/tiny \(command\): failed.*\n.*typescript\/src\/cli\.ts\(1,\d+\): error TS/);
+    // Nothing of it ran, so nothing was compared as part of it.
+    expect(b.text).not.toContain("Compared as part of the finished program");
+    expect(json(b).parts).toMatchObject([{ decision: "failed", notBuilt: true }]);
   });
 });
 

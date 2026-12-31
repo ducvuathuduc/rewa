@@ -25,6 +25,28 @@ describe("functions that REWA compared and the port does not use", () => {
     expect(unusedInPort(["round"], map({ "round.ts": "export function round(x: number): number {\n  return Math.round(x);\n}\n", "sum.ts": "const own = (x: number): number => Math.round(x);\n" }), map({ "a.js": "exports.total = (x) => round(x);\n", "round.js": "function round(x) {\n  return x;\n}\n" }))).toEqual(["round"]);
   });
 
+  it("are not named when a text in the code looks like a comment, or when tests stand in front of the code", () => {
+    // httpbin: `"image/*"` in one function and `"*/*"` in another one.
+    const before = map({ "a.py": "def parse(x):\n    return x\n", "b.py": "from a import parse\ndef view(x):\n    return parse(x)\n" });
+    const helpers = "const ALL: &str = \"image/*\";\npub fn parse(x: &str) -> String {\n    x.into()\n}\n";
+    expect(unusedInPort(["parse"], map({ "src/a.rs": helpers, "src/b.rs": 'fn any(x: &str) -> bool {\n    x.contains("image/*")\n}\npub fn view(x: &str) -> App {\n    App { name: parse(x) }\n}\nfn all(x: &str) -> bool {\n    x == "*/*"\n}\n' }), before)).toEqual([]);
+    expect(unusedInPort(["parse"], map({ "src/a.rs": helpers, "src/b.rs": "#[cfg(test)]\nmod tests {\n    fn a() {}\n}\n\npub fn view(x: &str) -> String {\n    match parse(x) { y => y }\n}\n" }), before)).toEqual([]);
+    // A call that stands only in a comment or in tests is none.
+    expect(unusedInPort(["parse"], map({ "src/a.rs": helpers, "src/b.rs": "/* parse(x) */\n// parse(x)\npub fn view(x: &'static str) -> &'static str {\n    x\n}\n#[cfg(test)]\nmod tests {\n    fn a() { super::parse(\"\"); }\n}\n" }), before)).toEqual(["parse"]);
+  });
+
+  it("are not named when the port calls them with types, under another name, or beside a text in single quotes", () => {
+    const before = map({ "a.py": "def parse(x):\n    return x\n", "b.py": "from a import parse\ndef view(x):\n    return parse(x)\n" });
+    const of = (files: Record<string, string>) => unusedInPort(["parse"], map(files), before);
+    const rust = "pub fn parse<T: AsRef<str>>(x: T) -> String {\n    x.as_ref().into()\n}\n";
+    expect(of({ "src/a.rs": rust, "src/b.rs": "pub fn view(x: &str) -> String {\n    crate::a::parse::<&str>(x)\n}\n" })).toEqual([]);
+    expect(of({ "src/a.rs": rust, "src/b.rs": "use crate::a::parse as read;\npub fn view(x: &str) -> String {\n    read(x)\n}\n" })).toEqual([]);
+    expect(of({ "a.ts": "export const parse = (x: string) => x;\n", "b.ts": "import { parse } from './a';\nconst ANY = 'image/*';\nexport const view = (x: string) => parse(x);\nconst ALL = '*/*';\n" })).toEqual([]);
+    expect(of({ "a.py": "def parse(x):\n    return x\n", "b.py": "from a import parse\nANY = 'image/*'\ndef view(x):\n    return parse(x)\nALL = '*/*'\n" })).toEqual([]);
+    // Another name that nothing uses says nothing, and a module of that name is no call.
+    expect(of({ "src/a.rs": rust, "src/b.rs": "use crate::a::parse as read;\npub fn view<'a>(x: &'a str) -> &'a str {\n    parse::other(x)\n}\n" })).toEqual(["parse"]);
+  });
+
   it("are not named when only users of a library call them, or when they are handed on", () => {
     expect(unusedInPort(["open"], map({ "api.go": "func Open(x []int64) int64 {\n\treturn 0\n}\n" }), ORIGINAL)).toEqual([]);
     expect(unusedInPort(["deepQuery"], map({ "m.py": "def deep_query(value, q):\n    return value\n", "s.py": "from m import deep_query\n\nROUTES = {'q': deep_query}\n" }), ORIGINAL)).toEqual([]);

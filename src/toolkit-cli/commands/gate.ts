@@ -106,7 +106,7 @@ export const gateCommand: CommandSpec = {
     }).finally(line.end);
     const code =
       ctx.product.cliName === "rewa" || flags.json === true
-        ? printGate(flags, ctx, pair, gateResult(pair, [{ api: unit.symbol, unit, run: r, ...(build === undefined ? {} : { build }) }]), started)
+        ? printGate(flags, ctx, pair, repoRoot, gateResult(pair, [{ api: unit.symbol, unit, run: r, ...(build === undefined ? {} : { build }) }]), started)
         : printEngineResult(ctx, GATE_COMMAND, r, sandbox);
     sandbox.audit.append("toolkit-cli", "run_done", { command: GATE_COMMAND, unit: r.unit, ...(r.status === "verdict" ? { verdict: r.verdict } : { error: r.message }), exitCode: code });
     return code;
@@ -131,7 +131,9 @@ function progress(flags: Readonly<Record<string, unknown>>, ctx: CommandContext)
 const JSON_CALLS = 3;
 
 /** Saves the full result under `.rewa/last/` and prints the summary, or JSON. Returns the exit code. */
-function printGate(flags: Readonly<Record<string, unknown>>, ctx: CommandContext, pair: AdapterPair, r: PackageGateResult, started: number): number {
+function printGate(flags: Readonly<Record<string, unknown>>, ctx: CommandContext, pair: AdapterPair, repoRoot: string, result: PackageGateResult, started: number): number {
+  const ranWith = pair.source().ranWith?.(repoRoot);
+  const r = ranWith === undefined ? result : { ...result, ranWith };
   const facts: GateFacts = { pair: pair.pair, ms: Date.now() - started, cwd: ctx.cwd, portDir: flags["port-dir"] as string, again: "run the same command again" };
   const keyValues = currentKeyValues();
   const saved = saveGateResult(r, facts, keyValues);
@@ -146,7 +148,7 @@ async function gateWholePackage(flags: Readonly<Record<string, unknown>>, ctx: C
   if (flags.trace !== undefined) throw new CliStop(2, "--trace needs --unit: a recording holds one function", true);
   const portDir = flags["port-dir"] as string;
   const started = Date.now();
-  const print = (r: PackageGateResult): number => printGate(flags, ctx, pair, r, started);
+  const print = (r: PackageGateResult): number => printGate(flags, ctx, pair, repoRoot, r, started);
   const open = (unit: UnitRef): Sandbox => {
     const sandbox = openRunSandbox(ctx, repoRoot, { approved: flags.approve === true, allowedHosts: [], engine: "toolkit-cli" });
     sandbox.audit.append("toolkit-cli", "run_start", { command: GATE_COMMAND, pair: pair.pair, unit: `${unit.file}#${unit.symbol}` });

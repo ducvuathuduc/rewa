@@ -13,7 +13,7 @@ import { CliStop } from "../toolkit-cli/shared.js";
 import { closest } from "../toolkit-cli/suggest.js";
 import { count, few } from "./answer.js";
 import { type Choice, choicesIn, choicesOfHelp, isHelp } from "./options.js";
-import { type CheckKind, checkFiles, partChecks } from "./parts.js";
+import { type CheckKind, type PartCheck, checkFiles, partChecks } from "./parts.js";
 import { type Route, matcher, plainPath, routesIn, routesOfOpenApi } from "./routes.js";
 import { type Rewrite, SKIPPED, TAKEN, locked, meansUnit, readJson, readSkipped, steady, writeJson } from "./state.js";
 
@@ -61,13 +61,34 @@ export function offersOf(r: Rewrite): Offered[] {
     const check = kind!;
     // A folder of its own inside another one has its own program.
     const mine = (path: string): boolean => (dirs(check).find((d) => d === "" || path.startsWith(`${d}/`)) ?? part.dir) === part.dir;
-    const own = new Map([...sources].filter(([f]) => mine(f)));
+    const others = check === "app" ? ofOtherPrograms(r, group) : new Set<string>();
+    const own = new Map([...sources].filter(([f]) => mine(f) && !others.has(f)));
     const configs = [...group.filter((c) => c.exists).map((c) => c.file!), ...free.filter((f) => f.kind === check).map((f) => f.file)].map((f) => join(r.root, f));
     const servers = files.filter((f) => f.kind === "http").map((f) => join(r.root, f.file));
     const found = check === "http" ? routes(r, own, part.dir, configs) : choices(r, own, group.map((c) => c.part.name), configs, servers);
     const offers = found.offers.map((o) => ((why) => (why === undefined ? o : { ...o, skipped: why }))(taken.find((s) => names(o, s.name))?.why));
     return { check, parts: group.map((c) => `${c.part.name} (${c.part.kind})`), inputs: found.inputs, offers };
   });
+}
+
+/** The file in which the program of a part begins. An older plan names it in its reason only. */
+const beginOf = ({ part }: PartCheck): string | undefined => part.file ?? /^(\S+) has a main function$/.exec(part.why)?.[1];
+
+/** The files that only programs without a file for their check use: no case of another program can reach an option there. */
+function ofOtherPrograms(r: Rewrite, group: readonly PartCheck[]): Set<string> {
+  const byId = new Map(r.plan.packages.map((p) => [p.id, p]));
+  const filesOf = (checks: readonly PartCheck[]): Set<string> => {
+    const begins = new Set(checks.map(beginOf));
+    const seen = new Set(r.plan.packages.filter((p) => p.files.some((f) => begins.has(f.path))));
+    for (const p of seen) for (const u of p.uses) seen.add(byId.get(u)!);
+    return new Set([...seen].flatMap((p) => p.files.map((f) => f.path)));
+  };
+  const [there, missing] = [group.filter((c) => c.exists), group.filter((c) => !c.exists)];
+  if (there.length === 0 || missing.length === 0) return new Set();
+  const [used, begins] = [filesOf(there), new Set(there.map(beginOf))];
+  // Where the other programs begin is not known in every plan. Then only the first file of each missing one is left out for sure.
+  const only = begins.has(undefined) ? [] : [...filesOf(missing)].filter((f) => !used.has(f));
+  return new Set([...only, ...missing.flatMap((c) => beginOf(c) ?? [])].filter((f) => !begins.has(f)));
 }
 
 const below = (r: Rewrite, path: string): string => relative(r.root, path).replaceAll("\\", "/");
@@ -220,8 +241,10 @@ export function libraryOf(r: Rewrite): { why: string; skipped?: string } | undef
   return part === undefined ? undefined : { why: part.why, ...(skipped === undefined ? {} : { skipped }) };
 }
 
-/** Takes an offer out of the comparison and keeps the reason. */
-export async function skipOffer(r: Rewrite, name: string, why: string): Promise<Offer[]> {
+/** Takes an offer out of the comparison and keeps the reason. `said`: its name, or the file that declares it. */
+export async function skipOffer(r: Rewrite, said: string, why: string): Promise<Offer[]> {
+  const path = said.trim().replaceAll("\\", "/").replace(/^\.\//, "");
+  const name = r.plan.packages.some((p) => p.files.some((f) => f.path === path)) ? path : said;
   const library = /^(?:the )?library$/i.test(name.trim()) ? libraryOf(r) : undefined;
   if (library !== undefined) {
     await locked(r.dir, () => writeJson(skippedFile(r), [...readSkipped(r).filter((s) => s.name !== LIBRARY), { name: LIBRARY, why }]));
@@ -229,13 +252,12 @@ export async function skipOffer(r: Rewrite, name: string, why: string): Promise<
   }
   // A function that the new program does not need, because a library of the new language does its work.
   const units = r.plan.packages.flatMap((p) => p.units ?? []).filter((u) => meansUnit(u, name));
-  const before = r.plan.packages.flatMap((p) => p.uncalled ?? []).filter((u) => u.reason.startsWith(TAKEN) && u.name === name);
-  if (units.length + before.length > 0) {
-    await locked(r.dir, () => writeJson(skippedFile(r), [...readSkipped(r).filter((s) => s.name !== name), { name, why }]));
-    return [...units.map((u): Offer => ({ kind: "function", name: u.name ?? u.symbol, at: u.file, reached: false, skipped: why })), ...before.map((u): Offer => ({ kind: "function", name: u.name, at: "", reached: false, skipped: why }))];
-  }
+  const earlier = readSkipped(r).find((s) => s.name === name);
+  const before = r.plan.packages.flatMap((p) => p.uncalled ?? []).filter((u) => u.reason.startsWith(TAKEN) && (u.name === name || u.reason === `${TAKEN}${earlier?.why}`));
+  const functions = [...units.map((u): Offer => ({ kind: "function", name: u.name ?? u.symbol, at: u.file, reached: false, skipped: why })), ...before.map((u): Offer => ({ kind: "function", name: u.name, at: "", reached: false, skipped: why }))];
   const known = offersOf(r).flatMap((o) => o.offers);
-  const meant = known.filter((o) => names(o, name));
+  // A file may declare functions and options, and a command may have the name of its function.
+  const meant = [...functions, ...known.filter((o) => names(o, name))];
   if (meant.length === 0) {
     const near = closest(name, known.flatMap((o) => (o.kind === "route" ? [o.name] : o.name.split(", "))));
     throw new CliStop(2, `the original has no route, command, option or compared function ${JSON.stringify(name)}.${near === undefined ? known.length === 0 ? "" : ` REWA knows ${few(known.map((o) => o.name), 12)}.` : ` Did you mean ${near}?`}`);

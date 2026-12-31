@@ -68,10 +68,12 @@ interface Line { at: number; option?: string[]; command?: string[] }
 /** What the source files declare. `own`: names of the programs themselves, which are no commands of theirs. */
 export function choicesIn(files: ReadonlyMap<string, string>, own: ReadonlySet<string>): Choice[] {
   const out: Choice[] = [];
+  // A module may add options to a parser that another one makes.
+  const parses = [...files].some(([file, body]) => familyOf(file) === "python" && /\bargparse\b/.test(body));
   for (const [file, body] of files) {
     const family = familyOf(file);
     const code = withoutComments(body, family ?? (/\.(?:sh|pl|pm|ex|exs|ps1)$/.test(file) ? "ruby" : "java"));
-    const found = [...declared(code, family), ...compared(code, family)];
+    const found = [...declared(code, family, parses), ...compared(code, family)];
     for (const { at, option, command } of found) {
       const line = `${file}:${code.slice(0, at).split("\n").length}`;
       if (option !== undefined && option.length > 0) out.push({ kind: "option", names: unique(option), at: line });
@@ -84,8 +86,8 @@ export function choicesIn(files: ReadonlyMap<string, string>, own: ReadonlySet<s
 
 const dashed = (name: string): string => (name.startsWith("-") ? name : name.length === 1 ? `-${name}` : `--${name}`);
 
-/** Declarations of the libraries that read a command line. */
-function declared(code: string, family: ReturnType<typeof familyOf>): Line[] {
+/** Declarations of the libraries that read a command line. `parses`: some file of the program uses argparse. */
+function declared(code: string, family: ReturnType<typeof familyOf>, parses: boolean): Line[] {
   const out: Line[] = [];
   const inside = (m: RegExpExecArray): string => ((open) => code.slice(open + 1, closing(code, open)))(m.index + m[0].length - 1);
   const flat = (words: string): string => words.split(/\s*[,)]/)[0]!;
@@ -112,7 +114,8 @@ function declared(code: string, family: ReturnType<typeof familyOf>): Line[] {
       }
     }
   } else if (family === "python") {
-    if (/\bargparse\b/.test(code)) calls(/\.add_argument\s*\(/g, /\.add_parser\s*\(/g);
+    // A browser that Selenium starts takes its options by a call with the same name.
+    if (/\bargparse\b/.test(code) || (parses && !/\b(?:selenium|webdriver)\b/i.test(code))) calls(/\.add_argument\s*\(/g, /\.add_parser\s*\(/g);
     if (/\boptparse\b/.test(code)) calls(/\.add_option\s*\(/g);
     if (/\b(?:click|typer)\b/.test(code)) {
       calls(/@?\b(?:click|typer)\.(?:option|Option)\s*\(/g);

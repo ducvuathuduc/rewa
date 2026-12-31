@@ -93,12 +93,18 @@ export interface PlanOptions {
 export function planRewrite(project: Project, o: PlanOptions): RewritePlan {
   const { keep = [] } = o;
   const stays: RewritePlan["stays"] = [];
-  const apps = project.parts.filter((p) => (p.kind === "web" || p.kind === "desktop" || p.kind === "mobile") && !project.parts.some((q) => q !== p && q.dir === p.dir && q.kind === "service"));
+  const windows = project.parts.filter((p) => p.kind === "web" || p.kind === "desktop" || p.kind === "mobile");
+  const apps = windows.filter((p) => !project.parts.some((q) => q !== p && q.dir === p.dir && q.kind === "service"));
   const keepsPages = o.pages !== true && !PAGES.has(o.to);
+  const draws = (f: SourceFile): boolean => /\.(?:tsx|jsx|vue|svelte|astro)$/.test(f.path);
+  const scripts = scriptsOfPages(project.files, project.files.filter((f) => (draws(f) || f.page === true) && windows.some((a) => a.dir === "" || within(a.dir, f.path))));
+  /** Folders with nothing but pages and their scripts: whoever names one means the scripts. */
+  const asked = (o.only ?? []).filter((dir) => project.files.every((f) => !within(dir, f.path) || draws(f) || scripts.has(f.path)));
   const kept = (f: SourceFile): string | undefined => {
     if (f.language === o.to) return `already ${o.to}`;
     if (!keepsPages) return undefined;
-    if (/\.(?:tsx|jsx|vue|svelte|astro)$/.test(f.path)) return "draws pages in the browser";
+    if (draws(f)) return "draws pages in the browser";
+    if (scripts.has(f.path) && !asked.some((dir) => within(dir, f.path))) return "only the pages load these scripts";
     const app = apps.find((a) => a.dir === "" || f.path.startsWith(`${a.dir}/`));
     // A project folder of its own holds the pages; one below another server project may not.
     return app !== undefined && app.dir !== "" ? `part of the ${app.kind} app ${app.name}` : undefined;
@@ -174,6 +180,19 @@ function partsOf(only: string, parts: readonly Part[], files: readonly SourceFil
   if (own.length > 0 || !files.some((f) => f.starts)) return own;
   const above = parts.filter((p) => (p.kind === "command" || p.kind === "service") && (p.dir === "" || only.startsWith(`${p.dir}/`)));
   return above.filter((p) => !above.some((q) => q.dir.length > p.dir.length));
+}
+
+/** The scripts that pages load and nothing else in the project does: without the pages nobody needs them. */
+function scriptsOfPages(files: readonly SourceFile[], pages: readonly SourceFile[]): Set<string> {
+  const byPath = new Map(files.map((f) => [f.path, f]));
+  const loadedBy = (begins: readonly SourceFile[]): Set<string> => {
+    const seen = new Set(begins.map((f) => f.path));
+    for (const path of seen) for (const u of byPath.get(path)!.uses) if (byPath.has(u)) seen.add(u);
+    return seen;
+  };
+  const byPages = loadedBy(pages);
+  const byOthers = loadedBy(files.filter((f) => !byPages.has(f.path)));
+  return new Set([...byPages].filter((p) => !byOthers.has(p)));
 }
 
 /** Programs in these languages find their parts by annotations: the file they begin in comes after the ones below it that no code names. */

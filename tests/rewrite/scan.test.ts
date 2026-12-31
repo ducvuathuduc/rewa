@@ -16,6 +16,21 @@ afterEach(() => made.splice(0).forEach((root) => rmSync(root, { recursive: true,
 const links = async (files: Record<string, string>): Promise<Record<string, string>> =>
   Object.fromEntries((await scan(files)).files.map((f) => [f.path, [f.uses.join(" "), f.packages.join(" ")].join(" / ").replace(/ \/ $/, "")]));
 
+describe("a program of Python", () => {
+  const commands = async (files: Record<string, string>): Promise<string[]> => (await scan(files)).parts.filter((p) => p.kind === "command").map((p) => `${p.name} ${p.file}${p.calls === undefined ? "" : `:${p.calls}`}`);
+  const MAIN = 'def main(): pass\nif __name__ == "__main__":\n    main()\n';
+
+  it("is one command, whichever file it is started with", async () => {
+    // pyfiglet: a script of setup.py, __main__.py and __init__.py.
+    const files = { "fig/__init__.py": MAIN, "fig/__main__.py": "from . import main\nmain()\n", "fig/test.py": MAIN };
+    expect(await commands({ ...files, "setup.py": "from setuptools import setup\nsetup(\n    name='fig',\n    entry_points={\n        'console_scripts': [\n            'fig = fig:main',\n        ],\n    }\n)\n" })).toEqual(["fig fig/__main__.py", "test fig/test.py"]);
+    expect(await commands(files)).toEqual(["fig fig/__main__.py", "test fig/test.py"]);
+    expect(await commands({ "shop/__init__.py": MAIN })).toEqual(["shop shop/__init__.py"]);
+    // Another name is another command.
+    expect(await commands({ ...files, "setup.cfg": "[options.entry_points]\nconsole_scripts =\n    draw = fig:main\n    font = fig.test:main\n" })).toEqual(["draw fig/__init__.py:main", "font fig/test.py:main", "fig fig/__main__.py"]);
+  });
+});
+
 describe("what is only there for some", () => {
   it("knows a library that the code goes on without", async () => {
     const p = await scan({
@@ -24,6 +39,12 @@ describe("what is only there for some", () => {
     });
     expect(p.files.map((f) => [f.path, f.packages, f.optional])).toEqual([["a.py", ["both", "fast", "needed", "wcwidth", "work"], ["fast", "wcwidth"]], ["b.js", ["always", "chalk", "deep"], ["chalk", "deep"]]]);
   });
+
+  it("reads a long try in a file with Windows line ends at once", async () => {
+    const body = Array.from({ length: 60 }, (_, i) => (i % 5 === 0 ? "" : `    step(${i})`));
+    const p = await scan({ "a.py": ["try:", ...body, "except ValueError:", "    pass", "try:", "    import fast", "", "except ImportError:", "    fast = None", ""].join("\r\n") });
+    expect(p.files.map((f) => [f.packages, f.optional])).toEqual([[["fast"], ["fast"]]]);
+  }, 10_000);
 
   it("leaves out a file that only the settings of a test tool name", async () => {
     const files = { "package.json": JSON.stringify({ name: "x", main: "index.js", tap: { "coverage-map": "map.js" }, jest: { setupFiles: ["<rootDir>/setup.js"], roots: ["used.js"] } }), "index.js": 'module.exports = require("./used");\n', "map.js": "module.exports = (f) => f;\n", "setup.js": "1;\n", "used.js": "module.exports = 1;\n" };

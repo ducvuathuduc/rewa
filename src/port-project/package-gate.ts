@@ -11,7 +11,7 @@ import { analyze, hasEntry, snapshot } from "./analyze.js";
 import { runPort } from "./run.js";
 import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/types.js";
 import { TIMEOUT_KIND } from "../engine/child-runner.js";
-import { utf8Observation } from "../engine/differ.js";
+import { NO_PARAMETER, NO_VALUE, utf8Observation } from "../engine/differ.js";
 import { type EngineRunResult, runEngine } from "../engine/engine-run.js";
 import type { Canonical } from "../engine/canonical.js";
 import type { RunConfig } from "../engine/run-config.js";
@@ -124,6 +124,8 @@ export interface PackageGateResult {
   reason?: string;
   /** Folder with the recorded cases and logs of a Go package run. */
   evidence?: string;
+  /** The program that ran the original, when it is another one than the usual command. */
+  ranWith?: string;
   /** What the cases did not reach although every compared call matches: said, but not a failure. */
   notes?: string[];
 }
@@ -151,7 +153,7 @@ const slowForLongNote = (found: readonly { name: string; report: ParityReport }[
 };
 /** Nobody declared what a function takes, and the port cannot take all of what REWA found out. */
 const otherTypesNote = (pair: AdapterPair, found: readonly { name: string; report: ParityReport }[]): string[] => found.flatMap(({ name, report: { otherTypes, counts, calls } }) =>
-  otherTypes === undefined || otherTypes.calls > counts.replayed ? [] : [`${name}: the port cannot take ${otherTypes.calls} of ${otherTypes.calls + counts.replayed} inputs, for example ${callText(name.replace(/^.*[/#]/, ""), otherTypes.args, pair.sourceLang.endsWith("script"), calls)}. Nothing declares what the function takes, so they do not count`]);
+  otherTypes === undefined || otherTypes.calls > counts.replayed ? [] : [`${name}: the port cannot take ${otherTypes.calls} of ${otherTypes.calls + counts.replayed} inputs, for example ${callText(name.replace(/^.*[/#]/, ""), otherTypes.args, pair.sourceLang.endsWith("script"), calls)}. ${otherTypes.reason.includes(NO_VALUE) ? `They do not count: ${otherTypes.reason}` : "Nothing declares what the function takes, so they do not count"}`]);
 /** Functions that count up to their argument, for example: most inputs would keep the original itself busy for minutes. */
 const mostTooSlowNote = (found: readonly { name: string; report: ParityReport }[]): string[] => found.flatMap(({ name, report: { unanswered: u } }) =>
   u === undefined || u.inputs * 2 <= u.of ? [] : [`${name}: ${u.inputs} of ${u.of} inputs are left out, because the original itself took too long for them or ran out of stack or memory. Add calls that it answers quickly to its tests`]);
@@ -564,6 +566,15 @@ export interface UnitRun {
   build?: string;
 }
 
+const lacksParameter = (reason: string): boolean => reason.startsWith(NO_PARAMETER);
+
+/** What to do when the port could not be given most inputs. */
+function helps(reason: string): string {
+  const program = "ompare a small program that calls it, once in each language: rewa app replay --help";
+  if (reason.includes(NO_VALUE)) return `C${program}`;
+  return lacksParameter(reason) ? `Give the port this parameter, or c${program}` : "Declare the types of the original in a file beside it";
+}
+
 function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): GateRow | NotChecked {
   if (run.status === "error") return { api, reason: run.message.replace(`${run.unit}: `, "") };
   const rep = run.report;
@@ -572,14 +583,18 @@ function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): Ga
   const cases = rep.counts.replayed + rep.divergences.filter((d) => d.kind === "unrepresentable").length;
   const files = { report, ...(run.tracePath === undefined ? {} : { trace: run.tracePath }) };
   if (run.verdict === "parity" && rep.oneAnswer === true) return { ...oneAnswer(api, cases), report };
+  if (rep.divergenceCount === 0 && rep.otherTypes !== undefined && lacksParameter(rep.otherTypes.reason) && run.failingCheck !== "build") {
+    // However many calls do without it: a port that cannot take what the original takes is not compared.
+    return { api, cases, reason: `${rep.otherTypes.reason}, so REWA cannot give it ${rep.otherTypes.calls} of ${rep.otherTypes.calls + cases} inputs. ${helps(rep.otherTypes.reason)}`, report };
+  }
   if (rep.divergenceCount === 0 && rep.otherTypes !== undefined && rep.otherTypes.calls > cases && run.failingCheck !== "build") {
-    return { api, cases, reason: `the port takes other types than REWA found out: it cannot be given ${rep.otherTypes.calls} of ${rep.otherTypes.calls + cases} inputs (${rep.otherTypes.reason}). Declare the types of the original in a file beside it`, report };
+    return { api, cases, reason: `the port takes other types than REWA found out: it cannot be given ${rep.otherTypes.calls} of ${rep.otherTypes.calls + cases} inputs (${rep.otherTypes.reason}). ${helps(rep.otherTypes.reason)}`, report };
   }
   if (run.verdict === "parity") return { api, verdict: "parity", cases, ...files, ...(run.files.patch === undefined ? {} : { patch: run.files.patch.patchPath }) };
   if (run.verdict !== "failed" || run.failingCheck === "no cases") {
     const threw = rep.reason.startsWith("every recorded Case threw");
     const none = rep.reason.endsWith("no recordable cases");
-    return { api, reason: threw ? allFailed(name, rep.skippedRealInputs) : none ? `no call of the original gave an answer that REWA can compare. It may return a function or an object of a library, or take too long${rep.unrecordable[0] === undefined ? "" : `: ${rep.unrecordable[0].reason}`}` : rep.reason, cases, ...(threw ? { allFailed: true as const } : {}), report };
+    return { api, reason: threw ? allFailed(name, rep.skippedRealInputs) : none ? `no call of the original gave an answer that REWA can compare. It may return a function or an object of a library, or take too long${rep.unrecordable[0] === undefined ? "" : `: ${rep.unrecordable[0].reason}`}` : rep.reason.replace(/^no Case can be replayed: /, ""), cases, ...(threw ? { allFailed: true as const } : {}), report };
   }
   return {
     api,
@@ -611,7 +626,7 @@ export function watchBuild(target: TargetAdapter, tracker: GateTracker, failed: 
     tracker.building();
     const r = await build(...args);
     failed(r.exitCode === 0 ? undefined : r.output);
-    tracker.built(r.exitCode === 0, Date.now() - started);
+    tracker.built(r.exitCode === 0 || r.lacksOnly === true, Date.now() - started);
     return r;
   };
   return target;

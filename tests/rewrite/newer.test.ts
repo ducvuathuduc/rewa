@@ -41,9 +41,10 @@ describe("a plan of an older version of REWA", () => {
     expect(b.text).not.toContain("that the plan lacks");
     at.write("typescript/src/up.ts", written.replace("n - 2", "n - 1"));
     expect((await at.rewa("check", { package: "up", approve: true })).text).toContain("2 of 2 functions match");
-    // There is nothing more to add, so the rewrite is open already, as before.
+    // There is nothing more to add, and that is no mistake.
     const c = await at.rewa("start", { to: "typescript" });
-    expect([c.exitCode, c.text]).toEqual([2, expect.stringContaining("a rewrite in TypeScript is open here already")]);
+    expect([c.exitCode, c.text]).toEqual([0, expect.stringMatching(/^The plan lacks no function that REWA finds now\. The rewrite in TypeScript is open, 1 of 1 package done\. To plan it anew, add --again: the files written so far stay\.\n\nNext: rewa rewrite status\n$/)]);
+    expect(c.json).toMatchObject({ addedFunctions: [], next: "rewa rewrite status" });
   });
 
   it("does not offer again what a person took out", async () => {
@@ -54,6 +55,6 @@ describe("a plan of an older version of REWA", () => {
     other.write("typescript/src/up.ts", "export const up = (n: number): number => n + 1;\n");
     const a = await other.rewa("check", { package: "up", approve: true });
     expect([a.exitCode, a.text]).toEqual([0, expect.not.stringContaining("that the plan lacks")]);
-    expect((await other.rewa("start", { to: "typescript" })).exitCode).toBe(2);
+    expect((await other.rewa("start", { to: "typescript" })).text).toContain("The plan lacks no function");
   });
 });

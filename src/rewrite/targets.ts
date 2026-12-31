@@ -4,17 +4,15 @@
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { devNull, homedir, tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { KIT_ENV_VARS, findTool, inCase } from "../adapters/lang/kit.js";
 import type { AdapterPair, BuildResult } from "../adapters/types.js";
 import { currentKeyValues } from "../config.js";
 import { childEnv, runChild } from "../engine/child-runner.js";
-import { type DoctorTask, doctorReport, doctorText } from "../setup/doctor.js";
-import { languageName } from "../toolkit-cli/languages.js";
-import { CliStop } from "../toolkit-cli/shared.js";
-import { paint } from "../ui.js";
+import type { DoctorTask } from "../setup/doctor.js";
 import { slug } from "./plan.js";
+import { RUST_DOCTOR, chooseCompiler } from "./toolchain.js";
 
 export interface NewProject {
   /** What the original is called. */
@@ -107,7 +105,7 @@ export const TARGETS: Readonly<Record<string, Target>> = {
     program: /^src\/(?:main\.rs$|bin\/)/,
     starts: ({ out, name, main }) => ({ build: ["cargo", "build", "--release", "--manifest-path", `${out}/Cargo.toml`], run: [`${out}/target/release/${main === "src/main.rs" ? name : posix.basename(main, ".rs")}${EXE}`] }),
     empty: "todo!()",
-    doctor: "review-rust",
+    doctor: RUST_DOCTOR,
     rules: [
       "REWA writes the `pub mod x;` lines in lib.rs and mod.rs. Never write such a line. Reach other files as `crate::folder::file::name`, and from src/main.rs and src/bin as `CRATE::folder::file::name`.",
       "A crate you need goes under [dependencies] in Cargo.toml. Leave the lines of others in place.",
@@ -223,16 +221,7 @@ const BUILD_LIMIT_MS = 600_000;
  * Before the first build of a command: chooses a toolchain that builds here, as the gate does. Every build after that
  * uses it, also the one of the finished program. Without any, no error of a build says something about the port. `again`: the command that needs it.
  */
-export async function chooseToolchain(pair: AdapterPair, again: string): Promise<void> {
-  const compiler = pair.toolchains.find((t) => t.adapter === "target")!;
-  const problem = await compiler.probe?.();
-  if (problem === undefined) return;
-  const { doctor } = TARGETS[pair.targetLang]!;
-  const report = doctor === undefined ? undefined : await doctorReport({ task: doctor, home: homedir(), env: process.env, platform: process.platform });
-  const lacking = report?.checks.filter((c) => !c.ok) ?? [];
-  const said = lacking.length === 0 ? `${problem}. ${compiler.installHint}` : doctorText({ ...report!, checks: lacking }, paint).trimEnd();
-  throw new CliStop(3, `nothing was built, because this computer cannot build ${languageName(pair.targetLang)} programs now. The port is not the reason:\n${said.replace(/^/gm, "    ")}\nThen run ${again} again.`);
-}
+export const chooseToolchain = (pair: AdapterPair, again: string): Promise<void> => chooseCompiler(pair.toolchains.find((t) => t.adapter === "target")!, pair.targetLang, TARGETS[pair.targetLang]!.doctor, again);
 
 /** Compiles the port in `dir` and calls nothing. `own`: the files of the package that is checked. */
 export async function plainBuild(pair: AdapterPair, dir: string, own: readonly string[]): Promise<BuildResult> {

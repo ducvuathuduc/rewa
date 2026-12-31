@@ -246,6 +246,18 @@ describe("the command line", () => {
     expect([no.code, no.err, JSON.parse(no.out)]).toEqual([3, "", { error: expect.stringContaining("cart uses round") }]);
   });
 
+  it("takes a note about an option, whose text begins with its dashes", async () => {
+    const at = await opened("shop");
+    const known = await rewa(at.root, "note", "--known", "--self-test: the port prints nothing", "--why", "--quiet is the default there");
+    expect(known).toMatchObject({ code: 0, out: expect.stringContaining("Noted as a known difference: --self-test: the port prints nothing. The final check names it with your reason: --quiet is the default there") });
+    expect(await rewa(at.root, "note", "--color stays an option of its own")).toMatchObject({ code: 0, err: "" });
+    expect(at.read(`${HOME}/notes.md`)).toContain("--color stays an option of its own");
+    // One word is the name of an option, unless it is a flag of this command.
+    expect((await rewa(at.root, "note", "--skip", "--colour", "--why", "x")).err).toContain('no route, command, option or compared function "--colour"');
+    expect((await rewa(at.root, "note", "--known", "--why", "x")).err).toContain("missing value for --known");
+    expect((await rewa(at.root, "note", "--nothing")).err).toContain("unknown flag --nothing");
+  });
+
   it("works from a folder of the project, and from anywhere with --repo", async () => {
     const at = await opened("shop");
     expect((await rewa(join(at.root, "cart"), "next")).out).toContain("  rewa rewrite brief round ");

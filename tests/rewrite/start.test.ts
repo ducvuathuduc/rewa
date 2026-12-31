@@ -164,7 +164,7 @@ describe("start", () => {
 
   it.runIf(pythonAvailable())("asks Python which of its libraries are there", async () => {
     const at = place({ "shop/__init__.py": "", "shop/price.py": "import decimal\nimport no_such_library\nfrom shop.tax import tax\n", "shop/tax.py": "def tax(x: float) -> float:\n    return x * 0.2\n" });
-    expect((await at.rewa("start", { to: "go" }, QUICK)).text).toContain("Not installed: no_such_library. REWA runs the original to compare it, so install its libraries before the first brief: `python -m pip install <name>`");
+    expect((await at.rewa("start", { to: "go" }, QUICK)).text).toContain("Not installed: no_such_library. REWA runs the original to compare it, so install its libraries before the first brief: `python -m pip install no_such_library`");
   });
 
   it("recommends a small part with tests that needs no other one, when the project is large", async () => {
@@ -267,7 +267,8 @@ describe("a project that is rewritten folder by folder", () => {
     await add(at, "core");
     const no = async (args: Json): Promise<string> => ((a) => (expect(a.exitCode).toBe(2), a.text))(await at.rewa("start", args as { to: string }, QUICK));
     expect(await no({ to: "go", only: "core" })).toContain("core is part of this rewrite already");
-    expect(await no({ to: "go" })).toMatch(/a rewrite in Go is open here already, 0 of 1 package done\..* It has one folder so far: core\. To add another one: rewa rewrite start --to go --only <folder>\./);
+    const same = await at.rewa("start", { to: "go" }, QUICK);
+    expect([same.exitCode, same.text]).toEqual([0, expect.stringMatching(/The rewrite in Go is open, 0 of 1 package done\. It has one folder so far: core\. To add another one: rewa rewrite start --to go --only <folder>\./)]);
     expect(await no({ to: "rust", only: "api" })).toContain("a rewrite in Go is open here already");
     expect(await no({ to: "go", only: "api", out: "other" })).toContain("a rewrite in Go is open here already");
     expect(await no({ to: "go", only: "../x" })).toContain("--only has to be a folder of the project: ../x");

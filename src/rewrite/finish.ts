@@ -17,13 +17,14 @@ import { languageName } from "../toolkit-cli/languages.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { paint } from "../ui.js";
 import { type Answer, briefCommand, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
-import { type Found, buildStage, failedBuild, filesNamed, judge, notCompared, pairOf, readableOutput, settle } from "./check.js";
+import { type Found, buildStage, callsReached, failedBuild, filesNamed, judge, notCompared, pairOf, readableOutput, settle } from "./check.js";
 import { apiNames, compareFunctions, unwritten } from "./compare.js";
 import { LIBRARY, type Offer, type Offered, isOpen, libraryOf, offersOf, openShare, share } from "./offers.js";
 import { type CheckKind, checkFiles, howToWrite, partChecks } from "./parts.js";
 import { type Stage, type Staged, dropEmptyLists, goodFiles, leaveStage, linked, ownership, planned, portFiles, settings, takeStage, writeModuleLists } from "./port.js";
 import { type ProgramNotes, aboutApp, aboutHttp } from "./program-notes.js";
 import { standings } from "./progress.js";
+import { INTERNAL } from "./reach.js";
 import { type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, readKnown, readState, replaceFile, writeJson } from "./state.js";
 import { chooseToolchain, plainBuild } from "./targets.js";
 import { type Result, readResults, resultKeys, writeResults } from "./unchanged.js";
@@ -65,7 +66,11 @@ interface PartResult extends ProgramResult, Partial<ProgramNotes> {
   missing?: true;
   /** One line for each place that differs. */
   differs?: string[];
+  /** Its port did not build, so no recorded case or request ran. */
+  notBuilt?: true;
 }
+/** Whether recorded cases or requests ran in both programs. */
+const ran = (x: PartResult): boolean => x.decision !== "incomplete" && x.notBuilt !== true;
 
 /** One line for each place where a finished program differs, or what its compiler says. */
 function differing(x: ProgramReport): string[] {
@@ -212,7 +217,7 @@ async function compareAll(ctx: CommandContext, r: Rewrite, state: State, stage: 
       const part: PackageGateResult = { ...gate, units: gate.units.filter((u) => mine.has(u.api)), notChecked: gate.notChecked.filter((n) => mine.has(n.api)), ...(gate.build === undefined ? {} : { build: gate.build }) };
       out.set(p, judge(r, p, state, part, declared.get(p)!, unwritten(r, p, stage.port, ownFiles(p)), p.units === undefined ? unread.get(language) : undefined, gate.build === undefined || mine.size === 0));
       // A function that gave no answer this time may give one the next time.
-      if (out.get(p)!.unchecked.length > (p.uncalled?.length ?? 0) + declared.get(p)!.filter((d) => d.error !== undefined).length) partly.add(p);
+      if (out.get(p)!.unchecked.filter(isGap).length > (p.uncalled?.length ?? 0) + declared.get(p)!.filter((d) => d.error !== undefined).length) partly.add(p);
     }
   }
   return out;
@@ -246,7 +251,7 @@ async function checkParts(ctx: CommandContext, r: Rewrite, line: ProgressLine): 
       const { decision, reason, reportFile } = result;
       const differs = differing(result);
       const { extra, notes = [] } = ABOUT[kind]?.(result) ?? {};
-      out.push({ ...base, decision, ...(reason === undefined ? {} : { reason }), ...(reportFile === undefined ? {} : { reportFile }), ...(differs.length === 0 ? {} : { differs }), ...(extra === undefined ? {} : { extra }), ...(notes.length === 0 ? {} : { notes }) });
+      out.push({ ...base, decision, ...(reason === undefined ? {} : { reason }), ...(reportFile === undefined ? {} : { reportFile }), ...(differs.length === 0 ? {} : { differs }), ...(result.build?.ok === false ? { notBuilt: true as const } : {}), ...(extra === undefined ? {} : { extra }), ...(notes.length === 0 ? {} : { notes }) });
     } catch (error) {
       // A wrong file, or a program that does not start: the functions are compared nevertheless.
       out.push({ ...base, decision: "incomplete", reason: (error as Error).message.split("\n")[0]! });
@@ -281,6 +286,8 @@ interface Sum {
   blocked: PlannedPackage[];
   open: PlannedPackage[];
   onlyBuilt: PlannedPackage[];
+  /** Packages without a compared function whose routes, commands or options the finished program used. */
+  byProgram: PlannedPackage[];
   functions: GateRow[];
   calls: number;
   unchecked: Uncalled[];
@@ -302,21 +309,33 @@ function sumUp(r: Rewrite, w: Whole): Sum {
   const done = rest.filter((p) => /^(?:passed|built)$/.test(status(p)));
   const open = rest.filter((p) => !done.includes(p));
   const found = [...w.results.values()];
-  // One that the port does not have was never called.
-  const functions = found.flatMap((f) => f.gate.units).filter((u) => u.cases > 0 && !/ port has no public function for /.test(u.examples?.[0]?.port ?? u.reason ?? ""));
+  const functions = found.flatMap((f) => f.gate.units).filter((u) => callsReached(u) > 0);
   const unchecked = found.flatMap((f) => f.unchecked);
   const failed = w.build !== undefined || differ.length > 0 || blocked.some((p) => w.state[p.id]!.differs.length > 0) || w.parts.some((x) => x.decision === "failed");
   const missing = w.offered.flatMap((o) => o.offers).filter(isOpen);
   const own = libraryOf(r);
   const library = own === undefined || own.skipped !== undefined || functions.length > 0 || w.parts.length === 0 || triedBy(w) ? undefined : own.why;
   // Only a check of the finished program covers what no call compared, and only what somebody recorded for it.
-  const covered = missing.length > 0 || library !== undefined ? false : w.parts.length > 0 ? w.parts.every((x) => x.decision === "passed") : functions.length > 0 && unchecked.length === 0 && w.unread.size === 0;
+  const covered = missing.length > 0 || library !== undefined ? false : w.parts.length > 0 ? w.parts.every((x) => x.decision === "passed") : functions.length > 0 && !unchecked.some(isGap) && w.unread.size === 0;
+  const [run, built] = [usedByProgram(r, w), done.filter((p) => status(p) === "built")];
   return {
     decision: failed ? "failed" : covered && blocked.length === 0 && open.length === 0 ? "passed" : "incomplete",
-    packages: code.length, done, differ, blocked, open, onlyBuilt: done.filter((p) => status(p) === "built"), functions, calls: functions.reduce((n, u) => n + u.cases, 0), unchecked, missing,
+    packages: code.length, done, differ, blocked, open, onlyBuilt: built.filter((p) => !run(p)), byProgram: built.filter(run), functions, calls: functions.reduce((n, u) => n + callsReached(u), 0), unchecked, missing,
     ...(library === undefined ? {} : { library }),
   };
 }
+
+/** Tells the packages that a compared program used for sure: it begins in them, or a recorded request or case reaches what they offer. */
+function usedByProgram(r: Rewrite, w: Whole): (p: PlannedPackage) => boolean {
+  const compared = new Set(w.parts.filter(ran).map((x) => x.name));
+  const parts = r.plan.parts.filter((p) => compared.has(`${p.name} (${p.kind})`));
+  const reached = new Set(w.offered.filter((o) => o.parts.some((n) => compared.has(n))).flatMap((o) => o.offers.filter((x) => x.reached).map((x) => x.at.replace(/:\d+$/, ""))));
+  const begins = (f: PlannedPackage["files"][number]): boolean => parts.some((p) => (p.file !== undefined ? p.file === f.path : r.plan.programs.includes(posix.relative(r.plan.out, f.to)) && (p.dir === "" || f.path.startsWith(`${p.dir}/`))));
+  return (p) => p.files.some((f) => reached.has(f.path) || begins(f));
+}
+
+/** Whether a function that no call compared leaves something open. One that only the original itself calls does not. */
+const isGap = (u: Uncalled): boolean => !u.reason.startsWith(INTERNAL);
 
 const failing = (f: Found): GateRow[] => f.gate.units.filter((u) => u.verdict !== "parity");
 
@@ -334,6 +353,15 @@ const examples = (f: Found): string[] =>
     const [e] = u.examples ?? [];
     return e === undefined ? `    ${u.api}: ${(u.build ?? u.reason ?? "fails").split("\n")[0]}` : `    ${e.call}   original ${e.original}, port ${e.port}`;
   });
+
+/** What is wrong with a package in detail. Packages that fail in one build have the same lines of the compiler: `shown` has the ones that are printed already. */
+function details(f: Found, shown: Set<string>): string[] {
+  const { build } = f.gate;
+  if (f.compiles || build === undefined) return examples(f);
+  if (shown.has(build)) return [];
+  shown.add(build);
+  return compilerLines(build).filter((l) => l.trim() !== "").slice(0, 8).map((l) => `    ${l}`);
+}
 
 /** A blocked package with what this check found in it, or else the last one of its own. */
 function blockedLines(p: PlannedPackage, w: Whole): string[] {
@@ -354,6 +382,8 @@ const TITLES = {
 
 /** The port compiles, and that is all: no function was called and no program was compared. */
 const nothingCompared = (w: Whole, s: Sum): boolean => s.decision === "incomplete" && s.done.length === s.packages && s.functions.length === 0 && w.parts.every((x) => x.decision === "incomplete" && x.reportFile === undefined);
+/** The port builds, but not together with the calls that REWA adds to compare its functions. */
+const noneCallable = (w: Whole, s: Sum): boolean => w.build === undefined && s.functions.length === 0 && s.differ.length > 0 && s.differ.every((p) => !w.results.get(p)!.compiles) && !w.parts.some((x) => x.decision === "failed");
 /** Every check passed, and only what nobody recorded keeps the port from being ready. */
 const onlyUnrecorded = (w: Whole, s: Sum): boolean => s.decision === "incomplete" && s.missing.length > 0 && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed");
 
@@ -389,14 +419,14 @@ function whatNext(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum): string {
   return "nothing is left to repair. Tell the user what was not compared, and try that by hand";
 }
 
-/** What the requests or cases of a part reach of everything the original has there. */
-function reach(o: Offered, most: number): string[] {
+/** What the requests or cases of a part reach of everything the original has there. `compared`: they ran in this check. */
+function reach(o: Offered, most: number, compared: boolean): string[] {
   const open = o.offers.filter(isOpen);
   const [by, never] = o.check === "http" ? ["requests", "asked"] : ["cases", "used"];
   const wide = Math.max(0, ...open.slice(0, most).map((x) => x.name.length));
   if (o.offers.length === 0) return o.check === "http" ? ["    REWA found no route in its source. Compare your requests with its documentation."] : [];
   return [
-    ...(open.length === 0 ? [`    Compared by the ${by}: ${share(o.offers, (x) => x.reached).join(", ")}`] : [`    ${openShare(o.offers)} were never ${never}:`, ...open.slice(0, most).map((x) => `      ${x.name.padEnd(wide)}   ${x.at}`), ...(open.length > most ? [`      and ${count(open.length - most, "more", "more")}, all in the full report`] : [])]),
+    ...(open.length === 0 ? [`    ${compared ? `Compared by the ${by}` : `Recorded in the ${by}, and not compared now`}: ${share(o.offers, (x) => x.reached).join(", ")}`] : [`    ${openShare(o.offers)} were never ${never}:`, ...open.slice(0, most).map((x) => `      ${x.name.padEnd(wide)}   ${x.at}`), ...(open.length > most ? [`      and ${count(open.length - most, "more", "more")}, all in the full report`] : [])]),
     ...o.offers.filter((x) => x.skipped !== undefined).map((x) => `    Taken out: ${x.name}: ${x.skipped}`),
   ];
 }
@@ -405,10 +435,12 @@ function reach(o: Offered, most: number): string[] {
 function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boolean): string[][] {
   const most = full ? Infinity : 8;
   const ids = (list: readonly PlannedPackage[]): string => few(list.map((p) => p.id), most);
+  const shown = new Set<string>();
   return [
     [
       `${s.done.length} of ${count(s.packages, "package")} done, ${count(s.functions.length, ...whatTheyAre(r.plan.packages))} compared in ${count(s.calls, "call")}, ${(w.ms / 1000).toFixed(1)} s.`,
       ...(w.unchanged.length === 0 ? [] : [`Taken over from an earlier check, because nothing they depend on has changed: ${few(w.unchanged, most)}. Compare them again: ${command(ctx, r.root, "check --all --fresh --approve")}`]),
+      ...(s.byProgram.length === 0 ? [] : [`Compared as part of the finished program, not function by function: ${ids(s.byProgram)}`]),
       ...(s.onlyBuilt.length === 0 ? [] : [`Only compiled, nothing in them was called: ${ids(s.onlyBuilt)}`]),
       ...(w.unused.length === 0 ? [] : [`Compared, but nothing in the port uses ${w.unused.length === 1 ? "it" : "them"}: ${few(w.unused, most)}. When the program does this work in another place, no call compared that code.`]),
       ...w.lacking.line,
@@ -416,7 +448,7 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
     w.build === undefined ? [] : compilerLines(w.build).map((l) => (l === "" ? "" : `    ${l}`)),
     s.differ.length === 0 ? [] : [
       "Differs:",
-      ...s.differ.slice(0, most).flatMap((p) => [`  ${p.id}: ${wrong(w.results.get(p)!)}`, ...(w.build === undefined ? examples(w.results.get(p)!) : [])]),
+      ...s.differ.slice(0, most).flatMap((p) => [`  ${p.id}: ${wrong(w.results.get(p)!)}`, ...(w.build === undefined ? details(w.results.get(p)!, shown) : [])]),
       ...(s.differ.length > most ? [`  and ${count(s.differ.length - most, "more package")}`] : []),
     ],
     [
@@ -428,7 +460,7 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
       `  ${x.name}: ${x.decision === "incomplete" ? x.reason : `${x.decision}${x.reason === undefined ? "" : `, ${x.reason}`}`}${x.reportFile === undefined ? "" : ` (${fromHere(ctx.cwd, x.reportFile)})`}`,
       ...[x.differs ?? [], x.notes ?? []].flatMap((all) => [...all.slice(0, most).map((l) => `    ${l}`), ...(all.length > most ? [`    and ${count(all.length - most, "more", "more")}`] : [])]),
       // Programs of one folder share what is read from its source.
-      ...w.offered.filter((o) => o.parts[0] === x.name).flatMap((o) => reach(o, full ? Infinity : 12)),
+      ...w.offered.filter((o) => o.parts[0] === x.name).flatMap((o) => reach(o, full ? Infinity : 12, ran(x))),
     ])],
     s.library === undefined ? [] : [`Other programs can call this project as a library (${s.library}), and none of its functions was compared.`],
     ((taken) => (taken === undefined || s.functions.length > 0 ? [] : [`Taken out: ${LIBRARY}: ${taken}`]))(libraryOf(r)?.skipped),
@@ -443,7 +475,7 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
   const next = whatNext(ctx, r, w, s);
   const said = TITLES[s.decision];
   const known = readKnown(r);
-  const title = nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : s.library !== undefined && s.decision === "incomplete" && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed") ? "INCOMPLETE   nothing differs, but no function of the library was compared" : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`, known.length) : "The whole port does not build, so nothing was compared";
+  const title = noneCallable(w, s) ? `FAILED   ${plan.name} in ${languageName(plan.to)} builds, but not together with the calls that compare its functions` : nothingCompared(w, s) ? `INCOMPLETE   ${plan.name} in ${languageName(plan.to)} compiles, but nothing of it was compared` : onlyUnrecorded(w, s) ? `INCOMPLETE   nothing differs, but ${openShare(w.offered.flatMap((o) => o.offers))} were never compared` : s.library !== undefined && s.decision === "incomplete" && s.open.length + s.blocked.length === 0 && w.parts.every((x) => x.decision === "passed") ? "INCOMPLETE   nothing differs, but no function of the library was compared" : w.build === undefined ? said.text(`${plan.name} in ${languageName(plan.to)}`, known.length) : "The whole port does not build, so nothing was compared";
   const keys = currentKeyValues();
   const json = {
     schema: "rewa.rewrite-report/1", name: plan.name, to: plan.to, decision: s.decision, ms: w.ms, functions: s.functions.length, calls: s.calls,
@@ -451,7 +483,7 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
       const { status, functions, cases, differs, unchecked, reason } = w.state[p.id]!;
       return { package: p.id, status, files: p.files.map((f) => f.to), functions, cases, differs, unchecked, ...(reason === undefined ? {} : { reason }) };
     }),
-    blocked: s.blocked.map((p) => p.id), open: s.open.map((p) => p.id), onlyCompiled: s.onlyBuilt.map((p) => p.id), unchanged: w.unchanged, unused: w.unused, ...(w.lacking.names.length === 0 ? {} : { lacking: w.lacking.names }), unread: [...w.unread].map(([language, why]) => ({ language, why })), parts: w.parts, offers: w.offered.flatMap((o) => o.offers.map((x) => ({ ...x, part: o.parts[0] }))), ...(s.library === undefined ? {} : { library: s.library }), ...(known.length === 0 ? {} : { knownDifferences: known }), next,
+    blocked: s.blocked.map((p) => p.id), open: s.open.map((p) => p.id), onlyCompiled: s.onlyBuilt.map((p) => p.id), byProgram: s.byProgram.map((p) => p.id), unchanged: w.unchanged, unused: w.unused, ...(w.lacking.names.length === 0 ? {} : { lacking: w.lacking.names }), unread: [...w.unread].map(([language, why]) => ({ language, why })), parts: w.parts, offers: w.offered.flatMap((o) => o.offers.map((x) => ({ ...x, part: o.parts[0] }))), ...(s.library === undefined ? {} : { library: s.library }), ...(known.length === 0 ? {} : { knownDifferences: known }), next,
   };
   replaceFile(join(r.dir, "report.md"), redact(markdown(title, findings(ctx, r, w, s, true), s, w), keys));
   writeJson(join(r.dir, "report.json"), redactValue(json, keys));
@@ -463,7 +495,7 @@ function report(ctx: CommandContext, r: Rewrite, w: Whole): Answer {
 function markdown(title: string, all: readonly string[][], s: Sum, w: Whole): string {
   // Two spaces keep a line of its own in Markdown.
   const text = paragraphs(...all).replace(/\u001b\[[\d;]*m/g, "").replace(/([^\n])\n(?=[^\n])/g, "$1  \n");
-  const functions = s.functions.map((u) => `- ${u.api}: ${u.verdict === "parity" ? "matches" : "differs"} in ${count(u.cases, "call")}`);
+  const functions = s.functions.map((u) => `- ${u.api}: ${u.verdict === "parity" ? "matches" : "differs"} in ${count(callsReached(u), "call")}`);
   const calls = s.differ.flatMap((p) => failing(w.results.get(p)!)).flatMap((u) => u.examples ?? []).map((e) => `- \`${e.call.replaceAll("`", "'")}\`: original ${e.original}, port ${e.port}`);
   const list = (name: string, rows: readonly string[]): string => (rows.length === 0 ? "" : `\n## ${name}\n\n${rows.join("\n")}\n`);
   return `# ${title.replace(/ {2,}/, ": ")}\n\n${text}${list("Functions", functions)}${list("Calls that differ", calls)}`;

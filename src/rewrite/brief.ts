@@ -17,6 +17,7 @@ import { LACKS, howToInstall } from "./libraries.js";
 import { linkLines, notYet } from "./links.js";
 import { planned, usable } from "./port.js";
 import { standingOf, worked } from "./progress.js";
+import { onlyInside } from "./reach.js";
 import { HOME, type PackageState, type PlannedPackage, type Rewrite, type State, changeState, packageOf, readNotes } from "./state.js";
 import { TARGETS } from "./targets.js";
 import { type Declared, declarations, findLater, howMany, readable } from "./units.js";
@@ -129,8 +130,10 @@ function written(ctx: CommandContext, r: Rewrite, p: PlannedPackage, state: Stat
       ...(p.usedBy.length === 0 ? [] : [`These use it: ${few(p.usedBy, 8)}`]),
     ],
   ];
+  const own = f.declared.filter((d) => onlyInside(r)(d.unit)).map((d) => d.name);
   const below = [
     unread(ctx, r, p, f, call.length),
+    own.length === 0 ? [] : [`Only the original itself calls ${few(own, 12)}. Leave ${own.length === 1 ? "it" : "them"} out when the port does not need ${own.length === 1 ? "it" : "them"}.`],
     p.packages.length === 0 ? [] : [`Outside libraries of the original: ${few(p.packages.map((n) => (p.optional?.includes(n) ? `${n} (optional: the original behaves differently without it)` : n)), 20)}. When you choose one for ${to}, tell the others: ${command(ctx, r.root, 'note "<what for what>"')}`, ...libraries.map((l) => `  - ${l}`)],
     notes.length === 0 ? [] : ["Decisions that hold for every package:", ...notes.slice(-40).map((n) => `  - ${n}`), ...(notes.length > 40 ? [`  and ${count(notes.length - 40, "older one")} in ${HOME}/notes.md`] : [])],
     ["Rules:", ...rules.map((x) => `  - ${x}`)],

@@ -51,7 +51,8 @@ const SPEC_EDGES: Partial<Record<CanonicalType["t"], Canonical[]>> = {
   str: ["", " ", "Vie\u0323\u0302t", "\u{1F600}", "\u05e9\u05dc\u05d5\u05dd", "a".repeat(10_000),
     "a", "abc", "ABC", "Hello, World", "a b", "a\nb", "a\u0000b", "\u00df",
     "0", "1", "-1", "+5", "-0", "1.5", ".5", "1.0", "1.2.3", "1e3", "0x10", "1_000", " 12 ", "\u00a012", "12px", "Infinity", "inf", "NaN", "true", "null",
-    "12\n", "a\n12", "\u0661\u0662", "\uff11\uff12", "\u00b2", "\ufeffab\u0085"].map((s) => str(s)),
+    "12\n", "a\n12", "\u0661\u0662", "\uff11\uff12", "\u00b2", "\ufeffab\u0085",
+    "कि", "स्त्री", "สรุป", "น้ำ", "e\u0301"].map((s) => str(s)),
   datetime: [
     datetime(String(Date.UTC(1970, 0, 1))),
     datetime(String(Date.UTC(2024, 1, 29))),

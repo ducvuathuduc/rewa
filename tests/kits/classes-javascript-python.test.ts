@@ -11,8 +11,8 @@ describe.runIf(rustLinks())("a class of a Python original in Rust", () => {
     const [status, verdicts, r] = shop();
     expect(verdicts).toEqual({ "LruCache.get": "parity", "LruCache.put": "parity", "LruCache.keys": "parity", "Stock.take": "parity" });
     expect([status, r.notChecked]).toEqual([3, [expect.objectContaining({ api: "Stock.each", reason: expect.stringMatching(/^nothing declares what f is, /) })]]);
-    // The count of the original can go below what 64 bits hold.
-    expect(r.notes).toEqual([expect.stringMatching(/^whole numbers of Python have no limit, those of the port end at 64 bits\. Beyond that /)]);
+    // The count of the original can go below what 64 bits hold. The canary notes of the gate stand beside it.
+    expect(r.notes.filter((n: string) => !n.includes(": canary: "))).toEqual([expect.stringMatching(/^whole numbers of Python have no limit, those of the port end at 64 bits\. Beyond that /)]);
   }, 180_000);
 
   it("fails for a mistake that shows only after some calls, and for another default", () => {

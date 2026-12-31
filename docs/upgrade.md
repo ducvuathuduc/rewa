@@ -1,4 +1,18 @@
-# Upgrade to 0.3.0-beta.2
+# Upgrade to 0.3.0-beta.3
+
+## From 0.3.0-beta.2
+
+1. Install it with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
+2. Check your ports again. REWA compares more now, so a port that passed before can fail or be incomplete:
+   - A public field declared in the constructor of a TypeScript class is part of what an object shows. The port needs a public field or a getter for it.
+   - Methods of objects that a public function returns or a public field holds are no longer internal. A port that lacks them fails.
+   - A port that lacks a parameter of an untyped original never passes.
+   - A static or class method of a Python class is only compared with the method of the same type in the port, or with a function such as `point_parse`.
+   - `__str__` of a Python class is compared with `Display` (`to_string`), `toString` or `to_s`. The other operators are named as not compared.
+   - Extra cases of `rewa app` and `rewa http` now include numbers at the edge, rare letters and variables of the environment. A port that only matches the old cases can fail.
+3. A function or method of the port that nothing can call is no longer a difference. The run ends incomplete with exit code `3` and names the type. A CI job that treated exit code `1` as this case now gets `3`.
+4. The plan of a rewrite leaves out code that users of the package do not get. For an open rewrite, run `rewa rewrite start --to <language> --approve` once; it adds what the new plan finds and keeps what is written. `--only .` brings back files that the plan left out.
+5. The hint for a missing Python library names the package (`PyYAML` for `yaml`) and mentions `pyproject.toml`.
 
 ## From 0.3.0-beta.1
 

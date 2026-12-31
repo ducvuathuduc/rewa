@@ -102,13 +102,14 @@ Write `rewa.app.json` next to both programs:
 ```
 
 - `source` is the original and `candidate` is the port. Add `"build"` with a command when the port needs a build.
-- `fresh` names the folders that REWA copies anew for each case. It compares the files that a program changes there.
+- `fresh` names the folders that REWA copies anew for each case. It compares the files in the working folder after each run.
 - `normalize` can hold `crlf`, `timestamps` and `uuids`. REWA then treats those differences as equal.
 
-Write one case per line in `cases.jsonl`:
+Write one case per line in `cases.jsonl`. A case can set its own `env`:
 
 ```json
 {"name": "two-lines", "args": [], "stdin": "b a\na c\n"}
+{"name": "wide", "args": ["--width", "3"], "env": { "COLUMNS": "20" }}
 ```
 
 Then record the original once and compare the port as often as you need.

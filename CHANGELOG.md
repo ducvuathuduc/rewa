@@ -2,13 +2,53 @@
 
 ## 0.3.0-beta.3 (unreleased)
 
+### Added
+
+- **`impl Display` counts as `toString()` and `__str__`.** Methods in `impl` blocks of other files and private modules belong to their type too.
+- **Generic types of a Rust port are called**, such as `Cache<K, V>`. Methods may return `Self`, `&Self` or `&mut Self`; REWA then compares the object itself.
+- **One Rust struct may take several parameters of the original**, as fields with the same names. Its `Default` gives what a call leaves out, and a missing field is named. `rewa plan` says so for more than four parameters.
+- **`rewa rewrite start` plans what users of a package get.** Code that `package.json`, `.npmignore`, `pyproject.toml`, `setup.cfg`, `setup.py` or `MANIFEST.in` leaves out, and that nothing shipped loads, is listed with its reason. `--only .` brings it back. The plan keeps a command whose source lies beside `src`, and the scripts that `setup.py`, `setup.cfg` and `pyproject.toml` install.
+- Scripts that only the pages of an app load stay with the pages. `--pages` brings them back.
+- **Python: the original runs with the virtual environment of the project** (`.venv`, `venv` or `env`) or the active one. `rewa gate` names it in the result. A library that is missing is named within seconds, with the command that installs it.
+- Python: class methods and static methods are compared as functions with the name `Class.method`. In TypeScript they may be static methods or functions such as `fontHeight`, in Go functions such as `FontHeight`. Static methods of TypeScript and JavaScript originals are compared as functions named `Class.method`.
+- Python: `__str__` is compared with the text form of the port, such as `Display` (`to_string`), `toString` or `to_s`. The other operators (`__eq__`, `__add__`, `__len__`, ...) are named as not compared, with their reason.
+- **Extra cases for `rewa app` put numbers at the edge and rare letters in option values, input, files and environment variables.** A case in `cases.jsonl` can set its own `env`, and REWA tries other values for variables that the source reads.
+- **Extra requests of `rewa http` put numbers at the edge and rare letters in path parts, query values and body text.** Examples: `/bytes/9007199254740993`, `?delay=1e21`, and a body with `İßǅ`.
+- Python: the constructor of a class with several bases comes from the first base that has one, as in Python itself.
+- Python: the names that a function takes in its `**options` are parameters, with their defaults and allowed values.
+- Python: a class that extends `str` under another name, such as `text = type("")`, is compared as text. A mixin that works only as a base of other classes is named with that reason.
+- A random salt or key that never shows in an answer no longer keeps a function from being compared.
+- Texts that a function looks for with `startsWith`, `endsWith`, `indexOf` or `in` are part of its inputs, also inside longer texts.
+- An object whose keys come out of the input is a table, and no longer a record made of the keys in the tests.
+- `rewa rewrite note --skip <file>` takes out every function of a file. A note may begin with the name of an option, such as `--known "--trace: no stack of Node"`.
+- `rewa rewrite start` on an open rewrite ends with exit code `0` and says whether the plan lacked functions.
+- `rewa app`, `rewa http` and `rewa measure` build with the installed Rust toolchain that links, like the checks of a rewrite. When none links, they end with exit code `3` and say what helps.
+- A Rust type without `new` is made from its public fields or its `Default`.
+- `Rc<RefCell<T>>`, `Cell`, `Mutex` and `RwLock` in a Rust port show the value inside.
+
 ### Changed
 
 - The repository is now `https://github.com/ducvuathuduc/rewa`. Old links lead there.
+- **A function of the port that nothing can call is no longer a difference.** When a type has no plain value, such as a closure or a `Regex`, the result names the type and its place. The run is then incomplete and not failed.
+- **A port needs no counterpart for functions that only the original itself calls.** REWA compares them when they are there and names the others as internal. A function that users can call and that is missing still fails. A function counts as internal only when users cannot reach it; methods of objects that a public function returns or a public field holds still have to be in the port.
+- A port may leave out a parameter that has no form in the other language, such as a callback; REWA compares the calls that leave it out.
+- A method of the original is only compared with the type of the same name in the port. A function is no longer matched with a method of some type. A static or class method of a Python class is only compared with the method of the same type in the port, or with a function such as `point_parse`; a method of another class never stands in for it.
+- The final report counts only calls that ran in the port. It says which packages were compared as part of the finished program.
+- The final check shows the first lines of the compiler when the functions of a port cannot be built for the comparison.
 
 ### Fixed
 
 - A right port could be refused when a page of the original holds a random id behind a slash, and the first ids had neither `-` nor `_`.
+- **The number of differing cases never passes the number of cases.** A case that differs in a fresh process and again after other calls, or its shorter form, counts once.
+- **One slow or huge input no longer drops the other inputs.** The cases that ran are kept, and the one that did not answer is named.
+- The hint for a missing Python library names the package (`PyYAML`) and mentions `pyproject.toml`.
+- A port passes when its methods return new objects, and when its getters print. A public field declared in the constructor is now compared. A port that lacks a parameter never passes.
+- A function whose answer shows a random number is named instead of reported as different.
+- The gate no longer says that the build failed when only one function is missing in the port.
+- The final check said that nothing uses a function that the port does use, when a text such as `"image/*"` stood in the code.
+- The option of another script beside a command no longer counts as an option of the command, and a Python package is asked for once as a program.
+- `rewa rewrite start` did not end on a Python file with Windows line ends and a long `try`.
+- REWA asks for options that a Python module adds to a parser made in another module.
 
 ## 0.3.0-beta.2
 

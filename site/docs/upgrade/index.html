@@ -79,6 +79,7 @@ npx -y rewa-agents setup</code></pre></div>
 <p>The plan of a rewrite leaves out code that users of the package do not get. For an open rewrite, run this once; it adds what the new plan finds and keeps what is written:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
 <p><code>--only .</code> brings back files that the plan left out.</p>
+<p>The hint for a missing Python library names the package (<code>PyYAML</code> for <code>yaml</code>) and mentions <code>pyproject.toml</code>.</p>
 <h2 id="from-030-beta1">From 0.3.0-beta.1</h2>
 <p>Update the command, run setup again and restart your agent. Then check your ports again. REWA compares more now, so a port that passed before can differ.</p>
 <p>For an open rewrite, run this once. It adds the functions that this version finds and keeps what is written:</p>

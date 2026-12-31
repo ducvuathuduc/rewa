@@ -119,3 +119,9 @@ Then add a request for each route of the report to `requests.jsonl`. [`rewa http
 3. Rewrite this service alone, and check it.
 4. Let `rewa http shadow` compare it with live requests.
 5. Start the new service in place of the old one, and take the next.
+
+## What REWA does not do
+
+- It works in one repository or service. It does not route work across many repositories, and it has no dashboard for a migration of hundreds of repositories.
+- A person reviews the result. Large migrations that were published kept human review where automated comparison cannot see: `unsafe` code, generated code and the parts of a system that no test calls.
+- It does not count a green build as done. A build that passes says that the code compiles; the comparison says what it does.

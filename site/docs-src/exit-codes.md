@@ -11,9 +11,11 @@ Every check uses the same codes.
 | ---: | --- | --- |
 | `0` | Passed. Everything was compared and nothing differs | Continue |
 | `1` | The port differs or does not build | Fix the port |
-| `2` | The command line is wrong | Fix the command. The message names the flag or path |
+| `2` | The command line or a configuration file is wrong | Fix the command or the file. The message names the flag or path |
 | `3` | Incomplete. Nothing differs, but something was not compared | Read the reason. Do not treat it as a pass |
-| `4` | REWA itself failed, or a receipt does not match the files | Read the message and run the check again |
+| `4` | A receipt or an audit log is not valid, because a file or a digest in it changed | Read the message and run the verify command again |
+
+When REWA itself stops with an error, the command exits with `3`, because it compared nothing.
 
 `--approve` is missing? The command stops with `3`, because nothing was compared.
 

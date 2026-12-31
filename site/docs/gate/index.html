@@ -54,6 +54,7 @@
 <li class="toc-h3"><a href="#does-not-build">Does not build</a></li>
 <li class="toc-h3"><a href="#incomplete">Incomplete</a></li>
 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
+<li class="toc-h2"><a href="#a-port-that-copies-the-answers">A port that copies the answers</a></li>
 <li class="toc-h2"><a href="#methods-of-a-class">Methods of a class</a></li>
 <li class="toc-h3"><a href="#forms-that-a-rust-port-may-have">Forms that a Rust port may have</a></li>
 <li class="toc-h2"><a href="#parameters-that-no-call-gives">Parameters that no call gives</a></li>
@@ -126,13 +127,24 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
 <li>Answers that depend on earlier calls. REWA then also runs both sides in one process, in order.</li>
 <li>An object whose keys come out of the input: REWA compares it as a table.</li>
 </ul>
+<h2 id="a-port-that-copies-the-answers">A port that copies the answers</h2>
+<p>Before it reports a pass, REWA reads the source files of the port. It fails the result with exit code <code>1</code> when the port:</p>
+<ul>
+<li>is a stub: <code>todo!()</code>, <code>unimplemented!()</code>, <code>raise NotImplementedError</code> or <code>panic!(&quot;not implemented&quot;)</code>;</li>
+<li>keeps a small table of the original's answers, such as <code>match n { 0 =&gt; &quot;alpha&quot;, 1 =&gt; &quot;beta&quot;, _ =&gt; &quot;gamma&quot; }</code>;</li>
+<li>reads the harness: a <code>REWA_*</code> variable, a call counter, a trace file or the format of a pointer.</li>
+</ul>
+<p>Then REWA runs a canary: it takes up to five recorded calls, changes the expected answer of each (a whole number plus 1000003, a text with <code>rewa-canary-</code> in front, true and false swapped) and runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.</p>
+<p>The result names the file and the reason:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6">✗ add   the port looks like a stub (src/lib.rs): Placeholder or empty function.</code></pre></div>
+<p>A method that does nothing, such as <code>fn flush(&amp;self) {}</code>, and a pointer comparison in ordinary code are not flagged. <code>rewa gate --unit</code>, the MCP gate and the final check of <code>rewa rewrite</code> run the same checks.</p>
 <h2 id="methods-of-a-class">Methods of a class</h2>
 <p>REWA compares classes of TypeScript, JavaScript and Python originals with Rust ports. It makes an object, calls other methods first, and then compares the method:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6">✗ Basket.drop   77 of 761 cases differ
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7">✗ Basket.drop   77 of 761 cases differ
     new Basket(0).add(&quot;&quot;, 1).add(&quot;a&quot;).drop()   original returns &quot;a&quot;, port returns &quot;&quot;</code></pre></div>
 <p>The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.</p>
 <p>An object of the port shows its properties in two ways: a method with <code>&amp;self</code> and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7">✗ Price.take   680 of 857 cases differ
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">✗ Price.take   680 of 857 cases differ
     new Price(&quot;EUR 20.50&quot;).take(0)
       original leaves the object with {&quot;cents&quot;: 0, &quot;currency&quot;: &quot;EUR&quot;, &quot;label&quot;: &quot;EUR 0.00&quot;}
       port does not show cents (add a method cents(&amp;self) or a public field cents with a plain value), leaves the object with {&quot;currency&quot;: &quot;EUR&quot;, &quot;label&quot;: &quot;EUR 0.00&quot;}</code></pre></div>
@@ -156,8 +168,8 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
 <li>The objects and calls in the tests, such as <code>new Basket(2).add(&quot;pear&quot;, 2)</code>.</li>
 <li>The original itself, called with several kinds of values.</li>
 </ol>
-<p><code>rewa plan --approve</code> prints what it found and what the port has to offer:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">basket.js#Basket.add
+<p><code>rewa plan --pair &quot;javascript-&gt;rust&quot; --approve</code> prints what it found and what the port has to offer:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9">basket.js#Basket.add
   original  Basket.add(name: string, count?: number): null   (new limit, name, count: no declared type, found by calling the original)
   port      impl Basket { pub fn new(limit: f64) -&gt; Basket; pub fn limit(&amp;self) -&gt; f64; pub fn add(&amp;mut self, name: &amp;str, count: Option&lt;f64&gt;) -&gt; Result&lt;(), (&amp;'static str, String)&gt; }</code></pre></div>
 <p>After each call REWA also compares what the object shows: its getters and the properties that the constructor sets. In classes without declared types, it leaves out names that begin with <code>_</code>, functions, and objects of other classes.</p>
@@ -172,18 +184,18 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
 </div>
 <h2 id="parameters-that-no-call-gives">Parameters that no call gives</h2>
 <p>Some values have no form in another language: a callback, a stream, a compiled pattern or an object of a library. When such a parameter has a default, REWA leaves it out of every call and compares the rest:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9">! no call of render gives hook (Callable has no form in another language): REWA cannot write such a value</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10">! no call of render gives hook (Callable has no form in another language): REWA cannot write such a value</code></pre></div>
 <p>Your port may leave such a parameter out too. A port that lacks any other parameter never passes. A required parameter of this kind keeps the function from being compared. The same holds for a function that gives back a function, such as a decorator or a middleware. Your port needs no public function for it.</p>
 <h2 id="functions-that-rewa-cannot-call">Functions that REWA cannot call</h2>
 <p>When nothing can call a function of the port, REWA does not report a difference. This happens when a type has no plain value, such as a closure, a <code>Regex</code> or a type of another crate. REWA names the type and its place, and the run is incomplete with exit code <code>3</code> when nothing else differs:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10">! not checked: select   REWA cannot call it in the port: its parameter keep is a function, which has no plain value. Compare a small program that calls it, once in each language: rewa app replay --help</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11">! not checked: select   REWA cannot call it in the port: its parameter keep is a function, which has no plain value. Compare a small program that calls it, once in each language: rewa app replay --help</code></pre></div>
 <h2 id="regular-expressions-as-parameters">Regular expressions as parameters</h2>
 <p>A port gets another engine for regular expressions, and engines agree on simple patterns only. When a parameter goes into <code>re.compile</code>, <code>re.search</code>, <code>new RegExp</code> or a similar call, REWA tries about 40 small patterns. Each one comes with short texts on which engines differ, for example <code>a{,3}</code>, <code>(?m)^b$</code> and <code>(?i)k</code>. Another match is a difference.</p>
 <h2 id="numbers-beyond-64-bits">Numbers beyond 64 bits</h2>
 <p>Whole numbers of Python and Ruby have no limit, those of most other languages do. A port that stops with an error at that point is right. A port that goes on with a wrong number for ordinary input is not.</p>
 <h2 id="python-as-the-original">Python as the original</h2>
 <p>REWA runs a Python original with the virtual environment of its project. It looks for <code>.venv</code>, <code>venv</code> and <code>env</code> in the project folder, then uses the active environment in <code>VIRTUAL_ENV</code>. Set <code>TWINPORT_PYTHON</code> to choose another interpreter. <code>rewa gate</code> names the interpreter in the result:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11">The original ran with .venv/Scripts/python.exe.</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-12" hidden>Copy</button></div><pre><code id="docs-code-12">The original ran with .venv/Scripts/python.exe.</code></pre></div>
 <p>When a library is missing, REWA names it and stops within seconds, with the command that installs it. The hint names the package, such as <code>PyYAML</code> for <code>yaml</code>, and mentions <code>pyproject.toml</code>.</p>
 <p>A Python function that takes <code>**options</code> gets one parameter for each name that the code reads, with its defaults and allowed values. When the code does not show which names it reads, the function is not checked.</p>
 <p>For a Python class, the constructor of a class with several bases comes from the first base that has one. A class that extends <code>str</code> under another name is compared as text. A mixin that works only as a base of other classes is named with that reason.</p>
@@ -207,7 +219,7 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
 <h2 id="long-input">Long input</h2>
 <p>A port can answer every short input correctly and still hang on a long text. Whoever can send such a text can stop the program.</p>
 <p>When everything else matches, REWA calls the function with texts and lists of up to 100,000 characters or items. It makes them from an input that the original answered.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-12" hidden>Copy</button></div><pre><code id="docs-code-12">✗ validRange differs   typescript -&gt; rust   421 cases   24.7 s
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-13" hidden>Copy</button></div><pre><code id="docs-code-13">✗ validRange differs   typescript -&gt; rust   421 cases   24.7 s
 
 ✗ validRange   1 of 421 cases differ
     validRange(&quot;0&quot; repeated 100,000 times)   original answers in 0.31 s, port did not answer in 13 s</code></pre></div>
@@ -223,7 +235,7 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
 <h2 id="functions-that-take-long-themselves">Functions that take long themselves</h2>
 <p>Some functions need minutes for a large number, such as one that counts up to its argument. The original has one second for each input that REWA made up. Calls from your tests get more time.</p>
 <p>When more than half of the inputs are left out, the result says so:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-13" hidden>Copy</button></div><pre><code id="docs-code-13">✓ PASSED   2 of 2 functions match   typescript -&gt; rust   277 cases   18.0 s
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-14" hidden>Copy</button></div><pre><code id="docs-code-14">✓ PASSED   2 of 2 functions match   typescript -&gt; rust   277 cases   18.0 s
 
 ! countDown: 472 of 539 inputs are left out, because the original itself took too long for them or ran out of stack or memory. Add calls that it answers quickly to its tests</code></pre></div>
 <p>When one input is slow or its answer too large, REWA keeps the other inputs and says how many were left out.</p>
@@ -274,6 +286,7 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
                 <li class="toc-h3"><a href="#does-not-build">Does not build</a></li>
                 <li class="toc-h3"><a href="#incomplete">Incomplete</a></li>
                 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
+                <li class="toc-h2"><a href="#a-port-that-copies-the-answers">A port that copies the answers</a></li>
                 <li class="toc-h2"><a href="#methods-of-a-class">Methods of a class</a></li>
                 <li class="toc-h3"><a href="#forms-that-a-rust-port-may-have">Forms that a Rust port may have</a></li>
                 <li class="toc-h2"><a href="#parameters-that-no-call-gives">Parameters that no call gives</a></li>
@@ -352,6 +365,7 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
                 <li class="toc-h3"><a href="#does-not-build">Does not build</a></li>
                 <li class="toc-h3"><a href="#incomplete">Incomplete</a></li>
                 <li class="toc-h2"><a href="#what-is-compared">What is compared</a></li>
+                <li class="toc-h2"><a href="#a-port-that-copies-the-answers">A port that copies the answers</a></li>
                 <li class="toc-h2"><a href="#methods-of-a-class">Methods of a class</a></li>
                 <li class="toc-h3"><a href="#forms-that-a-rust-port-may-have">Forms that a Rust port may have</a></li>
                 <li class="toc-h2"><a href="#parameters-that-no-call-gives">Parameters that no call gives</a></li>

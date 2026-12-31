@@ -53,6 +53,7 @@
 <li class="toc-h2"><a href="#see-how-the-parts-work-together">See how the parts work together</a></li>
 <li class="toc-h2"><a href="#compare-live-requests">Compare live requests</a></li>
 <li class="toc-h2"><a href="#a-plan-for-an-old-system">A plan for an old system</a></li>
+<li class="toc-h2"><a href="#what-rewa-does-not-do">What REWA does not do</a></li>
 </ul>
 </details>
 <div class="page">
@@ -132,6 +133,12 @@ Not rewritten, because REWA does not know their language: batch/CLOSE.jcl, batch
 <li>Let <code>rewa http shadow</code> compare it with live requests.</li>
 <li>Start the new service in place of the old one, and take the next.</li>
 </ol>
+<h2 id="what-rewa-does-not-do">What REWA does not do</h2>
+<ul>
+<li>It works in one repository or service. It does not route work across many repositories, and it has no dashboard for a migration of hundreds of repositories.</li>
+<li>A person reviews the result. Large migrations that were published kept human review where automated comparison cannot see: <code>unsafe</code> code, generated code and the parts of a system that no test calls.</li>
+<li>It does not count a green build as done. A build that passes says that the code compiles; the comparison says what it does.</li>
+</ul>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../rewrite/"><span class="pager-label">Previous</span><span class="pager-title">Rewrite a whole project</span><span class="pager-desc">Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.</span></a>
@@ -157,6 +164,7 @@ Not rewritten, because REWA does not know their language: batch/CLOSE.jcl, batch
                 <li class="toc-h2"><a href="#see-how-the-parts-work-together">See how the parts work together</a></li>
                 <li class="toc-h2"><a href="#compare-live-requests">Compare live requests</a></li>
                 <li class="toc-h2"><a href="#a-plan-for-an-old-system">A plan for an old system</a></li>
+                <li class="toc-h2"><a href="#what-rewa-does-not-do">What REWA does not do</a></li>
               </ul>
             </li>
             <li><a href="../plan/">Plan a port</a></li>
@@ -222,6 +230,7 @@ Not rewritten, because REWA does not know their language: batch/CLOSE.jcl, batch
                 <li class="toc-h2"><a href="#see-how-the-parts-work-together">See how the parts work together</a></li>
                 <li class="toc-h2"><a href="#compare-live-requests">Compare live requests</a></li>
                 <li class="toc-h2"><a href="#a-plan-for-an-old-system">A plan for an old system</a></li>
+                <li class="toc-h2"><a href="#what-rewa-does-not-do">What REWA does not do</a></li>
               </ul>
             </li>
             <li><a href="../plan/">Plan a port</a></li>

@@ -105,12 +105,12 @@ The list of these five tools costs an agent about 1,300 tokens. It was about 4,5
 
 ## Plugins
 
-The repository also holds plugins with the skills `rewa-port` and `rewa-gate` and the MCP server. Their manifests are tested. No installation in a real client is recorded here.
+The repository also holds plugins with the skills `rewa-port`, `rewa-rewrite` and `rewa-gate` and the MCP server. Their manifests are tested. On 31 Dec 2026 the Claude Code and Codex installs were run in a throwaway home folder; Cursor and Gemini CLI were not.
 
 | Client | Install |
 | --- | --- |
-| Claude Code | `/plugin marketplace add ducvuathuduc/rewa`, then install `rewa` |
-| Codex | the folder `plugins/codex` |
+| Claude Code | `/plugin install rewa --marketplace ducvuathuduc/rewa` (2.1.275 or later), or `/plugin marketplace add ducvuathuduc/rewa` and then install `rewa` |
+| Codex | `codex plugin marketplace add ducvuathuduc/rewa`, then `codex plugin add rewa@rewa`. Hooks run after you trust them in `/hooks` |
 | Cursor | the folder `plugins/cursor` |
 | Gemini CLI | `gemini extensions install https://github.com/ducvuathuduc/rewa` (not run) |
 

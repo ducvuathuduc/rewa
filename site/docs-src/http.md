@@ -5,7 +5,7 @@ summary: Send the same requests to the original server and to its port. REWA com
 
 # Web servers
 
-`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes.
+`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes in its copy of the `fresh` folders. [`rewa gate`](../gate/) compares functions; `rewa http` compares the server a client talks to.
 
 ## Describe both servers
 

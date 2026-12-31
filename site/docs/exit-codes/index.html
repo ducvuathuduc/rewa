@@ -65,12 +65,13 @@
 <tbody>
 <tr><td class="num"><code>0</code></td><td>Passed. Everything was compared and nothing differs</td><td>Continue</td></tr>
 <tr><td class="num"><code>1</code></td><td>The port differs or does not build</td><td>Fix the port</td></tr>
-<tr><td class="num"><code>2</code></td><td>The command line is wrong</td><td>Fix the command. The message names the flag or path</td></tr>
+<tr><td class="num"><code>2</code></td><td>The command line or a configuration file is wrong</td><td>Fix the command or the file. The message names the flag or path</td></tr>
 <tr><td class="num"><code>3</code></td><td>Incomplete. Nothing differs, but something was not compared</td><td>Read the reason. Do not treat it as a pass</td></tr>
-<tr><td class="num"><code>4</code></td><td>REWA itself failed, or a receipt does not match the files</td><td>Read the message and run the check again</td></tr>
+<tr><td class="num"><code>4</code></td><td>A receipt or an audit log is not valid, because a file or a digest in it changed</td><td>Read the message and run the verify command again</td></tr>
 </tbody>
 </table>
 </div>
+<p>When REWA itself stops with an error, the command exits with <code>3</code>, because it compared nothing.</p>
 <p><code>--approve</code> is missing? The command stops with <code>3</code>, because nothing was compared.</p>
 <p>A function or method of the port that nothing can call, such as one that takes a closure, also ends incomplete with exit code <code>3</code>. The result names the type.</p>
 <h2 id="in-a-ci-job">In a CI job</h2>

@@ -64,6 +64,8 @@ rewa gate --repo . --port-dir rust-port --approve
 
 The answer goes to stdout and the progress to stderr. REWA writes the full list of differing calls to `.rewa/last/report.md` and `.rewa/last/report.json` in the current folder.
 
+Before it reports a pass, the gate reads the source files of the port and runs a canary. It fails the result with exit code 1 when the port is a stub, keeps a small table of the original's answers, or reads the harness (a `REWA_*` variable, a call counter, a trace file). The canary replays a few recorded calls with a changed expected answer; a port that returns the changed answer read the answers instead of computing them. `rewa gate --unit`, the MCP gate and `rewa rewrite check` run the same checks.
+
 A function usually gets 250 to 350 inputs. They come from these sources:
 
 - calls in the tests of the original
@@ -86,7 +88,7 @@ rewa pairs --pair "typescript->rust"
 
 ## Command-line programs
 
-`rewa app` compares two whole programs in any two languages. It compares the exit code, stdout, stderr and the files each program changes.
+`rewa app` compares two whole programs in any two languages. It compares the exit code, stdout, stderr and the files each program changes in the copy of its `fresh` folders, in its home folder and in its temp folder.
 
 Write `rewa.app.json` next to both programs:
 
@@ -102,15 +104,17 @@ Write `rewa.app.json` next to both programs:
 ```
 
 - `source` is the original and `candidate` is the port. Add `"build"` with a command when the port needs a build.
-- `fresh` names the folders that REWA copies anew for each case. It compares the files in the working folder after each run.
+- `fresh` names the folders that REWA copies anew for each case. REWA compares the files in that copy after each run, and also the files that the program writes to its home folder and its temp folder. Temp files are compared by content, so random names do not matter.
 - `normalize` can hold `crlf`, `timestamps` and `uuids`. REWA then treats those differences as equal.
 
-Write one case per line in `cases.jsonl`. A case can set its own `env`:
+Write one case per line in `cases.jsonl`. A case can set its own `env`. Those values go to both programs and win over the `env` of the configuration:
 
 ```json
 {"name": "two-lines", "args": [], "stdin": "b a\na c\n"}
 {"name": "wide", "args": ["--width", "3"], "env": { "COLUMNS": "20" }}
 ```
+
+A case whose text holds half of a surrogate pair (a lone surrogate) is refused: UTF-8 text has no such character. Pass raw bytes as `stdinBase64`.
 
 Then record the original once and compare the port as often as you need.
 
@@ -121,7 +125,7 @@ rewa app replay --config rewa.app.json
 
 | Command | What it does |
 | --- | --- |
-| `rewa app record` | Runs the original twice per case and stores its answers. It refuses a case whose answers change. |
+| `rewa app record` | Runs the original twice per case and stores its answers. It keeps an earlier answer when the original still gives it. It refuses a case whose answers change. |
 | `rewa app replay` | Builds the port once, runs each case and compares. It records the original when no record exists. |
 | `rewa app verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |
 | `rewa app drift --config <file>` | Lists the recorded answers that the original no longer gives. |
@@ -133,7 +137,7 @@ rewa app replay --config rewa.app.json
 
 ## Web servers
 
-`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes.
+`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes in its copy of the `fresh` folders.
 
 Write `rewa.http.json` next to both servers. This example has a server in Node.js and its port in Go:
 
@@ -391,7 +395,7 @@ rewa rewrite start --to go
 
 | Command | What it does |
 | --- | --- |
-| `rewa rewrite start --to <language>` | Plans the rewrite and creates the empty project. `--only <folder>` takes one part of a large project. On an open rewrite it adds the folder. `--out <folder>` names the new folder. |
+| `rewa rewrite start --to <language>` | Plans the rewrite and creates the empty project. `--only <folder>` takes one part of a large project. On an open rewrite it adds the folder. `--pages` rewrites the pages of an app and their scripts too. `--out <folder>` names the new folder. |
 | `rewa rewrite map` | Shows the links between the parts of the project that no import shows. |
 | `rewa rewrite next` | Prints the packages that can be written now, with one command for each writer. `--count 10` prints more. |
 | `rewa rewrite brief <package>` | Prints the files, the declarations, the rules and the calls that behave differently. The package then belongs to whoever ran it. |
@@ -400,7 +404,7 @@ rewa rewrite start --to go
 | `rewa rewrite status` | Shows what is done, in work, waiting and blocked, and which routes, commands and options have no record. |
 | `rewa rewrite note "<decision>"` | Adds a decision to every later brief. `--for <package>` tells only the writers of the packages that use this one. |
 | `rewa rewrite note --known "<what differs>" --why "<reason>"` | Keeps a difference that you accept. The final check counts and lists it. It changes no result. |
-| `rewa rewrite note --skip "<name>" --why "<reason>"` | Takes a route, a command, an option, a function or `"the library"` out of the final check. The report keeps the reason. |
+| `rewa rewrite note --skip "<name>" --why "<reason>"` | Takes a route, a command, an option, a function, a file or `"the library"` out of the final check. The report keeps the reason. |
 | `rewa rewrite block <package> --why "<reason>"` | Sets a package aside. |
 
 Each command prints the next one to run. `--json` prints data for a script, and `--repo` names a project in another folder. The progress is stored in `.rewa/rewrite/`.

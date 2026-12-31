@@ -32,6 +32,8 @@ rewa rewrite start --to rust --approve
 
 `--only .` brings back files that the plan left out.
 
+The hint for a missing Python library names the package (`PyYAML` for `yaml`) and mentions `pyproject.toml`.
+
 ## From 0.3.0-beta.1
 
 Update the command, run setup again and restart your agent. Then check your ports again. REWA compares more now, so a port that passed before can differ.

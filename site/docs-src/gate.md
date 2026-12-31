@@ -87,6 +87,24 @@ Exit code `3`. Nothing differs, but REWA could not compare everything. Each miss
 - Answers that depend on earlier calls. REWA then also runs both sides in one process, in order.
 - An object whose keys come out of the input: REWA compares it as a table.
 
+## A port that copies the answers
+
+Before it reports a pass, REWA reads the source files of the port. It fails the result with exit code `1` when the port:
+
+- is a stub: `todo!()`, `unimplemented!()`, `raise NotImplementedError` or `panic!("not implemented")`;
+- keeps a small table of the original's answers, such as `match n { 0 => "alpha", 1 => "beta", _ => "gamma" }`;
+- reads the harness: a `REWA_*` variable, a call counter, a trace file or the format of a pointer.
+
+Then REWA runs a canary: it takes up to five recorded calls, changes the expected answer of each (a whole number plus 1000003, a text with `rewa-canary-` in front, true and false swapped) and runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.
+
+The result names the file and the reason:
+
+```text
+✗ add   the port looks like a stub (src/lib.rs): Placeholder or empty function.
+```
+
+A method that does nothing, such as `fn flush(&self) {}`, and a pointer comparison in ordinary code are not flagged. `rewa gate --unit`, the MCP gate and the final check of `rewa rewrite` run the same checks.
+
 ## Methods of a class
 
 REWA compares classes of TypeScript, JavaScript and Python originals with Rust ports. It makes an object, calls other methods first, and then compares the method:
@@ -129,7 +147,7 @@ The class needs no declared types. REWA uses the first of these that says enough
 2. The objects and calls in the tests, such as `new Basket(2).add("pear", 2)`.
 3. The original itself, called with several kinds of values.
 
-`rewa plan --approve` prints what it found and what the port has to offer:
+`rewa plan --pair "javascript->rust" --approve` prints what it found and what the port has to offer:
 
 ```text
 basket.js#Basket.add

@@ -254,7 +254,7 @@ REWA is not a sandbox. Both programs run with your permissions.
 
 - [Command reference](docs/usage.md)
 - [Set up each coding agent](docs/agents.md)
-- [Upgrade from 0.2.0-beta.2](docs/upgrade.md)
+- [Upgrade from an older version](docs/upgrade.md)
 - [How a gate works, and how to add a language](docs/architecture.md)
 - [All documents](docs/README.md) · [Website](https://rewriteanything.tech/) · [Changelog](CHANGELOG.md)
 

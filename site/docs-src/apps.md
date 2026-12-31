@@ -32,7 +32,7 @@ Create `rewa.app.json`. This example compares a Node.js program with its Python 
 ```
 
 - `source` is the original and `candidate` is the rewrite. Add a `build` command to `candidate` when it must be compiled.
-- `fresh` names the folders that each run gets as a new copy. REWA compares the files a program changes there.
+- `fresh` names the folders that each run gets as a new copy. REWA compares the files in that copy after each run, and also the files that the program writes to its home folder and its temp folder. Temp files are compared by content, so random names do not matter.
 - `normalize` removes expected differences: `crlf`, `timestamps` or `uuids`.
 - `env` sets variables for both programs, such as `{"NO_COLOR": "1"}`. Inside `source` or `candidate`, it sets them for one program, and those win.
 
@@ -186,4 +186,6 @@ When two runs of a case give different answers, such as a printed date, the comm
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](../measure/). Files outside those folders are not compared.
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the copy of the `fresh` folders, in its home folder and in its temp folder. Temp files are compared by content, not by name. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](../measure/). Files outside those folders are not compared.
+
+[`rewa gate`](../gate/) compares functions. It does not see what a whole program prints to stderr, writes to files or does with the order of a map, and it does not see the layout of its output. `rewa app` compares those.

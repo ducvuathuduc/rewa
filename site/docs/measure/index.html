@@ -96,6 +96,7 @@ For a pull request: .rewa/last/measure.md   Everything: .rewa/last/measure.json<
 <p><code>--runs 20</code> makes smaller differences clear. Ten runs of a server take about one minute.</p>
 <p>Close other programs first. When they use more than half of the processors, REWA waits up to one minute. If they do not stop, it compares memory and size only.</p>
 <p>For <code>rewa.app.json</code>, the table shows the time of all cases, the start time, memory and size.</p>
+<p>A faithful port often runs at about the same speed as the original. A large gain is worth a check that the port did not drop work: a port that skips work looks faster and can still answer the same on the cases REWA tried.</p>
 <p>When the configuration has a Rust <code>build</code> command, REWA uses an installed toolchain that links. When none links, it ends with exit code <code>3</code> and says what helps.</p>
 <h2 id="share-the-result">Share the result</h2>
 <p>REWA writes the table for a pull request to <code>.rewa/last/measure.md</code>. All numbers are in <code>.rewa/last/measure.json</code>.</p>

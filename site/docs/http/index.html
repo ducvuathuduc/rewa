@@ -68,7 +68,7 @@
     <h1>Web servers</h1>
     <p class="lede">Send the same requests to the original server and to its port. REWA compares status, headers, cookies, redirects, bodies and files.</p>
     <div class="prose">
-<p><code>rewa http</code> sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes.</p>
+<p><code>rewa http</code> sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes in its copy of the <code>fresh</code> folders. <a href="../gate/"><code>rewa gate</code></a> compares functions; <code>rewa http</code> compares the server a client talks to.</p>
 <h2 id="describe-both-servers">Describe both servers</h2>
 <p>Write <code>rewa.http.json</code> next to both servers. This example has a server in Node.js and its port in Go:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">json</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-json">{

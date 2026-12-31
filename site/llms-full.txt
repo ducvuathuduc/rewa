@@ -572,6 +572,12 @@ Then add a request for each route of the report to `requests.jsonl`. [`rewa http
 4. Let `rewa http shadow` compare it with live requests.
 5. Start the new service in place of the old one, and take the next.
 
+## What REWA does not do
+
+- It works in one repository or service. It does not route work across many repositories, and it has no dashboard for a migration of hundreds of repositories.
+- A person reviews the result. Large migrations that were published kept human review where automated comparison cannot see: `unsafe` code, generated code and the parts of a system that no test calls.
+- It does not count a green build as done. A build that passes says that the code compiles; the comparison says what it does.
+
 ---
 
 https://preview.twinport.pages.dev/docs/plan/
@@ -750,6 +756,24 @@ Exit code `3`. Nothing differs, but REWA could not compare everything. Each miss
 - Answers that depend on earlier calls. REWA then also runs both sides in one process, in order.
 - An object whose keys come out of the input: REWA compares it as a table.
 
+## A port that copies the answers
+
+Before it reports a pass, REWA reads the source files of the port. It fails the result with exit code `1` when the port:
+
+- is a stub: `todo!()`, `unimplemented!()`, `raise NotImplementedError` or `panic!("not implemented")`;
+- keeps a small table of the original's answers, such as `match n { 0 => "alpha", 1 => "beta", _ => "gamma" }`;
+- reads the harness: a `REWA_*` variable, a call counter, a trace file or the format of a pointer.
+
+Then REWA runs a canary: it takes up to five recorded calls, changes the expected answer of each (a whole number plus 1000003, a text with `rewa-canary-` in front, true and false swapped) and runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.
+
+The result names the file and the reason:
+
+```text
+✗ add   the port looks like a stub (src/lib.rs): Placeholder or empty function.
+```
+
+A method that does nothing, such as `fn flush(&self) {}`, and a pointer comparison in ordinary code are not flagged. `rewa gate --unit`, the MCP gate and the final check of `rewa rewrite` run the same checks.
+
 ## Methods of a class
 
 REWA compares classes of TypeScript, JavaScript and Python originals with Rust ports. It makes an object, calls other methods first, and then compares the method:
@@ -792,7 +816,7 @@ The class needs no declared types. REWA uses the first of these that says enough
 2. The objects and calls in the tests, such as `new Basket(2).add("pear", 2)`.
 3. The original itself, called with several kinds of values.
 
-`rewa plan --approve` prints what it found and what the port has to offer:
+`rewa plan --pair "javascript->rust" --approve` prints what it found and what the port has to offer:
 
 ```text
 basket.js#Basket.add
@@ -962,7 +986,7 @@ Create `rewa.app.json`. This example compares a Node.js program with its Python 
 ```
 
 - `source` is the original and `candidate` is the rewrite. Add a `build` command to `candidate` when it must be compiled.
-- `fresh` names the folders that each run gets as a new copy. REWA compares the files a program changes there.
+- `fresh` names the folders that each run gets as a new copy. REWA compares the files in that copy after each run, and also the files that the program writes to its home folder and its temp folder. Temp files are compared by content, so random names do not matter.
 - `normalize` removes expected differences: `crlf`, `timestamps` or `uuids`.
 - `env` sets variables for both programs, such as `{"NO_COLOR": "1"}`. Inside `source` or `candidate`, it sets them for one program, and those win.
 
@@ -1116,7 +1140,9 @@ When two runs of a case give different answers, such as a printed date, the comm
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the `fresh` folders. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/). Files outside those folders are not compared.
+Exit code, stdout, stderr, and the files the program creates, changes or removes in the copy of the `fresh` folders, in its home folder and in its temp folder. Temp files are compared by content, not by name. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/). Files outside those folders are not compared.
+
+[`rewa gate`](https://preview.twinport.pages.dev/docs/gate/) compares functions. It does not see what a whole program prints to stderr, writes to files or does with the order of a map, and it does not see the layout of its output. `rewa app` compares those.
 
 ---
 
@@ -1124,7 +1150,7 @@ https://preview.twinport.pages.dev/docs/http/
 
 # Web servers
 
-`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes.
+`rewa http` sends the same requests to the original server and to the port. It compares what a client can see: status, headers, cookies, redirects and bodies. It also compares the files that each server writes in its copy of the `fresh` folders. [`rewa gate`](https://preview.twinport.pages.dev/docs/gate/) compares functions; `rewa http` compares the server a client talks to.
 
 ## Describe both servers
 
@@ -1586,6 +1612,8 @@ Close other programs first. When they use more than half of the processors, REWA
 
 For `rewa.app.json`, the table shows the time of all cases, the start time, memory and size.
 
+A faithful port often runs at about the same speed as the original. A large gain is worth a check that the port did not drop work: a port that skips work looks faster and can still answer the same on the cases REWA tried.
+
 When the configuration has a Rust `build` command, REWA uses an installed toolchain that links. When none links, it ends with exit code `3` and says what helps.
 
 ## Share the result
@@ -1768,9 +1796,11 @@ Every check uses the same codes.
 | ---: | --- | --- |
 | `0` | Passed. Everything was compared and nothing differs | Continue |
 | `1` | The port differs or does not build | Fix the port |
-| `2` | The command line is wrong | Fix the command. The message names the flag or path |
+| `2` | The command line or a configuration file is wrong | Fix the command or the file. The message names the flag or path |
 | `3` | Incomplete. Nothing differs, but something was not compared | Read the reason. Do not treat it as a pass |
-| `4` | REWA itself failed, or a receipt does not match the files | Read the message and run the check again |
+| `4` | A receipt or an audit log is not valid, because a file or a digest in it changed | Read the message and run the verify command again |
+
+When REWA itself stops with an error, the command exits with `3`, because it compared nothing.
 
 `--approve` is missing? The command stops with `3`, because nothing was compared.
 
@@ -1852,6 +1882,8 @@ rewa rewrite start --to rust --approve
 ```
 
 `--only .` brings back files that the plan left out.
+
+The hint for a missing Python library names the package (`PyYAML` for `yaml`) and mentions `pyproject.toml`.
 
 ## From 0.3.0-beta.1
 
@@ -2067,6 +2099,10 @@ Cover them with tests in the port, and tell your reviewer about them.
 - A port that becomes slow for long input and still answers in time.
 - A difference that appears only after thousands of calls.
 - Behavior that depends on the time, the network or another service.
+- Memory safety, lifetimes or ABI compatibility of `unsafe` code and foreign function interfaces.
+- Code that a build step, annotation processor, decorator or macro generates. REWA compares the functions it can call, not what a generator writes.
+- A rewrite that left a planned file in the old language or converted only part of a package. REWA compares the functions it finds in the port; it does not count the files that a rewrite asked for.
+- In `rewa web`, a page that gets its data from a mock inside the frontend, with no server behind it. REWA compares the pages a browser loads and cannot see which server answered them.
 
 Keep the tests of the original and port them too.
 

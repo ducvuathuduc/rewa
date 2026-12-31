@@ -36,6 +36,10 @@ Cover them with tests in the port, and tell your reviewer about them.
 - A port that becomes slow for long input and still answers in time.
 - A difference that appears only after thousands of calls.
 - Behavior that depends on the time, the network or another service.
+- Memory safety, lifetimes or ABI compatibility of `unsafe` code and foreign function interfaces.
+- Code that a build step, annotation processor, decorator or macro generates. REWA compares the functions it can call, not what a generator writes.
+- A rewrite that left a planned file in the old language or converted only part of a package. REWA compares the functions it finds in the port; it does not count the files that a rewrite asked for.
+- In `rewa web`, a page that gets its data from a mock inside the frontend, with no server behind it. REWA compares the pages a browser loads and cannot see which server answered them.
 
 Keep the tests of the original and port them too.
 

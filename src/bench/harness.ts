@@ -324,8 +324,8 @@ export function assertNoLiveCodexForBenchmark(list?: ProcessLister): void {
   throw new Error(`benchmark scoring requires every external Codex CLI process to exit. Active: ${processes}`);
 }
 
-const TOOLKIT_PLUGIN_ID = "twinport@twinport";
-const TOOLKIT_MCP_NAME = "twinport";
+const TOOLKIT_PLUGIN_ID = "rewa@rewa";
+const TOOLKIT_MCP_NAME = "rewa";
 /** Static config entries of the Toolkit_Arm home: the plugin (its MCP server comes from the plugin's .mcp.json). */
 const toolkitEntries: readonly ArmEntry[] = [{ scope: "user", kind: "plugin", name: TOOLKIT_PLUGIN_ID }, { scope: "user", kind: "mcp", name: TOOLKIT_MCP_NAME }];
 

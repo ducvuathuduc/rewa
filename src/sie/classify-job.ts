@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { ClassifyRequest, ClassifyResponse, SIEClient } from "./client.js";
 import { CLASSIFY_LABELS } from "../types.js";
-import type { Difficulty, FunctionUnit, MigrationPlan } from "../types.js";
+import type { FunctionUnit, MigrationPlan } from "../types.js";
 
 export const ClassifyResultSchema = z.object({
   label: z.enum(["trivial", "medium", "hard", "ambiguous"]),

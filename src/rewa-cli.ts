@@ -4,7 +4,13 @@
 export {};
 
 const argv = process.argv.slice(2);
-if (argv.length === 0) {
+if (argv[0] === "--version" || argv[0] === "-V") {
+  // Printed without loading the dispatcher: scripts ask for the version often and must not pay for it.
+  const { readFileSync } = await import("node:fs");
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version?: unknown };
+  if (typeof pkg.version !== "string") throw new Error('no "version" string in package.json');
+  process.stdout.write(`rewa ${pkg.version}\n`);
+} else if (argv.length === 0) {
   const { startHome } = await import("./tui/start.js");
   const { HOME_COMMANDS } = await import("./tui/table.js");
   process.exitCode = await startHome(HOME_COMMANDS);
@@ -18,8 +24,11 @@ if (argv.length === 0) {
       if (e.code !== "EPIPE") throw e;
     });
   }
-  const { runUpstreamCli } = await import("./rewa/upstream/engine.js");
-  const upstream = runUpstreamCli(argv);
+  // The upstream adapter only answers `record|diff|gate|selftest --engine ...`; loading it otherwise costs every command.
+  const separator = argv.indexOf("--");
+  const flags = separator === -1 ? argv : argv.slice(0, separator);
+  const upstreamWanted = ["record", "diff", "gate", "selftest"].includes(argv[0] ?? "") && flags.some((a) => a === "--engine" || a.startsWith("--engine="));
+  const upstream = upstreamWanted ? (await import("./rewa/upstream/engine.js")).runUpstreamCli(argv) : undefined;
   if (upstream !== undefined) process.exitCode = upstream;
   else {
     const { REWA } = await import("./product.js");

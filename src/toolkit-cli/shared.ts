@@ -24,10 +24,12 @@ import { type RunConfig, resolveRunConfig, unitId } from "../engine/run-config.j
 import { Sandbox } from "../engine/sandbox.js";
 import type { Toolchain } from "../engine/trace-codec.js";
 import type { UnitRef } from "../engine/types.js";
-import { envSupport, readGitCommit } from "../mcp/tools.js";
+import { envSupport, readGitCommit } from "../mcp/env.js";
+import { gateExamples, scriptSource } from "../port-project/package-gate.js";
 import type { Product } from "../product.js";
 import { EXIT } from "../rewa/status.js";
 import { EXIT_USAGE, type CommandContext, type FlagValues } from "./command.js";
+import { exampleLines } from "./gate-summary.js";
 
 /** Stops a command with an exit code and a message for stderr. */
 export class CliStop extends Error {
@@ -210,12 +212,14 @@ export function printEngineResult(ctx: CommandContext, command: string, r: Engin
     io.err(`audit log: ${sandbox.audit.filePath}\n`);
     return engineExitCode(r);
   }
+  const examples = r.report.divergences.length === 0 ? [] : gateExamples(r.report, scriptSource(r.report.pair)).flatMap((e) => exampleLines(e));
   const lines = [
     `unit: ${r.unit}`,
     `verdict: ${r.verdict}${r.failingCheck === undefined ? "" : ` (${r.failingCheck})`}`,
     `reason: ${r.report.reason}`,
     ...(r.report.buildTail ? [`build diagnostics:\n${redact(r.report.buildTail, currentKeyValues())}`] : []),
     `divergences: ${r.report.divergenceCount}`,
+    ...examples,
     `report: ${r.files.reportJson}`,
     `report (markdown): ${r.files.reportMarkdown}`,
     ...(r.tracePath === undefined ? [] : [`trace: ${r.tracePath}`]),

@@ -19,7 +19,7 @@ import { createSecretTest } from "../engine/pinned-env.js";
 import { Sandbox } from "../engine/sandbox.js";
 import { parseTrace } from "../engine/trace-codec.js";
 import type { Divergence, ParityReport, UnitRef } from "../engine/types.js";
-import { envSupport, readGitCommit } from "../mcp/tools.js";
+import { envSupport, readGitCommit } from "../mcp/env.js";
 import { canonicalJson } from "./canonical.js";
 import { CLASSES, type DivergenceClass, classify, groupKey, matchExclusion } from "./classify.js";
 import { type Contract, type Obligation, contractPair, policyDigest } from "./contract.js";

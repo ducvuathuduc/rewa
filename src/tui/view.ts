@@ -7,7 +7,7 @@ import { type Field, shownPart } from "./field.js";
 import type { Frame } from "./frame.js";
 import { LOGO, type LogoSize, logo } from "./logo.js";
 import { OWN } from "./offer.js";
-import { type Row, beside, box, list, table } from "./parts.js";
+import { type Row, beside, box, list } from "./parts.js";
 import { type Terminal, hasBlocks } from "./terminal.js";
 import { clip, clipStart, fit, widthOf, wrap } from "./text.js";
 

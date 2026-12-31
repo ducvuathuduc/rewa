@@ -16,7 +16,7 @@ import { removeTemp } from "../temp.js";
 import { encodeCanonical, parseTrace } from "../engine/trace-codec.js";
 import { observationDiff } from "../engine/recorder.js";
 import type { Observation, TraceEntry } from "../engine/types.js";
-import { readGitCommit } from "../mcp/tools.js";
+import { readGitCommit } from "../mcp/env.js";
 
 export const DRIFT_SCHEMA = "rewa.drift/1";
 

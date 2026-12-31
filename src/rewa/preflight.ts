@@ -3,7 +3,7 @@
 // end as incomplete after the candidate ran; the preflight names each gap first.
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { readGitCommit } from "../mcp/tools.js";
+import { readGitCommit } from "../mcp/env.js";
 import { parseTrace } from "../engine/trace-codec.js";
 import { matchExclusion } from "./classify.js";
 import { loadContract } from "./contract.js";

@@ -3,7 +3,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { readGitCommit } from "../../mcp/tools.js";
+import { readGitCommit } from "../../mcp/env.js";
 import { CheckUsageError, runCheck } from "../../rewa/check.js";
 import { type Contract, ContractError, contractDigest, contractPair, loadContract, parseContract } from "../../rewa/contract.js";
 import { fileSha256 } from "../../rewa/digest.js";

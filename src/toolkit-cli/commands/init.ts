@@ -11,7 +11,7 @@ import { existsSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ConfigError, DEFAULT_INSTANT, DEFAULT_LOCALE, DEFAULT_SEED, DEFAULT_ZONE, createSecretTest } from "../../engine/pinned-env.js";
 import { DEFAULT_CASE_BUDGET, resolveRunConfig } from "../../engine/run-config.js";
-import { envSupport } from "../../mcp/tools.js";
+import { envSupport } from "../../mcp/env.js";
 import { EXIT } from "../../rewa/status.js";
 import type { CommandSpec } from "../command.js";
 import { CliStop } from "../shared.js";

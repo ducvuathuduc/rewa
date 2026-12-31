@@ -22,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { ToolchainMissingError } from "../adapters/registry.js";
 import type { DefaultRegistry } from "../adapters/index.js";
-import { readGitCommit } from "../mcp/tools.js";
+import { readGitCommit } from "../mcp/env.js";
 import { Sandbox } from "../engine/sandbox.js";
 import { RECEIPT_SCHEMA, REWA_VERSION, RUN_PREFIX, runCheck, type Receipt } from "./check.js";
 import { type Contract, contractPair, policyDigest } from "./contract.js";

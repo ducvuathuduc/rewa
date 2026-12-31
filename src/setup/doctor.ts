@@ -3,11 +3,9 @@
 // the registered language pairs need, so a new language appears by itself.
 // `doctorReport` has no side effect beyond running version and link probes, so
 // the CLI and an MCP tool can share it.
-import { execFile, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { removeTemp } from "../temp.js";
 import { createDefaultRegistry } from "../adapters/index.js";
 import { linkingToolchain, rustLinkProbe } from "../adapters/lang/rust.js";
 import { languageName } from "../toolkit-cli/languages.js";

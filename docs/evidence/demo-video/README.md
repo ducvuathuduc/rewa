@@ -1,6 +1,6 @@
 # Demo_Video runs (task 30.5)
 
-Every terminal shot in `docs/assets/demo-video.mp4` comes from a run recorded on 9 Dec 2026 in the `tw/video` worktree, with `vendor/date-fns` at commit `a9739fb3e5384a810e90d7376446f6d84ecc5029`, Node v22.23.5 and Go 1.27.4. Keys came from the main checkout's `.env` into the process environment and appear in no file here.
+Every terminal shot of the demo video of 9 Dec 2026 (the video itself is not kept in the repository) comes from a run recorded on that day in the `tw/video` worktree, with `vendor/date-fns` at commit `a9739fb3e5384a810e90d7376446f6d84ecc5029`, Node v22.23.5 and Go 1.27.4. Keys came from the main checkout's `.env` into the process environment and appear in no file here.
 
 | Shot | Run | Command | Result |
 | --- | --- | --- | --- |
@@ -18,6 +18,8 @@ The legacy Go code in (d) is `goArtifact.code` of run `run-mxendsfx-d594f5` (Ste
 - `recordings/`: each command's stdout and stderr lines with the second they arrived, as `[seconds, stream, text]`. `b-agent.jsonl` is the Codex `--json` event stream; `b-prompt.txt` is the prompt.
 - `demo/tools/build-casts.mjs` turns the recordings into `demo/video-*.cast`, and `demo/video-segments.json` lists each segment's speed in cast time.
 - `demo/tools/build-film.mjs` rebuilds each cast as HTML terminal rows inside the scenes of `demo/cards/` (one HyperFrames composition, one scene per file in `demo/cards/compositions/`) and writes `demo/film-speed.json` with every segment in film time. `demo/tools/film-assets.mjs` copies the fonts and logo from `site/`, copies the sound effects and synthesises the music bed into the gitignored `demo/cards/assets/`. HyperFrames renders the film in one pass.
+
+The `demo/` pipeline is not part of the repository.
 
 ## Edits to the copies
 

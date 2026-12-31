@@ -8,7 +8,7 @@ mkdirSync(output, {recursive: true});
 const files = [
   "index.html", "llms.txt", "llms-full.txt", "styles.css", "theme.js", "copy.js",
   "demo.js", "search.js", "CREDITS.md", "assets/icons.svg", "assets/rewa.png",
-  "assets/rewa-icon.png", "assets/rewa-social.png", "assets/claude-date-fns.gif", "assets/claude-date-fns.png",
+  "assets/rewa-icon.png", "assets/rewa-social.png",
   ...readdirSync("site/docs").map(slug => "docs/" + slug + "/index.html"),
   ...readdirSync("site/fonts").map(file => "fonts/" + file),
   "evidence/results.json", "evidence/rust-hh.json",

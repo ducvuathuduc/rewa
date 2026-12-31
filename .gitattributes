@@ -33,17 +33,11 @@ tests/fixtures/app/** text eol=lf
 tests/fixtures/secret-scan/*.jsonl text eol=lf
 
 docs/evidence/** -text
-docs/demo-recording/** -text
-*.gif binary
-
 
 # REWA example inputs are digest-bound (Contract, Receipt, Candidate_Digest).
 examples/** -text
 
 review/** -text
-
-# Byte-compared with review/brand.svg (tests/site-build-docs.test.ts); keep LF on every checkout.
-site/assets/rewa-review.svg -text
 
 # The scorer checks exact plan and submission bytes before offline replay.
 bench/agent-ports/** -text whitespace=cr-at-eol

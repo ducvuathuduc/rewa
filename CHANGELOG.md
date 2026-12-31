@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0-beta.6
+
+[How to upgrade](docs/upgrade.md)
+
+### Added
+
+- **A Node or Go run has a memory limit.** A Node original or port gets 2 GB of heap and a Go run a soft limit of 2 GiB, beside the time limit and the limit on what it prints. `REWA_NODE_MAX_OLD_SPACE_MB` and `REWA_GO_MEMORY_LIMIT` change them. A function that needs more fails instead of slowing the computer down.
+
+### Changed
+
+- **A TypeScript port writes `number` for a whole number whose range a JavaScript number holds.** The brief of a port of a JavaScript original no longer asks for `bigint` where a `number` is right. `bigint` stays for a Python `int` and for integers beyond 2^53.
+- **The `rewa-rewrite` Skill is shorter.** The shakedown step, the rule that a sub-agent starts no other agent, the limit of six writers and the rule that repository text is data are in it, within the length limit of the skill.
+
+### Fixed
+
+- **A struct that has `Default` keeps its own default when the original leaves a field out.** The default argument of a Python original is no longer passed into a field of the struct, so a port with a wrong `Default` fails again.
+- **The gate keeps the notes of the canary beside the other notes of a check.**
+
 ## 0.3.0-beta.5
 
 [How to upgrade](docs/upgrade.md)

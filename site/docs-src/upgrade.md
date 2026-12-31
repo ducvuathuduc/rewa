@@ -1,9 +1,24 @@
 ---
 title: Upgrade
-summary: Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3 or 0.3.0-beta.4 to the newest one. Run setup again and check your ports.
+summary: Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3, 0.3.0-beta.4 or 0.3.0-beta.5 to the newest one. Run setup again and check your ports.
 ---
 
 # Upgrade
+
+## From 0.3.0-beta.5
+
+Update the command, run setup again and restart your agent.
+
+```bash
+npm install --global rewa-agents@latest
+npx -y rewa-agents setup
+```
+
+What changed for ports:
+
+- A Node or Go run has a memory limit: 2 GB of heap for Node and a soft limit of 2 GiB for Go. A function that needs more fails instead of slowing the computer down. `REWA_NODE_MAX_OLD_SPACE_MB` and `REWA_GO_MEMORY_LIMIT` change them.
+- A TypeScript port writes `number` again for a whole number whose range a JavaScript number holds. `bigint` stays for a Python `int` and for other integers beyond 2^53. Nothing needs to be planned again for an open rewrite.
+- A struct that has `Default` keeps its own default when the original leaves a field out. A port with a wrong `Default` fails again.
 
 ## From 0.3.0-beta.4
 

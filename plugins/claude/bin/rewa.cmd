@@ -1,1 +1,1 @@
-@npx -y rewa-agents@0.3.0-beta.5 %*
+@npx -y rewa-agents@0.3.0-beta.6 %*

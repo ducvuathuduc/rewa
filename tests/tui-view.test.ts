@@ -13,7 +13,7 @@ const bare = (columns: number, rows: number): Terminal => terminal(columns, rows
 
 const known = [["typescript", "TypeScript"], ["go", "Go"], ["rust", "Rust"], ["csharp", "C#"]].map(([id, name]) => ({ id: id!, name: name! }));
 const STATE: HomeState = {
-  version: "0.3.0-beta.5",
+  version: "0.3.0-beta.6",
   folder: "~/work/projects/customers/online-shop",
   facts: { holds: "TypeScript package, 1,240 files, and 312 in Python", ports: [{ folder: "go-port", language: "Go" }], known, ready: ["typescript", "go", "rust"] },
   first: true,

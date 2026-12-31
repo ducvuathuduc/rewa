@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>Upgrade · REWA docs</title>
-<meta name="description" content="Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3 or 0.3.0-beta.4 to the newest one. Run setup again and check your ports.">
+<meta name="description" content="Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3, 0.3.0-beta.4 or 0.3.0-beta.5 to the newest one. Run setup again and check your ports.">
 <link rel="canonical" href="https://preview.twinport.pages.dev/docs/upgrade/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="REWA">
 <meta property="og:title" content="Upgrade">
-<meta property="og:description" content="Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3 or 0.3.0-beta.4 to the newest one. Run setup again and check your ports.">
+<meta property="og:description" content="Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3, 0.3.0-beta.4 or 0.3.0-beta.5 to the newest one. Run setup again and check your ports.">
 <meta property="og:url" content="https://preview.twinport.pages.dev/docs/upgrade/">
 <meta property="og:image" content="https://preview.twinport.pages.dev/assets/rewa-social.png">
 <meta property="og:image:width" content="1280">
@@ -48,6 +48,7 @@
 <details class="toc-mobile">
 <summary>On this page</summary>
 <ul class="toc-list">
+<li class="toc-h2"><a href="#from-030-beta5">From 0.3.0-beta.5</a></li>
 <li class="toc-h2"><a href="#from-030-beta4">From 0.3.0-beta.4</a></li>
 <li class="toc-h2"><a href="#from-030-beta3">From 0.3.0-beta.3</a></li>
 <li class="toc-h2"><a href="#from-030-beta2">From 0.3.0-beta.2</a></li>
@@ -62,15 +63,25 @@
 <div class="page">
   <main id="main" class="main">
     <h1>Upgrade</h1>
-    <p class="lede">Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3 or 0.3.0-beta.4 to the newest one. Run setup again and check your ports.</p>
+    <p class="lede">Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3, 0.3.0-beta.4 or 0.3.0-beta.5 to the newest one. Run setup again and check your ports.</p>
     <div class="prose">
+<h2 id="from-030-beta5">From 0.3.0-beta.5</h2>
+<p>Update the command, run setup again and restart your agent.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npm install --global rewa-agents@latest
+npx -y rewa-agents setup</code></pre></div>
+<p>What changed for ports:</p>
+<ul>
+<li>A Node or Go run has a memory limit: 2 GB of heap for Node and a soft limit of 2 GiB for Go. A function that needs more fails instead of slowing the computer down. <code>REWA_NODE_MAX_OLD_SPACE_MB</code> and <code>REWA_GO_MEMORY_LIMIT</code> change them.</li>
+<li>A TypeScript port writes <code>number</code> again for a whole number whose range a JavaScript number holds. <code>bigint</code> stays for a Python <code>int</code> and for other integers beyond 2^53. Nothing needs to be planned again for an open rewrite.</li>
+<li>A struct that has <code>Default</code> keeps its own default when the original leaves a field out. A port with a wrong <code>Default</code> fails again.</li>
+</ul>
 <h2 id="from-030-beta4">From 0.3.0-beta.4</h2>
 <p>Update the command, run setup again and restart your agent. Nothing else changed for ports. The gate no longer calls a port a hard-coded table when the original itself holds those constants.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npm install --global rewa-agents@latest
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-bash">npm install --global rewa-agents@latest
 npx -y rewa-agents setup</code></pre></div>
 <h2 id="from-030-beta3">From 0.3.0-beta.3</h2>
 <p>Update the command, run setup again and restart your agent. Then check your ports again. REWA compares more now, so a port that passed before can fail or be incomplete.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-bash">npm install --global rewa-agents@latest
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">npm install --global rewa-agents@latest
 npx -y rewa-agents setup</code></pre></div>
 <p>What changed for ports that passed before:</p>
 <ul>
@@ -83,7 +94,7 @@ npx -y rewa-agents setup</code></pre></div>
 <p>The rewrite check lists every reason for what no call compared. For an open rewrite, nothing needs to be planned again.</p>
 <h2 id="from-030-beta2">From 0.3.0-beta.2</h2>
 <p>Update the command, run setup again and restart your agent. Then check your ports again. REWA compares more now, so a port that passed before can fail or be incomplete.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">npm install --global rewa-agents@latest
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">npm install --global rewa-agents@latest
 npx -y rewa-agents setup</code></pre></div>
 <p>What changed for ports that passed before:</p>
 <ul>
@@ -96,19 +107,19 @@ npx -y rewa-agents setup</code></pre></div>
 <li>A function or method of the port that nothing can call is no longer a difference. The run ends incomplete with exit code <code>3</code> and names the type. A CI job that treated exit code <code>1</code> as this case now gets <code>3</code>.</li>
 </ul>
 <p>The plan of a rewrite leaves out code that users of the package do not get. For an open rewrite, run this once; it adds what the new plan finds and keeps what is written:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
 <p><code>--only .</code> brings back files that the plan left out.</p>
 <p>The hint for a missing Python library names the package (<code>PyYAML</code> for <code>yaml</code>) and mentions <code>pyproject.toml</code>.</p>
 <h2 id="from-030-beta1">From 0.3.0-beta.1</h2>
 <p>Update the command, run setup again and restart your agent. Then check your ports again. REWA compares more now, so a port that passed before can differ.</p>
 <p>For an open rewrite, run this once. It adds the functions that this version finds and keeps what is written:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
 <p>The rest of this page is for people who used version 0.2.</p>
 <h2 id="update">Update</h2>
 <p>Run setup again. It replaces the old skills and the server entry.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">npx -y rewa-agents setup</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-bash">npx -y rewa-agents setup</code></pre></div>
 <p>Restart your agent. If you installed the command, update it too:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-bash">npm install --global rewa-agents@latest</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8" class="language-bash">npm install --global rewa-agents@latest</code></pre></div>
 <h2 id="check-your-scripts">Check your scripts</h2>
 <div class="table-wrap">
 <table>
@@ -189,6 +200,7 @@ npx -y rewa-agents setup</code></pre></div>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/" aria-current="page">Upgrade</a>
               <ul class="nav-toc">
+                <li class="toc-h2"><a href="#from-030-beta5">From 0.3.0-beta.5</a></li>
                 <li class="toc-h2"><a href="#from-030-beta4">From 0.3.0-beta.4</a></li>
                 <li class="toc-h2"><a href="#from-030-beta3">From 0.3.0-beta.3</a></li>
                 <li class="toc-h2"><a href="#from-030-beta2">From 0.3.0-beta.2</a></li>
@@ -258,6 +270,7 @@ npx -y rewa-agents setup</code></pre></div>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/" aria-current="page">Upgrade</a>
               <ul class="nav-toc">
+                <li class="toc-h2"><a href="#from-030-beta5">From 0.3.0-beta.5</a></li>
                 <li class="toc-h2"><a href="#from-030-beta4">From 0.3.0-beta.4</a></li>
                 <li class="toc-h2"><a href="#from-030-beta3">From 0.3.0-beta.3</a></li>
                 <li class="toc-h2"><a href="#from-030-beta2">From 0.3.0-beta.2</a></li>

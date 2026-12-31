@@ -1,4 +1,11 @@
-# Upgrade to 0.3.0-beta.5
+# Upgrade to 0.3.0-beta.6
+
+## From 0.3.0-beta.5
+
+1. Install it with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
+2. A Node or Go run now has a memory limit: 2 GB of heap for a Node original or port and a soft limit of 2 GiB for Go. A function that needs more fails instead of slowing the computer down. `REWA_NODE_MAX_OLD_SPACE_MB` and `REWA_GO_MEMORY_LIMIT` change them.
+3. A TypeScript port writes `number` again for a whole number whose range a JavaScript number holds. `bigint` stays for a Python `int` and for other integers beyond 2^53. For an open rewrite, nothing needs to be planned again.
+4. A struct that has `Default` keeps its own default when the original leaves a field out. A port with a wrong `Default` fails again.
 
 ## From 0.3.0-beta.4
 

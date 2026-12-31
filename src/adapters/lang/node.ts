@@ -802,6 +802,9 @@ function signatureDeclOf(decl: ts.Declaration | undefined): ts.SignatureDeclarat
   if (ts.isBinaryExpression(decl) && decl.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
     const init = unwrap(decl.right);
     if (ts.isFunctionExpression(init) || ts.isArrowFunction(init)) return init;
+    // `exports.A = exports.B = fn`: the right side is another assignment, or the name of a function of the file.
+    if (ts.isBinaryExpression(init) && init.operatorToken.kind === ts.SyntaxKind.EqualsToken) return signatureDeclOf(init);
+    if (ts.isIdentifier(init)) return topLevelFunctionDeclaration(decl.getSourceFile(), init.text);
   }
   return undefined;
 }

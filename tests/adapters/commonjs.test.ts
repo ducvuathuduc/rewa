@@ -72,6 +72,20 @@ describe("CommonJS files as originals", () => {
     expect((await source.leftOut(root)).map((u) => `${u.file}#${u.symbol}`)).toEqual(["a.js#Box", "b.js#Bag"]);
   });
 
+  it("treats a class that is exported under two names the same way", async () => {
+    const root = project({
+      "a.js": "exports.HttpServer = exports.HTTPServer = HttpServer\nexports.createServer = function (options) { return new HttpServer(options) }\nfunction HttpServer(options) { this.root = options && options.root }\nHttpServer.prototype.listen = function () { this.server.listen.apply(this.server, arguments) }\nHttpServer.prototype.close = function () { return this.server.close() }\n",
+    });
+    expect((await source.discoverUnits(root)).map((u) => u.symbol)).toEqual(["createServer"]);
+    expect((await source.leftOut(root)).map((u) => u.symbol).sort()).toEqual(["HTTPServer", "HttpServer"]);
+    const withMethods = new NodeSourceAdapter({ methods: true });
+    try {
+      expect((await withMethods.discoverUnits(root)).map((u) => u.symbol)).toEqual(["createServer", "HttpServer.listen", "HttpServer.close", "HTTPServer.listen", "HTTPServer.close"]);
+    } finally {
+      withMethods.dispose();
+    }
+  });
+
   it("takes real inputs from tests that load the function in any of the usual ways", async () => {
     const root = project({
       "lib/half.js": "module.exports = function half(n) { return n / 2 }\n",

@@ -60,6 +60,37 @@ describe("the choice", () => {
     const [e] = make(requests, 1_000, { statuses }).filter((x) => x.kind === "a date that does not exist");
     expect((e!.request.body as { json: typeof fields }).json).toMatchObject({ title: "a", due: "2026-02-30" });
   });
+
+  it("puts numbers at the edge and rare letters where a request has numbers or letters", () => {
+    const list = make([
+      request({ name: "bytes", path: "/bytes/16" }),
+      request({ name: "delay", path: "/drip?delay=1&name=ada" }),
+      request({ name: "note", method: "POST", path: "/notes", json: { title: "milk", count: 3 } }),
+      request({ name: "text", method: "POST", path: "/text", headers: { "content-type": "text/plain" }, text: "hello 42" }),
+      request({ name: "user", path: "/users/ada" }),
+    ], 5_000);
+    const edge = list.filter((e) => e.kind === "a number at the edge");
+    const paths = edge.filter((e) => e.request.name === "bytes").map((e) => e.request.path);
+    for (const x of ["0", "65536", "2147483648", "9007199254740993", "9223372036854775808", "99999999999999999999", "1e21", "1e-7", "1e999", "3.7"]) expect(paths).toContain(`/bytes/${x}`);
+    expect(paths).toContain(`/bytes/${encodeURIComponent("٣")}`);
+    expect(paths.some((p) => p.endsWith("7".repeat(400)))).toBe(true);
+    expect(paths.some((p) => p.endsWith("7".repeat(4_301)))).toBe(true);
+    expect(edge.filter((e) => e.request.name === "delay").map((e) => e.request.path)).toContain("/drip?delay=1e21&name=ada");
+    const bodies = (name: string, kind: string): string[] => list.filter((e) => e.kind === kind && e.request.name === name).map((e) => {
+      const body = e.request.body as { json?: unknown; text?: string };
+      return body.json === undefined ? body.text! : JSON.stringify(body.json);
+    });
+    expect(bodies("note", "a number at the edge")).toContain('{"title":"milk","count":1e21}');
+    expect(bodies("note", "a number at the edge")).toContain('{"title":"milk","count":٣}');
+    expect(bodies("text", "a number at the edge")).toContain("hello 1e21");
+    const rare = list.filter((e) => e.kind === "special letters" || e.kind === "special letters in the path");
+    const encoded = encodeURIComponent("İßǅ");
+    expect(rare.some((e) => e.request.name === "bytes" && e.request.path.includes(encoded))).toBe(true);
+    expect(rare.some((e) => e.request.name === "delay" && e.request.path.includes(`name=${encoded}`))).toBe(true);
+    expect(rare.some((e) => e.request.name === "note" && bodies("note", "special letters").some((b) => b.includes("İßǅ")))).toBe(true);
+    expect(rare.some((e) => e.request.name === "text" && bodies("text", "special letters").some((b) => b.includes("İßǅ")))).toBe(true);
+    expect(rare.some((e) => e.request.name === "user" && e.request.path.includes(encoded))).toBe(true);
+  });
 });
 
 describe("data and headers that break programs", () => {
@@ -295,7 +326,7 @@ createServer((req, res) => {
     ["pattern", /^list with title_like as the pattern \(\?=a\)$/, /^200 /, /^500 /],
     ["slash", /^(?:read|list|all) with a doubled slash$/, /^200 /, /^404 /],
     ["percent", /with (?:the id %zz|\/%zz at the end)$/, /^400 /, /^200 /],
-    ["letters", /with (?:the id|\/)a?.*%/, /no a(?:\/b| bé)/, /no a%2/],
+    ["letters", /with the id as ٣|with (?:the id|\/)a?.*%/, /no (?:a(?:\/b| bé)|٣)/, /no (?:a%2|%D9%A3)/],
     ["location", /^create with the id a bé\/c$/, /^\/items\/a%20b%C3%A9%2Fc$/, /^\/items\/a\+bé\/c$/],
     ["parent", /^page with \//, /^(?:200|403) /, /^(?:200|403) /],
     ["null", /^delete$/, /^500 /, /^200 /],
@@ -308,7 +339,45 @@ createServer((req, res) => {
     if (bug !== "null") expect(r.counts.differing).toBe(0);
     const d = r.differences.find((x) => x.requests.some((q) => request.test(q)));
     expect(d, JSON.stringify(r.differences.map((x) => [x.requests, x.part, x.place, x.original, x.port]))).toBeDefined();
-    expect(d!.original).toMatch(original);
-    expect(d!.port).toMatch(port);
+    if (original !== null) expect(d!.original).toMatch(original);
+    if (port !== null) expect(d!.port).toMatch(port);
+  });
+});
+
+describe("numbers at the edge and rare letters", () => {
+  let work: string;
+  beforeAll(() => {
+    work = mkdtempSync(join(tmpdir(), "rewa-http-edges-"));
+    cpSync(join(__dirname, "../fixtures/http/edges"), work, { recursive: true });
+  });
+  afterAll(() => removeTemp(work));
+
+  /** The edges fixture with the mistake of the port; both sides are the same server. */
+  const check = (bug: string, extra = 1_000): Promise<HttpCheckResult> => {
+    const side = (BUG: string): object => ({ run: ["node", "server.mjs"], env: { PORT: "{port}", BUG } });
+    writeFileSync(join(work, "rewa.http.json"), JSON.stringify({ schema: "rewa.http/1", source: side(""), candidate: side(bug), requests: "requests.jsonl" }));
+    return checkHttp(join(work, "rewa.http.json"), { extra });
+  };
+
+  it("leaves a right port right", async () => {
+    const r = await check("");
+    expect(r.differences).toEqual([]);
+    expect(r).toMatchObject({ decision: "passed", counts: { requests: 6, leftOut: 0 } });
+  });
+
+  it.each<[bug: string, request: RegExp, original: RegExp | null, port: RegExp | null]>([
+    ["parse", /^bytes with the id as 1e21$/, null, null],
+    ["bits", /^bytes with the id as 2147483648$/, /2147483648/, /-2147483648/],
+    ["arabic", /^bytes with the id as ٣, the 3 of another script$/, /NaN/, /^3$/],
+    ["arabic", /^note with count as ٣, the 3 of another script$/, /^400 /, /^201 /],
+    ["upper", /^user with the id İßǅ$/, /İSSǄ/, /İßǄ/],
+    ["trim", /^user with the id the signs U\+0085, U\+2028 and U\+FEFF$/, /\u0085/, /XYZX/],
+  ])("catches the port that is wrong with %s", async (bug, request, original, port) => {
+    const r = await check(bug);
+    expect(r.decision).toBe("failed");
+    const d = r.differences.find((x) => x.requests.some((q) => request.test(q)));
+    expect(d, JSON.stringify(r.differences.map((x) => [x.requests, x.part, x.place, x.original, x.port]))).toBeDefined();
+    if (original !== null) expect(d!.original).toMatch(original);
+    if (port !== null) expect(d!.port).toMatch(port);
   });
 });

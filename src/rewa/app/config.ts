@@ -101,6 +101,7 @@ const caseShape = z
   .object({
     name: z.string().regex(CASE_NAME, "letters, digits, '.', '_' or '-', at most 64, starting with a letter or digit"),
     args: z.array(z.string()).max(256),
+    env: env.optional(),
     stdin: z.string().max(1_048_576).optional(),
     stdinBase64: z.string().max(1_398_104).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, "has to be base64").optional(),
   })

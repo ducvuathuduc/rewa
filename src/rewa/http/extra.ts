@@ -30,6 +30,7 @@ export const EXTRA_KINDS = [
   "a negative number",
   "a huge number",
   "a number out of range",
+  "a number at the edge",
   "half of an emoji",
   "200 nested lists",
   "a field with a special name",
@@ -145,6 +146,31 @@ function unknownId(id: string): string | undefined {
 const NUMBER = (token: string): ExactNumber => new ExactNumber(token);
 const NESTED: unknown = Array.from({ length: 200 }).reduce((inner) => [inner], []);
 
+/** Numbers where one language stops to count, rounds, or writes and reads another form. */
+const EDGES: readonly (readonly [words: string, value: string])[] = [
+  ...["0", "65536", "2147483648", "9007199254740993", "9223372036854775808", "99999999999999999999", "1e21", "1e-7", "1e999", "3.7"].map((x) => [x, x] as const),
+  ["٣, the 3 of another script", "٣"],
+  ["a number of 400 digits", "7".repeat(400)],
+  ["a number of 4301 digits", "7".repeat(4_301)],
+];
+/** Texts in which languages take other letters for a blank, an end of a line or the same letter in capitals. */
+const RARE: readonly (readonly [words: string, value: string])[] = [
+  ["İßǅ", "İßǅ"],
+  ["😀 and an é of two signs", "😀e\u0301"],
+  ["the signs U+0085, U+2028 and U+FEFF", "x\u0085y\u2028z\ufeffx"],
+];
+const IS_NUMBER = /^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$|^\p{Nd}+$/u;
+/** The first number of a text that is no part of a word, a date or a version. */
+const NUMBER_IN_TEXT = /(?<![\p{L}\p{N}_.:/+-])-?\d+(?:\.\d+)?(?![\p{L}\p{N}_:/-]|\.\d)/u;
+
+/** `text` with its number replaced by each edge value; the whole text when it is a number. */
+function edgeTexts(text: string): [words: string, text: string][] {
+  const m = IS_NUMBER.test(text) ? ({ index: 0, 0: text } as RegExpExecArray) : NUMBER_IN_TEXT.exec(text);
+  if (m === null) return [];
+  const to = m.index + m[0].length;
+  return EDGES.filter(([, x]) => x !== m[0]).map(([words, x]) => [words, `${text.slice(0, m.index)}${x}${text.slice(to)}`]);
+}
+
 function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
   const send = (kind: ExtraKind, words: string, json: unknown): void => add(kind, words, { ...r, body: { json } });
   for (const at of places(body)) {
@@ -158,6 +184,7 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
       if (v !== "") set("an empty text", "empty", "");
       set("a text of spaces", "of spaces", "   ");
       set("special letters", "in special letters", "é😀 \"<b>&'\\ \t");
+      for (const [words, x] of RARE) set("special letters", `in ${words}`, x);
       set("half of an emoji", "as half of an emoji", "a\ud83d");
       set("200 nested lists", "as 200 nested lists", NESTED);
       set("a long text", "of 1001 letters", "a".repeat(1_001));
@@ -167,12 +194,19 @@ function jsonExtras(r: HttpRequest, body: unknown, add: Add): void {
       const date = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(v);
       if (date !== null) set("a date that does not exist", "as February 30", `${v.slice(0, 5)}02-30${v.slice(10)}`);
     } else if (isNumber(v)) {
+      const token = v instanceof ExactNumber || v instanceof JsonNumber ? v.token : String(v);
       set("a field of another type", "as a text", "abc");
-      set("a field of another type", "as a text of digits", String(v instanceof ExactNumber || v instanceof JsonNumber ? v.token : v));
+      set("a field of another type", "as a text of digits", token);
       set("a negative number", "negative", NUMBER("-1"));
       set("a huge number", "huge", NUMBER("123456789012345678901234567890"));
       set("a number out of range", "as 1e999", NUMBER("1e999"));
       set("a number with a fraction", "with a fraction", NUMBER("1.5"));
+      for (const [words, x] of EDGES) {
+        if (x === token) continue;
+        // A JSON number in another script, which only some parsers take.
+        if (x === "٣") add("a number at the edge", `with ${name} as ${words}`, { ...r, body: { text: JSON.stringify(withValue(body, at, "__rewa_edge__")).replace('"__rewa_edge__"', x) } });
+        else set("a number at the edge", `as ${words}`, NUMBER(x));
+      }
     } else if (typeof v === "boolean") set("a field of another type", "as a text", "yes");
     else if (Array.isArray(v)) set("a field of another type", "as a text", "abc");
     else if (v !== null) set("a field of another type", "as a list", []);
@@ -237,6 +271,8 @@ function pairExtras(text: string, add: (kind: ExtraKind, words: string, text: st
       add("a huge number", `with a huge ${name}`, only([`${name}=99999999999999999999`]));
       add("a number out of range", `with ${name}=1e999`, only([`${name}=1e999`]));
     } else add("special letters", `with special letters in ${name}`, only([`${name}=%C3%A9%F0%9F%98%80%20%22%3Cb%3E%26%27`]));
+    for (const [words, x] of edgeTexts(value)) add("a number at the edge", `with ${name} as ${words}`, only([`${name}=${encodeURIComponent(x)}`]));
+    if (/\p{L}/u.test(value)) for (const [words, x] of RARE) add("special letters", `with ${name} as ${words}`, only([`${name}=${encodeURIComponent(x)}`]));
   }
 }
 
@@ -259,6 +295,12 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     const { text } = r.body;
     pairExtras(text, (kind, words, t) => add(kind === "a missing query parameter" ? "a missing field" : kind === "an empty query value" ? "an empty text" : kind, words, { ...r, body: { text: t } }));
   } else if (r.body !== undefined && "text" in r.body && /json/.test(type)) add("broken JSON", "with broken JSON", { ...r, body: { text: r.body.text.slice(0, -1) } });
+  else if (r.body !== undefined && "text" in r.body) {
+    const { text } = r.body;
+    for (const [words, x] of edgeTexts(text)) add("a number at the edge", `with the body as ${words}`, { ...r, body: { text: x } });
+    const middle = Math.ceil(text.length / 2);
+    if (/\p{L}/u.test(text)) for (const [words, x] of RARE) add("special letters", `with ${words} in the body`, { ...r, body: { text: `${text.slice(0, middle)}${x}${text.slice(middle)}` } });
+  }
   if (r.body !== undefined && !("json" in r.body)) add("no body", "without a body", { ...r, body: "text" in r.body ? { text: "" } : { base64: "" } });
 
   // An id of the path, as it was sent when the original was recorded.
@@ -270,8 +312,12 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     const saved = answer === undefined ? undefined : pick(requests[by]!.save[name!]!, answer);
     const id = name === undefined ? s : saved instanceof JsonNumber ? saved.token : typeof saved === "string" ? saved : "";
     const none = unknownId(id) ?? (name === undefined ? undefined : "no-such-id");
-    if (none === undefined || i === 0) continue;
     const other = (to: string): HttpRequest => at(segments.map((x, k) => (k === i ? to : x)).join("/"));
+    if (i > 0 && id !== "") {
+      for (const [words, x] of edgeTexts(id)) add("a number at the edge", `with the id as ${words}`, other(encodeURIComponent(x)));
+      if (/\p{L}/u.test(id)) for (const [words, x] of RARE) add("special letters in the path", `with the id ${words}`, other(encodeURIComponent(x)));
+    }
+    if (none === undefined || i === 0) continue;
     add("an unknown id", `with the unknown id ${none}`, other(none));
     add("special letters in the path", "with the id a%20b%C3%A9", other("a%20b%C3%A9"), { first: true });
     add("special letters in the path", "with the id a%2Fb", other("a%2Fb"), { first: true });
@@ -289,6 +335,7 @@ function changes(r: HttpRequest, from: number, requests: readonly HttpRequest[],
     if (path.length > 1) add("a doubled slash", "with a doubled slash", at(path.replace(/\/(?=[^/]*\/?$)/, "//")), segments.length > 2 ? { first: true } : {});
     add("a broken percent sign", "with /%zz at the end", at(`${path.replace(/\/$/, "")}/%zz`));
     add("special letters in the path", "with /a%20b%C3%A9 at the end", at(`${path.replace(/\/$/, "")}/a%20b%C3%A9`));
+    if (/\p{L}/u.test(path)) for (const [words, x] of RARE) add("special letters in the path", `with /${words} at the end`, at(`${path.replace(/\/$/, "")}/${encodeURIComponent(x)}`));
     if (a?.status === 200 && isFile(path, a)) for (const up of ["/..", "/rewa/..", "/%2e%2e", "/rewa/..%2f"]) add("a parent folder in the path", `with ${up}`, at(`${up}${up.endsWith("f") ? path.slice(1) : path}`));
     if (a?.status === 200 && isFile(path, a)) for (const odd of oddFilePaths(path, file)) add(odd.kind, odd.words, at(odd.path, ""));
     if (a?.status === 200 && path.endsWith("/")) for (const dot of [".", "%2e"]) add("a dot at the end of the path", `with ${dot} at the end`, at(`${path}${dot}`));

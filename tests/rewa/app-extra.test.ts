@@ -96,9 +96,47 @@ describe("extra cases", () => {
       "a long line in the input": `bcd\na\n${"a".repeat(70_000)}\n`,
       "input that is not UTF-8": "bc\u00e9d\na\n",
       "input that ends inside of a character": "bcd\na\n\u00c3",
+      "special letters in the input": "bcx\u0085y\u2028z\ufeffxd\na\n",
     });
     // The \u20ac has three bytes: two of them stay.
     expect(of(extrasOf([{ name: "sort", args: [], stdin: "5 \u20ac" }]), "input that ends inside of a character").map((e) => [e.words, input(e)])).toEqual([["with the input cut inside of its last letter", "5 \u00e2\u0082"]]);
+  });
+
+  it("put numbers where languages part in the place of a number, and rare letters in the place of others", () => {
+    const extras = extrasOf([{ name: "cut", args: ["--width", "80", "--title", "a"], stdin: "2026-01-02 v1.2 pear 3 kg\n" }, { name: "none", args: ["--width", "wide"] }]);
+    const widths = of(extras, "a number at the edge").filter((e) => e.from === "cut").map((e) => e.args[1]!);
+    for (const x of ["0", "65536", "9007199254740993", "9223372036854775808", "99999999999999999999", "1e21", "1e-7", "1e999", "٣"]) expect(widths).toContain(x);
+    // As a width, a right port may write 2 GB for it.
+    expect(widths).not.toContain("2147483648");
+    expect(of(extras, "a number at the edge").every((e) => /^with --width as /.test(e.words))).toBe(true);
+    const inputs = of(extras, "a number at the edge in the input").map(input);
+    expect(inputs).toContain("2026-01-02 v1.2 pear 1e999 kg\n");
+    expect(inputs).toContain("2026-01-02 v1.2 pear 2147483648 kg\n");
+    expect(Math.max(...inputs.map((x) => x.length))).toBeGreaterThan(4_301);
+    expect(of(extras, "special letters in the input").map((e) => e.words)).toContain("with the input with İßǅ in it");
+    expect(args(extras, "special letters in a value")).toContain("--width 80 --title İßǅ");
+    // Nothing to change in input without a number and without a letter.
+    expect(extrasOf([{ name: "a", args: [], stdin: "+ -\n" }]).filter((e) => /number|letters/.test(e.kind))).toEqual([]);
+  });
+
+  it("changes a variable that the source reads or a recorded case sets, and a case can set its own", () => {
+    const extras = extrasOf([
+      { name: "wide", args: [], env: { WIDTH: "80" } },
+      { name: "plain", args: [] },
+    ], {
+      files: {
+        "cli.py": 'import argparse\nimport os\nprint(os.environ.get("HOME_TITLE", "a"), os.environ["WIDTH"])\n',
+        "lib.mjs": "export const n = process.env.COLUMNS;\n",
+      },
+    });
+    const env = of(extras, "a variable in the environment");
+    expect(env.filter((e) => e.from === "wide").map((e) => e.words)).toEqual(expect.arrayContaining(["with WIDTH empty", "with WIDTH as 20"]));
+    expect(env.find((e) => e.from === "wide" && e.words === "with WIDTH empty")?.env).toEqual({ WIDTH: "" });
+    // Names from the source: process.env.COLUMNS, os.environ.get("HOME_TITLE", ...), and argparse reads COLUMNS and LINES.
+    expect(new Set(env.map((e) => e.words.split(" ")[1]))).toEqual(new Set(["WIDTH", "COLUMNS", "HOME_TITLE", "LINES"]));
+    expect(env.filter((e) => e.from === "plain").map((e) => e.env)).toContainEqual({ COLUMNS: "20" });
+    // A case keeps the variables it had while another one changes.
+    expect(env.find((e) => e.from === "wide" && e.env?.COLUMNS === "20")?.env).toEqual({ WIDTH: "80", COLUMNS: "20" });
   });
 
   it("change a file that an argument names in the same ways, and the file itself", () => {
@@ -146,13 +184,14 @@ describe("extra cases", () => {
   });
 
   it("are the same for the same files, take turns between the kinds, and leave out the kinds that nobody wants", () => {
-    const cases = Array.from({ length: 30 }, (_, i) => ({ name: `c${i}`, args: ["--width", String(i), "--sep", ",", "data/in.txt"], stdin: "a b\n" }));
+    const cases = Array.from({ length: 30 }, (_, i) => ({ name: `c${i}`, args: ["--width", String(i), "--sep", ",", "data/in.txt"], stdin: "a 7\n" }));
     const files = { "data/in.txt": "a b\nc\n" };
     const names = (list: readonly ExtraCase[]): string[] => list.map((e) => e.name);
     const all = extrasOf(cases, { files });
     expect(names(extrasOf(cases, { files }))).toEqual(names(all));
     expect(new Set(names(all)).size).toBe(all.length);
-    expect(new Set(all.slice(0, 40).map((e) => e.kind)).size).toBe(EXTRA_KINDS.length - 2);
+    // This project cannot make these: no variable of the environment, no output file, and its options are always together.
+    expect(new Set(all.slice(0, 40).map((e) => e.kind)).size).toBe(EXTRA_KINDS.length - 3);
     expect(new Set(of(all.slice(0, 120), "a number in another form").map((e) => e.words.split(" ")[1])).size).toBeGreaterThan(1);
     const some = extrasOf(cases, { files, config: { ignore: { extra: ["an unknown option"] } } });
     expect(of(some, "an unknown option")).toEqual([]);
@@ -188,6 +227,9 @@ function cols(config: object = {}): { dir: string; replay: (o?: Partial<ReplayOp
 const MISTAKES: [ExtraKind, string, string][] = [
   ["an empty value", "sep = take();", 'sep = take() || " ";'],
   ["a number in another form", "!/^[0-9]+$/.test(given)", 'given.trim() === "" || Number.isNaN(Number(given))'],
+  // As a language does it whose numbers have 32 bits.
+  ["a number at the edge", "width = Number(given);", "width = Number(given) | 0;"],
+  ["a variable in the environment", 'const prefix = process.env.COLS_PREFIX ?? "";', 'const prefix = "";'],
   ["special letters in a value", "else writeFileSync(out, said);", 'else writeFileSync(out.normalize("NFD"), said);'],
   ["a blank value", "sep = take();", "sep = take().trim();"],
   ["a long value", "out = take();", "out = take().slice(0, 200);"],
@@ -202,6 +244,9 @@ const MISTAKES: [ExtraKind, string, string][] = [
   ["input with a zero byte", 'readFileSync(files[0] ?? 0, "utf8")', 'readFileSync(files[0] ?? 0, "utf8").split("\\0")[0]'],
   // As the scanner of Go does it, which stops there and says nothing unless it is asked.
   ["a long line in the input", 'text.split("\\n")', 'text.split(/\\n[^\\n]{65536,}/)[0].split("\\n")'],
+  ["a number at the edge in the input", "word.padEnd(width)", "(/^\\d+$/.test(word) ? String(Number(word)) : word).padEnd(width)"],
+  // As a language does it that has one capital letter for each small one.
+  ["special letters in the input", "said.toUpperCase()", 'said.replace(/./gu, (c) => (c.toUpperCase().length === c.length ? c.toUpperCase() : c))'],
   ["input that is not UTF-8", 'readFileSync(files[0] ?? 0, "utf8")', 'new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(readFileSync(files[0] ?? 0))'],
   // A decoder that waits for the rest of the letter, and never says that it did not come.
   ["input that ends inside of a character", 'readFileSync(files[0] ?? 0, "utf8")', 'new TextDecoder("utf-8", { ignoreBOM: true }).decode(readFileSync(files[0] ?? 0), { stream: true })'],
@@ -293,6 +338,18 @@ describe("replay with extra cases", () => {
     expect(slow.extra!.cases.map((c) => c.differences[0]!.witness)).toEqual(["exit: 0 (source) vs timeout (candidate)"]);
   });
 
+  it("changes a variable of the environment and gives each case its own", async () => {
+    const original = 'console.log(process.env.COLUMNS ?? "none");';
+    const cases: AppCase[] = [{ name: "plain", args: ["a"] }, { name: "own", args: ["b"], env: { COLUMNS: "40" } }];
+    const wrong = await tiny(cases, original, 'console.log("none");').replay({ extra: 200 });
+    expect(wrong).toMatchObject({ decision: "failed", passed: 1, failed: 1 });
+    expect(wrong.cases.find((c) => c.name === "own")?.differences.map((d) => d.witness)).toContain("stdout line 1: \"40\" (source) vs \"none\" (candidate)");
+    expect(wrong.extra!.cases.map((c) => c.words)).toContain("with COLUMNS as 20");
+    const right = await tiny(cases, original, original).replay({ extra: 200 });
+    expect(right).toMatchObject({ decision: "passed", passed: 2, extra: { cases: [] } });
+    expect(right.extra!.compared).toBeGreaterThan(2);
+  });
+
   it("makes none when nobody wants them or most recorded cases differ", async () => {
     const cases: AppCase[] = [{ name: "a", args: ["1"] }, { name: "b", args: ["2"] }, { name: "c", args: ["3"] }];
     const none = await tiny(cases, "console.log(word);", "console.log(word);").replay({ extra: 0 });
@@ -362,12 +419,17 @@ describe("replay with extra cases", () => {
       const exe = process.platform === "win32" ? "cols.exe" : "cols";
       const inPython = await replay({ config: { candidate: { run: [python, "cols.py"] } }, extra: 5_000 });
       expect(inPython.extra!.cases).toEqual([]);
-      expect(inPython).toMatchObject({ decision: "passed", passed: 9, extra: { more: 0, leftOut: [], words: [], bytes: [] } });
+      // Widths above 2^53 make the original stop with a runtime error. The port stops too, with
+      // the words of its own runtime, so REWA spares the words and names the four cases of each.
+      const stopped = (r: ReplayOutcome): boolean => r.extra!.words.length === 8 && r.extra!.words.every((w) => /^(?:width|narrow)\+\d+$/.test(w));
+      expect(inPython).toMatchObject({ decision: "passed", passed: 9, extra: { more: 0, leftOut: [], bytes: [] } });
+      expect(stopped(inPython)).toBe(true);
       const inGo = await replay({ config: { candidate: { build: [go, "build", "-C", "go", "-o", exe, "."], run: [`go/${exe}`] } }, extra: 5_000 });
       expect(inGo.build?.ok, inGo.build?.output).toBe(true);
       expect(inGo.extra!.cases).toEqual([]);
       // Go passes a byte that is no text on, and JavaScript writes a sign for it.
-      expect(inGo).toMatchObject({ decision: "passed", passed: 9, extra: { more: 0, leftOut: [], words: [] } });
+      expect(inGo).toMatchObject({ decision: "passed", passed: 9, extra: { more: 0, leftOut: [] } });
+      expect(stopped(inGo)).toBe(true);
       expect(inGo.extra!.bytes.length).toBeGreaterThan(0);
       const receipt = JSON.parse(readFileSync(inGo.receiptFile!, "utf8")) as { extra: object };
       expect(receipt.extra).toEqual({ asked: inGo.extra!.asked, compared: inGo.extra!.compared, differing: 0 });

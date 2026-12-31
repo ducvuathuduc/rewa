@@ -36,7 +36,7 @@
       "items": { "type": "string", "minLength": 1 },
       "description": "Folders copied into each case's sandbox. Only real folders and regular, unlinked files."
     },
-    "cases": { "type": "string", "minLength": 1, "description": "JSONL file: one {\"name\", \"args\", \"stdin\"?} object per line. \"stdinBase64\" stands in place of \"stdin\" for bytes that are no text." },
+    "cases": { "type": "string", "minLength": 1, "description": "JSONL file: one {\"name\", \"args\", \"env\"?, \"stdin\"?} object per line. \"env\" sets variables of both programs for that case and wins over \"env\" of the configuration. \"stdinBase64\" stands in place of \"stdin\" for bytes that are no text." },
     "normalize": {
       "type": "array",
       "uniqueItems": true,

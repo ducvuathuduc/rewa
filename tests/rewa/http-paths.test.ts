@@ -112,7 +112,7 @@ describe("a wrong port is found", () => {
       /with a name of .*: status 404 There is no such page \| 500 The disk does not answer/,
       /^[ab] with .* at the end: status 404 There is no such page \| 200 /,
       /^folder with \S+ at the end: status 302 to \/sub\/\S+ \| 500 The program failed/,
-      /^folder with \?x=<b>: body .*&lt;b.* \| .*<b>/,
+      /^folder with \?x=(?:<b>|"y"): body .*(?:&lt;b|&quot;y).* \| .*(?:<b|"y)/,
     ]) expect(told(r)).toContainEqual(expect.stringMatching(one));
   });
 });

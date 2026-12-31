@@ -83,6 +83,7 @@ export interface StoredCase {
   schema: typeof CASE_SCHEMA;
   name: string;
   args: string[];
+  env?: Record<string, string>;
   stdin?: string;
   stdinBase64?: string;
   exit: string;
@@ -166,6 +167,7 @@ function storeCase(dir: string, c: AppCase, o: Observation): StoredCase {
     schema: CASE_SCHEMA,
     name: c.name,
     args: c.args,
+    ...(c.env === undefined ? {} : { env: c.env }),
     ...(c.stdin === undefined ? {} : { stdin: c.stdin }),
     ...(c.stdinBase64 === undefined ? {} : { stdinBase64: c.stdinBase64 }),
     exit: o.exit,
@@ -500,7 +502,7 @@ export async function recordApp(o: RecordOptions): Promise<RecordOutcome> {
 }
 
 /** The case as it was recorded, for one that the cases file no longer has. */
-export const caseOf = ({ name, args, stdin, stdinBase64 }: AppCase): AppCase => ({ name, args, ...(stdin === undefined ? {} : { stdin }), ...(stdinBase64 === undefined ? {} : { stdinBase64 }) });
+export const caseOf = ({ name, args, env, stdin, stdinBase64 }: AppCase): AppCase => ({ name, args, ...(env === undefined ? {} : { env }), ...(stdin === undefined ? {} : { stdin }), ...(stdinBase64 === undefined ? {} : { stdinBase64 }) });
 
 /** A recorded case as the comparison reads it. Throws AppRefusal when a record file changed. */
 export function loadStoredCase(dir: string, name: string, sha256: string): { stored: StoredCase; expected: Comparable } {

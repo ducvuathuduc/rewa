@@ -16,7 +16,7 @@ import { currentKeyValues } from "../../config.js";
 import { childEnv, killTree, runChild } from "../../engine/child-runner.js";
 import { removeTemp } from "../../temp.js";
 import { AppUsageError, insideRel } from "../app/config.js";
-import { BUILD_ENV_VARS, type BuildResult, type ResolvedCommand, resolveCommand } from "../app/run.js";
+import { BUILD_ENV_VARS, type BuildResult, type ResolvedCommand, chooseForBuild, resolveCommand } from "../app/run.js";
 import { type Sandbox, makeSandbox, walkTree } from "../app/snapshot.js";
 import { sha256Hex } from "../canonical.js";
 import { type HttpConfig, type HttpSide, HttpUsageError, type SideName, startedAs } from "./config.js";
@@ -533,7 +533,10 @@ export async function settleFiles(dir: string, quietMs = 200, limitMs = 3_000): 
 }
 
 /** Runs a build command once in the configuration folder. */
-export const runSideBuild = (config: Pick<HttpConfig, "dir" | "passEnv">, build: readonly string[], name: SideName): Promise<BuildResult> => runOnce(config, build, `${name}.build`, {});
+export async function runSideBuild(config: Pick<HttpConfig, "dir" | "passEnv">, build: readonly string[], name: SideName): Promise<BuildResult> {
+  await chooseForBuild(build);
+  return runOnce(config, build, `${name}.build`, {});
+}
 
 /** Puts the data of a database server back, with the variables of the side that runs next. */
 export async function resetData(config: HttpConfig, name: SideName): Promise<void> {

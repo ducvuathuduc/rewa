@@ -27,6 +27,7 @@ export interface ExtraResult {
   words: string;
   from: string;
   args: string[];
+  env?: Record<string, string>;
   stdin?: string;
   stdinBase64?: string;
   /** Files that are not as in the project; their bytes stand next to the report. */
@@ -154,6 +155,9 @@ export function compareExtra(original: Observation, port: Observation, known: Re
 // ---------------------------------------------------------------------------
 // The runs
 
+/** A program may take much memory for a huge number, so these cases run one after the other. */
+const ALONE: readonly ExtraKind[] = ["a number at the edge", "a number at the edge in the input"];
+
 /** Differences that are looked at once more. When so many are sure, the port needs repair anyway. */
 const MOST_SURE = 25;
 
@@ -202,7 +206,11 @@ export async function checkExtras(o: ExtrasInput): Promise<ExtraOutcome> {
   };
 
   if (extras.length > 1) log(`running both programs on ${extras.length} extra cases ...`);
-  const pairs = await withCopies(config, (copies) => inParallel(extras, (c) => both(c, copies)));
+  const pairs = await withCopies(config, async (copies) => {
+    const out = await inParallel(extras, async (c) => (ALONE.includes(c.kind) ? undefined : both(c, copies)));
+    for (const [i, c] of extras.entries()) if (ALONE.includes(c.kind)) out[i] = await both(c, copies);
+    return out;
+  });
   let sure = 0;
   for (const [i, p] of pairs.entries()) {
     if (p === undefined || p.differences.length === 0 || sure === MOST_SURE) continue;

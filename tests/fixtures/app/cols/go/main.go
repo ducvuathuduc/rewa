@@ -11,12 +11,18 @@ import (
 	"unicode/utf16"
 )
 
+// Like toUpperCase in JavaScript: ß becomes SS, which strings.ToUpper does not do.
+func jsUpper(text string) string {
+	return strings.ReplaceAll(strings.ToUpper(text), "ß", "SS")
+}
+
 func fail(why string, code int) {
 	fmt.Fprintln(os.Stderr, "cols: "+why)
 	os.Exit(code)
 }
 
 func main() {
+	prefix := os.Getenv("COLS_PREFIX")
 	args := os.Args[1:]
 	var files []string
 	width, sep, upper, out := 6, " ", false, ""
@@ -89,8 +95,9 @@ func main() {
 	}
 	text := said.String()
 	if upper {
-		text = strings.ToUpper(text)
+		text = jsUpper(text)
 	}
+	text = prefix + text
 	if hasOut {
 		err = os.WriteFile(out, []byte(text), 0o644)
 	} else {

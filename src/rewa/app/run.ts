@@ -227,7 +227,7 @@ export async function runCase(config: AppConfig, argv: readonly string[], c: App
     const cwd = cwdRel === "" ? box.cwd : join(box.cwd, ...cwdRel.split("/"));
     const r = await runChild({ command: argv[0], args: [...argv.slice(1), ...c.args], cwd }, {
       stdin: inputOf(c),
-      env: programEnv(box, config.env),
+      env: programEnv(box, { ...config.env, ...c.env }),
       timeoutMs: config.limits.timeoutMs,
       rawStdoutLimitBytes: OUTPUT_LIMIT,
       keepStderrBytes: OUTPUT_LIMIT,
@@ -257,9 +257,13 @@ export interface BuildResult {
   ms: number;
 }
 
+/** Chooses an installed compiler that builds here, as the checks of a rewrite do. It is loaded only for a build. */
+export const chooseForBuild = async (build: readonly string[]): Promise<void> => (await import("../../rewrite/toolchain.js")).chooseCompilerFor(build);
+
 /** Runs the candidate build once in the configuration folder. */
 export async function runBuild(config: AppConfig, build: readonly string[]): Promise<BuildResult> {
   const { argv } = resolveCommand(config.dir, build, "candidate.build");
+  await chooseForBuild(build);
   const r = await runChild({ command: argv[0], args: argv.slice(1), cwd: config.dir }, {
     stdin: "",
     env: childEnv({ toolchainVars: BUILD_ENV_VARS, keyValues: currentKeyValues(), vars: {} }),

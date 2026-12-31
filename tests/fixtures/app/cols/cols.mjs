@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
+const prefix = process.env.COLS_PREFIX ?? "";
 const files = [];
 let width = 6;
 let sep = " ";
@@ -40,6 +41,7 @@ const lines = text.split("\n");
 if (lines.at(-1) === "") lines.pop();
 let said = lines.map((line) => `${line.split(sep).map((word) => word.padEnd(width)).join("|")}\n`).join("");
 if (upper) said = said.toUpperCase();
+said = prefix + said;
 try {
   if (out === undefined) process.stdout.write(said);
   else writeFileSync(out, said);

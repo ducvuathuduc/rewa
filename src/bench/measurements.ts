@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type { CaseEnv, TargetAdapter } from "../adapters/types.js";
 import { AuditLog } from "../audit.js";
 import { canonicalEquals, type Canonical } from "../engine/canonical.js";
+import { differingCases } from "../engine/parity-report.js";
 import { DEFAULT_INSTANT, DEFAULT_LOCALE, DEFAULT_SEED, DEFAULT_ZONE } from "../engine/pinned-env.js";
 import { traceFileName } from "../engine/recorder.js";
 import { unitId } from "../engine/run-config.js";
@@ -121,7 +122,7 @@ export function collectToolkitGateReports(runsDir: string, task: TaskInput, snap
       seen.add(reportFile);
       const report = JSON.parse(readFileSync(reportFile, "utf8")) as ParityReport;
       if (report.unit !== unitId(task) || report.pair !== task.pair) continue;
-      if (!Array.isArray(report.divergences) || report.divergences.length !== report.divergenceCount) {
+      if (!Array.isArray(report.divergences) || differingCases(report.divergences) !== report.divergenceCount) {
         throw new Error(`${task.id}: invalid Toolkit report divergences`);
       }
       if (report.divergences.length === 0) continue;

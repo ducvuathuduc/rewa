@@ -1,4 +1,5 @@
 """A right port in Python."""
+import os
 import re
 import sys
 
@@ -13,6 +14,7 @@ def units(text):
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
+prefix = os.environ.get("COLS_PREFIX", "")
 args = sys.argv[1:]
 files, width, sep, upper, out = [], 6, " ", False, None
 while args:
@@ -52,6 +54,7 @@ if lines[-1] == "":
 said = "".join("|".join(w + " " * (width - units(w)) for w in (line.split(sep) if sep else list(line) or [""])) + "\n" for line in lines)
 if upper:
     said = said.upper()
+said = prefix + said
 try:
     if out is None:
         sys.stdout.buffer.write(said.encode("utf-8"))

@@ -36,8 +36,11 @@ def number(v):
 
 
 def whole(text):
-    """A whole number of JSON as the original holds it: a double."""
-    return int(text) if abs(int(text)) <= 2**53 else float(text)
+    """A whole number of JSON as the original holds it: a double, and infinity when it is beyond that."""
+    if len(text) > 15:
+        return float(text)
+    n = int(text)
+    return n if abs(n) <= 2**53 else float(text)
 
 
 def less(a, b):
@@ -53,6 +56,54 @@ def finite(v):
     if isinstance(v, list):
         return [finite(x) for x in v]
     return {k: finite(x) for k, x in v.items()} if isinstance(v, dict) else v
+
+
+def js_number(v):
+    """A number as the original writes it: the shortest form that reads back the same, in the notation of JavaScript."""
+    if v != v:
+        return "NaN"
+    if v in (float("inf"), float("-inf")):
+        return "Infinity" if v > 0 else "-Infinity"
+    if v == 0:
+        return "0"
+    sign = "-" if v < 0 else ""
+    mantissa, _, power = repr(abs(v)).partition("e")
+    exp = int(power) if power else 0
+    if "." in mantissa:
+        before, after = mantissa.split(".")
+        after = after.rstrip("0")
+        digits = (before + after).lstrip("0")
+        exp -= len(after)
+    else:
+        digits = mantissa
+    digits = digits.rstrip("0")
+    point = len(digits) + exp
+    if exp >= 21 or exp < -6:
+        return sign + digits[0] + ("." + digits[1:] if len(digits) > 1 else "") + f"e{'+' if exp >= 0 else '-'}{abs(exp)}"
+    if point <= 0:
+        return sign + "0." + "0" * (-point) + digits
+    if point >= len(digits):
+        return sign + digits + "0" * (point - len(digits))
+    return sign + digits[:point] + "." + digits[point:]
+
+
+def dumps(v):
+    """JSON as the original writes it: the numbers of JavaScript, with the spaces of json.dumps."""
+    if v is None:
+        return "null"
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        return js_number(v)
+    if isinstance(v, str):
+        return json.dumps(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(dumps(x) for x in v) + "]"
+    return "{" + ", ".join(f"{json.dumps(k)}: {dumps(x)}" for k, x in v.items()) + "}"
 
 
 def answer(method, target, body):
@@ -113,7 +164,7 @@ def read_request(f):
 
 
 def write(s, status, value, keep, bare=False):
-    data = json.dumps(value if "infinite" in BUGS else finite(value)).encode()
+    data = (json.dumps(value) if "infinite" in BUGS else dumps(finite(value))).encode()
     head = f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\nConnection: {'keep-alive' if keep else 'close'}\r\n\r\n"
     s.sendall(head.encode() + (b"" if bare else data))
 

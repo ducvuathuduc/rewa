@@ -1,0 +1,6 @@
+{"name":"bytes","path":"/bytes/16"}
+{"name":"delay","path":"/drip?delay=1&name=ada"}
+{"name":"note","method":"POST","path":"/notes","json":{"title":"milk","count":3}}
+{"name":"text","method":"POST","path":"/text","headers":{"content-type":"text/plain"},"text":"hello 42"}
+{"name":"form","method":"POST","path":"/form","headers":{"content-type":"application/x-www-form-urlencoded"},"text":"name=ada&count=3"}
+{"name":"user","path":"/users/ada"}

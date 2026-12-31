@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"math"
@@ -78,10 +79,74 @@ var (
 	notes = []note{{1, "pear", 3}, {2, "apple", 1}, {3, "fig", 2}}
 )
 
+// decode reads JSON as the original does: every number is a double, and one beyond a double is infinite.
+func decode(raw []byte) (any, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, false
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, false
+	}
+	return plain(v), true
+}
+
+func plain(v any) any {
+	switch x := v.(type) {
+	case json.Number:
+		f, err := strconv.ParseFloat(string(x), 64)
+		if err != nil {
+			if ne, ok := err.(*strconv.NumError); !ok || ne.Err != strconv.ErrRange {
+				return math.NaN()
+			}
+		}
+		return f
+	case map[string]any:
+		for k, y := range x {
+			x[k] = plain(y)
+		}
+	case []any:
+		for i, y := range x {
+			x[i] = plain(y)
+		}
+	}
+	return v
+}
+
+// finite writes null where the original writes null: JSON has no number beyond a double.
+func finite(v any) any {
+	switch x := v.(type) {
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil
+		}
+	case note:
+		x.Stars = finite(x.Stars)
+		return x
+	case []note:
+		out := make([]note, len(x))
+		for i, n := range x {
+			out[i] = finite(n).(note)
+		}
+		return out
+	case map[string]any:
+		for k, y := range x {
+			x[k] = finite(y)
+		}
+	case []any:
+		for i, y := range x {
+			x[i] = finite(y)
+		}
+	}
+	return v
+}
+
 func send(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(value)
+	json.NewEncoder(w).Encode(finite(value))
 }
 
 func failed(w http.ResponseWriter, status int, text string) {
@@ -99,13 +164,15 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	mu.Lock()
 	defer mu.Unlock()
 	body := map[string]any{}
-	var parsed any
-	if len(raw) > 0 && json.Unmarshal(raw, &parsed) != nil {
-		failed(w, 400, "invalid JSON")
-		return
-	}
-	if o, ok := parsed.(map[string]any); ok {
-		body = o
+	if len(raw) > 0 {
+		parsed, ok := decode(raw)
+		if !ok {
+			failed(w, 400, "invalid JSON")
+			return
+		}
+		if o, ok := parsed.(map[string]any); ok {
+			body = o
+		}
 	}
 	switch {
 	case path == "/":

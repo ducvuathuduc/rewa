@@ -9,7 +9,7 @@
 // something outside of its folder is left as it is.
 
 import { isUtf8 } from "node:buffer";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { extname, join, posix } from "node:path";
 import { Prng } from "../../engine/prng.js";
 import { type AppCase, type AppConfig, AppUsageError, inputOf } from "./config.js";
@@ -19,6 +19,7 @@ import type { StoredCase } from "./record.js";
 export const EXTRA_KINDS = [
   "an empty value",
   "a number in another form",
+  "a number at the edge",
   "special letters in a value",
   "a blank value",
   "a long value",
@@ -34,6 +35,9 @@ export const EXTRA_KINDS = [
   "input that is not UTF-8",
   "input that ends inside of a character",
   "a long line in the input",
+  "a number at the edge in the input",
+  "special letters in the input",
+  "a variable in the environment",
   "a missing file",
   "a folder in place of a file",
   "special letters in a file name",
@@ -203,12 +207,93 @@ function forms(bytes: Buffer): [ExtraKind, string, Buffer][] {
   ];
 }
 
+/** Texts in which languages take other letters for a blank, an end of a line or the same letter in capitals. */
+const LETTERS: readonly (readonly [words: string, value: string])[] = [
+  ["İßǅ", "İßǅ"],
+  ["😀 and an é of two signs", "😀e\u0301"],
+  ["the signs U+0085, U+2028 and U+FEFF", "x\u0085y\u2028z\ufeffx"],
+];
+
+/** Numbers where one language stops to count, rounds, or writes and reads another form. Without 2147483648: as a width, a right port may write 2 GB for it. */
+const EDGES: readonly (readonly [words: string, value: string])[] = [
+  ...["0", "65536", "9007199254740993", "9223372036854775808", "99999999999999999999", "1e21", "1e-7", "1e999", "3.7"].map((x) => [x, x] as const),
+  ["٣, the 3 of another script", "٣"],
+];
+/** More digits than a number with a fraction can have; and, for data, more than Python reads as a whole number. */
+const digits = (n: number): readonly [words: string, value: string] => [`a number of ${n} digits`, "7".repeat(n)];
+const NUMBER = /^[+-]?\d+(?:\.\d+)?$/;
+/** The first number of a text that is no part of a word, a date or a version. */
+const NUMBER_IN_TEXT = /(?<![\p{L}\p{N}_.:/+-])-?\d+(?:\.\d+)?(?![\p{L}\p{N}_:/-]|\.\d)/u;
+
+/** Input with other numbers and letters where it has some already. */
+function contentForms(bytes: Buffer): [ExtraKind, string, Buffer][] {
+  if (!isUtf8(bytes)) return [];
+  const text = bytes.toString("utf8");
+  const number = NUMBER_IN_TEXT.exec(text);
+  const at = middle(bytes);
+  return [
+    ...(number === null ? [] : [...EDGES, ["2147483648", "2147483648"] as const, digits(4_301)].filter(([, x]) => x !== number[0]).map(([words, x]): [ExtraKind, string, Buffer] => ["a number at the edge in the input", `with ${words} in place of ${number[0]}`, Buffer.from(`${text.slice(0, number.index)}${x}${text.slice(number.index + number[0].length)}`)])),
+    ...(/\p{L}/u.test(text) ? LETTERS.map(([words, x]): [ExtraKind, string, Buffer] => ["special letters in the input", `with ${words} in it`, Buffer.concat([bytes.subarray(0, at), Buffer.from(x), bytes.subarray(at)])]) : []),
+  ];
+}
+
+/** Values that extra cases give to a variable that the original reads. */
+const ENV_VALUES = ["", "0", "1", "20", "1000"] as const;
+/** Where source code reads a variable of the environment. */
+const VAR_READS: readonly RegExp[] = [
+  /process\.env(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\])/g,
+  /(?:os\.)?(?:environ(?:\.get)?|getenv)\(\s*["']([A-Za-z_][A-Za-z0-9_]*)["']/g,
+  /os\.environ\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]/g,
+  /os\.Getenv\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)/g,
+  /env::var\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)/g,
+  /ENV\[\s*["']([A-Za-z_][A-Za-z0-9_]*)["']\s*\]/g,
+];
+const SOURCE_FILE = /\.(?:py|pyw|js|mjs|cjs|jsx|ts|tsx|go|rs|php|rb|java|kt|cs|dart|sh)$/i;
+const SOURCE_MAX = 1_048_576;
+
+/** Names of variables that the source reads: os.environ, process.env, and COLUMNS through a terminal library. */
+function sourceVars(config: AppConfig): string[] {
+  const out = new Set<string>();
+  const skip = new Set([".git", "node_modules", ".rewa", ...config.fresh.map((f) => f.split("/")[0]!)]);
+  const visit = (dir: string, depth: number): void => {
+    if (depth > 4) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory()) {
+        if (!skip.has(e.name)) visit(join(dir, e.name), depth + 1);
+        continue;
+      }
+      if (!e.isFile() || !SOURCE_FILE.test(e.name)) continue;
+      let text: string;
+      try {
+        const path = join(dir, e.name);
+        if (statSync(path).size > SOURCE_MAX) continue;
+        text = readFileSync(path, "utf8");
+      } catch {
+        continue;
+      }
+      for (const re of VAR_READS) for (const m of text.matchAll(re)) for (const g of m.slice(1)) if (g !== undefined) out.add(g);
+      if (/\bargparse\b|get_terminal_size|terminal_size/.test(text)) {
+        out.add("COLUMNS");
+        out.add("LINES");
+      }
+    }
+  };
+  visit(config.dir, 0);
+  return [...out].sort();
+}
+
 const asInput = (bytes: Buffer): Pick<AppCase, "stdin" | "stdinBase64"> => (isUtf8(bytes) ? { stdin: bytes.toString("utf8"), stdinBase64: undefined } : { stdin: undefined, stdinBase64: bytes.toString("base64") });
 
 /** Numbers as only some languages read them; the last two are the recorded number itself. */
 const numbers = (value: string): string[] => ["1E3", "+5", "0x10", "-1", ...(/^\d+$/.test(value) ? [`0${value}`, `${value}.0`] : [])].filter((x) => x !== value);
 
-type Change = Partial<Pick<ExtraCase, "args" | "stdin" | "stdinBase64" | "files">>;
+type Change = Partial<Pick<ExtraCase, "args" | "env" | "stdin" | "stdinBase64" | "files">>;
 type Add = (kind: ExtraKind, words: string, about: string, change: Change, later?: boolean) => void;
 
 /** What the recorded cases say about a program as a whole. */
@@ -223,6 +308,8 @@ interface Known {
   groups: readonly { name: string; own: string[]; command?: string; worked: boolean }[];
   /** Pairs of options that one recorded case has. */
   together: ReadonlySet<string>;
+  /** Names of variables of the environment that the source reads or the recorded cases set. */
+  vars: readonly string[];
 }
 
 const pair = (a: string, b: string): string => JSON.stringify(a < b ? [a, b] : [b, a]);
@@ -251,7 +338,10 @@ function valueExtras(k: Known, w: Word, add: Add): void {
     set("a blank value", "blank", " ");
   }
   for (const x of numbers(w.value)) set("a number in another form", `as ${x}`, x);
+  const isNumber = [w.value, ...(k.values.get(w.label) ?? [])].some((v) => NUMBER.test(v));
+  if (isNumber) for (const [words, x] of [...EDGES, digits(400)]) if (x !== w.value) set("a number at the edge", `as ${words}`, x);
   for (const x of ["é😀", 'ñ "a" & <b>']) set("special letters in a value", `as ${x}`, x);
+  if (!isNumber) for (const [words, x] of LETTERS) set("special letters in a value", `as ${words}`, x);
   set("a long value", "of 1001 letters", "a".repeat(1_001));
   // As many as fit into a limit of letters, and twice as many bytes.
   set("a long value", "of 100 letters é", "é".repeat(100));
@@ -280,7 +370,7 @@ function fileExtras(k: Known, w: Word, add: Add): void {
   const from = join(k.config.dir, ...file.path.split("/"));
   if (statSync(from).size > FILE_MAX) return;
   const bytes = readFileSync(from);
-  for (const [kind, words, to] of forms(bytes)) add(kind, `with ${file.path} ${words}`, w.label, { files: { [file.path]: to } });
+  for (const [kind, words, to] of [...forms(bytes), ...contentForms(bytes)]) add(kind, `with ${file.path} ${words}`, w.label, { files: { [file.path]: to } });
   const beside = (name: string): [word: string, path: string] => [w.value.replace(/[^\\/]*$/, () => name), posix.join(posix.dirname(file.path), name)];
   const [missing] = beside(`no-such-file${extname(file.path)}`);
   add("a missing file", `with the missing file ${missing}`, w.label, { args: w.as(missing) });
@@ -305,7 +395,8 @@ function changes(k: Known, c: AppCase, r: StoredCase, add: Add): void {
     const fresh = names.length === 0 || names.some((x) => !k.together.has(pair(x, g.name)));
     add("two options together", `with ${g.own.join(" ")} too`, g.name, { args: behindCommand(c.args, g.own) }, !fresh || !g.worked || HELP.test(g.name));
   }
-  for (const [kind, said, to] of forms(inputOf(c))) add(kind, `with the input ${said}`, `input of ${names.sort().join(" ")}`, asInput(to));
+  for (const [kind, said, to] of [...forms(inputOf(c)), ...contentForms(inputOf(c))]) add(kind, `with the input ${said}`, `input of ${names.sort().join(" ")}`, asInput(to));
+  for (const name of k.vars) for (const value of ENV_VALUES) if ((c.env ?? {})[name] !== value) add("a variable in the environment", `with ${name} ${value === "" ? "empty" : `as ${value}`}`, name, { env: { ...c.env, [name]: value } });
   for (const [path, file] of Object.entries(r.written)) if (!path.endsWith("/")) add("an output file that exists", `with ${path} there already`, names.join(" "), { files: { [path]: Buffer.from("old text\n".repeat(Math.ceil(file.size / 9) + 10)) } });
   add("an unknown option", "with --rewa-unknown", command ?? "", { args: atEnd(c.args, ["--rewa-unknown"]) });
 }
@@ -346,7 +437,9 @@ function learn(config: AppConfig, cases: readonly AppCase[], recorded: ReadonlyM
   const places = new Set<string>();
   const values = new Map<string, string[]>();
   const together = new Set<string>();
+  const vars = new Set(sourceVars(config));
   for (const c of cases) {
+    for (const name of Object.keys(c.env ?? {})) vars.add(name);
     const { options, words } = readArgs(c.args, flags);
     const r = recorded.get(c.name);
     for (const w of words) {
@@ -364,7 +457,7 @@ function learn(config: AppConfig, cases: readonly AppCase[], recorded: ReadonlyM
       if (!groups.has(key)) groups.set(key, { name: o.name, own: o.own, worked: worked(c), ...(command === undefined ? {} : { command }) });
     }
   }
-  return { config, flags, places, values, together, groups: [...groups.values()] };
+  return { config, flags, places, values, together, vars: [...vars], groups: [...groups.values()] };
 }
 
 /** All extra cases that REWA can make, the ones that show most first, with the kinds in turn. The name of each stays the same when others are left out. */
@@ -391,4 +484,4 @@ export function makeExtras(config: AppConfig, cases: readonly AppCase[], recorde
   return out;
 }
 
-const key = (c: AppCase & { files?: OtherFiles }): string => JSON.stringify([c.args, inputOf(c).toString("base64"), Object.entries(c.files ?? {}).map(([p, b]) => [p, b === "folder" ? b : b.toString("base64")])]);
+const key = (c: AppCase & { files?: OtherFiles }): string => JSON.stringify([c.args, c.env ?? {}, inputOf(c).toString("base64"), Object.entries(c.files ?? {}).map(([p, b]) => [p, b === "folder" ? b : b.toString("base64")])]);

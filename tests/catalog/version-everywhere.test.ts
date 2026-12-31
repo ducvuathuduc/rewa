@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(__dirname, "..", "..");
-const read = (file: string): string => readFileSync(join(ROOT, file), "utf8");
+/** Line endings as they are on Linux, so that a Windows checkout reads the same. */
+const read = (file: string): string => readFileSync(join(ROOT, file), "utf8").replace(/\r\n/g, "\n");
 const pkg = JSON.parse(read("package.json")) as { name: string; version: string };
 
 describe("the version of package.json is in every file that names it by hand", () => {

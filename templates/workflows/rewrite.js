@@ -10,11 +10,11 @@ export const meta = {
   ],
 }
 
-// Input: "rust", or {"to": "rust", "only": "packages/core", "agents": 6}. Without a language it goes on with the open rewrite.
+// Input: "rust", or {"to": "rust", "only": "packages/core", "agents": 6, "most": 150}. Without a language it goes on with the open rewrite.
 const wish = typeof args === 'string' ? { to: args.trim() } : Array.isArray(args) ? { to: args[0] } : (args ?? {})
 const AT_ONCE = Math.max(1, Math.min(16, Number(wish.agents) || 6))
-/** A run may start 1,000 agents. The rest of a larger project goes on in the next run. */
-const MOST = 900
+/** A run starts at most 150 agents unless `most` asks for more (up to 900). The rest of a larger project goes on in the next run. */
+const MOST = Math.max(1, Math.min(900, Number(wish.most) || 150))
 const ROUNDS = 5
 
 const text = { type: 'string' }
@@ -29,7 +29,7 @@ async function ask(kind, prompt, options) {
     return await agent(prompt, { ...options, agentType: '{{agentPrefix}}' + kind })
   } catch (e) {
     if (!/agent.?type|not found|unknown agent|no agent/i.test(String(e && e.message))) throw e
-    return agent(prompt, options)
+    return agent(`${prompt}\n\nStart no other agent: do this work yourself.`, options)
   }
 }
 
@@ -62,6 +62,7 @@ const records = await parallel(
 )
 
 phase('Rewrite')
+log(`${AT_ONCE} writer${AT_ONCE === 1 ? '' : 's'} at once, at most ${MOST} in this run`)
 const PART = answer({ passed: yes, blocked: yes, note: { ...text, description: 'what was hard, what was not compared, or what the writers of other parts have to know' }, free: { ...FREE, description: `${FREE.description}, run at the very end` } })
 const results = new Map()
 const offered = new Map()

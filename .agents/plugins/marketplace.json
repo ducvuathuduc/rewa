@@ -1,11 +1,11 @@
 {
-  "name": "twinport",
+  "name": "rewa",
   "interface": {
     "displayName": "REWA"
   },
   "plugins": [
     {
-      "name": "twinport",
+      "name": "rewa",
       "source": {
         "source": "local",
         "path": "./plugins/codex"

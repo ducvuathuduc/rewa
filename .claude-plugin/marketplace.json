@@ -8,7 +8,11 @@
     {
       "name": "rewa",
       "source": "./plugins/claude",
-      "description": "Rewrite a whole project in another language with one agent for each part, and compare every part with the original. Skills, sub-agents, a workflow, hooks and an MCP server."
+      "description": "Rewrite a whole project in another language with one agent for each part, and compare every part with the original. Skills, sub-agents, a workflow, hooks and an MCP server.",
+      "homepage": "https://rewriteanything.tech/",
+      "repository": "https://github.com/ducvuathuduc/rewa",
+      "category": "Developer Tools",
+      "tags": ["rewrite", "porting", "migration", "mcp"]
     }
   ]
 }

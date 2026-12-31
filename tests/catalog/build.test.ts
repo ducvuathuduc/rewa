@@ -109,7 +109,7 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     for (const dir of ["claude", "codex"]) {
       const hooks = JSON.parse(files.get(`plugins/${dir}/hooks/hooks.json`)!) as { hooks: Record<string, Array<{ matcher?: string }>> };
       expect(Object.keys(hooks.hooks).sort()).toEqual(["SessionStart", "Stop", "SubagentStop"]);
-      expect(hooks.hooks.SessionStart![0]!.matcher).toBe("startup|resume|clear|compact");
+      expect(hooks.hooks.SessionStart![0]!.matcher).toBe("startup|resume|clear|compact|fork");
       expect(files.get(`plugins/${dir}/hooks/stop.mjs`)).toContain('".rewa", "hook.json"');
     }
     expect([...files.keys()].some((path) => path.startsWith("plugins/codex/skills/"))).toBe(true);

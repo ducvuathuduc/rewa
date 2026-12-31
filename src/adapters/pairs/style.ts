@@ -72,6 +72,8 @@ function tsType(t: CanonicalType): string {
   if (t.t === "map" && t.fields !== undefined) return `{ ${t.fields.map((f) => `${f.name}${f.optional ? "?" : ""}: ${tsType(f.type)}`).join("; ")} }`;
   if (t.t === "map") return t.object ? `Record<${tsType(t.key)}, ${tsType(t.value)}>` : `Map<${tsType(t.key)}, ${tsType(t.value)}>`;
   if (t.t === "union") return t.of.map(tsType).join(" | ");
+  // An integer whose whole range a JavaScript number holds exactly needs no bigint: an untyped number of a JavaScript original is a number.
+  if (t.t === "int" && t.range !== undefined && BigInt(t.range.min) >= BigInt(Number.MIN_SAFE_INTEGER) && BigInt(t.range.max) <= BigInt(Number.MAX_SAFE_INTEGER)) return "number";
   return names[t.t] ?? t.t;
 }
 

@@ -17,6 +17,7 @@ New here? Read the [project README](../README.md) first.
 
 | Page | Read it to |
 | --- | --- |
+| [Status](status.md) | See what is released and what blocks the next release |
 | [Architecture](architecture.md) | Follow a gate through the source files, or add a language |
 | [Benchmark plan](benchmark-plan.md) | See what is measured, how, and what is still open |
 | [Roadmap](roadmap.md) | See what comes next |

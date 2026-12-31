@@ -44,6 +44,8 @@ Use this for a client that setup does not know:
 
 Add `"--approve"` at the end of `args` to allow the checks that run code.
 
+The server speaks MCP over stdio only. It has no HTTP address, so a client starts it as a command.
+
 ## Older tools
 
 Version 0.2 offered one tool for each step, such as `record` and `verify`. Start the server with `--tools all` to get them back.

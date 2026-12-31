@@ -2,11 +2,9 @@
 
 Status: CONFIRMED. Wired into `src/sie/client.ts` (`HttpSIEClient.call()`,
 one dispatcher, five capabilities) and verified with live calls on
-08/12/2026 against `https://api.superlinked.com` with the "infer-a-thon"
-key (INFERENCE scope, US region, never expires; held by the user only,
-never in this repo). First encode call took ~23s (model warm-up);
-subsequent calls 0.2–2s. 429/503 honour `Retry-After` (client retries
-up to 3 times).
+08/12/2026 against `https://api.superlinked.com`. First encode call took
+~23s (model warm-up); subsequent calls 0.2–2s. 429/503 honour
+`Retry-After` (client retries up to 3 times).
 
 Request/response shapes follow the official TS SDK
 (`@superlinked/sie-sdk` 0.11.6) and were confirmed by live probes
@@ -63,22 +61,12 @@ are NOT overwritten from classifier output. The Case 3 refuse pick
 proves is the refusal mechanics (zero files written, reason logged in
 the SHA-256 audit chain).
 
-## Console (from the Dec 4 check)
-
-- Console: https://console.superlinked.com, the owner's account, org PERSONAL.
-  $20 free credits.
-- Launch credits $500: PENDING (grant request 04/12 09:51).
-- The "infer-a-thon" key was created 07:44 08/12 (ACTIVE, INFERENCE, US,
-  never expires). An older unused Default key from 04/12 also exists.
-- One Playground call succeeded Dec 4 (SEARCH,
-  snowflake-arctic-embed-l-v2.0, 251ms, <$0.01, 101 units).
-
 ## LLM side (08/12)
 
-Lebrel credits are EXHAUSTED, so the demo LLM is Nexus Fireworks
-(`--fireworks-llm`, `api.fireworks.ai/inference/v1`, model `auto` —
-answered as `deepseek-v4p1-flash-1017-ultrafast`). The routed model is a
+The demo LLM is Nexus Fireworks (`--fireworks-llm`,
+`api.fireworks.ai/inference/v1`, model `auto` — answered as
+`deepseek-v4p1-flash-1017-ultrafast`). The routed model is a
 reasoning model: with the old 8192-token cap it spent the whole budget
 on reasoning and emitted zero content (finish "length"). The Fireworks
 branch therefore uses `maxTokens: 32768` (verified: isValid prompt →
-stop, 2408 chars of Go, ~7.8k reasoning tokens, $0.04).
+stop, 2408 chars of Go, ~7.8k reasoning tokens).

@@ -146,6 +146,21 @@ Sau đó `rewa measure` so thời gian, bộ nhớ và dung lượng của máy 
 
 Các con số này lấy từ những bộ đo nằm ngay trong repo. Mỗi trang có cách đo, tệp kết quả và giới hạn.
 
+### Mười dự án thật, viết lại bằng Rust
+
+Một coding agent viết lại mười chương trình mã nguồn mở bằng REWA: json-server, http-server, semver, mustache.js, js-yaml, tabulate, markdown2, pyfiglet, httpbin và sqlparse.
+
+| Chỉ số | Kết quả |
+| --- | ---: |
+| Cách khởi chạy hoặc gọi chương trình khớp ở mọi trường hợp đã so | 45 trên 45 |
+| Dự án đạt toàn bộ kiểm tra, với mọi hàm của thư viện | 5 trên 10 |
+| Thời gian chạy lệnh, so với bản gốc | nhanh hơn 3,1 đến 24 lần |
+| Dung lượng để phát hành | nhỏ hơn 4 đến 55 lần |
+
+Sau lượt đầu, các agent thứ hai vẫn tìm ra 219 kiểu đầu vào mà bản port chạy khác. Phần lớn đã được sửa, và giờ REWA tự thử nhiều kiểu trong số đó. Phần ứng dụng máy tính để bàn của OpenCode cũng được viết lại.
+
+Giới hạn: một máy tính xách tay Windows, và cùng loại agent viết mã lẫn tìm lỗi. [Toàn bộ kết quả, cùng những chỗ còn khác](bench/rewritten-projects/README.md)
+
 ### Ma trận ngôn ngữ
 
 Một thư viện chín hàm, viết tay bằng từng ngôn ngữ. Mỗi cặp ngôn ngữ có một bản port đúng và một bản port cài sẵn chín lỗi.
@@ -236,7 +251,7 @@ Các trang dưới đây viết bằng tiếng Anh.
 
 - [Tra cứu lệnh](docs/usage.md)
 - [Cài đặt cho từng agent](docs/agents.md)
-- [Nâng cấp từ 0.2.0-beta.2](docs/upgrade.md)
+- [Nâng cấp từ phiên bản cũ hơn](docs/upgrade.md)
 - [Một lượt gate chạy ra sao và cách thêm ngôn ngữ](docs/architecture.md)
 - [Mọi tài liệu](docs/README.md) · [Trang web](https://rewriteanything.tech/) · [Nhật ký thay đổi](CHANGELOG.md)
 

@@ -9,14 +9,12 @@ Each run of a shown command is one JSON file, `docs/evidence/commands/<name>.jso
 
 ```json
 {
-  "id": "cmd-npm-install-twinport",
-  "command": "npm install -g twinport",
-  "ranAt": "2026-12-08T10:15:00Z",
+  "id": "cmd-rewa-agents-setup",
+  "ranAt": "2026-12-21T07:27:41Z",
   "exitCode": 0,
   "platform": "win32",
-  "cwd": ".",
-  "output": "docs/evidence/commands/npm-install-twinport.out.txt",
-  "note": "Clean machine, Node 20.12."
+  "command": "npx rewa-agents setup",
+  "note": "Published rewa-agents@0.2.0-beta.1, isolated Windows profile."
 }
 ```
 
@@ -34,7 +32,7 @@ Each run of a shown command is one JSON file, `docs/evidence/commands/<name>.jso
 A record counts only when `docs/evidence/evidence-index.json` has an entry that cites it:
 
 ```json
-{ "id": "cmd-npm-install-twinport.exit", "number": "0", "runId": "cmd-npm-install-twinport", "file": "commands/npm-install-twinport.json", "field": "exitCode" }
+{ "id": "cmd-rewa-agents-setup.exit", "number": "0", "runId": "cmd-rewa-agents-setup", "file": "commands/rewa-agents-setup.json", "field": "exitCode" }
 ```
 
 ## How the site check matches commands

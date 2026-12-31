@@ -1,9 +1,18 @@
 ---
 title: Upgrade
-summary: Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2 or 0.3.0-beta.3 to the newest one. Run setup again and check your ports.
+summary: Move from version 0.2, 0.3.0-beta.1, 0.3.0-beta.2, 0.3.0-beta.3 or 0.3.0-beta.4 to the newest one. Run setup again and check your ports.
 ---
 
 # Upgrade
+
+## From 0.3.0-beta.4
+
+Update the command, run setup again and restart your agent. Nothing else changed for ports. The gate no longer calls a port a hard-coded table when the original itself holds those constants.
+
+```bash
+npm install --global rewa-agents@latest
+npx -y rewa-agents setup
+```
 
 ## From 0.3.0-beta.3
 

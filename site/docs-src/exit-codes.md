@@ -43,7 +43,7 @@ A step for GitHub Actions. This file is an example and was not run for these doc
 
 `--approve` runs the code of the pull request. Do not give this job any secrets.
 
-Pin a version, such as `rewa-agents@0.3.0-beta.4`, so that a new release cannot change the result of an old commit.
+Pin a version, such as `rewa-agents@0.3.0-beta.5`, so that a new release cannot change the result of an old commit.
 
 ## Accept an incomplete result
 

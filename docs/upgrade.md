@@ -1,4 +1,9 @@
-# Upgrade to 0.3.0-beta.4
+# Upgrade to 0.3.0-beta.5
+
+## From 0.3.0-beta.4
+
+1. Install it with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
+2. Nothing else changed for ports. The gate no longer calls a port a hard-coded table when the original itself holds those constants.
 
 ## From 0.3.0-beta.3
 

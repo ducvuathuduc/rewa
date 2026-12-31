@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0-beta.5
+
+[How to upgrade](docs/upgrade.md)
+
+### Fixed
+
+- **A port that keeps the original's own constants is no longer called a hard-coded table.** The gate compares the literals of the port with the answers of the original; a literal that the original itself holds, such as `/bin/sh`, `unknown` or `nu`, is no such answer. Found on a real port: the gate of the `logging` package of OpenCode Desktop in Rust failed all seven functions because one file kept the shell names of the original.
+
 ## 0.3.0-beta.4
 
 [How to upgrade](docs/upgrade.md)

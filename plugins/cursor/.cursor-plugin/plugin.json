@@ -1,7 +1,7 @@
 {
   "name": "rewa",
   "displayName": "REWA",
-  "version": "0.3.0-beta.3",
+  "version": "0.3.0-beta.4",
   "description": "Rewrite a whole project in another language with one agent for each part, and compare every part with the original. Skills, sub-agents, a rule and an MCP server.",
   "author": {
     "name": "REWA contributors"

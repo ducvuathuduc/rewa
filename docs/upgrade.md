@@ -1,4 +1,15 @@
-# Upgrade to 0.3.0-beta.3
+# Upgrade to 0.3.0-beta.4
+
+## From 0.3.0-beta.3
+
+1. Install it with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
+2. Check your ports again. REWA compares more now, so a port that passed before can fail or be incomplete:
+   - The gate refuses a port that is a stub, keeps a small table of the original's recorded answers, or reads the harness (a `REWA_*` variable, a call counter, a trace file). It also replays a few recorded calls with a changed expected answer. A port that fails these checks ends with exit code 1.
+   - A function that changes files or a database, starts programs or uses the network is no longer called with values that REWA made up. The run names it and stops.
+   - `rewa app` now compares the files each program writes in its home folder and its temp folder. A program that writes a file there that the port does not now differs. Records of `rewa app` are made again once, by the next check.
+   - Limits stated in comments, docstrings and the README, such as "at most 100", are tried as inputs. A port that only matches other values can fail.
+   - An untyped whole number is now tried as an integer, a Python default argument is passed to a port parameter that requires a value, and a Node `Buffer` parameter gets a real `Buffer`. Some right ports that differed before pass now.
+3. The rewrite check lists every reason for what no call compared. A script that read its output sees more lines. For an open rewrite, nothing needs to be planned again.
 
 ## From 0.3.0-beta.2
 

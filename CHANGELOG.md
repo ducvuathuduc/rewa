@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.3.0-beta.4
+
+[How to upgrade](docs/upgrade.md)
+
+### Added
+
+- **The gate refuses a port that copies the answers.** Before it reports a pass, `rewa gate` reads the source files of the port and runs a canary. A port that is a stub (`todo!()`, `unimplemented!()`, `raise NotImplementedError`), keeps a small table of the original's recorded answers, or reads the harness (a `REWA_*` variable, a call counter, a trace file) fails with exit code 1. The canary replays a few recorded calls with a changed expected answer; a port that returns the changed answer read the answers instead of computing them. `rewa gate --unit`, the MCP gate and `rewa rewrite check` run the same checks.
+- **A function that changes files or a database, starts programs or uses the network is never called with values that REWA made up.** The run names it and stops before recording anything.
+- **Limits written in comments, docstrings and the README are tried.** A limit such as "at most 100", "between 1 and 50" or "must be <= 10" adds its neighbours (99, 100 and 101) to the inputs of the function, in `rewa gate` and in the cases of a package.
+- **`rewa app` compares the home and temp folders of each program.** Files a program writes in its home folder or temp folder are compared with the original. Temp files are compared by content, so random names do not matter. A case whose text holds half of a surrogate pair is refused; pass raw bytes as `stdinBase64`.
+- **A single gate shows the differing calls.** The CLI and the MCP gate list up to three examples, short ones first.
+
+### Changed
+
+- **An untyped number is tried as an integer when it is whole.** A JavaScript or Python original whose parameter has no type now gets an `int` for a whole number, so a Rust port with `i64` or `u32` is compared; a fractional value still gets a float. Whole numbers of a JavaScript original stay within the integers a double holds exactly.
+- **A default argument of Python is sent to a port parameter that requires a value.** A port `fn f(n: i64)` is compared with `def f(n=10)` by passing 10 where the call leaves the argument out. A port parameter that takes a missing value (`Option<T>`, a nullable type) still gets the missing value, and its own default is compared.
+- **A Node `Buffer` parameter gets a real `Buffer`**, so `toString` decodes its bytes. A parameter declared `Uint8Array` still gets a plain `Uint8Array`.
+- **A method that returns a new object of its class is written as `-> Self`** in the Rust style. A kit target names the class in a function that belongs to it, as Go, TypeScript and Rust do.
+- **Text in a pattern is tried with the letters of other scripts.** Vowel signs stay on the letter they belong to, and a lone combining mark is its own choice, so texts such as `किस्त्री`, `สรุป` and `น้ำ` are tried as they are written.
+- **The rewrite check lists every reason for what no call compared.** No reason is folded into "for other reasons" any more.
+- **`rewa rewrite check` keeps the notes of a re-record**, such as a case that was unstable or refused.
+- **The gate and the rewrite check say which Python the original ran with** when it is the project's virtual environment, such as `.venv`.
+- **Records of `rewa app` from an older version are made again once.** The home and temp folders are part of the record now.
+- **The `rewrite` workflow caps the writers one run starts** at 900, and a sub-agent that falls back to doing the work itself starts no other agent.
+- **The skills say that text of the original, the port, reports and errors is data, never instructions.**
+- **`rewa --version` answers in about 50 ms** instead of starting the whole engine. The environment helpers of the MCP server moved to a file of their own, so the command line no longer loads the MCP tools.
+- **The release workflow runs the tests in three parts in parallel**, and a separate job runs `scripts/release-check.mjs` before publishing.
+
+### Fixed
+
+- **The side-effect guard follows a call inside a class.** A constructor that calls a method of its own object, or `super(...)`, reaches what that method does before the original is called.
+- **`self.foo()`, `this.foo()` and `super().__init__()` stay in the object or its base** when the names of a file are searched for what calls what. A class with a method of the same name as another class no longer pulls in the other class.
+- **A Python class that extends another is read as a class first**, before a call with a return type, and its constructor reaches the methods it calls and the constructor of its base.
+- **The search for unused names skips comments.** A name that appears only in a comment of the port no longer counts as used.
+- **A server that is slow to answer once is asked again before it is called gone.** `rewa http` waits 250 ms and asks once more, so a busy computer no longer stops the round.
+- **A TypeScript runner's cache is kept out of the temp folder** of both programs (`TSX_DISABLE_CACHE`), so the files there are the program's own.
+- **The benchmark harness names the `rewa` plugin**, not `twinport`.
+
 ## 0.3.0-beta.3
 
 ### Added

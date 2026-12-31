@@ -26,6 +26,7 @@ import { int } from "../../src/engine/canonical.js";
 import { type EngineRunOptions, type EngineRunResult, runEngine } from "../../src/engine/engine-run.js";
 import type { RunConfig } from "../../src/engine/run-config.js";
 import { Sandbox } from "../../src/engine/sandbox.js";
+import { differingCases } from "../../src/engine/parity-report.js";
 import type { Divergence } from "../../src/engine/types.js";
 import { findGo, findPython, requireToolchain } from "../helpers/toolchains.js";
 
@@ -172,7 +173,8 @@ describe("python->go offline parity (Requirements 11.4, 11.7)", () => {
 
       const ds = r.report.divergences;
       expect(ds.length).toBeGreaterThanOrEqual(1);
-      expect(r.report.divergenceCount).toBe(ds.length);
+      // A Case that differs both in a fresh process and after other calls counts once.
+      expect(r.report.divergenceCount).toBe(differingCases(ds));
       // Every Divergence is the truncation case: exactly one operand negative, inexact quotient, target = source + 1.
       for (const d of ds) {
         const n = intArg(d, 0)!;

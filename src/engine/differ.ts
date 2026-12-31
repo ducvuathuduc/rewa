@@ -207,12 +207,17 @@ export function pastTheEnd(c: CaseComparison, opts: DifferOptions): "stops" | "g
 
 /** How a runner names a call made on the object before the one that counts. */
 export const EARLIER_CALL = "a call before it";
+/** How a runner says that a part of the port's type has no plain value, so nothing can be sent there. */
+export const NO_VALUE = "REWA cannot make a value for";
+/** How a runner says that a call gives something for which the port has no parameter. */
+export const NO_PARAMETER = "the port has no parameter";
 
 /**
  * Why the port could not be given an input that REWA made up, when that says
  * nothing against it. "no text": its type reads JSON, which has no NaN and no
  * infinity. "another type": nobody declared what the function takes, and what
- * REWA found out by calling the original is wider than what the port takes.
+ * REWA found out by calling the original is wider than what the port takes. The
+ * same when a part of the port's type is no plain value (`NO_VALUE`).
  * "no step": a method called before the one that counts is not in the port, or
  * cannot be called there. That method has a result of its own.
  */
@@ -220,6 +225,7 @@ export function notForPort(c: CaseComparison, opts: DifferOptions): "no text" | 
   if (c.target.kind !== "missing" || !c.target.reason.startsWith("input cannot be built")) return undefined;
   // Also in the tests of the original, whose calls REWA puts together in new ways.
   if (c.target.reason.startsWith(`input cannot be built: ${EARLIER_CALL}`)) return "no step";
+  if (c.target.reason.includes(NO_VALUE)) return "another type";
   if (c.origin !== "generated") return undefined;
   if (/ reads JSON, which has no text for this /.test(c.target.reason)) return "no text";
   return opts.undeclared === true ? "another type" : undefined;

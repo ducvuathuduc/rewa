@@ -5,7 +5,7 @@ import type { CanonicalType, ParamSignature, UnitSignature } from "../../engine/
 import type { PortStyle } from "../types.js";
 import { go } from "../lang/go-kit.js";
 import { goName } from "../lang/go.js";
-import { NamedTypes, inCase, nameInPort, notWord, portNames, singular } from "../lang/kit.js";
+import { NamedTypes, inCase, nameInPort, nameWithoutClasses, notWord, portNames, singular } from "../lang/kit.js";
 import { mayBeLeftOut } from "../lang/learn.js";
 import { snakeCase } from "../lang/rust.js";
 import { rust } from "../lang/rust-kit.js";
@@ -101,7 +101,7 @@ export const goStyle: PortStyle = {
   signatures: () => {
     const types = new GoTypes();
     return (sig, throws) => {
-      const name = goName(nameInPort(sig.unit));
+      const name = goName(nameWithoutClasses(sig));
       types.begin(name);
       const names = portNames(sig.params, go.words, (n) => (/[_$]/.test(n) ? inCase(n, "camel") : n));
       const params = sig.params.map((p, i) => `${names[i]} ${types.type(p.type, p.name)}`);
@@ -166,6 +166,10 @@ const rustName = (name: string): string => {
   return rust.words.split(" ").includes(s) ? `r#${s}` : s;
 };
 
+/** Said below a declaration with more parameters than a Rust programmer likes to pass one by one. */
+const orOneStruct = (...lists: (readonly ParamSignature[])[]): string[] =>
+  lists.some((params) => params.length > 4) ? ["// Several of these parameters may also be the fields of one struct, under the same names. A Default gives what a call leaves out."] : [];
+
 export const rustStyle: PortStyle = {
   signatures: () => {
     const types = new RustTypes();
@@ -182,7 +186,8 @@ export const rustStyle: PortStyle = {
       const fn = (params: string): string => `pub fn ${rustName(name)}(${params})${result === "()" ? "" : ` -> ${result}`}`;
       if (sig.calls === undefined) {
         const own = fn(list(sig.params));
-        return [...types.take(), own].join("\n");
+        const ofClass = nameWithoutClasses(sig) !== name;
+        return [...types.take(), ofClass ? `impl ${sig.unit.symbol.split(".")[0]!} { ${own} }` : own, ...orOneStruct(sig.params)].join("\n");
       }
       // The first method of a class also shows how the object is made and what it lets others read.
       const owner = sig.unit.symbol.split(".")[0]!;
@@ -192,9 +197,10 @@ export const rustStyle: PortStyle = {
         `pub fn new(${list(sig.params.slice(0, sig.calls).map((p) => ({ ...p, name: p.name.replace(/^new /, "") })))}) -> ${failing(owner, makingThrows)}`,
         ...shown.map((f) => `pub fn ${rustName(snakeCase(f.name))}(&self) -> ${types.type(f.type, f.name)}`),
       ];
+      const many = orOneStruct(classes.has(owner) ? [] : sig.params.slice(0, sig.calls), sig.params.slice(sig.calls + 1));
       classes.add(owner);
       const lines = [...made, fn(list(sig.params.slice(sig.calls + 1), "&mut self"))];
-      return [...types.take(), `impl ${owner} { ${lines.join("; ")} }`].join("\n");
+      return [...types.take(), `impl ${owner} { ${lines.join("; ")} }`, ...many].join("\n");
     };
   },
   rules: rust.rules,
@@ -205,7 +211,7 @@ const TS_WORDS = "arguments await break case catch class const continue debugger
 export const typescriptStyle: PortStyle = {
   signatures: () => (sig) => {
     const names = portNames(sig.params, TS_WORDS, (n) => n);
-    return `export ${sig.access === "default" || sig.access === "module" || sig.unit.symbol === "default" ? "default " : ""}function ${nameInPort(sig.unit)}(${sig.params.map((p, i) => tsParam(p, names[i], sig.params.slice(i).every((q) => mayBeLeftOut(q.type)))).join(", ")}): ${tsType(sig.returns)}`;
+    return `export ${sig.access === "default" || sig.access === "module" || sig.unit.symbol === "default" ? "default " : ""}function ${nameWithoutClasses(sig)}(${sig.params.map((p, i) => tsParam(p, names[i], sig.params.slice(i).every((q) => mayBeLeftOut(q.type)))).join(", ")}): ${tsType(sig.returns)}`;
   },
   rules: [
     "Write each module at the same relative path as the original with a .ts extension, or as <name>.ts at the root of the port directory.",

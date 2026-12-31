@@ -81,11 +81,11 @@ describe("what is said about classes", () => {
         const found = await gateUnits(p, p.source(), root, undefined);
         return [found.units.map((u) => u.api), found.notChecked.map((x) => x.api)];
       };
-      expect(await units("typescript->rust")).toEqual([["Shop.rename"], ["Shop.of", "Shop.each"]]);
+      expect(await units("typescript->rust")).toEqual([["Shop.of", "Shop.rename"], ["Shop.each"]]);
       expect(await units("typescript->go")).toEqual([[], ["Shop"]]);
       const packed = put({ "package.json": JSON.stringify({ name: "shop", main: "src/index.ts" }), "src/index.ts": 'export { Shop as Store } from "./shop.js";\nexport const one = (): number => 1;\n', "src/shop.ts": SHOP });
       const p = registry.get("typescript->rust");
-      expect((await gateUnits(p, p.source(), packed, undefined)).units.map((u) => u.api)).toEqual(["one", "Store.rename"]);
+      expect((await gateUnits(p, p.source(), packed, undefined)).units.map((u) => u.api)).toEqual(["one", "Store.of", "Store.rename"]);
     } finally {
       registry.disposeAll();
     }

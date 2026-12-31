@@ -199,8 +199,8 @@ describe.skipIf(!links)("Rust kit", () => {
   });
 
   it("keeps a function it cannot call out of the way of the others and says why", async () => {
-    expect(await value("apply", [NUM], NUM, [float(1)])).toContain("a function has no value form");
-    expect(await value("sized", [NUM], NUM, [float(1)])).toContain("the type Duration has no value form REWA knows");
+    expect(await value("apply", [NUM], NUM, [float(1)])).toContain("its parameter f is a function, which has no plain value");
+    expect(await value("sized", [NUM], NUM, [float(1)])).toContain("its parameter d is a Duration, which has no plain value");
   });
 
   it("does not round a number the declared type cannot hold", async () => {

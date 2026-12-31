@@ -24,15 +24,19 @@ export const GO_INT64_RANGE: IntRange = { min: "-9223372036854775808", max: "922
  */
 export const TS_SAFE_INT_RANGE: IntRange = { min: "-9007199254740991", max: "9007199254740991" };
 
+/**
+ * What a search of the source found, for the engine. A random number is no reason to stop: a salt or a key that never
+ * shows changes no answer. The recorder calls the original in two processes, which have other ones, and tells when it shows.
+ */
 const toScanSignals = (signals: readonly NondeterminismSignal[]) =>
-  signals.map((s) => ({ kind: s.kind, file: s.file, line: s.line, detail: s.source }));
+  signals.filter((s) => s.kind !== "random").map((s) => ({ kind: s.kind, file: s.file, line: s.line, detail: s.source }));
 
 /** Scanner for TypeScript and JavaScript source Units (static, never runs the code). */
 export const nodeScanner: Scanner = (repoRoot, signature) => toScanSignals(scanNodeUnit(repoRoot, signature.unit));
 
-/** Scanner for Python source Units; the interpreter is read when the scan runs (TWINPORT_PYTHON, else python/python3). */
+/** Scanner for Python source Units; the interpreter is read when the scan runs, as the source adapter does. */
 export const pythonScanner: Scanner = async (repoRoot, signature) =>
-  toScanSignals(await scanPythonUnit(repoRoot, signature.unit, { python: pythonCommand() }));
+  toScanSignals(await scanPythonUnit(repoRoot, signature.unit, { python: pythonCommand(process.env, process.platform, repoRoot) }));
 
 const holdsMembers = (t: CanonicalType): boolean => t.t === "list" || t.t === "set" || t.t === "map" || t.t === "bytes" || (t.t === "union" && t.of.some(holdsMembers));
 

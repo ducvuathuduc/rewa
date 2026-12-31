@@ -386,27 +386,29 @@ def bindings(tree: ast.Module, unit_module: str, symbol: str):
 
 
 def is_unit_call(node: ast.Call, symbol: str, names: set, prefixes: set) -> bool:
-    if isinstance(node.func, ast.Name):
-        return node.func.id in names
     name = dotted(node.func)
-    if name is None or not name.endswith("." + symbol):
-        return False
-    return name[: -len(symbol) - 1] in prefixes
+    if name is None or name in names:
+        return name is not None
+    return name.endswith("." + symbol) and name[: -len(symbol) - 1] in prefixes
 
 
 def parameters_of(root: str, own: str, symbol: str) -> tuple:
-    """The parameters of a function of the module: how many go by position, and for each one its name and whether a caller may leave it out."""
+    """The parameters of a function of the module or of one of its classes: how many go by position, and for each one its name and whether a caller may leave it out."""
     try:
         with open(os.path.join(root, *own.split("/")), "rb") as fh:
             body = ast.parse(fh.read()).body
     except (SyntaxError, ValueError, OSError):
         return 0, []
-    for fn in body:
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == symbol:
+    owner, _, method = symbol.rpartition(".")
+    for fn in next((n.body for n in body if isinstance(n, ast.ClassDef) and n.name == owner), []) if owner else body:
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == method:
             a = fn.args
-            positional = [*a.posonlyargs, *a.args]
+            positional = [*a.posonlyargs, *a.args][1 if any(dotted(d) == "classmethod" for d in fn.decorator_list) else 0:]
             required = len(positional) - len(a.defaults)
-            return len(positional), [*((p.arg, i >= required) for i, p in enumerate(positional)), *((p.arg, d is not None) for p, d in zip(a.kwonlyargs, a.kw_defaults))]
+            listed = [*((p.arg, i >= required) for i, p in enumerate(positional)), *((p.arg, d is not None) for p, d in zip(a.kwonlyargs, a.kw_defaults))]
+            # Of **options, the names that the function takes: `format(sql, reindent=True)`.
+            named = [p["name"] for p in _sig.signature(root, own, symbol)["params"]] if a.kwarg is not None else []
+            return len(positional), [*listed, *((n, True) for n in named if n != a.kwarg.arg and n not in dict(listed))]
     return 0, []
 
 
@@ -435,6 +437,8 @@ def harvest(root: str, rel: str, symbol: str, max_args: int, never: list) -> dic
     unit_module = module_name(rel)
     own = rel.replace("\\", "/")
     count, params = parameters_of(root, own, symbol)
+    # A class method is called on the class, which is what a test imports.
+    owner, _, method = symbol.partition(".")
     cases, partial, skipped, files = [], [], 0, []
     for test in test_files(root, own):
         path = os.path.join(root, *test.split("/"))
@@ -444,9 +448,10 @@ def harvest(root: str, rel: str, symbol: str, max_args: int, never: list) -> dic
         except (SyntaxError, ValueError, OSError) as e:
             sys.stderr.write(f"twinport harvest: skipped {test}: {type(e).__name__}: {e}\n")
             continue
-        names, prefixes = bindings(tree, unit_module, symbol)
+        names, prefixes = bindings(tree, unit_module, owner)
         if not names and not prefixes:
             continue
+        names = {f"{n}.{method}" for n in names} if method else names
         calls = calls_in(tree.body, [Names(_sig.Scope(root, test, tree))], lambda n: is_unit_call(n, symbol, names, prefixes))
         if not calls:
             continue

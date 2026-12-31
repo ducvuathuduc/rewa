@@ -142,7 +142,8 @@ describe("types that nothing supports", () => {
   });
 
   it("are not given when every call fails with an error of its own", async () => {
-    const root = project({ "rank.js": 'module.exports = function rank (suit) {\n  if (suit !== "Q\\u2660x") throw new RangeError("no such suit")\n  return 12\n}\n'.replace("Q\\u2660x", "Q" + "\\u2660x") });
+    // A text that the code itself names would be tried.
+    const root = project({ "rank.js": 'module.exports = function rank (suit) {\n  if (suit.split("").reverse().join("") !== "x7Q") throw new RangeError("no such suit")\n  return 12\n}\n' });
     await expect(node.readSignature(root, { file: "rank.js", symbol: "rank" }, undefined, true)).rejects.toThrow(/rank gave nothing but errors for everything REWA passed\. Declare the types in rank\.d\.ts, or call rank with a real value in a test\. Then run the same command again$/);
   });
 

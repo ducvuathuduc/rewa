@@ -40,9 +40,9 @@ signature -> {"unit": {...}, "params": [{"name", "type", "annotation", "mutable"
   A parameter (or the return) with no hint, or the hint Any/object, gets the type
   ANY = null | bool | int | float | str, marked "open", and its name is listed in "untyped"
   ("<return>" for the return). A bare container (list, dict, set) holds ANY.
-  A hint with no Canonical_Value form (any other class, Callable, date ...) and a
-  parameter the runner cannot pass positionally (*args, **kwargs, a keyword-only
-  parameter without a default) are listed in "unsupported" with the reason. A
+  A hint with no Canonical_Value form (any other class, Callable, date ...) and *args
+  are listed in "unsupported" with the reason. Of **options, the names that the function
+  reads, or that a function it hands them on to takes, are parameters like any other. A
   parameter with a default is in "omitted" instead: no call gives it, and the runner
   keeps its default. So is a key that a TypedDict does not require, as "options.key".
   A stub beside the file, "pkg/mod.pyi", says the types of its functions before
@@ -192,10 +192,16 @@ def discover(root: str, methods: bool = False) -> list:
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
                 units.append({"file": rel, "symbol": node.name})
-            elif methods and isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-                known, _ = methods_of(declared_scope(root, rel, tree, node), node)
-                units += [{"file": rel, "symbol": f"{node.name}.{m}"} for m in known]
+            elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                scope = declared_scope(root, rel, tree, node)
+                known, _ = methods_of(scope, node) if methods else ({}, {})
+                units += [{"file": rel, "symbol": f"{node.name}.{n.name}"} for n in node.body if known.get(getattr(n, "name", None)) is n or is_function_of_class(scope, n)]
     return units
+
+
+def operator_reason(name: str) -> str:
+    """Why an operator method of a class is not compared."""
+    return f"{name} is an operator of the class. REWA compares methods and __str__, but not operators. Compare it through a small program that calls it, once in each language: rewa app replay --help"
 
 
 def left_out(root: str, methods: bool = False) -> list:
@@ -212,24 +218,36 @@ def left_out(root: str, methods: bool = False) -> list:
         for node in tree.body:
             if not isinstance(node, ast.ClassDef) or node.name.startswith("_"):
                 continue
+            scope = declared_scope(root, rel, tree, node)
+            own = {m.name for m in node.body if is_function_of_class(scope, m)}
             named = sorted({
                 m.name
                 for m in node.body
-                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and not m.name.startswith("_")
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and (not m.name.startswith("_") or m.name in CALLED) and m.name not in own
                 and not any(ast.unparse(d).split(".")[-1] in ("property", "cached_property", "setter", "abstractmethod", "overload") for d in m.decorator_list)
             })
-            if not named:
-                continue
+            operators = sorted({
+                m.name for m in node.body
+                if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name in OPERATORS
+                and not any(ast.unparse(d).split(".")[-1] in ("property", "cached_property", "setter", "abstractmethod", "overload") for d in m.decorator_list)
+            })
             if not methods:
-                reason = "REWA calls functions of a module, so the methods of this class are not compared: " + ", ".join(named)
+                listed = sorted({*named, *operators})
+                if not listed:
+                    continue
+                reason = "REWA calls functions of a module, so the methods of this class are not compared: " + ", ".join(listed)
                 out.append({"file": rel, "symbol": node.name, "reason": reason})
                 continue
-            known, lost = methods_of(declared_scope(root, rel, tree, node), node)
-            lost = {m: lost.get(m, "it belongs to the class itself, and REWA calls the methods of an object") for m in named if m not in known}
-            if not known and len(set(lost.values())) == 1:
-                out.append({"file": rel, "symbol": node.name, "reason": f"its methods are not compared: {', '.join(lost)}. {next(iter(lost.values()))}"})
-            else:
-                out += [{"file": rel, "symbol": f"{node.name}.{m}", "reason": why} for m, why in lost.items()]
+            if not named and not operators:
+                continue
+            known, lost = methods_of(scope, node)
+            lost = {m: lost[m] for m in named if m not in known and m in lost}
+            if lost:
+                if not known and len(set(lost.values())) == 1:
+                    out.append({"file": rel, "symbol": node.name, "reason": f"its methods are not compared: {', '.join(lost)}. {next(iter(lost.values()))}"})
+                else:
+                    out += [{"file": rel, "symbol": f"{node.name}.{m}", "reason": why} for m, why in lost.items()]
+            out += [{"file": rel, "symbol": f"{node.name}.{m}", "reason": operator_reason(m)} for m in operators]
     return out
 
 
@@ -270,7 +288,8 @@ class Scope:
     files: dict = {}
 
     def __init__(self, root: str, rel: str, tree: ast.Module) -> None:
-        self.root, self.parts = root, module_parts(rel) or []
+        self.root, self.rel, self.parts = root, rel, module_parts(rel) or []
+        self.functions = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
         self.package = self.parts if rel.endswith("/__init__.py") or rel == "__init__.py" else self.parts[:-1]
         self.names: dict = {}
         self.stars: list = []
@@ -326,17 +345,35 @@ class Scope:
         return self, here
 
     def open(self, full: str, seen: tuple = ()):
+        for scope, name in self.places(full):
+            if (scope.rel, full) not in seen:
+                got = scope.find(name, (*seen, (scope.rel, full)))
+                if not isinstance(got, str) or got != name:
+                    return got
+        return full
+
+    def places(self, full: str):
+        """The files of the project that may define what a dotted name means, each with the rest of the name."""
         parts = full.split(".")
         for i in range(len(parts) - 1, 0, -1):
             # A test imports what lies beside it as well.
             for top in dict.fromkeys(("", "src/", "".join(f"{p}/" for p in self.package))):
                 for rel in (f"{top}{'/'.join(parts[:i])}.py", f"{top}{'/'.join(parts[:i])}/__init__.py"):
                     scope = self.of(self.root, rel)
-                    if scope is not None and (rel, full) not in seen:
-                        got = scope.find(".".join(parts[i:]), (*seen, (rel, full)))
-                        if not isinstance(got, str) or got != ".".join(parts[i:]):
-                            return got
-        return full
+                    if scope is not None:
+                        yield scope, ".".join(parts[i:])
+
+    def called(self, name: str, depth: int = 0):
+        """(scope, function or class) that a call of this name runs, when the project defines it."""
+        if name in self.functions:
+            return self, self.functions[name]
+        first, _, rest = name.partition(".")
+        here = self.names.get(first)
+        if isinstance(here, ast.ClassDef):
+            return None if rest else (self, here)
+        full = [f"{here}.{rest}" if rest else here] if isinstance(here, str) else [f"{module}.{name}" for module in self.stars]
+        found = (scope.called(rest, depth + 1) for f in full if depth < 8 for scope, rest in self.places(f))
+        return next((x for x in found if x is not None), None)
 
     @classmethod
     def of(cls, root: str, rel: str):
@@ -402,7 +439,7 @@ def record_kind(scope: Scope, cls: ast.ClassDef, seen: tuple = ()) -> str | None
     if any(last_name(scope, d) == "dataclass" for d in cls.decorator_list):
         return "dataclass"
     for b in cls.bases:
-        got = scope.find(dotted(b)) if dotted(b) else None
+        got = scope.find(base_name(b)) if base_name(b) else None
         if isinstance(got, tuple) and isinstance(got[1], ast.ClassDef) and got[1] not in seen:
             kind = record_kind(*got, (*seen, cls))
         else:
@@ -422,6 +459,52 @@ def bases(scope: Scope, cls: ast.ClassDef) -> list:
         if isinstance(got, tuple):
             out.append(got)
     return out
+
+
+def base_name(b) -> str | None:
+    """The name of a base class, without what it is filled in with: `Box[int]` is the class Box."""
+    return dotted(b.value if isinstance(b, ast.Subscript) else b)
+
+
+def lookup_order(scope: Scope, cls: ast.ClassDef, seen: tuple = ()) -> list:
+    """(scope, class) in the order in which Python looks for a method; a base of a library stands there as its name."""
+    parts = []
+    for b in cls.bases:
+        got = scope.find(base_name(b)) if base_name(b) else None
+        if isinstance(got, tuple) and isinstance(got[1], ast.ClassDef):
+            if got[1] not in seen:
+                parts.append(lookup_order(*got, (*seen, cls)))
+        else:
+            parts.append([(scope, ast.unparse(b))])
+    parts.append([part[0] for part in parts])
+    out = [(scope, cls)]
+    while any(parts):
+        parts = [part for part in parts if part]
+        # The next one is first in its list and no later base of another; Python refuses a class where there is none.
+        first = next((part[0] for part in parts if not any(part[0][1] is x or part[0][1] == x for other in parts for _, x in other[1:])), parts[0][0])
+        out.append(first)
+        parts = [[x for x in part if x[1] is not first[1] and x[1] != first[1]] for part in parts]
+    return out
+
+
+def plain_base(scope: Scope, cls: ast.ClassDef) -> str | None:
+    """The plain type that a class extends, as in `class Html(str)`, also under another name: `text = type("")`."""
+    for at, base in lookup_order(scope, cls):
+        found = at.find(base) if isinstance(base, str) else None
+        node = found[1] if isinstance(found, tuple) else None
+        if isinstance(node, ast.Call) and dotted(node.func) == "type" and len(node.args) == 1:
+            made = node.args[0]
+            decoded = isinstance(made, ast.Call) and isinstance(made.func, ast.Attribute) and made.func.attr == "decode"
+            last = "str" if decoded else type(made.value).__name__ if isinstance(made, ast.Constant) else None
+        else:
+            last = found.rsplit(".", 1)[-1] if isinstance(found, str) else last_name(at, node) if node is not None else None
+        if last in SCALARS:
+            return last
+    return None
+
+
+def own_init(cls: ast.ClassDef):
+    return next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"), None)
 
 
 def record_fields(scope: Scope, cls, seen: tuple = ()) -> list | None:
@@ -463,10 +546,10 @@ def record_fields(scope: Scope, cls, seen: tuple = ()) -> list | None:
 
 def init_fields(scope: Scope, cls: ast.ClassDef) -> list | None:
     """The parameters of an annotated ``__init__`` when each of them is a public attribute of the object."""
-    init = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"), None)
+    init = own_init(cls)
     if init is None:
-        found = [record_fields(at, base, (cls,)) for at, base in bases(scope, cls) if isinstance(base, ast.ClassDef)]
-        return found[0] if found else None
+        above = next(((at, base) for at, base in lookup_order(scope, cls)[1:] if isinstance(base, ast.ClassDef) and (own_init(base) is not None or record_kind(at, base) is not None)), None)
+        return None if above is None else record_fields(*above, (cls,))
     a = init.args
     params = [*getattr(a, "posonlyargs", []), *a.args][1:]
     if a.vararg or a.kwarg or getattr(a, "posonlyargs", [])[1:] or not params + a.kwonlyargs:
@@ -675,7 +758,7 @@ def named_type(found: tuple, untyped: list, name: str, at: Place) -> dict:
             tag, members = enum_values(scope, node)
             return values_type(tag, members.values())
         # `class Html(str)` is a text for everybody who gets it; a call may need more of it than the text.
-        scalar = next((n for n in (last_name(scope, b) for b in node.bases) if n in SCALARS), None)
+        scalar = plain_base(scope, node)
         if at.returned and scalar is not None:
             return {"t": SCALARS[scalar]}
         raise Unsupported(f"{node.name} cannot be compared across languages: it is no dataclass, NamedTuple, TypedDict or Enum, and no annotated __init__ says what it is made from")
@@ -789,8 +872,152 @@ def optional_type(t: dict) -> dict:
     return {**t, "of": [*t["of"], missing]} if t["t"] == "union" else {"t": "union", "of": [t, missing]}
 
 
-def described(a: ast.arguments, changed: set, at: Place, first: int = 0) -> tuple:
+class Taken:
+    """The names that a function takes in its `**options`, from how it reads them and where it hands them on."""
+
+    def __init__(self, scope: Scope, cls: ast.ClassDef | None, fn) -> None:
+        self.fields: dict = {}  # name -> Field; one without a default has to be given
+        self.kinds: dict = {}  # name -> the type that the code shows where nothing declares one
+        self.others = False  # it goes on to where nobody knows which names it takes
+        self.needed: dict = {}  # name -> (Field, type) of what is read without asking whether it is there
+        self.written: set = set()
+        self.seen: dict = {}
+        if self.read(scope, cls, fn, fn.args.kwarg.arg):
+            self.others = True
+        for name, (field, kind) in self.needed.items():
+            # What the program writes before it reads it is no option of the caller.
+            if name not in self.written:
+                self.add(field, kind)
+
+    def add(self, field: Field, kind: dict | None = None) -> None:
+        known = self.fields.get(field.name)
+        if known is None or known.default is None and field.default is not None:
+            self.fields[field.name] = field
+        if kind is not None:
+            self.kinds.setdefault(field.name, kind)
+
+    def read(self, scope: Scope, cls: ast.ClassDef | None, fn, name: str) -> bool:
+        """Everything that `fn` does with its variable `name`, which holds the options; tells whether it gives them back."""
+        if (id(fn), name) in self.seen:
+            return self.seen[id(fn), name]
+        self.seen[id(fn), name] = False
+        rest = fn.args.kwarg if fn.args.kwarg is not None and fn.args.kwarg.arg == name else None
+        hint = None if rest is None or rest.annotation is None or last_name(scope, rest.annotation) in ANY_NAMES else rest.annotation
+        parents = {id(c): n for n in ast.walk(fn) for c in ast.iter_child_nodes(n)}
+        text = lambda n: n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None  # noqa: E731
+        for node in sorted((n for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Load)), key=lambda n: (n.lineno, n.col_offset)):
+            up = parents[id(node)]
+            above = parents.get(id(up))
+            if isinstance(up, ast.Attribute) and up.attr in ("get", "pop", "setdefault") and isinstance(above, ast.Call) and above.func is up and above.args and text(above.args[0]) is not None:
+                default = above.args[1] if len(above.args) > 1 else None if up.attr == "pop" else ast.Constant(None)
+                self.add(Field(text(above.args[0]), scope, hint, default), self.shown(fn, above, parents, default))
+            elif isinstance(up, ast.Subscript) and up.value is node and text(up.slice) is not None:
+                if isinstance(up.ctx, ast.Load):
+                    self.needed.setdefault(text(up.slice), (Field(text(up.slice), scope, hint), self.shown(fn, up, parents, None)))
+                else:
+                    self.written.add(text(up.slice))
+            elif isinstance(up, ast.Compare) and text(up.left) is not None and isinstance(up.ops[0], (ast.In, ast.NotIn)):
+                self.add(Field(text(up.left), scope, hint, ast.Constant(None)))
+            elif isinstance(up, ast.keyword) and up.arg is None:
+                self.hand_on(scope, cls, above, None)
+            elif isinstance(up, ast.Call) and node in up.args:
+                if self.hand_on(scope, cls, up, up.args.index(node)):
+                    to = above.targets[0] if isinstance(above, ast.Assign) else None
+                    if isinstance(to, ast.Name):
+                        self.seen[id(fn), name] |= self.read(scope, cls, fn, to.id) and to.id != name
+                    else:
+                        self.others = True
+            elif isinstance(up, ast.Return):
+                self.seen[id(fn), name] = True
+            elif not isinstance(up, (ast.If, ast.UnaryOp, ast.BoolOp, ast.IfExp)):
+                self.others = True
+        return self.seen[id(fn), name]
+
+    def hand_on(self, scope: Scope, cls: ast.ClassDef | None, call: ast.Call, place: int | None) -> bool:
+        """The options go to a call: as `**options`, or as its argument number `place`; tells whether the call gives them back."""
+        found, first = self.callee(scope, cls, call)
+        if found is None:
+            self.others = True
+            return False
+        at, owner, fn = found
+        positional = [*getattr(fn.args, "posonlyargs", []), *fn.args.args][first:]
+        if place is not None:
+            return place < len(positional) and self.read(at, owner, fn, positional[place].arg)
+        given = {k.arg for k in call.keywords}
+        defaults = [None] * (len(positional) - len(fn.args.defaults)) + fn.args.defaults
+        for p, default in [*[*zip(positional, defaults)][len(call.args):], *zip(fn.args.kwonlyargs, fn.args.kw_defaults)]:
+            if p.arg not in given:
+                self.add(Field(p.arg, at, p.annotation, default), literal_kind(default))
+        if fn.args.kwarg is not None and self.read(at, owner, fn, fn.args.kwarg.arg):
+            self.others = True
+        return False
+
+    @staticmethod
+    def callee(scope: Scope, cls: ast.ClassDef | None, call: ast.Call) -> tuple:
+        """((scope, class, function) that a call runs, how many of its parameters the call does not write)."""
+        name = dotted(call.func) or ""
+        above = lookup_order(scope, cls) if cls is not None else []
+        if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Call) and dotted(call.func.value.func) == "super":
+            above, name = above[1:], f"self.{call.func.attr}"
+        found = None if name.startswith("self.") else scope.called(name)
+        if found is not None and isinstance(found[1], ast.ClassDef):
+            above, name = lookup_order(*found), "self.__init__"
+        elif found is not None:
+            return (*found[:1], None, found[1]), 0
+        for at, base in above if name.startswith("self.") else []:
+            for fn in base.body if isinstance(base, ast.ClassDef) else []:
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and fn.name == name[5:]:
+                    return (at, base, fn), 0 if any(dotted(d) == "staticmethod" for d in fn.decorator_list) else 1
+        return None, 0
+
+    @staticmethod
+    def shown(fn, read, parents: dict, default) -> dict | None:
+        """The type of an option from its default, from a list of what it may be, and from `int(option)`."""
+        up = parents[id(read)]
+        name = up.targets[0].id if isinstance(up, ast.Assign) and isinstance(up.targets[0], ast.Name) else None
+        same = lambda n: n is read or name is not None and isinstance(n, ast.Name) and n.id == name  # noqa: E731
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Compare) and same(n.left) and isinstance(n.ops[0], (ast.In, ast.NotIn)) and isinstance(n.comparators[0], (ast.List, ast.Tuple, ast.Set)):
+                members = n.comparators[0].elts
+                if all(isinstance(m, ast.Constant) and (m.value is None or isinstance(m.value, (bool, int, str))) for m in members):
+                    return literals([literal_type(m, None) for m in members])
+            if isinstance(n, ast.Call) and dotted(n.func) in ("int", "float") and len(n.args) == 1 and same(n.args[0]):
+                return {"t": dotted(n.func)}
+        return literal_kind(default)
+
+
+def names_class(scope: Scope, hint) -> bool:
+    """Whether a hint names a class of the project: REWA passes only plain values in `**options`."""
+    return any(isinstance(found, tuple) and isinstance(found[1], ast.ClassDef) for found in (scope.find(dotted(n)) for n in ast.walk(hint) if dotted(n)))
+
+
+def by_name(at: Place, cls: ast.ClassDef | None, fn, untyped: list) -> tuple:
+    """(parameters, why there are none) for what a function takes in its `**options`."""
+    code = Scope.of(at.scope.root, at.scope.rel) or at.scope
+    taken = Taken(code, cls, fn)
+    own = {p.arg for p in every_parameter(fn.args)}
+    params = []
+    for f in taken.fields.values():
+        if f.name in own:
+            continue
+        kind = taken.kinds.get(f.name)
+        try:
+            if f.hint is not None and names_class(f.scope, f.hint):
+                raise Unsupported("REWA passes only plain values by name")
+            t = kind if f.hint is None and kind is not None else convert(f.hint, untyped, f.name, Place(f.scope))
+        except Unsupported as e:
+            params.append(never(f.name, e))
+            continue
+        params.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None if f.hint is None else ast.unparse(f.hint)})
+    if taken.others:
+        rest = Unsupported("other names than the ones the code reads")
+        params.append(never(fn.args.kwarg.arg, rest))
+    return params, f"the code does not say which names **{fn.args.kwarg.arg} takes" if taken.others and len(params) == 1 else None
+
+
+def described(fn, changed: set, at: Place, first: int = 0, cls: ast.ClassDef | None = None) -> tuple:
     """The parameters of a function from number `first` on, the ones without a type, and those REWA cannot pass."""
+    a = fn.args
     untyped, unsupported, params = [], [], []
     positional = [*getattr(a, "posonlyargs", []), *a.args]
     required = len(positional) - len(a.defaults)
@@ -813,19 +1040,42 @@ def described(a: ast.arguments, changed: set, at: Place, first: int = 0) -> tupl
     if a.vararg is not None:
         unsupported.append({"name": a.vararg.arg, "annotation": None, "reason": "*args parameters are not supported"})
     if a.kwarg is not None:
-        unsupported.append({"name": a.kwarg.arg, "annotation": None, "reason": "**kwargs parameters are not supported"})
+        named, why = by_name(at, cls, fn, untyped)
+        if why is None:
+            params += named
+        else:
+            unsupported.append({"name": a.kwarg.arg, "annotation": None, "reason": why})
     return params, untyped, unsupported
 
 
 # Marks of functions that are no methods of an object, or none that a user calls.
 NO_METHOD = frozenset({"property", "cached_property", "setter", "deleter", "getter", "abstractmethod", "overload", "staticmethod", "classmethod"})
+# Special methods that Python calls as operators or protocol hooks. REWA compares __str__ with the text form of the port, not these.
+OPERATORS = frozenset({
+    "__repr__", "__hash__", "__bool__", "__len__", "__iter__", "__next__", "__contains__", "__getitem__", "__setitem__",
+    "__delitem__", "__call__", "__enter__", "__exit__", "__eq__", "__ne__", "__lt__", "__le__", "__gt__", "__ge__",
+    "__add__", "__radd__", "__iadd__", "__sub__", "__rsub__", "__isub__", "__mul__", "__rmul__", "__imul__",
+    "__matmul__", "__rmatmul__", "__truediv__", "__rtruediv__", "__itruediv__", "__floordiv__", "__rfloordiv__",
+    "__mod__", "__rmod__", "__divmod__", "__rdivmod__", "__pow__", "__rpow__", "__ipow__", "__neg__", "__pos__",
+    "__abs__", "__invert__", "__and__", "__rand__", "__iand__", "__or__", "__ror__", "__ior__", "__xor__",
+    "__rxor__", "__ixor__", "__lshift__", "__rlshift__", "__rshift__", "__rrshift__", "__int__", "__float__",
+    "__complex__", "__index__", "__round__", "__trunc__", "__floor__", "__ceil__", "__format__", "__bytes__",
+    "__copy__", "__deepcopy__", "__getattr__", "__setattr__", "__delattr__",
+})
+# Methods of a class that a user calls by name, or by a form that REWA compares with another language.
+CALLED = frozenset({"__str__"})
 # Bases that bring no constructor and no state.
 PLAIN_BASES = frozenset({"object", "ABC", "Generic", "Protocol"})
 
 
-def passed(a: ast.arguments, changed: set, at: Place, first: int, untyped: list | None = None) -> list:
+def brings_nothing(scope: Scope, base: str) -> bool:
+    """Whether a base class of a library adds no fields and no methods, whatever the file calls it."""
+    return last_name(scope, ast.parse(base, mode="eval").body) in PLAIN_BASES
+
+
+def passed(cls: ast.ClassDef, fn, changed: set, at: Place, untyped: list | None = None) -> list:
     """The parameters of a method or constructor, those without a type also in `untyped`; raises Unsupported for one that REWA cannot pass."""
-    params, names, unsupported = described(a, changed, at, first)
+    params, names, unsupported = described(fn, changed, at, 1, cls)
     if unsupported:
         raise Unsupported(f"{unsupported[0]['name']}: {unsupported[0]['reason']}")
     if untyped is not None:
@@ -833,32 +1083,35 @@ def passed(a: ast.arguments, changed: set, at: Place, first: int, untyped: list 
     return params
 
 
-def constructor(at: Place, cls: ast.ClassDef, seen: tuple = (), untyped: list | None = None) -> list:
-    """What a class is made from: the parameters of its `__init__`, of the one it inherits, or the fields of a dataclass."""
+def constructor(at: Place, cls: ast.ClassDef, untyped: list | None = None) -> list:
+    """What a class is made from: the parameters of the first `__init__` that Python finds for it, or the fields of a dataclass."""
     if record_kind(at.scope, cls) == "enum":
         raise Unsupported("it is an Enum")
-    init = next((n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "__init__"), None)
-    if init is not None:
-        return passed(init.args, set(), at, 1, untyped)
-    if record_kind(at.scope, cls) is not None:
-        out = []
-        for f in record_fields(at.scope, cls) or []:
-            try:
-                t = convert(f.hint, [] if untyped is None else untyped, f.name, at._replace(scope=f.scope))
-            except Unsupported as e:
-                if f.default is None:
-                    raise
-                out.append(never(f.name, e))
-                continue
-            out.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None})
-        return out
-    for b in cls.bases:
-        found = at.scope.find(dotted(b)) if dotted(b) else None
-        if isinstance(found, tuple) and isinstance(found[1], ast.ClassDef) and found[1] not in seen:
-            return constructor(Place(found[0]), found[1], (*seen, cls), untyped)
-        if last_name(at.scope, b) not in PLAIN_BASES:
-            raise Unsupported(f"its base class {ast.unparse(b)} comes from a library")
+    for scope, base in lookup_order(at.scope, cls):
+        if isinstance(base, str):
+            if not brings_nothing(scope, base):
+                plain = plain_base(at.scope, cls)
+                raise Unsupported(f"its base class {base} comes from a library" if plain is None else f"it extends {plain}, and REWA makes no objects of such a class. Compare its methods in a test of the port")
+        elif own_init(base) is not None:
+            return passed(cls, own_init(base), set(), Place(scope), untyped)
+        elif record_kind(scope, base) is not None:
+            return made_by_fields(Place(scope), base, untyped)
     return []
+
+
+def made_by_fields(at: Place, cls: ast.ClassDef, untyped: list | None) -> list:
+    """The fields of a dataclass or another record as parameters."""
+    out = []
+    for f in record_fields(at.scope, cls) or []:
+        try:
+            t = convert(f.hint, [] if untyped is None else untyped, f.name, at._replace(scope=f.scope))
+        except Unsupported as e:
+            if f.default is None:
+                raise
+            out.append(never(f.name, e))
+            continue
+        out.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None})
+    return out
 
 
 def literal_kind(node) -> dict | None:
@@ -902,18 +1155,41 @@ def shown_by(at: Place, cls: ast.ClassDef) -> list:
     return [{"name": n, "type": t} for n, t in out.items()]
 
 
+def is_function_of_class(scope: Scope, node) -> bool:
+    """A public class method or static method: it is called on the class, so it is a function with the name `Class.method`."""
+    return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_") and bool({last_name(scope, d) for d in node.decorator_list} & {"staticmethod", "classmethod"}) and not any(last_name(scope, d) in ("property", "abstractmethod", "overload") for d in node.decorator_list)
+
+
+def only_as_base(scope: Scope, cls: ast.ClassDef, method) -> None:
+    """Raises Unsupported for a method of a mixin that uses something which only the classes that extend it have."""
+    order = lookup_order(scope, cls)
+    if any(isinstance(base, str) and not brings_nothing(at, base) for at, base in order):
+        return
+    classes = [base for _, base in order if isinstance(base, ast.ClassDef)]
+    if any(own_init(base) is not None or any(getattr(n, "name", "") in ("__getattr__", "__getattribute__", "__new__") for n in base.body) for base in classes) or record_kind(scope, cls) is not None:
+        return
+    own = lambda n: isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == every_parameter(method.args)[0].arg  # noqa: E731
+    known = {getattr(n, "name", None) for base in classes for n in base.body}
+    known |= {n.attr for base in classes for n in ast.walk(base) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)}
+    known |= {n.id for base in classes for line in base.body for n in ast.walk(line) if isinstance(line, (ast.Assign, ast.AnnAssign)) and isinstance(n, ast.Name)}
+    lacks = next((n.attr for n in ast.walk(method) if every_parameter(method.args) and own(n) and n.attr not in known and not n.attr.startswith("__")), None)
+    if lacks is not None:
+        raise Unsupported(f"{cls.name} works only as a base of other classes, which bring {lacks}. Compare it through a class that extends it")
+
+
 def methods_of(scope: Scope, cls: ast.ClassDef) -> tuple:
     """({method: its node}, {method: why REWA cannot call it}) for the public methods of an object."""
     at = Place(scope)
     known, lost = {}, {}
-    nodes = {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and not n.name.startswith("_") and not any(last_name(scope, d) in NO_METHOD for d in n.decorator_list)}
+    nodes = {n.name: n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and (not n.name.startswith("_") or n.name in CALLED) and not any(last_name(scope, d) in NO_METHOD for d in n.decorator_list)}
     try:
         constructor(at, cls)
     except (Unsupported, Recursive) as e:
         return {}, {name: f"REWA cannot make such an object: {e}" for name in nodes}
     for name, node in nodes.items():
         try:
-            passed(node.args, set(), at, 1)
+            only_as_base(scope, cls, node)
+            passed(cls, node, set(), at)
             result_of(at, cls, node, [])
             known[name] = node
         except (Unsupported, Recursive) as e:
@@ -943,21 +1219,21 @@ def method_signature(unit: dict, scope: Scope, cls: ast.ClassDef, name: str) -> 
     made = [{**p, "name": f"new {p['name']}"} for p in constructor(at, cls, untyped=untyped)]
     untyped[:] = [f"new {n}" for n in untyped]
     record = lambda fields: {"t": "map", "key": {"t": "str"}, "value": union([f["type"] for f in fields]) if fields else {"t": "null"}, "object": True, "fields": fields}  # noqa: E731
-    step = lambda m: record([{"name": ".", "type": {"t": "str", "values": [m]}}, *({"name": p["name"], "type": p["type"]} for p in passed(known[m].args, set(), at, 1) if "never" not in p)])  # noqa: E731
+    step = lambda m: record([{"name": ".", "type": {"t": "str", "values": [m]}}, *({"name": p["name"], "type": p["type"]} for p in passed(cls, known[m], set(), at) if "never" not in p)])  # noqa: E731
 
     def declared(m: str) -> bool:
         names: list = []
-        passed(known[m].args, set(), at, 1, names)
+        passed(cls, known[m], set(), at, names)
         return not names
 
-    # A method that takes something without a declared type is never part of the calls before.
-    steps = [step(m) for m in known if declared(m)]
+    # A method that takes something without a declared type is never part of the calls before, nor the text form of the object.
+    steps = [step(m) for m in known if m not in CALLED and declared(m)]
     calls = {
         "name": "calls", "annotation": None, "mutable": True,
         "type": {"t": "list", "of": {"t": "union", "of": steps} if steps else {"t": "null"}},
         "after": {"t": "list", "of": record(shown_by(at, cls))},
     }
-    params = passed(own.args, mutated_names(own), at, 1, untyped)
+    params = passed(cls, own, mutated_names(own), at, untyped)
     returns = result_of(at, cls, own, untyped)
     return {
         "unit": unit, "params": [*made, calls, *params], "returns": returns,
@@ -1056,7 +1332,10 @@ def signature(root: str, rel: str, symbol: str) -> dict:
     cls = next((n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner), None) if method else None
     if cls is not None:
         file, scope, cls = found_class(root, rel, owner)
-        return method_signature({"file": file, "symbol": symbol}, scope, cls, method)
+        own = next((n for n in cls.body if getattr(n, "name", None) == method and is_function_of_class(scope, n)), None)
+        if own is None:
+            return method_signature({"file": file, "symbol": symbol}, scope, cls, method)
+        return function_signature({"file": file, "symbol": symbol}, Place(scope), own, 1 if any(last_name(scope, d) == "classmethod" for d in own.decorator_list) else 0, cls)
     fn = next(
         (n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == symbol),
         None,
@@ -1064,21 +1343,19 @@ def signature(root: str, rel: str, symbol: str) -> dict:
     if fn is None:
         raise RequestError(f"{rel} has no top-level function {symbol}")
 
-    changed = mutated_names(fn)
-    at = Place(Scope(root, rel.replace("\\", "/"), stub_types(path + "i", fn) or tree))
-    params, untyped, unsupported = described(fn.args, changed, at)
+    file = rel.replace("\\", "/")
+    return function_signature({"file": file, "symbol": symbol}, Place(Scope(root, file, stub_types(path + "i", fn) or tree)), fn)
+
+
+def function_signature(unit: dict, at: Place, fn, first: int = 0, cls: ast.ClassDef | None = None) -> dict:
+    """The signature of a function; `first`: how many of its parameters no caller writes, such as the class of a class method."""
+    params, untyped, unsupported = described(fn, mutated_names(fn), at, first, cls)
     try:
         returns = result_type(at, fn, untyped)
     except Unsupported as e:
         unsupported.append({"name": "<return>", "annotation": None if fn.returns is None else ast.unparse(fn.returns), "reason": str(e)})
         returns = ANY
-    return {
-        "unit": {"file": rel.replace("\\", "/"), "symbol": symbol},
-        "params": params,
-        "returns": returns,
-        "untyped": untyped,
-        "unsupported": unsupported,
-    }
+    return {"unit": unit, "params": params, "returns": returns, "untyped": untyped, "unsupported": unsupported}
 
 
 def main(argv: list) -> int:

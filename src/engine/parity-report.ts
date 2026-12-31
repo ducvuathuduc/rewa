@@ -80,6 +80,20 @@ export interface ReportInput {
   notes?: readonly string[];
 }
 
+/** One Case can differ in a fresh process and again after other calls, or as a shrunk Case; count each Case once. */
+export function differingCases(divergences: readonly Divergence[]): number {
+  const fresh = new Set<string>();
+  let count = 0;
+  for (const d of divergences) {
+    if (d.shrunkFrom !== undefined) continue;
+    const key = JSON.stringify([d.origin, d.zone, d.locale, d.case]);
+    if (d.after !== undefined && fresh.has(key)) continue;
+    if (d.after === undefined) fresh.add(key);
+    count++;
+  }
+  return count;
+}
+
 /** Assembles the Parity_Report (see the header). */
 export function buildParityReport(input: ReportInput): ParityReport {
   const byCombo = input.combos.map((c) => ({ zone: c.zone, locale: c.locale, real: 0, generated: 0, replayed: 0 }));
@@ -139,7 +153,7 @@ export function buildParityReport(input: ReportInput): ParityReport {
     nondeterminism: [...input.nondeterminism],
     stubHits: [...input.stubHits],
     divergences: [...input.divergences],
-    divergenceCount: input.divergences.length,
+    divergenceCount: differingCases(input.divergences),
     ...(input.buildExitCode === undefined ? {} : { buildExitCode: input.buildExitCode }),
     ...(input.buildTail === undefined ? {} : { buildTail: input.buildTail }),
     ...(input.tampered === undefined ? {} : { tampered: { ...input.tampered } }),
@@ -257,6 +271,7 @@ export function renderParityReportMarkdown(report: ParityReport, keyValues: read
     `- Fuzzer seed: ${r.seed}`,
     `- Trace digest: ${r.traceDigest === "" ? "none (no Trace_File written)" : `\`${r.traceDigest}\``}`,
     `- Divergences: ${r.divergenceCount}`,
+    ...(r.divergences.length === r.divergenceCount ? [] : [`- Differing calls: ${r.divergences.length}`]),
     `- Context: ${r.context}`,
     "",
     "## Case counts",
@@ -318,7 +333,7 @@ export function parityReportSummary(report: ParityReport): string[] {
     `- Cases recorded: ${r.counts.real} from tests, ${r.counts.generated} made by REWA, ${r.counts.unrecordable} not recordable`,
     `- Cases replayed: ${r.counts.replayed} (${r.replayedByOrigin.real} from tests, ${r.replayedByOrigin.generated} made by REWA); not replayed: ${r.counts.notReplayed}`,
     `- Fuzzer seed: ${r.seed}`,
-    `- Divergences: ${r.divergenceCount}`,
+    `- Divergences: ${r.divergenceCount}${r.divergences.length === r.divergenceCount ? "" : ` (${r.divergences.length} differing calls)`}`,
     `- Numeric policy: ${inline(r.numericPolicyText)}`,
     `- Trace digest: ${r.traceDigest}`,
     `- Context: ${r.context}`,

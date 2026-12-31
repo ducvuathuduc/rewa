@@ -3,7 +3,7 @@
 // same few signs exist in every language, so one reader does for all of them.
 // It only orders guesses: learn.ts calls the original to see which one is right.
 
-import { bodyOf } from "./literals.js";
+import { bodyOf, stringLiterals } from "./literals.js";
 
 export type Kind = "number" | "int" | "text" | "bool" | "list" | "map";
 
@@ -26,6 +26,8 @@ export interface Use {
   items: Place[];
   /** Names that are read from every member: array_column($rows, "price"). */
   columns: string[];
+  /** Texts that it is compared with: `mode == "fast"`, `mode not in (None, "slow")`. */
+  texts: string[];
   /** It goes on as a whole to where this text says nothing about it: into a library, a copy or another object. */
   handedOn?: boolean;
   /** It is read as a regular expression, or is a part of one. */
@@ -186,7 +188,7 @@ export function parametersOf(definition: string): { name: string; given?: string
 }
 
 const none = (): Signs => ({ number: 0, int: 0, text: 0, bool: 0, list: 0, map: 0 });
-export const noUse = (): Use => ({ signs: none(), members: none(), orNull: false, fields: new Map(), items: [], columns: [] });
+export const noUse = (): Use => ({ signs: none(), members: none(), orNull: false, fields: new Map(), items: [], columns: [], texts: [] });
 
 /** Adds what another place says about the same value. */
 export function join(use: Use, more: Use): void {
@@ -202,6 +204,7 @@ export function join(use: Use, more: Use): void {
   for (const [name, f] of more.fields) if (!use.fields.has(name)) use.fields.set(name, f);
   use.items.push(...more.items);
   use.columns.push(...more.columns);
+  use.texts.push(...more.texts);
 }
 
 /** A value written out in the code: what stands after `??`, `||` and in `x.get(name, 0)`. */
@@ -247,6 +250,7 @@ export function useOf(place: Place, program: Program, seen: Set<string> = new Se
   const quoted = `(?:"[^"\\n]*"|'[^'\\n]*')`;
   sign("text", 2 * count(scope, `${E}\\s*(?:\\?\\.|&\\.|\\.|->)\\s*(?:${TEXT_METHODS})(?![\\w?!])`));
   sign("text", 2 * count(scope, `${E}\\s*[=!]==?\\s*${quoted}|${quoted}\\s*[=!]==?\\s*${E}|${E}\\s*=~|${E}\\s+(?:not\\s+)?in\\s*[\\[({]\\s*${quoted}|\\b(?:case|match|switch)\\b\\s*\\(?\\s*${E}\\s*\\)?\\s*[:{\\n][\\s\\S]{0,40}?\\b(?:case|when)\\s+${quoted}`));
+  for (const m of scope.matchAll(new RegExp(`${E}\\s*[=!]==?\\s*(${quoted})|(${quoted})\\s*[=!]==?\\s*${E}|${E}\\s+(?:not\\s+)?in\\s*[\\[({]([^\\])}]*)`, "g"))) use.texts.push(...stringLiterals(m[1] ?? m[2] ?? m[3]!));
   sign("text", count(scope, `${quoted}\\s*[+.]\\s*${E}|${E}\\s*[+.]\\s*${quoted}|\\bin\\s+${E}\\s*(?::|\\)|and|or)(?=\\s*(?:#|$))`, "gm") > 0 ? 1 : 0);
   sign("text", printed(scope, expr) ? 1 : 0);
   // A key of a table that is written out with texts as keys: { "new": 1 }.get(x), LABELS[x].

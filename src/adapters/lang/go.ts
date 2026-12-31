@@ -423,7 +423,11 @@ const plainWord = (s: string): string => s.replace(/[^\p{L}\p{N}]/gu, "").toLowe
 export function resolveGoSymbol(symbol: string, functions: Iterable<string>): string | undefined {
   const names = [...functions];
   // Money.round, Money::round and Money#round are names of one function.
-  const base = symbol.split(/[.:#\\]+/).at(-1)!;
+  const parts = symbol.split(/[.:#\\]+/);
+  const base = parts.at(-1)!;
+  // Two types of a package cannot both have a function Round: then it is MoneyRound.
+  const whole = parts.length > 1 ? names.filter((f) => sameName(f, parts.slice(-2).join(""))) : [];
+  if (whole.length === 1) return whole[0];
   if (names.includes(base)) return base;
   const upper = base.charAt(0).toUpperCase() + base.slice(1);
   if (names.includes(upper)) return upper;

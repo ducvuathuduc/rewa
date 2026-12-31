@@ -173,7 +173,7 @@ describe("Node scanner: one fixture per signal kind", () => {
     try {
       const { refusal, events, chain } = refuseWithAudit("src/parse.ts#parse", got, out);
       expect(refusal?.verdict).toBe("refused");
-      expect(refusal?.reason).toContain("locale at src/parse.ts:5");
+      expect(refusal?.reason).toContain("it uses Intl.DateTimeFormat(locale passed through) at src/parse.ts:5 and in 2 more places");
       expect(chain.ok).toBe(true);
       expect(events.map((e) => [e.engine, e.type, e.detail.kind, e.detail.file, e.detail.line])).toEqual([
         [REFUSE_ENGINE, "refusal", "locale", "src/parse.ts", 5],
@@ -301,7 +301,7 @@ describe("Python scanner: one fixture per signal kind", () => {
     try {
       const { refusal, events, chain } = refuseWithAudit("pkg/dateparse.py#parse", got, out);
       expect(refusal?.verdict).toBe("refused");
-      expect(refusal?.reason).toContain("clock at pkg/dateparse.py:5 (and 2 more)");
+      expect(refusal?.reason).toContain("it uses time.monotonic used for logic at pkg/dateparse.py:5 and in 2 more places");
       expect(chain.ok).toBe(true);
       expect(events.map((e) => [e.engine, e.type, e.detail.kind, e.detail.file, e.detail.line])).toEqual([
         [REFUSE_ENGINE, "refusal", "clock", "pkg/dateparse.py", 5],

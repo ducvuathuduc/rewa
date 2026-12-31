@@ -5,6 +5,7 @@
 
 import { type Canonical, bytes, entriesOf, float, int, list, nul, set, str, undef } from "../../engine/canonical.js";
 import type { CanonicalType, ObjectField } from "../../engine/types.js";
+import { redact } from "../../redact.js";
 
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", a: "\x07", e: "\x1b", "0": "\0" };
 
@@ -75,7 +76,7 @@ function skipComment(s: string, i: number): number {
   return i;
 }
 
-function* strings(text: string): Generator<Text> {
+function* strings(text: string): Generator<Text & { start: number }> {
   for (let i = 0; i < text.length; ) {
     const after = skipComment(text, i);
     if (after > i) {
@@ -87,7 +88,7 @@ function* strings(text: string): Generator<Text> {
       i++;
       continue;
     }
-    yield s;
+    yield { ...s, start: i };
     i = s.end;
   }
 }
@@ -138,11 +139,41 @@ export function patternLiterals(text: string): string[] {
 }
 
 /** What a piece of program says: its texts, its numbers and its patterns. */
-export const saidIn = (text: string): { strings: string[]; numbers: string[]; patterns: string[] } => ({
-  strings: [...new Set(stringLiterals(text))].filter((s) => s.length <= 64),
-  numbers: numberLiterals(text),
-  patterns: patternLiterals(text),
-});
+export const saidIn = (text: string): { strings: string[]; numbers: string[]; patterns: string[]; lookedFor?: string[] } => {
+  const longer = lookedFor(text);
+  return { strings: [...new Set(stringLiterals(text))].filter((s) => s.length <= 64), numbers: numberLiterals(text), patterns: patternLiterals(text), ...(longer.length > 0 ? { lookedFor: longer } : {}) };
+};
+
+/** Other texts of the same call: `startswith(("http://", "https://"))`. */
+const BEFORE_IT = String.raw`\s*\(\s*(?:[^()"'\x60\n]*,\s*)?(?:[([]\s*(?:(["'])[^"'\n]*\1\s*,\s*)*)?`;
+/** How code asks what a text starts with, what it ends with and what is in it: what stands before the literal. */
+const LOOKS = {
+  start: new RegExp(String.raw`(?:starts?_?with\??|hasPrefix)${BEFORE_IT}$|(?:\[\s*0?\s*:\s*\w+\s*\]|\[\s*0\s*\]|\.(?:charAt|at)\(\s*0\s*\)|\.(?:slice|substring|substr)\(\s*0\s*,[^()\n]*\))\s*[!=]==?\s*$`, "i"),
+  end: new RegExp(String.raw`(?:ends?_?with\??|hasSuffix)${BEFORE_IT}$|(?:\[\s*-\d+\s*:?\s*\]|\.(?:slice|at)\(\s*-\d+\s*\))\s*[!=]==?\s*$`, "i"),
+  inside: /\b(?:(?:last)?indexOf|includes?\??|contains|r?find|r?index|r?partition|r?split|str_contains|strpos|explode)\s*\(\s*(?:[^()"'`\n]*,\s*)?$/i,
+};
+const IS_IN = /^\s+(?:not\s+)?in\s+[\w$.]+/;
+const MOST_LOOKED_FOR = 60;
+
+/** Texts with what a program looks for in the place where it looks: a function that wants "attr[name]" answers nothing to every other text. */
+export function lookedFor(text: string): string[] {
+  const found: Record<keyof typeof LOOKS, { value: string; at: number }[]> = { start: [], end: [], inside: [] };
+  for (const { value, open, start, end } of strings(text)) {
+    if (open || value === "" || value.length > 64) continue;
+    const before = text.slice(Math.max(0, start - 200), start);
+    const place = (Object.keys(LOOKS) as (keyof typeof LOOKS)[]).find((k) => LOOKS[k].test(before)) ?? (IS_IN.test(text.slice(end, end + 80)) ? "inside" : undefined);
+    if (place !== undefined) found[place].push({ value, at: start });
+  }
+  const nearest = (to: { at: number }, all: readonly { value: string; at: number }[]): string[] => [...all].sort((a, b) => Math.abs(a.at - to.at) - Math.abs(b.at - to.at)).slice(0, 3).map((x) => x.value);
+  const out = [
+    ...found.start.flatMap((s) => nearest(s, found.end).flatMap((e) => [`${s.value}Ab 1${e}`, `${s.value}${e}`])),
+    ...found.start.flatMap((s) => [`${s.value}Ab 1`, ...nearest(s, found.inside).map((i) => `${s.value}Ab 1${i}b`)]),
+    ...found.end.map((e) => `Ab 1${e.value}`),
+    ...found.inside.flatMap(({ value }) => [`Ab 1${value}b`, `${value}b`]),
+  ];
+  // A text that looks like a secret is not kept as it is in a record, so it could not be compared.
+  return [...new Set(out)].filter((t) => redact(t, []) === t).slice(0, MOST_LOOKED_FOR);
+}
 
 export function stringLiterals(text: string): string[] {
   const out: string[] = [];

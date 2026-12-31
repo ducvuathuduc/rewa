@@ -18,9 +18,9 @@
 // is listed in `untyped`; a dataclass, NamedTuple, TypedDict or class with an
 // annotated `__init__` is an object with `fields`, an Enum or Literal a text or
 // integer with `values`; a parameter with a default also takes `undefined`, which
-// leaves it out of the call; keyword-only ones follow the others; a hint with no
-// Canonical_Value form, `*args` or `**kwargs` makes readSignature throw
-// PythonSignatureError naming each one. A parameter with a default and such a hint
+// leaves it out of the call; keyword-only ones follow the others, then the names that
+// the function takes in its `**options`; a hint with no Canonical_Value form or `*args`
+// makes readSignature throw PythonSignatureError naming each one. A parameter with a default and such a hint
 // is `omitted` instead: no call gives it.
 //
 // Child environment (Requirement 6.9): only PYTHON_ENV_VARS from the parent, plus
@@ -28,7 +28,7 @@
 // encoding), plus the user-declared variables, which win.
 
 import { existsSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { type Canonical, float, str, undef } from "../../engine/canonical.js";
@@ -73,15 +73,58 @@ export const PYTHON_TOOL_TIMEOUT_MS = 60_000;
 /** Type of an un-annotated (or `Any`) parameter or return. */
 export const PYTHON_ANY: CanonicalType = OPEN;
 
+/** Pip package names of common Python import names. */
+const PYTHON_PACKAGE: Record<string, string> = {
+  yaml: "PyYAML",
+  PIL: "Pillow",
+  cv2: "opencv-python",
+  bs4: "beautifulsoup4",
+  sklearn: "scikit-learn",
+};
+
+/** The package name to install for a Python import name. */
+export function pythonPackage(name: string): string {
+  return PYTHON_PACKAGE[name] ?? name;
+}
+
 export const PYTHON_INSTALL_HINT =
   "Install Python 3.9 or later from https://www.python.org/downloads/ and put `python` on PATH " +
   "(or set TWINPORT_PYTHON to the interpreter path); on Windows also run `python -m pip install tzdata` for IANA time zones.";
 
-/** The interpreter command: TWINPORT_PYTHON, else `python` on Windows and `python3` elsewhere. */
-export function pythonCommand(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+/** The command of Python that everybody has. */
+const usualPython = (platform: NodeJS.Platform): string => (platform === "win32" ? "python" : "python3");
+
+/** The names that people give to the virtual environment of a project. */
+const ENVIRONMENTS = [".venv", "venv", "env"];
+const PROJECT_FILES = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"];
+
+/** The folders from `root` up to the one that holds the repository or the project file; only `root` when none does. */
+function projectFolders(root: string): string[] {
+  const above = [resolve(root)];
+  while (dirname(above.at(-1)!) !== above.at(-1)) above.push(dirname(above.at(-1)!));
+  const holds = (names: readonly string[]): number => above.findIndex((dir) => names.some((name) => existsSync(join(dir, name))));
+  return above.slice(0, Math.max(0, holds([".git"]), holds(PROJECT_FILES)) + 1);
+}
+
+/** The Python of a virtual environment; undefined when the folder is none. */
+function pythonIn(dir: string, platform: NodeJS.Platform): string | undefined {
+  const python = platform === "win32" ? join(dir, "Scripts", "python.exe") : join(dir, "bin", "python");
+  return existsSync(join(dir, "pyvenv.cfg")) && existsSync(python) ? python : undefined;
+}
+
+/**
+ * The interpreter command: TWINPORT_PYTHON, else the Python of the project's virtual environment, else that of the active
+ * one, else `python` on Windows and `python3` elsewhere.
+ */
+export function pythonCommand(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, root: string = process.cwd()): string {
   const configured = (env.TWINPORT_PYTHON ?? "").trim();
   if (configured !== "") return configured;
-  return platform === "win32" ? "python" : "python3";
+  const environments = [...projectFolders(root).flatMap((dir) => ENVIRONMENTS.map((name) => join(dir, name))), ...(env.VIRTUAL_ENV ? [env.VIRTUAL_ENV] : [])];
+  for (const dir of environments) {
+    const python = pythonIn(dir, platform);
+    if (python !== undefined) return python;
+  }
+  return usualPython(platform);
 }
 
 /** The source toolchain entry for a pair whose source language is Python (Requirements 2.3, 2.4). */
@@ -186,6 +229,9 @@ const harvestSchema = z
   .object({ cases: z.array(z.array(canonicalSchema)), skipped: z.number().int().min(0), files: z.array(z.string()), partial: z.array(z.array(canonicalSchema.nullable())) })
   .strict();
 
+/** Why a file does not load: the library that is missing, or another error. */
+const loadsSchema = z.object({ missing: z.string().optional(), error: z.string().optional() }).strict();
+
 /** The constructor of a class and its methods, each with its own parameters. */
 const classSchema = z.object({ made: signatureSchema, methods: z.record(signatureSchema) }).strict();
 const rowArgs = z.array(canonicalSchema.nullable());
@@ -243,12 +289,18 @@ export interface PythonSourceAdapter extends SourceAdapter {
 
 /** The Python Source_Adapter. */
 export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourceAdapter {
-  const python = opts.python ?? pythonCommand(opts.parentEnv);
+  const pythons = new Map<string, string>();
+  const pythonFor = (repoRoot: string): string => {
+    const python = opts.python ?? pythons.get(repoRoot) ?? pythonCommand(opts.parentEnv, process.platform, repoRoot);
+    pythons.set(repoRoot, python);
+    return python;
+  };
   const toolTimeout = opts.toolTimeoutMs ?? PYTHON_TOOL_TIMEOUT_MS;
   const methods = opts.methods === true ? ["--methods"] : [];
 
   async function tool<T>(step: string, script: string, args: string[], repoRoot: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> {
     if (!existsSync(repoRoot)) throw new PythonToolError(step, `root ${repoRoot} does not exist`);
+    const python = pythonFor(repoRoot);
     const run = await runChild(
       { command: python, args: [...PYTHON_FLAGS, harnessFile(script), ...args], cwd: repoRoot },
       {
@@ -375,8 +427,27 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
   };
   /** The files of a program do not change while one adapter reads them. */
   const digests = new Map<string, string>();
-  const runner = (repoRoot: string): ChildCommand => ({ command: python, args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
-  const pinned = (s: UnitSignature, env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars, ...(neverGiven(s).length > 0 ? { REWA_LEFT_OUT: neverGiven(s).join() } : {}) } });
+  const runner = (repoRoot: string): ChildCommand => ({ command: pythonFor(repoRoot), args: [...PYTHON_FLAGS, harnessFile("twinport_runner.py"), repoRoot], cwd: repoRoot });
+
+  /** The Python of a project as its user calls it: a path only where it is not the one of the PATH. */
+  const pythonShown = (repoRoot: string): string => (isAbsolute(pythonFor(repoRoot)) && !relative(repoRoot, pythonFor(repoRoot)).startsWith("..") ? relative(repoRoot, pythonFor(repoRoot)).replaceAll("\\", "/") : pythonFor(repoRoot));
+  const loading = new Map<string, Promise<z.output<typeof loadsSchema>>>();
+  /**
+   * Throws when a file of the original does not load: then none of its functions answers, whatever REWA passes. An error
+   * that is no missing library counts only for `learning`: a settings file may still give the variables that the file needs.
+   */
+  async function mustLoad(repoRoot: string, file: string, learning: boolean): Promise<void> {
+    const key = `${repoRoot}\0${file}`;
+    const known = loading.get(key) ?? tool("load", "twinport_runner.py", [repoRoot, "--loads", file], repoRoot, loadsSchema).catch((e: Error) => ({ missing: undefined, error: e.message }));
+    loading.set(key, known);
+    const { missing, error } = await known;
+    const python = pythonShown(repoRoot);
+    const libraries = existsSync(join(repoRoot, "requirements.txt")) ? "-r requirements.txt" : pythonPackage(missing ?? "");
+    const fromPyproject = existsSync(join(repoRoot, "pyproject.toml")) ? `, or \`${python} -m pip install .\` from pyproject.toml` : "";
+    if (missing !== undefined) throw new Error(`the original does not run without ${missing}, which is not installed for ${python}. Install its libraries with \`${python} -m pip install ${libraries}\`${fromPyproject}. Then run the same command again`);
+    if (error !== undefined && learning) throw new Error(`${file} does not load with ${python}: ${error}. Repair that, then run the same command again`);
+  }
+  const pinned = (s: UnitSignature, env: CaseEnv): CaseEnv => ({ ...env, vars: { ...PYTHON_FIXED_VARS, ...env.vars, REWA_NAMES: s.params.map((p) => p.name).join(), ...(neverGiven(s).length > 0 ? { REWA_LEFT_OUT: neverGiven(s).join() } : {}) } });
   /** Until the types of what an object shows are known, the runner tells all of it. */
   const looking = (s: UnitSignature, env: CaseEnv): CaseEnv => (s.calls !== undefined && s.params[s.calls]?.after === undefined ? { ...env, vars: { ...env.vars, REWA_LOOK: "1" } } : env);
   /** At run time a TypedDict is a dict like any other: the declared types tell which results are records. */
@@ -393,6 +464,10 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     (await runCasesInChild(runner(repoRoot), signature, cases, looking(signature, pinned(signature, env)), caseOptions)).map((o, i) => (o === undefined ? undefined : asRecords(o, signature, cases[i]!)));
 
   return {
+    ranWith(repoRoot: string): string | undefined {
+      return pythonFor(repoRoot) === usualPython(process.platform) ? undefined : pythonShown(repoRoot);
+    },
+
     async discoverUnits(repoRoot: string): Promise<UnitRef[]> {
       return tool("discover", "twinport_signature.py", ["discover", repoRoot, ...methods], repoRoot, discoverSchema);
     },
@@ -407,11 +482,18 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
       const d = await readSignatureDetail(repoRoot, unit);
       const params: ParamSignature[] = d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}), ...(p.after === undefined ? {} : { after: p.after }) }));
       const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns, ...(d.calls === undefined ? {} : { calls: d.calls }), ...(d.omitted === undefined ? {} : { omitted: d.omitted }) };
-      if (!run || !needsLearning(signature)) return signature;
+      if (!run) return signature;
+      if (!needsLearning(signature)) {
+        await mustLoad(repoRoot, d.unit.file, false);
+        return signature;
+      }
       const learn = (work: () => Promise<UnitSignature>): Promise<UnitSignature> => {
         const digest = digests.get(repoRoot) ?? digestOf(repoRoot, /\.(?:pyi?|json)$/i);
         digests.set(repoRoot, digest);
-        return kept(digest, [python, pythonLibraries(python), signature, evidence], work);
+        return kept(digest, [pythonFor(repoRoot), pythonLibraries(pythonFor(repoRoot)), signature, evidence], async () => {
+          await mustLoad(repoRoot, d.unit.file, true);
+          return work();
+        });
       };
       if (d.calls !== undefined) return learn(() => methodOf(repoRoot, d.unit));
       const own = readFileSync(join(repoRoot, d.unit.file), "utf8");

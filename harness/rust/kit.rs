@@ -337,6 +337,10 @@ impl Read for &'static std::path::Path { fn read(v: &J) -> Result<Self, String> 
 impl<T: Read> Read for Box<T> { fn read(v: &J) -> Result<Self, String> { T::read(v).map(Box::new) } fn absent() -> Option<Self> { T::absent().map(Box::new) } }
 impl<T: Read> Read for Rc<T> { fn read(v: &J) -> Result<Self, String> { T::read(v).map(Rc::new) } fn absent() -> Option<Self> { T::absent().map(Rc::new) } }
 impl<T: Read> Read for Arc<T> { fn read(v: &J) -> Result<Self, String> { T::read(v).map(Arc::new) } fn absent() -> Option<Self> { T::absent().map(Arc::new) } }
+impl<T: Read> Read for std::cell::RefCell<T> { fn read(v: &J) -> Result<Self, String> { T::read(v).map(Self::new) } fn absent() -> Option<Self> { T::absent().map(Self::new) } }
+impl<T: Read> Read for std::cell::Cell<T> { fn read(v: &J) -> Result<Self, String> { T::read(v).map(Self::new) } fn absent() -> Option<Self> { T::absent().map(Self::new) } }
+impl<T: Read> Read for std::sync::Mutex<T> { fn read(v: &J) -> Result<Self, String> { T::read(v).map(Self::new) } fn absent() -> Option<Self> { T::absent().map(Self::new) } }
+impl<T: Read> Read for std::sync::RwLock<T> { fn read(v: &J) -> Result<Self, String> { T::read(v).map(Self::new) } fn absent() -> Option<Self> { T::absent().map(Self::new) } }
 impl Read for Box<str> { fn read(v: &J) -> Result<Self, String> { String::read(v).map(|s| s.into_boxed_str()) } }
 impl Read for Rc<str> { fn read(v: &J) -> Result<Self, String> { String::read(v).map(|s| s.into()) } }
 impl Read for Arc<str> { fn read(v: &J) -> Result<Self, String> { String::read(v).map(|s| s.into()) } }
@@ -358,6 +362,41 @@ fn copy(v: &J) -> J {
         J::List(ref xs) => J::List(xs.iter().map(copy).collect()),
         J::Set(ref xs) => J::Set(xs.iter().map(copy).collect()),
         J::Map(ref m, o) => J::Map(m.iter().map(|e| (copy(&e.0), copy(&e.1))).collect(), o),
+    }
+}
+
+// A value of any kind, in the place of a type parameter that asks for nothing. Like the original's own values, 1 and 1.0 are one number, and NaN is not equal to itself.
+// What is not there is no value of such a type: a port that expects it takes an Option.
+impl Read for J { fn read(v: &J) -> Result<Self, String> { match *v { J::Undefined => unfit(v, "a type parameter"), _ => Ok(copy(v)) } } }
+impl Default for J { fn default() -> Self { J::Null } }
+impl Clone for J { fn clone(&self) -> Self { copy(self) } }
+impl Debug for J { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&shown(self)) } }
+impl PartialEq for J {
+    fn eq(&self, other: &J) -> bool {
+        match (self, other) {
+            (&J::Null, &J::Null) | (&J::Undefined, &J::Undefined) => true,
+            (&J::Bool(a), &J::Bool(b)) => a == b,
+            (&J::Int(ref a), &J::Int(ref b)) | (&J::Str(ref a), &J::Str(ref b)) | (&J::Date(ref a), &J::Date(ref b)) | (&J::Decimal(ref a), &J::Decimal(ref b)) => a == b,
+            (&J::Int(ref a), &J::Float(ref b)) | (&J::Float(ref a), &J::Int(ref b)) | (&J::Float(ref a), &J::Float(ref b)) => float(a) == float(b),
+            (&J::Bytes(ref a), &J::Bytes(ref b)) => a == b,
+            (&J::List(ref a), &J::List(ref b)) | (&J::Set(ref a), &J::Set(ref b)) => a == b,
+            (&J::Map(ref a, _), &J::Map(ref b, _)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for J {}
+impl Hash for J {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        match *self {
+            J::Int(ref s) | J::Float(ref s) => { let x = float(s); (if x == 0.0 { 0 } else { x.to_bits() }).hash(h) }
+            J::Str(ref s) | J::Date(ref s) | J::Decimal(ref s) => s.hash(h),
+            J::Bool(b) => b.hash(h),
+            J::Bytes(ref b) => b.hash(h),
+            J::List(ref xs) | J::Set(ref xs) => xs.hash(h),
+            J::Map(ref m, _) => m.hash(h),
+            J::Null | J::Undefined => {}
+        }
     }
 }
 
@@ -387,9 +426,20 @@ impl<'a> Fields<'a> {
                 let e = self.left.remove(i);
                 given(e.1).map_err(|x| format!("{}: {}", e.0, x))
             }
-            None => T::absent().ok_or_else(|| format!("{}.{} is not optional, and the value has no such property", self.name, field)),
+            None => T::absent().ok_or_else(|| self.lacks(field)),
         }
     }
+    fn lacks(&self, field: &str) -> String { format!("{}.{} is not optional, and the value has no such property", self.name, field) }
+    fn has(&self, field: &str) -> bool { self.left.iter().any(|e| plain(&e.0) == plain(field)) }
+    /// The property, or `usual` when the value does not have it.
+    pub fn take_or<T: Read>(&mut self, field: &str, usual: T) -> Result<T, String> {
+        self.left.retain(|e| if let J::Undefined = *e.1 { plain(&e.0) != plain(field) } else { true });
+        if self.has(field) { self.take(field) } else { Ok(usual) }
+    }
+    /// The property, which only an `Option` may lack.
+    pub fn need<T: Read>(&mut self, field: &str) -> Result<T, String> { if self.has(field) { self.take(field) } else { T::read(&J::Undefined).map_err(|_| self.lacks(field)) } }
+    /// A field whose type is no plain value: it is always as `usual`.
+    pub fn never<T>(&mut self, field: &str, usual: T) -> Result<T, String> { if self.has(field) { Err(format!("REWA cannot make a value for {}.{}", self.name, field)) } else { Ok(usual) } }
     pub fn end<T>(self, made: T) -> Result<T, String> {
         match self.left.first() { Some(e) => Err(format!("{} has no field for the property {}", self.name, e.0)), None => Ok(made) }
     }
@@ -425,6 +475,7 @@ pub fn outer<T: Write + ?Sized>(variant: &str, v: &T, o: &mut String) {
     w.end();
     if text.len() > OBJECT.len() + 2 { o.truncate(o.len() - 2); o.push(','); o.push_str(&text[OBJECT.len()..]); }
 }
+pub fn is_map(v: &J) -> bool { match *v { J::Map(..) => true, _ => false } }
 pub fn is_null(v: &J) -> bool { match *v { J::Null | J::Undefined => true, _ => false } }
 
 // ---- Writing ------------------------------------------------------------------
@@ -486,6 +537,10 @@ impl<'a, T: Write + ?Sized> Write for &'a mut T { fn write(&self, o: &mut String
 impl<T: Write + ?Sized> Write for Box<T> { fn write(&self, o: &mut String) { (**self).write(o) } }
 impl<T: Write + ?Sized> Write for Rc<T> { fn write(&self, o: &mut String) { (**self).write(o) } }
 impl<T: Write + ?Sized> Write for Arc<T> { fn write(&self, o: &mut String) { (**self).write(o) } }
+impl<T: Write + ?Sized> Write for std::cell::RefCell<T> { fn write(&self, o: &mut String) { self.borrow().write(o) } }
+impl<T: Write + Copy> Write for std::cell::Cell<T> { fn write(&self, o: &mut String) { self.get().write(o) } }
+impl<T: Write + ?Sized> Write for std::sync::Mutex<T> { fn write(&self, o: &mut String) { match self.lock() { Ok(x) => x.write(o), Err(e) => e.into_inner().write(o) } } }
+impl<T: Write + ?Sized> Write for std::sync::RwLock<T> { fn write(&self, o: &mut String) { match self.read() { Ok(x) => x.write(o), Err(e) => e.into_inner().write(o) } } }
 impl<'a, T: Write + ToOwned + ?Sized> Write for Cow<'a, T> { fn write(&self, o: &mut String) { (**self).write(o) } }
 
 macro_rules! tuples {
@@ -527,7 +582,8 @@ impl Write for J {
             J::Decimal(ref s) => tagged("decimal", s, o),
             J::List(ref xs) => many("list", xs.iter(), o),
             J::Set(ref xs) => many("set", xs.iter(), o),
-            J::Map(ref m, _) => entries(m.iter().map(|e| (&e.0, &e.1)), o),
+            J::Map(ref m, false) => entries(m.iter().map(|e| (&e.0, &e.1)), o),
+            J::Map(ref m, true) => { let mut w = Object::new(o); for e in m { if let J::Str(ref k) = e.0 { w.put(k, &e.1); } } w.end() }
         }
     }
 }
@@ -565,13 +621,18 @@ impl Ran {
     pub fn changed<T: Write + ?Sized>(&mut self, at: usize, v: &T) { let mut o = String::new(); v.write(&mut o); self.changed.push((at, o)); }
 }
 
-/// What an object shows, as the one item of a list: it takes the place of the list of calls.
+/// What an object shows, as the one item of a list: it takes the place of the list of calls. What a getter prints is no part of the call before it.
 pub fn state<F: FnOnce(&mut Object)>(f: F) -> String {
+    let _ = std::io::stdout().flush();
+    let end = PRINTED.with(|p| p.borrow().0.as_ref().and_then(|file| file.metadata().ok()).map(|m| m.len()));
+    PRINTED.with(|p| p.borrow_mut().1 = end);
     let mut o = String::from("{\"t\":\"list\",\"v\":[");
     { let mut w = Object::new(&mut o); f(&mut w); w.end(); }
     o.push_str("]}");
     o
 }
+/// What a getter gives. One that panics shows nothing.
+pub fn look<T, F: FnOnce() -> T>(f: F) -> Option<T> { std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok() }
 /// Whether two names are one in the naming styles of two languages.
 pub fn same(a: &str, b: &str) -> bool { plain(a) == plain(b) }
 /// The calls made on an object before the one that counts: their names and arguments.
@@ -596,6 +657,8 @@ pub fn gave<T: Write + ?Sized>(v: &T) -> Ran {
     v.write(&mut o);
     Ran { outcome: o, changed: Vec::new() }
 }
+/// The answer of a method that gives back the object it was called on: what the object shows says the rest.
+pub fn itself(same: bool, name: &str) -> Ran { if same { gave(&()) } else { gave(&Name(format!("another {}", name))) } }
 pub fn threw(name: String, message: String) -> Ran {
     let mut o = String::from("\"kind\":\"throw\",\"error\":{\"kind\":");
     quote(if name.is_empty() { "Error" } else { &name }, &mut o);
@@ -605,7 +668,11 @@ pub fn threw(name: String, message: String) -> Ran {
     Ran { outcome: o, changed: Vec::new() }
 }
 
-thread_local! { static PANIC: std::cell::RefCell<String> = std::cell::RefCell::new(String::new()); }
+thread_local! {
+    static PANIC: std::cell::RefCell<String> = std::cell::RefCell::new(String::new());
+    /// The file standard output goes to, and where the text of the call ended when REWA began to look at its object.
+    static PRINTED: std::cell::RefCell<(Option<std::fs::File>, Option<u64>)> = std::cell::RefCell::new((None, None));
+}
 
 /// Runs the function itself. A panic is an outcome with the kind "panic".
 pub fn call<T, F: FnOnce() -> T>(f: F) -> Result<T, Ran> {
@@ -660,6 +727,7 @@ pub fn main(mut out: std::fs::File, mut printed: std::fs::File) -> i32 {
         let at = info.location().map_or(String::new(), |l| format!(" at {}:{}", l.file().replace('\\', "/"), l.line()));
         PANIC.with(|p| *p.borrow_mut() = text + &at);
     }));
+    PRINTED.with(|p| p.borrow_mut().0 = printed.try_clone().ok());
     let input = std::io::stdin();
     let mut line = String::new();
     let mut seen = 0u64;
@@ -676,7 +744,9 @@ pub fn main(mut out: std::fs::File, mut printed: std::fs::File) -> i32 {
         let mut text = Vec::new();
         let _ = printed.seek(SeekFrom::Start(seen));
         let _ = printed.read_to_end(&mut text);
-        seen += text.len() as u64;
+        let next = seen + text.len() as u64;
+        if let Some(end) = PRINTED.with(|p| p.borrow_mut().1.take()) { text.truncate(end.saturating_sub(seen) as usize); }
+        seen = next;
         let mut answer = String::from("{\"v\":1,");
         match ran {
             Err(reason) => { answer.push_str("\"kind\":\"unbuildable\",\"reason\":"); quote(&reason, &mut answer); }

@@ -92,11 +92,12 @@ export function refuse(unit: string, signals: readonly NondeterminismRecord[], a
     });
   }
   const first = signals[0];
-  const where = first.line > 0 ? `${first.file}:${first.line}` : first.file;
-  const more = signals.length > 1 ? ` (and ${signals.length - 1} more)` : "";
+  const more = signals.length > 1 ? ` and in ${signals.length - 1} more places` : "";
   return {
     verdict: "refused",
-    reason: `Nondeterminism_Signal ${first.kind} at ${where}${more}; refused before any LLM call, no files written outside the sandbox`,
+    reason: first.line > 0
+      ? `it uses ${first.detail ?? first.kind} at ${first.file}:${first.line}${more}, and REWA cannot repeat what that does. Test the port of it yourself`
+      : "it gives another answer when it is called again with the same values, so there is nothing to compare. Give it the random number or the time as a parameter, or test the port of it yourself",
     signals: [...signals],
   };
 }

@@ -52,6 +52,17 @@ it("runs jobs that disturb each other one by one and records what they do alone"
   expect(await observePairs(jobs(6), run)).toEqual(jobs(6).map(({ n }) => [returned(n), returned(n)]));
 });
 
+it("runs every job once more with other random numbers, together and alone", async () => {
+  const other = <J extends { env: CaseEnv }>(job: J): J => ({ ...job, env: { ...job.env, seed: 2 } });
+  const run = async ({ n, env: { seed } }: { n: number; env: CaseEnv }) => returned(n === 3 ? 100 * seed : n);
+  const together = async (all: readonly { n: number; env: CaseEnv }[]) => Promise.all(all.map(run));
+  for (const count of [6, 12]) {
+    const pairs = await observePairs(jobs(count), run, { together, second: other });
+    expect(pairs.map((p) => p![0])).toEqual(jobs(count).map(({ n }) => returned(n === 3 ? 100 : n)));
+    expect(pairs.map((p) => p![1])).toEqual(jobs(count).map(({ n }) => returned(n === 3 ? 200 : n)));
+  }
+});
+
 it("does not let a busy machine decide a timeout", async () => {
   let running = 0;
   const run = async ({ n }: { n: number }) => {

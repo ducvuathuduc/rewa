@@ -151,7 +151,7 @@ describe("runEngine", () => {
     expect(existsSync(join(root, "runs", "run-1", "output", "patches"))).toBe(false);
     const shrunk = r.report.divergences.filter((d) => d.shrunkFrom !== undefined);
     expect(shrunk).toHaveLength(1);
-    expect(r.report.divergenceCount).toBe(r.report.divergences.length);
+    expect(r.report.divergenceCount).toBe(r.report.divergences.length - shrunk.length);
     // The shrunk Case was recorded: the report digest is the rewritten file's.
     const trace = parseTrace(readFileSync(r.tracePath!));
     expect(trace.ok && trace.meta.digest).toBe(r.report.traceDigest);

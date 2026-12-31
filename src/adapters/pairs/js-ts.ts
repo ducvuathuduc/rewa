@@ -60,5 +60,6 @@ export function jsTsPair(): AdapterPair {
     toolchains: [nodeToolchain("source"), nodeToolchain("target"), tscToolchain("target")],
     style: typescriptStyle,
     scanner: nodeScanner,
+    sameRandom: true,
   };
 }

@@ -7,7 +7,7 @@ import type { Case, CanonicalType, ObservationView, UnitRef, UnitSignature } fro
 import { createGoTargetAdapter, goToolchain } from "../lang/go.js";
 import { type ErrorConcept, type LanguageKit, createKitSource, createKitTarget, kitStyle, matchFunction, notGiven } from "../lang/kit.js";
 import { KITS } from "../lang/kits.js";
-import { NodeSourceAdapter, NodeTargetAdapter, nodeToolchain, tscToolchain } from "../lang/node.js";
+import { NodeSourceAdapter, NodeTargetAdapter, nodeToolchain, staticMethods, tscToolchain } from "../lang/node.js";
 import { createPythonSource, pythonToolchain } from "../lang/python.js";
 import { rustToolchain } from "../lang/rust.js";
 import { rust } from "../lang/rust-kit.js";
@@ -219,7 +219,8 @@ export function byExportName(target: NodeTargetAdapter): TargetAdapter {
   const signatureIn = async (portDir: string, signature: UnitSignature): Promise<UnitSignature | string> => {
     let functions = found.get(portDir);
     if (functions === undefined) {
-      functions = (await reader.discoverUnits(portDir)).map((u) => ({ ...u, name: u.symbol, owner: u.file, params: [] }));
+      const ofClass = staticMethods(portDir).map((u) => ({ ...u, name: u.symbol.split(".")[1]!, owner: u.symbol.split(".")[0]!, params: [] }));
+      functions = [...(await reader.discoverUnits(portDir)).map((u) => ({ ...u, name: u.symbol, owner: u.file, params: [] })), ...ofClass];
       found.set(portDir, functions);
     }
     const f = matchFunction(functions, signature.unit, signature.params.length, "TypeScript");

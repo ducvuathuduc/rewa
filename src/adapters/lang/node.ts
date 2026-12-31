@@ -991,9 +991,13 @@ function classOf(checker: ts.TypeChecker, sf: ts.SourceFile, name: string): ts.C
 
 /** Members of a class that its users see: no static, private or protected ones. */
 function openMembers(cls: ts.ClassLikeDeclaration): ts.ClassElement[] {
+  return cls.members.filter(isOpenMember);
+}
+
+function isOpenMember(m: ts.ClassElement | ts.ParameterDeclaration): boolean {
   const ts = compiler();
   const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Static | ts.ModifierFlags.Abstract;
-  return cls.members.filter((m) => m.name !== undefined && ts.isIdentifier(m.name) && (ts.getCombinedModifierFlags(m) & hidden) === 0);
+  return m.name !== undefined && ts.isIdentifier(m.name) && (ts.getCombinedModifierFlags(m) & hidden) === 0;
 }
 
 /**
@@ -1062,8 +1066,10 @@ function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitR
       throw e;
     }
   });
-  const shown = members.flatMap((m): ObjectField[] => {
-    if (!ts.isGetAccessor(m) && !ts.isPropertyDeclaration(m)) return [];
+  // `constructor(public count: number)` declares a field too.
+  const inConstructor = cls.members.flatMap((m) => (ts.isConstructorDeclaration(m) ? m.parameters.filter((p) => ts.isParameterPropertyDeclaration(p, m) && isOpenMember(p)) : []));
+  const shown = [...members, ...inConstructor].flatMap((m): ObjectField[] => {
+    if (!ts.isGetAccessor(m) && !ts.isPropertyDeclaration(m) && !ts.isParameter(m)) return [];
     try {
       return [{ name: (m.name as ts.Identifier).text, type: canonicalTypeOf(checker, checker.getTypeAtLocation(m), "field") }];
     } catch (e) {
@@ -1094,6 +1100,12 @@ function methodsOf(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, own
     const unit = { file, symbol: `${owner}.${name}` };
     if (units.some((u) => u.symbol === unit.symbol) || lost.some((l) => l.name === name)) continue;
     try {
+      const isStatic = (ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) !== 0;
+      if (isStatic) {
+        if (m.body === undefined || !ts.isIdentifier(m.name)) lost.push({ name, reason: "REWA makes an object and calls its methods, and this one belongs to the class itself or has no body" });
+        else units.push(unit);
+        continue;
+      }
       if (!openMembers(cls).includes(m) || methodSignature(checker, sf, unit) === undefined) lost.push({ name, reason: "REWA makes an object and calls its methods, and this one belongs to the class itself or has no body" });
       else units.push(unit);
     } catch (e) {
@@ -1109,6 +1121,7 @@ interface ClassShape {
   node: ts.Node;
   made?: ts.SignatureDeclaration;
   methods: Map<string, ts.SignatureDeclaration>;
+  statics: Map<string, ts.SignatureDeclaration>;
 }
 
 /** The constructor of a class, also the one that it takes from another class of the program. */
@@ -1156,25 +1169,46 @@ function shapeOf(checker: ts.TypeChecker, sf: ts.SourceFile, owner: string): Cla
   const cls = classOf(checker, sf, owner);
   if (cls !== undefined) {
     const methods = new Map<string, ts.SignatureDeclaration>();
-    for (const m of openMembers(cls)) {
+    const statics = new Map<string, ts.SignatureDeclaration>();
+    const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected;
+    for (const m of cls.members) {
+      if (ts.isMethodDeclaration(m) && ts.isIdentifier(m.name) && m.body !== undefined && (ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static) !== 0) {
+        if ((ts.getCombinedModifierFlags(m) & hidden) === 0) statics.set(m.name.text, m);
+        continue;
+      }
+      if (!openMembers(cls).includes(m)) continue;
       const fn = ts.isMethodDeclaration(m) && m.body !== undefined ? m : ts.isPropertyDeclaration(m) && m.initializer !== undefined ? unwrap(m.initializer) : undefined;
       if (fn !== undefined && (ts.isMethodDeclaration(fn) || ts.isFunctionExpression(fn) || ts.isArrowFunction(fn))) methods.set((m.name as ts.Identifier).text, fn);
     }
     const made = constructorOf(checker, cls);
-    return { node: cls, ...(made === undefined ? {} : { made }), methods };
+    return { node: cls, ...(made === undefined ? {} : { made }), methods, statics };
   }
   const decl = declaredIn(checker, sf).find((o) => o.name === owner)?.decl;
   const fn = signatureDeclOf(decl);
   if (fn === undefined || decl === undefined || !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn))) return undefined;
   const name = ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) ? decl.name.text : (fn.name?.text ?? owner);
   const methods = prototypeMethods(sf, name);
-  return methods.size === 0 ? undefined : { node: fn, made: fn, methods };
+  return methods.size === 0 ? undefined : { node: fn, made: fn, methods, statics: new Map() };
 }
 
 /** A method of a class that a file offers, also one that stands on a prototype. */
 export function methodOf(checker: ts.TypeChecker, sf: ts.SourceFile, symbol: string): ts.SignatureDeclaration | undefined {
   const [owner, name] = symbol.split(".");
   return name === undefined ? undefined : shapeOf(checker, sf, owner!)?.methods.get(name);
+}
+
+/** The public static methods of the classes that a port exports: they are called on the class, so each is a function named `Class.method`. */
+export function staticMethods(root: string): UnitRef[] {
+  const ts = compiler();
+  const files = walk(resolve(root)).filter((f) => /(?<!\.d)\.[mc]?tsx?$/.test(f) && !isTestPath(relative(resolve(root), f)));
+  return files.flatMap((f) => {
+    const { statements } = ts.createSourceFile(f, readFileSync(f, "utf-8"), ts.ScriptTarget.Latest);
+    const has = (n: ts.HasModifiers, ...kinds: ts.SyntaxKind[]): boolean => ts.getModifiers(n)?.some((m) => kinds.includes(m.kind)) === true;
+    const named = new Set(statements.flatMap((s) => (ts.isExportDeclaration(s) && s.exportClause !== undefined && ts.isNamedExports(s.exportClause) ? s.exportClause.elements.filter((e) => e.propertyName === undefined).map((e) => e.name.text) : [])));
+    return statements.flatMap((c) => (!ts.isClassDeclaration(c) || c.name === undefined || !(has(c, ts.SyntaxKind.ExportKeyword) && !has(c, ts.SyntaxKind.DefaultKeyword) || named.has(c.name.text)) ? []
+      : c.members.flatMap((m) => (ts.isMethodDeclaration(m) && m.body !== undefined && ts.isIdentifier(m.name) && has(m, ts.SyntaxKind.StaticKeyword) && !has(m, ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword)
+        ? [{ file: toPosix(relative(resolve(root), f)), symbol: `${c.name!.text}.${m.name.text}` }] : []))));
+  });
 }
 
 /** Members of a class that a user calls: a name with _ in front is not for others. */
@@ -1214,13 +1248,23 @@ function openClass(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, own
 
 /** The methods of a JavaScript class as Units, and the others with the reason. */
 function openMethods(checker: ts.TypeChecker, sf: ts.SourceFile, file: string, owner: string, shape: ClassShape): ReturnType<typeof methodsOf> {
+  const statics = [...shape.statics.keys()].filter(isOpenName).map((name) => ({ file, symbol: `${owner}.${name}` }));
   try {
     const { methods, lost } = openClass(checker, sf, file, owner, shape);
-    return { units: [...methods.keys()].map((name) => ({ file, symbol: `${owner}.${name}` })), lost: [...lost].map(([name, reason]) => ({ name, reason })) };
+    return { units: [...[...methods.keys()].map((name) => ({ file, symbol: `${owner}.${name}` })), ...statics], lost: [...lost].map(([name, reason]) => ({ name, reason })) };
   } catch (e) {
     if (!(e instanceof SignatureError)) throw e;
-    return { units: [], lost: [...shape.methods.keys()].filter(isOpenName).map((name) => ({ name, reason: e.message })) };
+    return { units: statics, lost: [...shape.methods.keys()].filter(isOpenName).map((name) => ({ name, reason: e.message })) };
   }
+}
+
+/** The static method `Class.method` of a class; undefined when objects of the class have one of that name. */
+function staticMethodOf(checker: ts.TypeChecker, sf: ts.SourceFile, symbol: string): ts.MethodDeclaration | undefined {
+  const ts = compiler();
+  const [owner, name] = symbol.split(".");
+  const members: readonly ts.ClassElement[] = (name === undefined ? undefined : classOf(checker, sf, owner!)?.members) ?? [];
+  const named = members.filter((m): m is ts.MethodDeclaration => ts.isMethodDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === name);
+  return named.every((m) => ts.getModifiers(m)?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword)) ? named.find((m) => m.body !== undefined) : undefined;
 }
 
 /** Reads a Unit_Signature from a program; `absFile` must be one of its root files. */
@@ -1233,9 +1277,13 @@ export function signatureFromProgram(program: ts.Program, absFile: string, unit:
   let sig: ts.Signature;
   let location: ts.Node = sf;
   let access: UnitAccess | undefined;
-  const method = unit.symbol.split(".").length === 2 ? methodSignature(checker, sf, unit) : undefined;
+  const fixed = staticMethodOf(checker, sf, unit.symbol);
+  const method = fixed === undefined && unit.symbol.split(".").length === 2 ? methodSignature(checker, sf, unit) : undefined;
   if (method !== undefined) return method;
-  if (unit.symbol.includes(".")) {
+  if (fixed !== undefined) {
+    sig = checker.getSignatureFromDeclaration(fixed)!;
+    location = fixed;
+  } else if (unit.symbol.includes(".")) {
     const found = offeredBy(checker, sf).find((o) => o.name === unit.symbol);
     if (found === undefined) throw new SignatureError(`${unit.file} exports no function ${unit.symbol}`);
     const sigs = callSignatures(checker, found.sym, found.decl);
@@ -2754,6 +2802,7 @@ export class NodeSourceAdapter implements SourceAdapter {
     if (declared !== undefined) return declared;
     const open = openClass(cls.checker, cls.sf, unit.file, owner!, cls.shape, rows);
     const own = open.methods.get(name!);
+    if (own === undefined && cls.shape.statics.has(name!)) return undefined;
     if (own === undefined) throw new SignatureError(open.lost.get(name!) ?? `${unit.file} has no method ${unit.symbol} that REWA can call`);
     const at = open.made.params.length;
     if (!run) return { ...own, params: [...open.made.params.map((p) => ({ ...p, name: `new ${p.name}` })), { name: "calls", type: { t: "list", of: { t: "null" } }, mutable: true }, ...own.params], calls: at };

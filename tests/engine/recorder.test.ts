@@ -277,6 +277,25 @@ describe("record: huge answers", () => {
   });
 });
 
+describe("record: a shared process that stops at one slow input", () => {
+  it("keeps the Cases that ran and names the one that did not", async () => {
+    const source = createFixtureSource({ units: [addUnit("add", { realInputs: [] })] });
+    const timeout: CaseResult = { kind: "throw", error: { kind: "timeout", message: "Case exceeded the time limit" }, stdout: "", mutated: [] };
+    const adapter: SourceAdapter = {
+      ...source,
+      // The shared process ended at the first Case and answered none of them.
+      runCases: async (_root, _signature, cases) => cases.map(() => undefined),
+      runCase: async (root, signature, cs, env) =>
+        (cs.args[0] as { v: string }).v === "7" ? timeout : source.runCase(root, signature, cs, env),
+    };
+    const cases = Array.from({ length: 12 }, (_, n) => ({ origin: "generated" as const, seed: n, args: [int(n), int(1)] }));
+    const r = recorded(await record(opts(adapter, { file: "src/math.fx", symbol: "add" }, { generated: cases })));
+    expect(r.unansweredGenerated).toBe(1);
+    expect(r.entries.map(ints)).toEqual(cases.filter((c) => (c.args[0] as { v: string }).v !== "7").map((c) => ints({ args: c.args })));
+    expect(r.counts.generated).toBe(11);
+  });
+});
+
 describe("record: zero recorded Cases (Requirement 3.10)", () => {
   it("exits non-zero with no Trace_File when the harvest, an all-blank fixture and the generator give no Case", async () => {
     const log = new FixtureLog();

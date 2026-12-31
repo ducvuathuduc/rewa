@@ -133,7 +133,7 @@ function madeOf(own: readonly string[], rng: Prng): string[] {
 }
 
 function stockOf(d: InputDictionary, param: number, rng: Prng): Stock {
-  const near = d.near !== undefined && d.near.strings.length + d.near.numbers.length + d.near.patterns.length > 0 ? d.near : { strings: d.strings, numbers: d.numbers ?? [], patterns: [] };
+  const near: NonNullable<InputDictionary["near"]> = d.near !== undefined && d.near.strings.length + d.near.numbers.length + d.near.patterns.length > 0 ? d.near : { strings: d.strings, numbers: d.numbers ?? [], patterns: [] };
   const own = near.strings.filter((s) => !near.patterns.includes(s)).slice(0, 40);
   const fits = near.patterns.slice(0, 8).flatMap((p) => {
     const texts = Array.from({ length: 20 }, (_, n) => matching(p, rng, n < 12 ? n : undefined));
@@ -144,7 +144,7 @@ function stockOf(d: InputDictionary, param: number, rng: Prng): Stock {
   const counts = near.numbers.slice(0, 8).flatMap((n) => (n.includes(".") ? [n] : [String(Number(n) - 1), n, String(Number(n) + 1)]));
   const far = [...new Set([...(d.params[param] ?? []), ...d.strings])].filter((s) => !own.includes(s)).slice(0, 60);
   const days = daysLike([...own, ...far, ...fits]);
-  const texts = [own, fits, days, madeOf([...own, ...found], rng), counts, far, TYPICAL].map((g) => [...new Set(g)]).filter((g) => g.length > 0);
+  const texts = [own, near.lookedFor ?? [], fits, days, madeOf([...own, ...found], rng), counts, far, TYPICAL].map((g) => [...new Set(g)]).filter((g) => g.length > 0);
   const scales = [1, 10, 100, ...[...near.numbers, ...(d.numbers ?? [])].map(Number).filter((n) => /^10+$/.test(String(n)) && n > 100 && n <= 1e9)];
   const others = (d.numbers ?? []).filter((n) => !near.numbers.includes(n));
   const limits = around(near.numbers);

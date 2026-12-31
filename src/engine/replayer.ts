@@ -266,6 +266,10 @@ export async function replay(opts: ReplayOptions): Promise<ReplayResult> {
       message: `${unit}: build failed with exit code ${build.exitCode}; no Case replayed`,
     };
   }
+  if (build.cannotCall !== undefined) {
+    audit({ verdict: "trace error", reason: build.cannotCall });
+    return { status: "trace error", exitCode: 1, unit, message: build.cannotCall };
+  }
 
   // 4. Every entry under its own zone and locale, twice.
   const byCombo: ReplayComboCount[] = combinations(meta.env).map((c) => ({ zone: c.zone, locale: c.locale, real: 0, generated: 0 }));

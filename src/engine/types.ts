@@ -334,7 +334,7 @@ export interface ParityReport {
   stubHits: StubHit[];
   /** Every Divergence, no cap; shrunk Cases carry `shrunkFrom` (Requirement 7.7). */
   divergences: Divergence[];
-  /** Divergences counted by the gate: `divergences.length`. */
+  /** Cases that differ, counted once each: a Case that differs in a fresh process and after other calls counts once. */
   divergenceCount: number;
   buildExitCode?: number;
   /** Last 50 lines of build output on build failure. */

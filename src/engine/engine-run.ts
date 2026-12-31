@@ -48,7 +48,7 @@ import { untriedForms } from "./untried.js";
 import { currentKeyValues } from "../config.js";
 import { type CostEntry, SIE_CAPABILITIES, type SieCapability, formatUsd6, parseUsd6, readCostEntries } from "../cost.js";
 import { renderParityPatchArtifact } from "../patch.js";
-import { type CaseComparison, type DifferOptions, compareCase, differOptions, utf8Observation } from "./differ.js";
+import { NO_PARAMETER, type CaseComparison, type DifferOptions, compareCase, differOptions, utf8Observation } from "./differ.js";
 import { LAST_DIGITS } from "./numeric-policy.js";
 import { authoredMessages } from "../adapters/authored.js";
 import { cannotHold } from "../adapters/limits.js";
@@ -95,7 +95,7 @@ export interface EngineRunOptions {
   /** Directory of the ported Unit; passed to the Target_Adapter and read for the Stub_Gate and the patch. */
   portDir: string;
   /** The Adapter_Pair's name and tables. */
-  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text" | "sortedTables" | "endlessInts" | "nullIsMissing">;
+  pair: Pick<AdapterPair, "pair" | "typeMap" | "errorMap" | "utf8Text" | "sortedTables" | "sameRandom" | "endlessInts" | "nullIsMissing">;
   /** Validated run configuration (`loadRunConfig`). */
   config: RunConfig;
   sandbox: Sandbox;
@@ -281,9 +281,10 @@ function listFiles(root: string, dir = root): string[] {
   return out.sort();
 }
 
-/** The calls that the port could not be given, with the shortest as the example. */
+/** The calls that the port could not be given, with the shortest as the example. One for which the port lacks a parameter says the most. */
 function otherTypesOf(calls: readonly CaseComparison[]): NonNullable<ParityReport["otherTypes"]> {
-  const [first] = [...calls].sort((a, b) => JSON.stringify(a.case).length - JSON.stringify(b.case).length);
+  const lacking = calls.filter((c) => c.target.kind === "missing" && c.target.reason.includes(NO_PARAMETER));
+  const [first] = [...(lacking.length > 0 ? lacking : calls)].sort((a, b) => JSON.stringify(a.case).length - JSON.stringify(b.case).length);
   return { calls: calls.length, args: first!.case, reason: first!.target.kind === "missing" ? first!.target.reason.replace(/^input cannot be built: /, "") : "" };
 }
 
@@ -560,6 +561,7 @@ async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> 
       sandbox,
       generated: withMore(plan?.cases ?? [], opts.alsoTry ?? []),
       sortedTables: opts.pair.sortedTables,
+      sameRandom: opts.pair.sameRandom,
       ...(opts.fixture === undefined ? {} : { fixture: opts.fixture }),
       keyValues,
     });

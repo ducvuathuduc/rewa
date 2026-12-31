@@ -37,6 +37,7 @@ interface Generics {
 
 /** What REWA cannot give a value or a type, with the reason. */
 class Cannot extends Error {}
+const FUNCTION = "a function has no plain value";
 
 const NO_GENERICS: Generics = { lifetimes: [], types: [], consts: false };
 
@@ -219,10 +220,18 @@ interface Fn {
   name: string;
   /** Type whose `impl` block holds it. */
   owner?: string;
+  /** That block: its own type parameters, and what stands for those of the type. */
+  impl?: { type: Type & { k: "path" }; generics: Generics };
+  /** The struct or enum it belongs to. */
+  of?: Data;
   /** Takes `self`. */
   method: boolean;
   /** Takes `&self`: it cannot change the object. */
   shared?: boolean;
+  /** Takes `self` without a reference: the object is gone after it. */
+  taken?: boolean;
+  /** Comes with a trait of the type, so nothing in the program is written under this name. */
+  implied?: true;
   params: { name: string; type: Type }[];
   returns: Type;
   generics: Generics;
@@ -249,6 +258,8 @@ interface Variant {
 interface Data {
   module: Module;
   name: string;
+  /** Others can name it: it is `pub`, and so is the way to it. */
+  open: boolean;
   generics: Generics;
   derives: string;
   fields?: Field[];
@@ -287,6 +298,7 @@ function items(node: Node, code: string): { item: Node; attributes: string }[] {
 
 export function readRustProgram(files: ReadonlyMap<string, string>, root: string): Program {
   const p: Program = { functions: [], data: [], aliases: [], traits: new Set(), closed: [] };
+  const displays: { module: Module; impl: NonNullable<Fn["impl"]> }[] = [];
   const shared = new Set<string>();
   const base = posix.dirname(root) === "." ? "" : `${posix.dirname(root)}/`;
   const seen = new Set<string>();
@@ -308,13 +320,14 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
   };
   const headOf = (item: Node, code: string, keyword: RegExp): Reader => new Reader(code.slice(item.from, item.to).replace(keyword, ""));
 
-  const functionOf = (item: Node, code: string, module: Module, owner?: string): Fn | undefined => {
+  const functionOf = (item: Node, code: string, module: Module, impl?: Fn["impl"]): Fn | undefined => {
     const id = item.getChild("BoundIdentifier");
     const list = item.getChild("ParamList");
     const vis = item.getChild("Vis");
     if (id === null || list === null || vis === null || code.slice(vis.from, vis.to) !== "pub") return undefined;
     const name = code.slice(id.from, id.to);
-    const f: Fn = { module, name, method: list.getChild("SelfParameter") !== null || /^\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b/.test(code.slice(list.from, list.to)), shared: /^\(\s*&\s*(?:'\w+\s+)?self\b/.test(code.slice(list.from, list.to)), params: [], returns: { k: "tuple", of: [] }, generics: NO_GENERICS, public: module.open, ...(owner === undefined ? {} : { owner }) };
+    const own = code.slice(list.from, list.to);
+    const f: Fn = { module, name, method: list.getChild("SelfParameter") !== null || /^\(\s*(?:&\s*(?:'\w+\s+)?)?(?:mut\s+)?self\b/.test(own), shared: /^\(\s*&\s*(?:'\w+\s+)?self\b/.test(own), taken: /^\(\s*(?:mut\s+)?self\s*(?:[,)]|:\s*Self\b)/.test(own), params: [], returns: { k: "tuple", of: [] }, generics: NO_GENERICS, public: false, ...(impl === undefined ? {} : { owner: impl.type.name, impl }) };
     const head = code.slice(item.from, id.from);
     try {
       f.generics = new Reader(code.slice(id.to, list.from)).generics();
@@ -332,7 +345,7 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
       }
       if (/\basync\b/.test(head)) throw new Cannot("it is async; give it a plain function that waits for the result");
       if (/\bunsafe\b/.test(head)) throw new Cannot("it is unsafe");
-      if (f.generics.consts) throw new Cannot("it has a const parameter");
+      if (f.generics.consts || impl?.generics.consts) throw new Cannot("it has a const parameter");
     } catch (e) {
       if (!(e instanceof Cannot)) throw e;
       f.error = e.message;
@@ -371,7 +384,7 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
           if (r.eat("=")) p.aliases.push({ module, name, generics, type: r.type() });
         } else if (item.name === "StructItem" || item.name === "EnumItem") {
           const r = headOf(item, code, /^[\s\S]*?\b(?:struct|enum)\s+\w+/);
-          const d: Data = { module, name, generics: r.generics(), derives: attributes };
+          const d: Data = { module, name, open: pub, generics: r.generics(), derives: attributes };
           const named = item.getChild("FieldDeclarationList");
           const tuple = item.getChild("OrderedFieldDeclarationList");
           const variants = item.getChild("EnumVariantList");
@@ -394,11 +407,14 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
           const generics = r.generics();
           const first = r.type();
           const owner = r.eat("for") ? r.type() : undefined;
+          r.where(generics);
           if (owner !== undefined) {
-            if (first.k === "path" && owner.k === "path") p.traits.add(`${first.name} ${owner.name}`);
-          } else if (first.k === "path" && block !== null && first.path === first.name && generics.types.length === 0) {
+            if (first.k !== "path" || owner.k !== "path") continue;
+            p.traits.add(`${first.name} ${owner.name}`);
+            if (first.name === "Display") displays.push({ module, impl: { type: owner, generics } });
+          } else if (first.k === "path" && block !== null) {
             for (const { item: m, attributes: a } of items(block, code)) {
-              const f = m.name === "FunctionItem" && !isTest(a) ? functionOf(m, code, module, first.name) : undefined;
+              const f = m.name === "FunctionItem" && !isTest(a) ? functionOf(m, code, module, { type: first, generics }) : undefined;
               if (f !== undefined) p.functions.push(f);
             }
           }
@@ -415,9 +431,25 @@ export function readRustProgram(files: ReadonlyMap<string, string>, root: string
     walk(parser.parse(code).topNode, code, { path, file, end: code.length, open });
   };
   load(root, [], true);
-  for (const f of p.functions) f.public ||= shared.has(f.owner ?? f.name) || f.module.path.some((m) => shared.has(`${m}::*`));
+  const names = new Names(p);
+  const reached = (name: string, { open, path }: Module): boolean => open || shared.has(name) || path.some((m) => shared.has(`${m}::*`));
+  for (const d of p.data) d.open &&= reached(d.name, d.module);
+  // A method is as public as its type, also when its block stands in a private module.
+  for (const f of p.functions) {
+    f.of = f.impl === undefined ? undefined : names.data(f.impl.type, f.module);
+    f.public = f.of?.open ?? reached(f.owner ?? f.name, f.module);
+  }
+  // `Display` gives a type the method `to_string`, which is how Rust writes toString and __str__.
+  for (const { module, impl } of displays) {
+    const d = names.data(impl.type, module);
+    if (d === undefined || p.functions.some((f) => f.of === d && f.name === "to_string")) continue;
+    p.functions.push({ module: d.module, name: "to_string", owner: d.name, of: d, impl, method: true, shared: true, implied: true, params: [], returns: STRING, generics: NO_GENERICS, public: d.open });
+  }
   return p;
 }
+
+/** The head of an `impl` block for a type with its own names for the type parameters. */
+const ownImpl = (d: Data): NonNullable<Fn["impl"]> => ({ type: { k: "path", name: d.name, path: d.name, args: d.generics.types.map((g) => path(g.name)) }, generics: d.generics });
 
 // ---------------------------------------------------------------------------
 // Canonical types
@@ -430,6 +462,9 @@ const LISTS = new Set(["Vec", "VecDeque", "LinkedList", "IntoIter", "Iter"]);
 const SETS = new Set(["HashSet", "BTreeSet", "IndexSet"]);
 const MAPS = new Set(["HashMap", "BTreeMap", "IndexMap"]);
 const HOLDERS = new Set(["Box", "Rc", "Arc", "Cow"]);
+/** Places whose value can change behind a shared reference: they show the value itself. */
+const CELLS = new Set(["RefCell", "Cell", "Mutex", "RwLock"]);
+const PLAIN = new Set(["bool", "f32", "f64", "Ordering", "SystemTime", "Value", "Self", "J"]);
 /** Crates whose types stand for plain values: each has a file with their conversions in the harness. */
 const VALUE_CRATES = ["indexmap", "serde_json"];
 const TEXT = new Set(["str", "String", "char", "Path", "PathBuf"]);
@@ -440,6 +475,10 @@ const STRING = path("String", "::std::string::String");
 const FLOAT = path("f64");
 const INT = path("i64");
 const BOOL = path("bool");
+/** Holds any value as it was sent, for a type parameter that asks for nothing of its own. */
+const ANY = path("J", "crate::__rewa::J");
+/** What a value of any kind can do too. */
+const ASKS_NOTHING = /^(?:Clone|Debug|PartialEq|Eq|Hash|Default|Send|Sync|Sized|Unpin)$/;
 
 function union(of: readonly CanonicalType[]): CanonicalType {
   const flat = of.flatMap((m) => (m.t === "union" ? m.of : [m]));
@@ -457,7 +496,18 @@ class Names {
   }
 
   data(t: Type, from: Module): Data | undefined {
-    return t.k === "path" ? this.pick(this.program.data, t.name, from) : undefined;
+    if (t.k !== "path") return undefined;
+    const at = this.place(t.path, from);
+    return (at === undefined ? undefined : this.program.data.find((d) => d.name === t.name && d.module.path.join("::") === at)) ?? this.pick(this.program.data, t.name, from);
+  }
+
+  /** The module that `crate::a::X`, `self::X` or `super::X` names. */
+  private place(path: string, from: Module): string | undefined {
+    const parts = path.split("::").slice(0, -1).map(bare);
+    if (!/^(?:crate|self|super)$/.test(parts[0] ?? "")) return undefined;
+    const at = parts[0] === "crate" ? [] : [...from.path];
+    for (const p of parts) if (p === "super") at.pop(); else if (p !== "crate" && p !== "self") at.push(p);
+    return at.join("::");
   }
 
   /** The type behind `type` aliases. One is used once: `type Result<T> = std::result::Result<T, Error>` has the name of what it stands for. */
@@ -479,7 +529,7 @@ class Names {
       return { t: "list", of: union(items), items };
     }
     if (t.k === "bounds") return of(standsFor(t.of)[0]!);
-    if (t.k === "fn") throw new Cannot("a function has no value form");
+    if (t.k === "fn") throw new Cannot(FUNCTION);
     const chosen = env.get(t.path);
     if (chosen !== undefined) return of(chosen);
     const d = this.data(t, from);
@@ -518,7 +568,7 @@ class Names {
       if (SETS.has(t.name)) return { t: "set", of: of(first) };
       if (MAPS.has(t.name) && t.args[1] !== undefined) return { t: "map", key: of(first), value: of(t.args[1]) };
       if (t.name === "Option") return union([of(first), { t: "null" }]);
-      if (HOLDERS.has(t.name) || t.name === "Result") return of(first);
+      if (HOLDERS.has(t.name) || CELLS.has(t.name) || t.name === "Result") return of(first);
     }
     throw new Cannot(`the type ${t.path} has no value form`);
   }
@@ -543,11 +593,13 @@ function replaced(t: Type, env: ReadonlyMap<string, Type>): Type {
   }
 }
 
+const asksNothing = (bounds: readonly Type[]): boolean => bounds.every((b) => b.k === "path" && ASKS_NOTHING.test(b.name));
+
 /** Concrete types a type parameter with these bounds may be, the likeliest first. */
 function standsFor(bounds: readonly Type[]): Type[] {
   const names = new Set<string>();
   for (const b of bounds) {
-    if (b.k === "fn") throw new Cannot("a function has no value form");
+    if (b.k === "fn") throw new Cannot(FUNCTION);
     if (b.k !== "path") continue;
     names.add(b.name);
     const a = b.args[0] ?? (b.name === "Deref" ? b.item : undefined);
@@ -556,14 +608,24 @@ function standsFor(bounds: readonly Type[]): Type[] {
       if (a.k === "path" && /^(?:str|String|Path|PathBuf|OsStr|Cow)$/.test(a.name)) return [STRING];
       return [a];
     }
-    if (/^(?:ToString|Display|Pattern)$/.test(b.name)) return [STRING];
+    if (b.name === "Pattern") return [STRING];
     if (b.name === "IntoIterator") return [path("Vec", "::std::vec::Vec", [b.item ?? STRING])];
     if (/Iterator$/.test(b.name)) return [path("IntoIter", "::std::vec::IntoIter", [b.item ?? STRING])];
     if (/^(?:Read|Write|BufRead|Seek)$/.test(b.name)) throw new Cannot(`${b.name} is a stream, not a value`);
   }
   const some = (re: RegExp): boolean => [...names].some((n) => re.test(n));
   if (some(/^(?:Add|Sub|Mul|Div|Rem|Neg|Sum|Product|Num|Float|Signed|Real|\w*Assign)$/)) return some(/^(?:Ord|Eq|Hash)$/) ? [INT] : [FLOAT, INT];
-  return [...(some(/^Copy$/) ? [] : [STRING]), ...(some(/^(?:Ord|Eq|Hash)$/) ? [] : [FLOAT]), INT, BOOL];
+  return [...(some(/^Copy$/) ? [] : [STRING]), ...(some(/^(?:Ord|Eq|Hash)$/) ? [] : [FLOAT]), INT, BOOL, ...(asksNothing(bounds) ? [ANY] : [])];
+}
+
+/** One type for each of these parameters, the likeliest first; one that asks for nothing is any value at once. */
+function choices(params: Generics["types"], any = false): ReadonlyMap<string, Type>[] {
+  const each = params.map((g) => ({ name: g.name, of: any && asksNothing(g.bounds) ? [ANY] : standsFor(g.bounds) }));
+  return Array.from({ length: Math.max(1, ...each.map((c) => c.of.length)) }, (_, i) => {
+    const env = new Map(each.map((c) => [c.name, c.of[Math.min(i, c.of.length - 1)]!]));
+    // One parameter may be named in the bounds of another: `I: IntoIterator<Item = S>, S: AsRef<str>`.
+    return new Map([...env].map(([k, t]) => [k, replaced(t, env)]));
+  });
 }
 
 /** Source text of a type for a `let` in added code. */
@@ -580,7 +642,7 @@ function written(t: Type): string {
     case "path":
       return `${t.path}${t.args.length === 0 ? "" : `<${t.args.map(written).join(", ")}>`}`;
     default:
-      throw new Cannot("a function has no value form");
+      throw new Cannot(FUNCTION);
   }
 }
 
@@ -591,6 +653,9 @@ const some = (t: Type, test: (t: Type) => boolean): boolean => test(t) || (t.k =
 
 const W = "crate::__rewa";
 const RESULT = "::std::result::Result";
+/** An error `e` of the program as an answer. */
+const ERROR = `{ use ${W}::{NameFault as _, NamePair as _, NameDebug as _, NameAny as _, SaysDisplay as _, SaysPair as _, SaysFault as _, SaysDebug as _, SaysAny as _}; let w = ${W}::Of(&e); ${W}::threw((&&&w).name(), (&&&&w).says()) }`;
+const NO_KIND = "one of its type parameters is a function or a stream";
 const TEXTUAL = (t: Type): boolean => (t.k === "ref" ? TEXTUAL(t.of) : t.k === "path" && (TEXT.has(t.name) || (HOLDERS.has(t.name) && t.args.some(TEXTUAL))));
 const text = (s: string): string => `"${s.replace(/[\\"]/g, "\\$&")}"`;
 
@@ -605,17 +670,26 @@ interface Chunk {
 interface Wrapper {
   fn: Fn;
   symbol: string;
-  /** The function that makes the object, for a method called after other calls. */
+  /** What makes the object, for a method called after other calls. */
   made?: Fn;
-  chunks: number[];
+  /** Ways to call it, the first that takes the values counts. Each is a piece of code with the pieces it needs. */
+  ways: number[][];
   env: ReadonlyMap<string, Type>;
+  /** Why it cannot be called on an object that other calls came before. */
+  error?: string;
+}
+
+/** An object of a type: the type as code anywhere in the crate, and what stands for its type parameters. */
+interface Kind {
+  type: string;
+  args: readonly Type[];
 }
 
 class Added {
   readonly chunks: Chunk[] = [];
   readonly wrappers: Wrapper[] = [];
   /** Public methods of a type that REWA cannot make, by type. */
-  private readonly alone = new Map<string, { module: Module; owner: string; methods: string[] }>();
+  private readonly alone = new Map<string, { module: Module; owner: string; methods: Fn[]; why?: string }>();
   private readonly names: Names;
 
   constructor(private readonly program: Program) {
@@ -625,39 +699,35 @@ class Added {
     const faults = new Set<Data>();
     const symbols = new Set<string>();
     for (const fn of program.functions) {
-      const symbol = [...fn.module.path, ...(fn.owner === undefined ? [] : [fn.owner]), fn.name].join("::");
-      const receiver = fn.method ? this.receiver(fn) : "";
+      const symbol = this.symbolOf(fn);
       if (!fn.public || symbols.has(symbol)) continue;
-      if (receiver === undefined) {
-        const of = [...fn.module.path, fn.owner!].join("::");
-        const alone = this.alone.get(of) ?? { module: fn.module, owner: fn.owner!, methods: [] };
-        this.alone.set(of, { ...alone, methods: [...new Set([...alone.methods, bare(fn.name)])] });
+      const kinds = this.kindsOf(fn);
+      const makers = kinds.flatMap((kind) => { const code = fn.method ? this.receiver(fn, kind) : ""; return code === undefined ? [] : [{ kind, code }]; });
+      if (fn.method && makers.length === 0) {
+        const of = [...(fn.of ?? fn).module.path, fn.owner!].join("::");
+        const alone = this.alone.get(of) ?? { module: (fn.of ?? fn).module, owner: fn.owner!, methods: [] };
+        this.alone.set(of, { ...alone, methods: [...alone.methods.filter((f) => f.name !== fn.name), fn] });
         continue;
       }
       symbols.add(symbol);
-      const w: Wrapper = { fn, symbol, chunks: [], env: new Map() };
+      const w: Wrapper = { fn, symbol, ways: [], env: new Map() };
       this.wrappers.push(w);
+      if (makers.length === 0) fn.error ??= NO_KIND;
       if (fn.error !== undefined) continue;
       try {
-        const choices = fn.generics.types.map((g) => ({ name: g.name, of: standsFor(g.bounds) }));
-        const rounds = Math.max(1, ...choices.map((c) => c.of.length));
-        for (let i = 0; i < rounds; i++) {
-          // One parameter may be named in the bounds of another: `I: IntoIterator<Item = S>, S: AsRef<str>`.
-          let env = new Map(choices.map((c) => [c.name, c.of[Math.min(i, c.of.length - 1)]!]));
-          env = new Map([...env].map(([k, t]) => [k, replaced(t, env)]));
-          if (i === 0) w.env = env;
+        for (const { kind, code } of makers) for (const own of choices(fn.generics.types)) {
+          const env = new Map([...this.within(fn, kind), ...own]);
+          if (w.ways.length === 0) w.env = env;
           // A type named only in a bound: `T: Into<Input>` takes an `Input`.
           for (const p of fn.params) this.reach(replaced(p.type, env), fn.module, reads);
-          w.chunks.push(this.add(fn.module, this.wrapper(fn, receiver, env), { fn }));
+          w.ways.push([this.add(fn.module, this.wrapper(fn, kind, code, env), { fn })]);
         }
         for (const p of fn.params) if (p.type.k === "ref" && p.type.mut) this.reach(p.type, fn.module, writes);
-        this.reach(fn.returns, fn.module, writes);
-        const r = this.names.real(fn.returns, fn.module);
-        const e = r.k === "path" && r.name === "Result" ? this.names.data(this.names.real(r.args[1] ?? STRING, fn.module), fn.module) : undefined;
-        if (e !== undefined) faults.add(e);
+        this.reach(this.selfless(fn.returns, fn), fn.module, writes);
+        this.faulty(fn, faults);
       } catch (e) {
         if (!(e instanceof Cannot)) throw e;
-        fn.error = e.message;
+        fn.error = this.unfit(fn) ?? e.message;
       }
     }
     this.objects(reads, writes, faults);
@@ -673,6 +743,10 @@ class Added {
     return id;
   }
 
+  private symbolOf(fn: Fn): string {
+    return [...(fn.of ?? fn).module.path, ...(fn.owner === undefined ? [] : [fn.owner]), fn.name].join("::");
+  }
+
   /** The structs and enums a type is made of. */
   private reach(type: Type, from: Module, into: Set<Data>): void {
     const t = this.names.real(type, from);
@@ -686,72 +760,179 @@ class Added {
     else if (t.k === "path") [...t.args, ...(t.item === undefined ? [] : [t.item])].forEach((x) => this.reach(x, from, into));
   }
 
+  /** The error type of a function that returns a Result. */
+  private faulty(fn: Fn, into: Set<Data>): void {
+    const r = this.names.real(fn.returns, fn.module);
+    const e = r.k === "path" && r.name === "Result" ? this.names.data(this.names.real(r.args[1] ?? STRING, fn.module), fn.module) : undefined;
+    if (e !== undefined) into.add(e);
+  }
+
+  /** A return type with the type of the block in the place of `Self`. */
+  private selfless(type: Type, fn: Fn): Type {
+    return fn.impl === undefined ? type : replaced(type, new Map([["Self", fn.impl.type]]));
+  }
+
+  // --- Types with type parameters
+
+  /** The types an object may have, for a function of an `impl` block: one for each way to fill the type parameters. */
+  private kindsOf(fn: Fn): Kind[] {
+    if (fn.impl === undefined) return [{ type: "", args: [] }];
+    if (fn.of === undefined) return [{ type: fn.impl.type.path, args: [] }];
+    const d = fn.of;
+    const beside = this.program.functions.filter((f) => f.public && f.of === d && f.impl !== undefined);
+    const params = d.generics.types.map((g, i) => {
+      const given = beside.flatMap(({ impl }) => { const a = impl!.type.args[i]; return a?.k === "path" ? (impl!.generics.types.find((x) => x.name === a.path)?.bounds ?? []) : []; });
+      return { ...g, bounds: [...g.bounds, ...given] };
+    });
+    const own = ["crate", ...d.module.path.map(rawName), d.name].join("::");
+    try {
+      return choices(params, true).map((env) => {
+        const args = params.map((g) => env.get(g.name)!);
+        return { type: `${own}${args.length === 0 ? "" : `<${args.map(written).join(", ")}>`}`, args };
+      });
+    } catch (e) {
+      if (!(e instanceof Cannot)) throw e;
+      return [];
+    }
+  }
+
+  /** What the type parameters of the block around a function are for an object of this kind. */
+  private within({ impl }: Fn, { args }: Kind): Map<string, Type> {
+    return new Map((impl?.type.args ?? []).flatMap((a, i): [string, Type][] => (a.k === "path" && args[i] !== undefined && impl!.generics.types.some((g) => g.name === a.path) ? [[a.path, args[i]]] : [])));
+  }
+
+  // --- Objects
+
+  /**
+   * What makes the object of a class: `new`, else a struct written out when all its fields are public, else its
+   * default. It takes the parameters of the constructor.
+   */
+  private maker(d: Data): Fn | undefined {
+    const made = this.program.functions.find((f) => f.of === d && f.public && f.name === "new" && !f.method);
+    if (made !== undefined) return made;
+    const own: Fn = { module: d.module, name: "default", owner: d.name, of: d, impl: ownImpl(d), method: false, params: [], returns: path("Self"), generics: NO_GENERICS, public: true };
+    if (d.fields !== undefined && d.fields.length > 0 && d.fields.every((f) => f.open)) return { ...own, name: "", params: [{ name: "fields", type: ownImpl(d).type }] };
+    return this.hasDefault(d) || this.isUnit(d) ? own : undefined;
+  }
+
+  /** The call of a maker; `args` are the names of its arguments. */
+  private making(made: Fn, { type }: Kind, args: readonly string[]): string {
+    if (made.name === "") return args[0]!;
+    if (made.name === "default") return this.isUnit(made.of!) ? type : `<${type} as ::std::default::Default>::default()`;
+    return `<${type}>::${made.name}(${args.join(", ")})`;
+  }
+
+  private isUnit(d: Data): boolean {
+    return d.tuple?.length === 0 && d.variants === undefined;
+  }
+
+  private hasDefault(d: Data): boolean {
+    return this.derives(d, "Default");
+  }
+
+  private derives(d: Data, trait: string): boolean {
+    return this.program.traits.has(`${trait} ${d.name}`) || new RegExp(`\\bderive\\s*\\([^)]*\\b${trait}\\b`).test(d.derives);
+  }
+
   /**
    * Methods once more, for an original whose class has a history: the wrapper
-   * takes what `new` takes, the calls made before, and the method's own
+   * takes what the maker takes, the calls made before, and the method's own
    * arguments. `step` makes one call by its name, for both.
    */
   private objects(reads: Set<Data>, writes: Set<Data>, faults: Set<Data>): void {
-    const usable = this.program.functions.filter((f) => f.public && f.owner !== undefined && f.error === undefined && f.generics.types.length === 0);
-    for (const owner of new Set(usable.filter((f) => f.method).map((f) => f.owner!))) {
-      const own = usable.filter((f) => f.owner === owner);
-      const made = own.find((f) => f.name === "new" && !f.method);
-      const methods = own.filter((f) => f.method);
+    for (const d of this.program.data) {
+      const methods = this.program.functions.filter((f) => f.public && f.of === d && f.method);
+      const made = methods.length === 0 ? undefined : this.maker(d);
       if (made === undefined) continue;
+      const at = [...d.module.path, d.name].join("::");
+      const wrappers = methods.map((fn): Wrapper => ({ fn, made, symbol: `${this.symbolOf(fn)} after calls`, ways: [], env: new Map() }));
       try {
-        for (const f of [made, ...methods]) {
-          for (const p of f.params) this.reach(p.type, f.module, reads);
-          if (f !== made) this.reach(f.returns, f.module, writes);
-          const e = f.returns.k === "path" && f.returns.name === "Result" ? this.names.data(this.names.real(f.returns.args[1] ?? STRING, f.module), f.module) : undefined;
-          if (e !== undefined) faults.add(e);
-        }
-        const err = `{ use ${W}::{NameFault as _, NamePair as _, NameDebug as _, NameAny as _, SaysDisplay as _, SaysPair as _, SaysFault as _, SaysDebug as _, SaysAny as _}; let w = ${W}::Of(&e); ${W}::threw((&&&w).name(), (&&&&w).says()) }`;
-        const fallible = made.returns.k === "path" && made.returns.name === "Result";
-        const build = `${W}::call(move || ${owner}::new(${made.params.map((_, i) => `v${i}`).join(", ")}))`;
-        const step = (more: string, body: string): string => `#[doc(hidden)] pub fn __rewa_step_$ID(me: &mut ${owner}, ${more}a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${body} }`;
-        // One function for each method, so that one the compiler refuses does not take the others with it.
-        const each = methods.map((f) => ({ name: text(bare(f.name)), id: this.add(f.module, step("", this.body(f, new Map())), { fn: f }) }));
-        const steps = this.add(made.module, step("name: &str, ", `${each.map((s) => onlyWith(s.id, `if ${W}::same(name, ${s.name}) { return ${this.at(s.id)}::__rewa_step_${s.id}(me, a); }`)).join(" ")} ${RESULT}::Err(::std::format!("${owner} has no method for {}", name))`), { fn: made });
-        const getters = methods.filter((f) => f.shared === true && f.params.length === 0 && !isUnit(f.returns)).map((f) => ({ name: bare(f.name), read: `me.${f.name}()`, type: f.returns, fn: f }));
-        const fields = (this.names.data(path(owner), made.module)?.fields ?? []).filter((f) => f.open === true && !getters.some((g) => g.name === bare(f.name))).map((f) => ({ name: f.label, read: `me.${f.name}`, type: f.type, fn: made }));
-        // One function for each, so that a type without a value form hides only itself.
-        const shows = [...getters, ...fields].map((s) => {
-          this.reach(s.type, s.fn.module, writes);
-          return this.add(s.fn.module, `#[doc(hidden)] pub fn __rewa_show_$ID(me: &${owner}, w: &mut ${W}::Object) { w.put(${text(s.name)}, &${s.read}); }`, { fn: s.fn });
-        });
-        for (const f of methods) {
-          const n = made.params.length;
-          const code = `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${n + 1 + f.params.length})?; ${made.params.map((p, i) => `let v${i} = ${W}::arg(a, ${i}, ${text(p.name)})?;`).join(" ")} let mut me = match ${build} { ${RESULT}::Err(p) => return ${RESULT}::Ok(p.without(${n})), ${fallible ? `${RESULT}::Ok(${RESULT}::Err(e)) => return ${RESULT}::Ok(${err}.without(${n})), ${RESULT}::Ok(${RESULT}::Ok(x)) => x` : `${RESULT}::Ok(x) => x`} }; for (name, given) in ${W}::steps(&a[${n}])? { ${this.at(steps)}::__rewa_step_${steps}(&mut me, &name, &given).map_err(|e| ::std::format!("${EARLIER_CALL}, {}: {}", name, e))?; } let mut ran = ${this.at(steps)}::__rewa_step_${steps}(&mut me, ${text(bare(f.name))}, &a[${n + 1}..])?; ran.changed_text(${n}, ${W}::state(|w| { ${shows.map((id) => onlyWith(id, `${this.at(id)}::__rewa_show_${id}(&me, w);`)).join(" ")} })); ${RESULT}::Ok(ran) }`;
-          this.wrappers.push({ fn: f, made, symbol: `${[...f.module.path, owner, f.name].join("::")} after calls`, chunks: [this.add(f.module, code, { fn: f })], env: new Map() });
-        }
+        const kinds = this.kindsOf(made);
+        if (made.error !== undefined || kinds.length === 0) throw new Cannot(made.error ?? NO_KIND);
+        for (const kind of kinds) this.objectsOf(kind, made, wrappers, { reads, writes, faults });
       } catch (e) {
         if (!(e instanceof Cannot)) throw e;
+        const alone = this.alone.get(at) ?? { module: d.module, owner: d.name, methods };
+        this.alone.set(at, { ...alone, why: e.message });
+        continue;
       }
+      this.wrappers.push(...wrappers);
+    }
+  }
+
+  private objectsOf(kind: Kind, made: Fn, wrappers: readonly Wrapper[], { reads, writes, faults }: Record<"reads" | "writes" | "faults", Set<Data>>): void {
+    const { type } = kind;
+    const envOf = (fn: Fn): Map<string, Type> => new Map([...this.within(fn, kind), ...choices(fn.generics.types, true)[0]!]);
+    for (const p of made.params) this.reach(replaced(p.type, envOf(made)), made.module, reads);
+    this.faulty(made, faults);
+    // One function for each method, so that one the compiler refuses does not take the others with it.
+    const steps = wrappers.flatMap((w) => {
+      const { fn } = w;
+      if (fn.error !== undefined) return [];
+      try {
+        const env = envOf(fn);
+        for (const p of fn.params) this.reach(replaced(p.type, env), fn.module, reads);
+        if (this.givesSelf(fn) === undefined) this.reach(this.selfless(fn.returns, fn), fn.module, writes);
+        this.faulty(fn, faults);
+        if (w.ways.length === 0) w.env = env;
+        return [{ w, id: this.add(fn.module, `#[doc(hidden)] pub fn __rewa_step_$ID(me: &mut ${type}, a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${this.body(fn, env, kind)} }`, { fn }) }];
+      } catch (e) {
+        if (!(e instanceof Cannot)) throw e;
+        w.error = this.unfit(fn) ?? e.message;
+        return [];
+      }
+    });
+    const byName = this.add(made.module, `#[doc(hidden)] pub fn __rewa_step_$ID(me: &mut ${type}, name: &str, a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${steps.map(({ w, id }) => onlyWith(id, `if ${W}::same(name, ${text(bare(w.fn.name))}) { return ${this.at(id)}::__rewa_step_${id}(me, a); }`)).join(" ")} ${RESULT}::Err(::std::format!("${made.owner} has no method for {}", name)) }`, { fn: made });
+    const getters = steps.map((s) => s.w.fn).filter((f) => f.shared === true && f.params.length === 0 && f.generics.types.length === 0 && !isUnit(f.returns) && this.givesSelf(f) === undefined).map((f) => ({ name: bare(f.name), read: `${W}::look(|| me.${f.name}())`, type: f.returns, fn: f }));
+    const fields = (made.of!.fields ?? []).filter((f) => f.open === true && !getters.some((g) => g.name === bare(f.name))).map((f) => ({ name: f.label, read: `::std::option::Option::Some(&me.${f.name})`, type: f.type, fn: made }));
+    // One function for each, so that a type without a value form hides only itself.
+    const shows = [...getters, ...fields].map((s) => {
+      this.reach(this.selfless(s.type, s.fn), s.fn.module, writes);
+      return this.add(s.fn.module, `#[doc(hidden)] pub fn __rewa_show_$ID(me: &${type}, w: &mut ${W}::Object) { if let ::std::option::Option::Some(x) = ${s.read} { w.put(${text(s.name)}, &x); } }`, { fn: s.fn });
+    });
+    const n = made.params.length;
+    const { lets, args } = this.given(made, envOf(made));
+    const fallible = made.returns.k === "path" && made.returns.name === "Result";
+    for (const { w, id } of steps) {
+      const code = `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${W}::count(a, ${n + 1 + w.fn.params.length})?; ${lets.join(" ")} let mut me = match ${W}::call(move || ${this.making(made, kind, args)}) { ${RESULT}::Err(p) => return ${RESULT}::Ok(p.without(${n})), ${fallible ? `${RESULT}::Ok(${RESULT}::Err(e)) => return ${RESULT}::Ok(${ERROR}.without(${n})), ${RESULT}::Ok(${RESULT}::Ok(x)) => x` : `${RESULT}::Ok(x) => x`} }; for (name, given) in ${W}::steps(&a[${n}])? { ${this.at(byName)}::__rewa_step_${byName}(&mut me, &name, &given).map_err(|e| ::std::format!("${EARLIER_CALL}, {}: {}", name, e))?; } let mut ran = ${this.at(id)}::__rewa_step_${id}(&mut me, &a[${n + 1}..])?; ran.changed_text(${n}, ${W}::state(|w| { ${shows.map((s) => onlyWith(s, `${this.at(s)}::__rewa_show_${s}(&me, w);`)).join(" ")} })); ${RESULT}::Ok(ran) }`;
+      w.ways.push([this.add(made.module, code, { fn: w.fn }), id, byName]);
     }
   }
 
   /** The path of the module in which a piece of code stands. */
   private at(id: number): string {
-    return ["crate", ...this.chunks[id]!.module.path].join("::");
+    return ["crate", ...this.chunks[id]!.module.path.map(rawName)].join("::");
   }
 
   /** How to get the object of a method that needs none in particular, or undefined. */
-  private receiver(fn: Fn): string | undefined {
-    const d = this.program.data.find((x) => x.name === fn.owner && x.module === fn.module) ?? this.program.data.find((x) => x.name === fn.owner);
-    if (d === undefined || d.generics.types.length > 0) return undefined;
-    if (d.tuple?.length === 0 && d.variants === undefined) return `let mut me = ${d.name};`;
-    const made = this.program.functions.find((f) => f.owner === d.name && f.name === "new" && !f.method && f.params.length === 0);
-    if (made !== undefined) return `let mut me = ${d.name}::new();`;
-    if (this.program.traits.has(`Default ${d.name}`) || /\bderive\s*\([^)]*\bDefault\b/.test(d.derives)) return `let mut me: ${d.name} = ::std::default::Default::default();`;
-    return undefined;
+  private receiver(fn: Fn, { type }: Kind): string | undefined {
+    const d = fn.of;
+    if (d === undefined) return undefined;
+    if (this.isUnit(d)) return `let mut me = ${type};`;
+    if (this.program.functions.some((f) => f.of === d && f.name === "new" && !f.method && f.params.length === 0)) return `let mut me = <${type}>::new();`;
+    return this.hasDefault(d) ? `let mut me: ${type} = ::std::default::Default::default();` : undefined;
   }
 
-  private wrapper(fn: Fn, receiver: string, env: ReadonlyMap<string, Type>): string {
-    return `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${receiver} ${fn.method ? "let me = &mut me;" : ""} ${this.body(fn, env)} }`;
+  private wrapper(fn: Fn, kind: Kind, receiver: string, env: ReadonlyMap<string, Type>): string {
+    return `#[doc(hidden)] pub fn __rewa_call_$ID(a: &[${W}::J]) -> ${RESULT}<${W}::Ran, ::std::string::String> { ${receiver} ${fn.method && !fn.taken ? "let me = &mut me;" : ""} ${this.body(fn, env, kind, false)} }`;
   }
 
-  /** One call: its arguments from `a`, the object of a method from `me`. */
-  private body(fn: Fn, env: ReadonlyMap<string, Type>): string {
+  /**
+   * How a method gives back the object it was called on: as a reference to it, or as a value that takes its place when
+   * the method takes the object away. What another method returns is a new object, and the old one stays as it is.
+   */
+  private givesSelf(fn: Fn): "same" | "next" | undefined {
+    const of = (type: Type): Type => this.names.real(type, fn.module);
+    const r = of(fn.returns);
+    const inner = r.k === "path" && r.name === "Result" ? of(r.args[0] ?? r) : r;
+    const own = inner.k === "ref" ? of(inner.of) : inner;
+    if (own.k !== "path" || !(own.path === "Self" || (fn.of !== undefined && this.names.data(own, fn.module) === fn.of))) return undefined;
+    if (inner.k === "ref") return "same";
+    return fn.taken && !this.derives(fn.of!, "Copy") ? "next" : undefined;
+  }
+
+  /** The arguments of a call from `a`: what reads them, how each is passed, and what tells how it was changed. */
+  private given(fn: Fn, env: ReadonlyMap<string, Type>): Record<"lets" | "args" | "changed", string[]> {
     const lets: string[] = [];
     const args: string[] = [];
     const changed: string[] = [];
@@ -773,18 +954,30 @@ class Added {
       args.push(`p${i}`);
       changed.push(`ran.changed(${i}, &m${i});`);
     });
-    const callee = fn.method ? `me.${fn.name}` : fn.owner === undefined ? fn.name : `${fn.owner}::${fn.name}`;
+    return { lets, args, changed };
+  }
+
+  /** One call: its arguments from `a`, the object of a method from `me`. `again`: other calls on this object can follow. */
+  private body(fn: Fn, env: ReadonlyMap<string, Type>, { type }: Kind, again = true): string {
+    if (again && fn.taken && !this.derives(fn.of!, "Clone")) throw new Cannot(`it takes the object itself (self), and ${fn.owner} is not Clone`);
+    const { lets, args, changed } = this.given(fn, env);
+    const object = !fn.taken ? "(*me)" : again ? "::std::clone::Clone::clone(&*me)" : "me";
+    const call = `${fn.method ? `${object}.${fn.name}` : fn.owner === undefined ? fn.name : `<${type}>::${fn.name}`}(${args.join(", ")})`;
     const returns = this.names.real(fn.returns, fn.module);
     const result = returns.k === "path" && returns.name === "Result";
     const inner = result ? this.names.real(returns.args[0] ?? { k: "tuple", of: [] }, fn.module) : returns;
     const boxed = inner.k === "path" && inner.name === "Box" && inner.args[0]?.k === "bounds" ? inner.args[0] : inner;
-    const as = boxed.k !== "bounds" ? undefined : boxed.of.some((b) => b.k === "path" && /Iterator$/.test(b.name)) ? "::std::iter::Iterator::collect::<::std::vec::Vec<_>>(::std::iter::IntoIterator::into_iter(x))" : boxed.of.some((b) => b.k === "path" && /^(?:Display|ToString)$/.test(b.name)) ? "::std::string::ToString::to_string(&x)" : undefined;
-    const call = `${callee}(${args.join(", ")})`;
-    const body = as === undefined ? call : result ? `${call}.map(|x| ${as})` : `{ let x = ${call}; ${as} }`;
-    const err = `{ use ${W}::{NameFault as _, NamePair as _, NameDebug as _, NameAny as _, SaysDisplay as _, SaysPair as _, SaysFault as _, SaysDebug as _, SaysAny as _}; let w = ${W}::Of(&e); ${W}::threw((&&&w).name(), (&&&&w).says()) }`;
-    const value = result ? `match r { ${RESULT}::Ok(x) => ${W}::gave(&x), ${RESULT}::Err(e) => ${err} }` : `${W}::gave(&r)`;
+    const own = again ? this.givesSelf(fn) : undefined;
+    const as = own === "same" ? `::std::ptr::eq::<${type}>(&*x, at)`
+      : own === "next" ? "*me = x"
+      : boxed.k !== "bounds" && !this.isIterator(boxed, fn.module) ? undefined
+      : boxed.k !== "bounds" || boxed.of.some((b) => b.k === "path" && /Iterator$/.test(b.name)) ? "::std::iter::Iterator::collect::<::std::vec::Vec<_>>(::std::iter::IntoIterator::into_iter(x))"
+      : boxed.of.some((b) => b.k === "path" && /^(?:Display|ToString)$/.test(b.name)) ? "::std::string::ToString::to_string(&x)" : undefined;
+    const body = as === undefined ? call : result ? `${call}.map(|x| { ${as} })` : `{ let x = ${call}; ${as} }`;
+    const gave = (x: string): string => (own === "same" ? `${W}::itself(${x}, ${text(fn.owner!)})` : `${W}::gave(&${x})`);
+    const value = result ? `match r { ${RESULT}::Ok(x) => ${gave("x")}, ${RESULT}::Err(e) => ${ERROR} }` : gave("r");
     // A method's object lives outside the closure, so a result may borrow from it.
-    return `${W}::count(a, ${fn.params.length})?; ${lets.join(" ")} let ${changed.length > 0 ? "mut " : ""}ran = match ${W}::call(${fn.method ? "|| " : "move || "}${body}) { ${RESULT}::Err(p) => p, ${RESULT}::Ok(r) => ${value} }; ${changed.join(" ")} return ${RESULT}::Ok(ran);`;
+    return `${W}::count(a, ${fn.params.length})?; ${lets.join(" ")} ${own === "same" ? `let at: *const ${type} = &*me;` : ""} let ${changed.length > 0 ? "mut " : ""}ran = match ${W}::call(${fn.method && (again || !fn.taken) ? "|| " : "move || "}${body}) { ${RESULT}::Err(p) => p, ${RESULT}::Ok(r) => ${value} }; ${changed.join(" ")} return ${RESULT}::Ok(ran);`;
   }
 
   private header(d: Data, trait: "Read" | "Write" | "Fault"): string {
@@ -796,7 +989,15 @@ class Added {
 
   private reading(d: Data): string {
     const fn = (body: string, more = ""): string => `${this.header(d, "Read")} { fn read(v: &${W}::J) -> ${RESULT}<Self, ::std::string::String> { ${body} }${more} }`;
-    const named = (of: string, made: string, fields: readonly Field[]): string => `let mut f = ${W}::Fields::${of}?; let made = ${made} { ${fields.map((f) => `${f.name}: f.take(${text(f.label)})?`).join(", ")} }; f.end(made)`;
+    // What a struct leaves out is as in its default. One that is made by `new` from something is never made of a part of its fields.
+    const usual = d.fields !== undefined && this.hasDefault(d);
+    const whole = this.program.functions.some((f) => f.of === d && f.public && f.name === "new" && !f.method && f.params.length > 0);
+    const field = (f: Field): string => {
+      const left = usual ? `, usual.${f.name}` : "";
+      if (this.formless(f.type, d.module, true) === undefined) return `f.${usual ? "take_or" : whole ? "need" : "take"}(${text(f.label)}${left})?`;
+      return usual || this.isOption(f.type, d.module) ? `f.never(${text(f.label)}${usual ? left : ", ::std::option::Option::None"})?` : `f.take(${text(f.label)})?`;
+    };
+    const named = (of: string, made: string, fields: readonly Field[]): string => `let mut f = ${W}::Fields::${of}?; ${usual ? "let usual: Self = ::std::default::Default::default();" : ""} let made = ${made} { ${fields.map((f) => `${f.name}: ${field(f)}`).join(", ")} }; f.end(made)`;
     const tuple = (made: string, n: number): string => `if let ${W}::J::List(ref xs) = *v { if xs.len() == ${n} { return ${RESULT}::Ok(${made}(${Array.from({ length: n }, (_, i) => `${W}::Read::read(&xs[${i}])?`).join(", ")})); } }`;
     const nothing = `${RESULT}::Err(::std::format!("the value fits no form of ${d.name}"))`;
     // An object that was left out is one without any of its properties, for a struct that can be made of none.
@@ -812,12 +1013,13 @@ class Added {
     const named1 = plain ? units : units.filter((v) => !NULLS.test(v.name));
     const byName = named1.length === 0 ? nothing : `let labels = [${named1.map((v) => `(${text(v.label)}, ${shown ? `::std::string::ToString::to_string(&${d.name}::${v.name})` : `::std::string::String::from(${text(v.label)})`}, ${plain && variants.some((x) => x.number) ? `${d.name}::${v.name} as i64` : "::std::i64::MIN"})`).join(", ")}]; ${RESULT}::Ok(match ${W}::variant(v, ${text(d.name)}, &labels)? { ${named1.map((v, i) => `${i === named1.length - 1 ? "_" : i} => ${d.name}::${v.name}`).join(", ")} })`;
     const single = variants.filter((v) => v.tuple?.length === 1);
-    const take = (v: Variant): string => `if let ${RESULT}::Ok(x) = ${W}::inner(v, ${text(v.label)}) { return ${RESULT}::Ok(${d.name}::${v.name}(x)); }`;
+    const { isList, isPairs } = this.forms(d);
+    // An object is no list of its own pairs: only a variant that holds pairs takes one.
+    const take = (v: Variant): string => `if let ${isList(v) && !isPairs(v) ? `(false, ${RESULT}::Ok(x)) = (${W}::is_map(v), ` : `${RESULT}::Ok(x) = (`}${W}::inner(v, ${text(v.label)})) { return ${RESULT}::Ok(${d.name}::${v.name}(x)); }`;
     // 2.0 is a `Number(f64)` and 2 an `Int(i64)`, in whatever order the two stand: each type also reads the other kind of number.
     const holding = (names: RegExp): string => single.filter((v) => v.tuple![0]!.k === "path" && names.test((v.tuple![0] as { name: string }).name)).map(take).join(" ");
     const exact = [["Float", holding(/^f(?:32|64)$/)], ["Int", holding(/^[iu](?:8|16|32|64|128|size)$/)]];
     // {} is an object and [] a list, in whatever order the variants stand. Pairs are an object whose order counts.
-    const { isList, isPairs } = this.forms(d);
     const [objects, pairs, lists] = [single.filter((v) => !isList(v)), single.filter(isPairs), single.filter((v) => isList(v) && !isPairs(v))];
     const byForm = single.length > 1 && pairs.length + lists.length > 0 ? [["Map(..)", [...objects, ...pairs, ...lists]], ["List(_)", [...lists, ...objects, ...pairs]]] as const : [];
     return fn([
@@ -831,9 +1033,15 @@ class Added {
     ].join(" "));
   }
 
-  /** Whether a variant holds one list, and whether that is a list of pairs with a text in front, also behind the name of an alias. */
+  /** The type behind the names of aliases and what only holds a value, such as `Rc<RefCell<T>>`. */
+  private held(type: Type, from: Module): Type {
+    const t = this.names.real(type, from);
+    return t.k === "path" && t.args[0] !== undefined && (HOLDERS.has(t.name) || CELLS.has(t.name)) ? this.held(t.args[0], from) : t;
+  }
+
+  /** Whether a variant holds one list, and whether that is a list of pairs with a text in front. */
   private forms(d: Data): Record<"isList" | "isPairs", (v: Variant) => boolean> {
-    const list = ({ tuple }: Variant): Type | undefined => ((t) => (t?.k === "path" && LISTS.has(t.name) ? t.args[0] : undefined))(tuple?.length === 1 ? this.names.real(tuple[0]!, d.module) : undefined);
+    const list = ({ tuple }: Variant): Type | undefined => ((t) => (t?.k === "path" && LISTS.has(t.name) ? t.args[0] : undefined))(tuple?.length === 1 ? this.held(tuple[0]!, d.module) : undefined);
     const pair = (t: Type | undefined): boolean => t !== undefined && ((x) => x.k === "tuple" && x.of.length === 2 && ((k) => k.k === "path" && TEXT.has(k.name))(this.names.real(x.of[0]!, d.module)))(this.names.real(t, d.module));
     return { isList: (v) => list(v) !== undefined, isPairs: (v) => pair(list(v)) };
   }
@@ -850,7 +1058,8 @@ class Added {
     const plain = d.variants!.every((v) => v.fields === undefined && v.tuple === undefined);
     const { isList, isPairs } = this.forms(d);
     const hasLists = d.variants!.some((v) => isList(v) && !isPairs(v));
-    const one = (v: Variant): string => (hasLists && isPairs(v) ? `&${W}::Pairs(&x0[..])` : "x0");
+    const direct = (v: Variant): boolean => ((t) => t.k === "path" && LISTS.has(t.name))(this.names.real(v.tuple![0]!, d.module));
+    const one = (v: Variant): string => (hasLists && isPairs(v) && direct(v) ? `&${W}::Pairs(&x0[..])` : "x0");
     return fn(`match *self { ${d.variants!.map((v) => {
       const at = `${d.name}::${v.name}`;
       if (v.fields !== undefined) return `${at} { ${v.fields.map((f, i) => `${f.name}: ref x${i}`).join(", ")} } => { let mut w = ${W}::Object::new(o); w.put("", &${W}::Name(::std::string::String::from(${text(v.label)}))); ${put(v.fields, (f) => `x${v.fields!.indexOf(f)}`)} w.end() }`;
@@ -891,38 +1100,98 @@ class Added {
           return null;
         }
       };
-      const error = fn.error ?? (w.chunks.every((c) => dropped.has(c)) ? this.reason(dropped, w.chunks[0]!) : undefined);
+      const error = fn.error ?? w.error ?? (this.live(w, dropped).length === 0 ? (this.unfit(fn) ?? refusal(dropped.get(w.ways[0]!.find((c) => dropped.has(c))!)!)) : undefined);
       const mutable = (t: Type): boolean => some(t, (x) => x.k === "ref" && x.mut);
       return `${JSON.stringify({
         owner: [...fn.module.path, ...(fn.owner === undefined ? [] : [fn.owner])].join("::") || basename(fn.module.file, ".rs"),
         name: bare(fn.name),
         symbol: w.symbol,
         file: fn.module.file,
-        params: [...(w.made === undefined ? [] : [...w.made.params, { name: "calls", type: path("String") }]), ...fn.params].map((p) => ({ name: p.name, type: type(p.type), ...(mutable(p.type) ? { mutable: true } : {}) })),
-        returns: type(fn.returns),
+        params: [...(w.made === undefined ? [] : [...w.made.params, { name: "calls", type: path("String") }]), ...fn.params].map((p, i) => ({ name: p.name, type: type(p.type), ...(mutable(p.type) ? { mutable: true } : {}), ...((fields) => (fields === undefined ? {} : { fields: fields.map((f) => f.label) }))(this.structOf(p.type, fn.module)?.fields), ...(w.made?.name === "" && i === 0 ? { written: true } : {}) })),
+        returns: type(this.selfless(fn.returns, fn)),
+        ...(w.made !== undefined ? { calls: w.made.params.length } : fn.method ? { onObject: true } : {}),
         ...(error === undefined ? {} : { error }),
       })}\n`;
-    }).join("") + [...this.alone].map(([symbol, { module, owner, methods }]) => `${JSON.stringify({
-      owner: symbol, name: owner, symbol, file: module.file, params: [], returns: null, whole: true,
-      error: `REWA cannot create an object of this type, so its methods are not compared: ${methods.join(", ")}`,
+    }).join("") + [...this.alone].map(([symbol, { module, owner, methods, why }]) => `${JSON.stringify({
+      owner: symbol, name: owner, symbol, file: module.file, params: [], returns: null, whole: true, methods: methods.map((f) => bare(f.name)),
+      ...(methods.every((f) => f.implied) ? { implied: true } : {}),
+      error: `REWA cannot create an object of this type, so its methods are not compared: ${methods.map((f) => bare(f.name)).join(", ")}${why === undefined ? "" : `. In its constructor, ${why}`}`,
     })}\n`).join("");
   }
 
-  /** The compiler's words for "this type has no conversion", said plainly. */
-  private reason(dropped: ReadonlyMap<number, string>, chunk: number): string {
-    const said = dropped.get(chunk)!;
-    const type = /`([^`]+)`: (?:\w+::)*(?:Read|Write)` is not satisfied|trait `(?:\w+::)*(?:Read|Write)` is not implemented for `([^`]+)`/.exec(said);
-    const name = type?.[1] ?? type?.[2];
-    if (name === undefined) return `REWA cannot call it: ${said}`;
-    const why = [...dropped].find(([id]) => { const o = this.chunks[id]!.of; return "type" in o && name.includes(o.type); });
-    return `the type ${name} has no value form REWA knows${why === undefined ? "" : ` (${why[1]})`}; use numbers, text, Option, Vec, maps, sets, tuples, or a struct or enum of these`;
+  /** Calls that need a piece which the compiler refused. */
+  idle(dropped: ReadonlyMap<number, string>): Set<number> {
+    return new Set(this.wrappers.flatMap((w) => w.ways.flatMap(([call, ...needs]) => (needs.some((c) => dropped.has(c)) ? [call!] : []))));
+  }
+
+  /** The ways to call a function of which the compiler refused nothing. */
+  private live(w: Wrapper, dropped: ReadonlyMap<number, string>): number[][] {
+    return w.ways.filter((way) => !way.some((c) => dropped.has(c)));
+  }
+
+  /** The first part of the types of a function that is no plain value. */
+  private unfit(fn: Fn): string | undefined {
+    const gives = fn.method && this.givesSelf(fn) !== undefined ? [] : [["what it returns", this.selfless(fn.returns, fn)] as const];
+    const parts = [...fn.params.map((p) => [`its parameter ${p.name}`, p.type] as const), ...gives];
+    return parts.map(([name, type], i) => ((what) => (what === undefined ? undefined : `${name} ${what}`))(this.formless(type, fn.module, i < fn.params.length))).find((x) => x !== undefined);
+  }
+
+  /** The struct that a parameter takes, also behind a reference or as an option. */
+  private structOf(type: Type, from: Module): Data | undefined {
+    const t = this.names.real(type, from);
+    const inner = t.k === "ref" ? t.of : t.k === "path" && t.name === "Option" ? t.args[0] : undefined;
+    return inner === undefined ? this.names.data(t, from) : this.structOf(inner, from);
+  }
+
+  /** An iterator of the standard library by its own name: what it gives is a list. */
+  private isIterator(t: Type, from: Module): boolean {
+    return t.k === "path" && /^(?:Iter|IntoIter|Keys|Values|IntoKeys|IntoValues|Drain|Chars|Lines)$/.test(t.name) && this.names.data(t, from) === undefined;
+  }
+
+  private isOption(type: Type, from: Module): boolean {
+    const t = this.names.real(type, from);
+    return t.k === "path" && t.name === "Option";
+  }
+
+  /**
+   * What about a type is no plain value: "is a function", or "holds a Regex (Rule.pattern)". Undefined when nothing
+   * speaks against it. A value that is only made (`given`) can leave such a field at its default or at None.
+   */
+  private formless(type: Type, from: Module, given: boolean, at?: string, seen: readonly Data[] = []): string | undefined {
+    const t = this.names.real(type, from);
+    const what = (name: string): string => `${at === undefined ? "is" : "holds"} ${name}, which has no plain value${at === undefined ? "" : ` (${at})`}`;
+    const first = (of: readonly (Type | undefined)[]): string | undefined => of.map((x) => (x === undefined ? undefined : this.formless(x, from, given, at, seen))).find((x) => x !== undefined);
+    if (t.k === "fn") return what("a function");
+    if (t.k === "ref" || t.k === "slice") return first([t.of]);
+    if (t.k === "tuple") return first(t.of);
+    if (t.k === "bounds") {
+      if (t.of.some((b) => b.k === "fn")) return what("a function");
+      return t.dyn && !t.of.some((b) => b.k === "path" && /Iterator$|^(?:Display|ToString|Error)$/.test(b.name)) ? what(`dyn ${t.of.map((b) => (b.k === "path" ? b.name : "")).join(" + ")}`) : first(t.of.flatMap((b) => (b.k === "path" ? [b.item, ...b.args] : [])));
+    }
+    const d = this.names.data(t, from);
+    if (d !== undefined) {
+      if (seen.includes(d)) return undefined;
+      const own = new Map(d.generics.types.map((g, i) => [g.name, t.args[i] ?? STRING]));
+      const part = (x: Type, name: string): string | undefined => this.formless(replaced(x, own), d.module, given, `${d.name}.${name}`, [...seen, d]);
+      const needed = (d.fields ?? []).filter((f) => !(given && (this.hasDefault(d) || this.isOption(f.type, d.module))));
+      return [...needed.map((f) => part(f.type, f.label)), ...(d.tuple ?? []).map((x, i) => part(x, String(i))), ...(d.variants ?? []).flatMap((v) => [...(v.fields ?? []).map((f) => f.type), ...(v.tuple ?? [])].map((x) => part(x, v.name)))].find((x) => x !== undefined);
+    }
+    if (t.name in INTS || TEXT.has(t.name) || PLAIN.has(t.name) || t.args.length === 0 && t.path === t.name && t.name.length === 1) return undefined;
+    if (LISTS.has(t.name) || SETS.has(t.name) || MAPS.has(t.name) || HOLDERS.has(t.name) || CELLS.has(t.name) || /^(?:Option|Result)$/.test(t.name)) return first(t.name === "Result" ? t.args.slice(0, 1) : t.args);
+    return what(`${/^[AEIOU]/.test(t.name) ? "an" : "a"} ${t.name}`);
   }
 
   /** `match` from a symbol to its wrappers. */
   table(dropped: ReadonlyMap<number, string>): string {
-    const rows = this.wrappers.map((w) => ({ w, live: w.chunks.filter((c) => !dropped.has(c)) })).filter((r) => r.live.length > 0);
-    return `const LIST: &'static str = include_str!("__rewa.list");\nfn table(symbol: &str) -> Vec<fn(&[J]) -> Result<Ran, String>> {\n    match symbol {\n${rows.map(({ w, live }) => `        ${text(w.symbol)} => vec![${live.map((c) => `crate::${[...w.fn.module.path.map(rawName), `__rewa_call_${c}`].join("::")} as fn(&[J]) -> Result<Ran, String>`).join(", ")}],\n`).join("")}        _ => Vec::new(),\n    }\n}\n`;
+    const rows = this.wrappers.map((w) => ({ w, live: this.live(w, dropped).map((way) => way[0]!) })).filter((r) => r.live.length > 0);
+    return `const LIST: &'static str = include_str!("__rewa.list");\nfn table(symbol: &str) -> Vec<fn(&[J]) -> Result<Ran, String>> {\n    match symbol {\n${rows.map(({ w, live }) => `        ${text(w.symbol)} => vec![${live.map((c) => `${this.at(c)}::__rewa_call_${c} as fn(&[J]) -> Result<Ran, String>`).join(", ")}],\n`).join("")}        _ => Vec::new(),\n    }\n}\n`;
   }
+}
+
+/** Why the compiler refused a call, without the names of the added code. */
+function refusal(said: string): string {
+  const type = /`([^`]+): (?:\w+::)*__rewa::(?:Read|Write)`/.exec(said)?.[1];
+  return type === undefined ? `the compiler says ${said}` : `it uses the type ${type}, which has no plain value`;
 }
 
 const KIND_FIELD = /^(?:name|kind|class|code|type_|r#type)$/;
@@ -1023,8 +1292,9 @@ async function prepare({ root, out, files, sh }: { root: string; out: string; fi
     const inserts = new Map<string, { at: number; text: string; cut?: number }[]>([...sources.keys()].map((f) => [f, []]));
     for (const c of program.closed) inserts.get(c.file)!.push({ at: c.at, cut: c.cut, text: c.cut === 0 ? "pub(crate) " : "pub(crate)" });
     const ends = new Map<string, { module: Module; code: string[] }>();
+    const idle = added.idle(dropped);
     for (const c of added.chunks) {
-      if (dropped.has(c.id)) continue;
+      if (dropped.has(c.id) || idle.has(c.id)) continue;
       const key = `${c.module.file}:${c.module.end}`;
       const at = ends.get(key) ?? { module: c.module, code: [] };
       at.code.push(`${c.code.replace(ONLY_WITH, (_, id: string, code: string) => (dropped.has(Number(id)) ? "" : code))} //rewa:${c.id}`);

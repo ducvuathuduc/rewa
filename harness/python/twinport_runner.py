@@ -1,6 +1,7 @@
 """Twinport Python runner harness: runs one Case of a Unit (task 4.4; Requirements 2.1, 3.2, 3.3).
 
 Usage: python harness/python/twinport_runner.py [root]
+       python harness/python/twinport_runner.py <root> --loads <file>
 
 Reads one Case line from stdin (see src/engine/harness-protocol.ts), applies the
 Pinned_Environment, imports the Unit's module from ``root`` (default: the working
@@ -521,18 +522,26 @@ def thrown(e: BaseException) -> dict:
     return {"kind": cls.__name__, "message": str(e), "bases": bases, **({} if library else {"own": True})}
 
 
-def parameters(fn) -> list:
-    """Each parameter a Case line gives a value for, with its annotation."""
+# The value of an option that a call leaves out of `**options`: the function has to see that it is not there.
+NOT_GIVEN = object()
+
+
+def parameters(fn, names=()) -> list:
+    """Each parameter a Case line gives a value for, with its annotation. Of `names`, those that the function does not list go into its `**options`."""
     hints = hints_of(fn)
     try:
-        return [(p, hints.get(p.name, _t.Any)) for p in _inspect.signature(fn).parameters.values()]
+        listed = list(_inspect.signature(fn).parameters.values())
     except (TypeError, ValueError):
         return []
+    if any(p.kind is p.VAR_KEYWORD for p in listed):
+        known = {p.name for p in listed}
+        listed = [p for p in listed if p.kind is not p.VAR_KEYWORD] + [_inspect.Parameter(n, _inspect.Parameter.KEYWORD_ONLY, default=NOT_GIVEN) for n in names if n not in known]
+    return [(p, hints.get(p.name, _t.Any)) for p in listed]
 
 
 def spread(values, params: list) -> tuple:
     """The values of a signature as a call passes them: by place, and by name where the function asks for the name."""
-    pairs = list(zip(values, params))
+    pairs = [(x, p) for x, p in zip(values, params) if x is not NOT_GIVEN]
     return [x for x, (p, _) in pairs if p is None or p.kind is not p.KEYWORD_ONLY], {p.name: x for x, (p, _) in pairs if p is not None and p.kind is p.KEYWORD_ONLY}
 
 
@@ -566,7 +575,7 @@ class Past:
         for x in a.get("v", []):
             (_, step), *rest = x["v"]
             fn = getattr(self.cls, step["v"])
-            me, *every = parameters(fn)
+            me, *every = parameters(fn, [name["v"] for name, _ in rest])
             fn, (_, *params) = without(fn, [me, *every], {p.name for p, _ in every} - {name["v"] for name, _ in rest})
             out.append((fn, *spread([given(v, p, hint) for (_, v), (p, hint) in zip(rest, params)], params)))
         return out
@@ -651,9 +660,9 @@ class Look(Shown):
             return only
 
 
-def object_unit(cls) -> tuple:
+def object_unit(cls, names: list) -> tuple:
     """The object alone: what it shows and answers, with the parameters of the constructor."""
-    make, made = without(cls, parameters(cls), never_given())
+    make, made = without(cls, parameters(cls, names), never_given())
     plain = [(p.replace(kind=p.POSITIONAL_ONLY) if p.kind is p.KEYWORD_ONLY else p, hint) for p, hint in made]
 
     def call(*args):
@@ -663,14 +672,14 @@ def object_unit(cls) -> tuple:
     return call, plain
 
 
-def method_unit(cls, name: str) -> tuple:
+def method_unit(cls, name: str, names: list) -> tuple:
     """A method as a function of the object's past, with its parameters: see method_signature in twinport_signature.py.
 
     With REWA_LOOK set, nobody knows yet what the object shows: the past is then what the object shows and answers when
     the call changed anything of it, compared with a second object that did not get the call.
     """
-    make, made = without(cls, parameters(cls), never_given("new "))
-    method, (_, *own) = without(getattr(cls, name), parameters(getattr(cls, name)), never_given())
+    make, made = without(cls, parameters(cls, [n[4:] for n in names if n.startswith("new ")]), never_given("new "))
+    method, (_, *own) = without(getattr(cls, name), parameters(getattr(cls, name), names[names.index("calls") + 1 :] if "calls" in names else ()), never_given())
     look = _os.environ.get("REWA_LOOK") == "1"
     plain = [(p.replace(kind=p.POSITIONAL_ONLY) if p.kind is p.KEYWORD_ONLY else p, hint) for p, hint in [*made, *own]]
 
@@ -765,10 +774,34 @@ def run(c: dict, fn, params: list) -> dict:
     return obs
 
 
+def loads(root: str, file: str) -> dict:
+    """What stops a file from loading: {"missing": the library}, {"error": its words}, or nothing."""
+    _pre.apply_pinned({})
+    sys.path.insert(0, _os.path.abspath(root))
+    real_stdout = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        _importlib.import_module(_module_name(file))
+    except ModuleNotFoundError as e:
+        library = (e.name or "").partition(".")[0]
+        own = any(_os.path.exists(_os.path.join(root, *place, library + end)) for place in ((), ("src",)) for end in ("", ".py"))
+        return {"error": f"{type(e).__name__}: {e}"} if own or not library else {"missing": library}
+    except BaseException as e:  # noqa: BLE001  (a file may even end the program when it loads)
+        return {"error": f"{type(e).__name__}: {e}".strip(": ")}
+    finally:
+        sys.stdout = real_stdout
+    return {}
+
+
 def main() -> None:
     root = sys.argv[1] if len(sys.argv) > 1 else _os.getcwd()
+    if len(sys.argv) == 4 and sys.argv[2] == "--loads":
+        _emit(loads(root, sys.argv[3]))
+        _os._exit(0)
     fn = None
     params: list = []
+    # How the signature calls its parameters; the program itself does not see it.
+    names = [n for n in _os.environ.pop("REWA_NAMES", "").split(",") if n]
     try:
         # One line is one Case. Several Cases of one Unit share this process and the imported module.
         lines = sys.stdin.buffer.read().split(b"\n")
@@ -782,11 +815,11 @@ def main() -> None:
                 owner, _, method = c["unit"]["symbol"].partition(".")
                 alone = c["unit"]["symbol"].endswith(".")
                 fn = load_unit(root, {**c["unit"], "symbol": owner} if alone else c["unit"])
-                fn, params = object_unit(fn) if alone else without(fn, parameters(fn), never_given())
+                fn, params = object_unit(fn, names) if alone else without(fn, parameters(fn, names), never_given())
                 if method:
                     cls = load_unit(root, {**c["unit"], "symbol": owner})
                     if isinstance(cls, type) and not isinstance(_inspect.getattr_static(cls, method), (staticmethod, classmethod)):
-                        fn, params = method_unit(cls, method)
+                        fn, params = method_unit(cls, method, names)
             _emit(run(c, fn, params))
     except (HarnessError, ValueError) as e:
         _STDERR.write(f"twinport runner: {e}\n")

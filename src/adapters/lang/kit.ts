@@ -15,7 +15,11 @@
 //         "optional":true one with a default, which a call may leave out. Such a call
 //         gives {"t":"undefined"} there, and the runner then leaves the argument out.
 //         "leavesOutTo":<position> when it then has to leave out every parameter up to there.
-//         "whole":true with "error" is a public class whose methods cannot be called.
+//         "whole":true with "error" is a public class whose methods cannot be called, and
+//         "methods" are their names. "calls":<position> marks a method that is called on an
+//         object: what makes the object stands before that position, the method's own after it.
+//         "fields":[names] on a parameter are those of a struct, which may stand for several
+//         parameters of the original; with "written":true it is written out to make the object.
 //   run   reads Case lines and writes one Observation line each, as in
 //         src/engine/harness-protocol.ts.
 
@@ -25,13 +29,14 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, join, relative, resolve } from "node:path";
 import { removeTemp } from "../../temp.js";
 import { PROJECT_ROOT, currentKeyValues } from "../../config.js";
-import { type Canonical, entriesOf, float, undef } from "../../engine/canonical.js";
+import { type Canonical, entriesOf, float, str, undef } from "../../engine/canonical.js";
 import { type ChildCommand, type RunCaseOptions, childEnv, runCaseInChild, runCasesInChild, runChild } from "../../engine/child-runner.js";
 import type { Case, CanonicalType, MutatedArg, ObservationView, ParamSignature, UnitRef, UnitSignature } from "../../engine/types.js";
 import type { BuildResult, CaseEnv, HarvestResult, InputDictionary, IntRange, PortStyle, SourceAdapter, TargetAdapter, ToolchainReq } from "../types.js";
 import { bodyOf, caseLetters, literalCalls, numberLiterals, stringLiterals, stringsIn } from "./literals.js";
 import { OPEN, isOpen, learned, mayBeLeftOut, needsLearning, opened, orLeftOut } from "./learn.js";
 import { NearReader } from "./near.js";
+import { type Fit, fitted, lacking } from "./struct-args.js";
 
 /** What an error stands for, so an idiomatic port may use its own language's class. */
 export type ErrorConcept = "general" | "value" | "range" | "type" | "index" | "key" | "zero" | "syntax" | "unsupported";
@@ -158,7 +163,7 @@ export function filesUnder(root: string, wanted: RegExp): string[] {
 }
 
 interface KitFunction {
-  params: { name: string; type: CanonicalType | null; mutable?: true; loose?: true; optional?: true; leavesOutTo?: number }[];
+  params: { name: string; type: CanonicalType | null; mutable?: true; loose?: true; optional?: true; leavesOutTo?: number; fields?: readonly string[]; written?: true }[];
   returns: CanonicalType | null;
   file: string;
   name: string;
@@ -167,11 +172,21 @@ interface KitFunction {
   error?: string;
   /** A class with public methods the runner cannot call: an original lists it, so a run says it was not compared. */
   whole?: true;
+  methods?: string[];
+  /** Such a class whose methods all come with a trait: an original does not list it. */
+  implied?: true;
+  /** For a method called on an object: the position of the calls made on it before. */
+  calls?: number;
+  /** A method called on an object that is made of nothing. */
+  onObject?: true;
 }
 
 /** A name without what naming styles change: case, "_", and the "?" or "!" of Ruby. */
 const plainName = (s: string): string => s.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 const lastPart = (s: string): string => s.replace(/\(.*$/, "").split(/[.:\\#]+/).at(-1)!;
+/** The names a language gives the text of an object: Python __str__, Rust Display's to_string, toString, to_s, String. */
+const textForm = (s: string): boolean => /^(?:(?:__)?to_?string|__str__|to_s)$/i.test(s) || s === "String";
+const sameName = (a: string, b: string): boolean => plainName(a) === plainName(b) || (textForm(a) && textForm(b));
 
 /** What a function without a name is called: like its file, or like the folder of an index file. */
 export function nameOfFile(file: string): string {
@@ -183,12 +198,19 @@ export function nameOfFile(file: string): string {
 /** The name the port gives a function: its own, or that of its file for a default export without a name. */
 export const nameInPort = (unit: UnitRef): string => (unit.symbol === "default" ? nameOfFile(unit.file) : lastPart(unit.symbol));
 
+/** The class of a function and its name in one: a port without classes has `fontHeight` for Font.height, because Page.height may stand in the same file. */
+const withClass = (symbol: string): string => symbol.split(/[.:\\#]+/).slice(-2).join("_");
+
+/** What a port without classes calls a function: one that belongs to a class of Python has the class in front. */
+export const nameWithoutClasses = ({ unit, calls }: Pick<UnitSignature, "unit" | "calls">): string => (unit.file.endsWith(".py") && calls === undefined && unit.symbol.includes(".") ? inCase(withClass(unit.symbol), "camel") : nameInPort(unit));
+
 /** The function of a program that stands for `unit`, or why there is none. */
 export function matchFunction<F extends { file: string; name: string; owner: string; symbol: string; params: readonly unknown[] }>(functions: readonly F[], unit: UnitRef, params: number, language: string): F | string {
   const exact = functions.find((f) => f.symbol === unit.symbol && f.file === unit.file);
   if (exact !== undefined) return exact;
   const name = nameInPort(unit);
-  let hits = functions.filter((f) => plainName(f.name) === plainName(name));
+  let hits = lastPart(unit.symbol) === unit.symbol ? [] : functions.filter((f) => plainName(f.name) === plainName(withClass(unit.symbol)));
+  if (hits.length === 0) hits = functions.filter((f) => sameName(f.name, name));
   // `isValid` is `valid?` in Ruby.
   if (hits.length === 0) hits = functions.filter((f) => plainName(f.name).replace(/^is/, "") === plainName(name).replace(/^is/, ""));
   if (hits.length === 0) {
@@ -202,8 +224,10 @@ export function matchFunction<F extends { file: string; name: string; owner: str
     if (kept.length > 0) hits = kept;
   };
   narrow((f) => f.params.length === params);
+  // Font.height and Page.height may both stand in the file font.
+  if (lastPart(unit.symbol) !== unit.symbol) narrow((f) => plainName(lastPart(f.owner)) === plainName(owners));
   narrow((f) => plainName(lastPart(f.owner)) === plainName(owners) || plainName(basename(f.file).replace(/\..*$/, "")) === plainName(owners));
-  narrow((f) => f.name === name);
+  narrow((f) => sameName(f.name, name));
   if (hits.length > 1) {
     // Then the one in the folder that is named most like the original's.
     const folders = (file: string): string[] => file.split("/").slice(0, -1).map(plainName);
@@ -214,6 +238,33 @@ export function matchFunction<F extends { file: string; name: string; owner: str
   }
   if (hits.length === 1) return hits[0]!;
   return `the ${language} port has ${hits.length} functions for ${unit.symbol}: ${hits.map((f) => f.symbol).slice(0, 5).join(", ")}; keep one of them public`;
+}
+
+/** What a port has for a function of the original: the one to call, why nothing here can call it, or what is missing. */
+type Counterpart = { f: KitFunction; fit?: Fit } | { cannotCall: string } | { missing: string };
+
+function counterpart(functions: readonly KitFunction[], signature: UnitSignature, language: string): Counterpart {
+  const { unit, params, calls } = signature;
+  const [method, type] = unit.symbol.split(/[.:\\#]+/).reverse().map(plainName);
+  const ofType = (f: KitFunction): boolean => plainName(lastPart(f.owner)) === type;
+  // A method belongs to its type: one with this name in another type of the port is another method.
+  // That holds for a method on an object and for a static or class method, which a Python class lists by its class too.
+  const typed = type !== undefined && functions.some(ofType);
+  // A static or class method matches its own type, or the name of the type in front of it in a port without classes.
+  const classLike = calls === undefined && type !== undefined && (unit.file.endsWith(".py") || unit.symbol.includes(".") || (unit.file.endsWith(".php") && unit.symbol.includes("::")));
+  const prefixed = (f: KitFunction): boolean => plainName(f.name) === plainName(withClass(unit.symbol));
+  // A function of the original that stands alone has no object to be called on.
+  const f = matchFunction(functions.filter((x) => !x.whole && (x.calls === undefined) === (calls === undefined) && (!typed || ofType(x)) && (!classLike || ofType(x) || prefixed(x)) && !(x.onObject && type === undefined)), unit, params.length, language);
+  const lost = typeof f === "string" && typed ? functions.find((x) => x.whole && ofType(x) && x.methods?.some((m) => plainName(m) === method)) : undefined;
+  const why = typeof f === "string" ? lost?.error : f.error;
+  if (why !== undefined) return { cannotCall: `REWA cannot call it in the port: ${why}. Compare a small program that calls it, once in each language: rewa app replay --help` };
+  if (typeof f === "string") return { missing: f };
+  const step = (name: string): KitFunction["params"] | undefined => functions.find((x) => x.calls !== undefined && x.owner === f.owner && plainName(x.name) === plainName(name))?.params.slice(f.calls! + 1);
+  const fit = fitted(signature, f, step, plainName);
+  const names = params.map((p) => p.name.replace(/^new /, ""));
+  const left = fit !== undefined ? [] : calls === undefined ? lacking(names, f.params, plainName) : [...lacking(names.slice(0, calls), f.params.slice(0, f.calls), plainName), ...lacking(names.slice(calls + 1), f.params.slice(f.calls! + 1), plainName)];
+  if (left.length > 0) return { missing: `the ${language} port takes several parameters of ${unit.symbol} in one struct, which has no field for ${left.join(", ")}` };
+  return { f, ...(fit === undefined ? {} : { fit }) };
 }
 
 /** A program built with its runner, in a temporary folder of its own. */
@@ -377,10 +428,10 @@ export function createKitSource(kit: LanguageKit): SourceAdapter {
   return {
     ...(kit.listingRuns ? { listingRuns: true as const } : {}),
     async discoverUnits(root) {
-      return (await project.prepare(root)).functions.filter((f) => !f.whole).map((f) => ({ file: f.file, symbol: f.symbol }));
+      return (await project.prepare(root)).functions.filter((f) => !f.whole && f.calls === undefined).map((f) => ({ file: f.file, symbol: f.symbol }));
     },
     async leftOut(root) {
-      return (await project.prepare(root)).functions.filter((f) => f.whole).map((f) => ({ file: f.file, symbol: f.symbol, reason: f.error ?? "not a function" }));
+      return (await project.prepare(root)).functions.filter((f) => f.whole && !f.implied).map((f) => ({ file: f.file, symbol: f.symbol, reason: f.error ?? "not a function" }));
     },
     async readSignature(root, unit, evidence = [], run = false) {
       const f = await find(root, unit);
@@ -520,6 +571,22 @@ function shownOnly(value: Canonical, type: CanonicalType): Canonical {
   return { ...value, v: value.v.map((x) => (x.t === "map" ? { ...x, v: x.v.filter(([k]) => k.t === "str" && fields.some((f) => f.name === k.v)) } : x)) };
 }
 
+/**
+ * Another object of the class, which a method gives back. Its signature says nothing about such an object, so the
+ * original's stands as JavaScript writes it: with all its fields, and 3.0 as 3.
+ */
+function anotherObject(value: Canonical, shows: CanonicalType | undefined): Canonical {
+  const fields = shows?.t === "list" && shows.of.t === "map" ? shows.of.fields : undefined;
+  const styled = new Map(fields?.map((f) => [plainName(f.name), f.name]));
+  const numbers = (v: Canonical): Canonical => {
+    if (v.t === "float") return Number.isSafeInteger(Number(v.v)) && !Object.is(Number(v.v), -0) ? { t: "int", v: String(Number(v.v)) } : v;
+    if (v.t === "list" || v.t === "set") return { ...v, v: v.v.map(numbers) };
+    return v.t === "map" ? { ...v, v: v.v.map(([k, x]): [Canonical, Canonical] => [k, numbers(x)]) } : v;
+  };
+  const all = numbers(value);
+  return all.t === "map" ? { ...all, v: all.v.map(([k, x]): [Canonical, Canonical] => [k.t === "str" ? str(styled.get(plainName(k.v)) ?? k.v) : k, x]) } : all;
+}
+
 /** A port's Observation in the shape of the original's signature. */
 export function shaped(o: ObservationView, signature: UnitSignature, shared: Shared = {}): ObservationView {
   if (o.kind === "missing") return o;
@@ -529,7 +596,9 @@ export function shaped(o: ObservationView, signature: UnitSignature, shared: Sha
     const value = inShapeOf(m.value, p.after ?? p.type, shared);
     return { ...m, value: p.after === undefined ? value : shownOnly(value, p.after) };
   });
-  return o.kind === "return" ? { ...o, value: inShapeOf(o.value, signature.returns, shared), mutated } : { ...o, mutated };
+  if (o.kind !== "return") return { ...o, mutated };
+  const another = signature.calls !== undefined && signature.returns.t === "null" && o.value.t === "map" && o.value.object === true;
+  return { ...o, value: another ? anotherObject(o.value, signature.params[signature.calls!]?.after) : inShapeOf(o.value, signature.returns, shared), mutated };
 }
 
 /** An argument that the call leaves out is still not there after it, whatever default stood in for it. */
@@ -549,39 +618,43 @@ export function createKitTarget(kit: LanguageKit): TargetAdapter {
   const project = new KitProject(kit);
   const shared = sharedBy(kit);
   const ready = new Set<string>();
-  const sent = (signature: UnitSignature, c: Case): Case => ({ ...c, args: c.args.map((a, i) => (signature.params[i] === undefined ? a : marked(a, signature.params[i]!.type))) });
-  const portOf = async (portDir: string, signature: UnitSignature): Promise<{ command: ChildCommand; signature: UnitSignature } | string> => {
+  const sent = (signature: UnitSignature, c: Case, fit?: Fit): Case => {
+    const args = c.args.map((a, i) => (signature.params[i] === undefined ? a : marked(a, signature.params[i]!.type)));
+    return { ...c, args: fit?.args(args) ?? args };
+  };
+  const portOf = async (portDir: string, signature: UnitSignature): Promise<{ command: ChildCommand; signature: UnitSignature; fit?: Fit } | string> => {
     if (!ready.has(resolve(portDir))) return `the ${kit.title} port in ${portDir} is not built`;
     const { command, functions } = await project.prepare(portDir, false);
-    const f = matchFunction(functions.filter((x) => !x.whole), signature.unit, signature.params.length, kit.title);
-    if (typeof f === "string") return f;
-    if (f.error !== undefined) return `${f.symbol}: ${f.error}`;
-    return { command: runner(command), signature: { ...signature, unit: { file: f.file, symbol: f.symbol } } };
+    const found = counterpart(functions, signature, kit.title);
+    if (!("f" in found)) return "missing" in found ? found.missing : found.cannotCall;
+    return { command: runner(command), signature: { ...(found.fit?.signature ?? signature), unit: { file: found.f.file, symbol: found.f.symbol } }, ...(found.fit === undefined ? {} : { fit: found.fit }) };
   };
   return {
     portFiles: (portDir) => filesUnder(resolve(portDir), kit.file).filter((f) => !kit.test.test(f)),
     async build(portDir, signature): Promise<BuildResult> {
       ready.delete(resolve(portDir));
+      let found: Counterpart | undefined;
       try {
         const { functions } = await project.prepare(portDir);
-        const f = signature === undefined ? undefined : matchFunction(functions.filter((x) => !x.whole), signature.unit, signature.params.length, kit.title);
-        const problem = typeof f === "string" ? f : f?.error === undefined ? undefined : `${f.symbol}: ${f.error}`;
-        if (problem !== undefined) return { exitCode: 1, output: problem };
+        found = signature === undefined ? undefined : counterpart(functions, signature, kit.title);
       } catch (e) {
         if (e instanceof KitBuildError) return { exitCode: e.exitCode || 1, output: e.output };
         return { exitCode: 1, output: (e as Error).message };
       }
+      if (found !== undefined && "missing" in found) return { exitCode: 1, output: found.missing, lacksOnly: true };
       ready.add(resolve(portDir));
-      return { exitCode: 0, output: "" };
+      return { exitCode: 0, output: "", ...(found !== undefined && "cannotCall" in found ? { cannotCall: found.cannotCall } : {}) };
     },
     async runCase(portDir, signature, cs, env): Promise<ObservationView> {
       const p = await portOf(portDir, signature);
-      return typeof p === "string" ? { kind: "missing", reason: p } : shaped(await runCaseInChild(p.command, p.signature, sent(signature, cs), pinned(env), caseOptions()), signature, shared);
+      if (typeof p === "string") return { kind: "missing", reason: p };
+      const o = await runCaseInChild(p.command, p.signature, sent(signature, cs, p.fit), pinned(env), caseOptions());
+      return shaped(p.fit?.back(o, cs.args) ?? o, signature, shared);
     },
     async runCases(portDir, signature, cases, env) {
       const p = await portOf(portDir, signature);
       if (typeof p === "string") return cases.map((): ObservationView => ({ kind: "missing", reason: p }));
-      return (await runCasesInChild(p.command, p.signature, cases.map((c) => sent(signature, c)), pinned(env), caseOptions())).map((o) => (o === undefined ? undefined : shaped(o, signature, shared)));
+      return (await runCasesInChild(p.command, p.signature, cases.map((c) => sent(signature, c, p.fit)), pinned(env), caseOptions())).map((o, i) => (o === undefined ? undefined : shaped(p.fit?.back(o, cases[i]!.args) ?? o, signature, shared)));
     },
   };
 }

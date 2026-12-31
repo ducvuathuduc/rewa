@@ -134,6 +134,8 @@ function options(s: Scenario): RecordOptions {
     sandbox: freshSandbox(),
     keyValues: [],
     generated: staticCaseSource(s.generated.slice(0, s.budget)),
+    // The fixture returns the seed of the environment. Recording asks twice with another seed unless the pair keeps them the same.
+    sameRandom: true,
     ...(s.fixtureRows.length > 0 ? { fixture: { path: "cases.jsonl", text: fixtureText(s.fixtureRows) } } : {}),
   };
 }

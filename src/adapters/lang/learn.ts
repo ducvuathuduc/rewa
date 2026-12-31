@@ -17,6 +17,7 @@ import { DEFAULT_INSTANT } from "../../engine/pinned-env.js";
 import { Prng } from "../../engine/prng.js";
 import type { Case, CanonicalType, ObjectField, ObservationView, UnitSignature } from "../../engine/types.js";
 import type { CaseEnv, CaseResult } from "../types.js";
+import { lookedFor } from "./literals.js";
 import { typeShown } from "./node.js";
 import { type Place, type Program, type Use, argumentsAt, formlessIn, join, noUse, parametersOf, useOf } from "./uses.js";
 
@@ -100,7 +101,7 @@ interface Option {
   fields?: { name: string; symbol: boolean; optional: boolean; of: Choice }[];
   /** A type the code or its tests declare. */
   known?: CanonicalType;
-  /** Values of that type that the tests pass. */
+  /** Values of that type that the tests pass; of a text, the samples and those with what the program looks for. */
   values?: readonly Canonical[];
 }
 /** The candidates for one place, the likeliest first. */
@@ -118,6 +119,7 @@ const SAMPLES: Record<Scalar, (turn: number) => Canonical> = {
   str: (i) => str(["Ada Lovelace", "12", "2024-03-15", "a-b_c d", "x@y.org"][i % 5]!),
   bool: (i) => bool(i % 2 === 0),
 };
+const USUAL_TEXTS = [0, 1, 2, 3, 4].map(SAMPLES.str);
 const LEVELS = 3;
 type Hint = Scalar | "list" | "map" | "null";
 
@@ -153,7 +155,7 @@ function given(value: string | undefined): Hint | undefined {
 }
 
 class Guesses {
-  constructor(private readonly program: Program) {}
+  constructor(private readonly program: Program, private readonly texts: readonly Canonical[] = []) {}
 
   private uses(places: readonly Place[]): Use {
     const all = noUse();
@@ -221,12 +223,18 @@ class Guesses {
     if (hint !== undefined && hint !== "null") add(hint, hint === "int" || hint === "float" ? 5 : 8);
     // Without any sign a number is the first guess: most functions that say nothing calculate.
     const first: Option["type"][] = ["float", "str", "int", "bool", "list", "record", "map"];
+    // What the code asks for fixed names is no table with any names: one without these names would seem to work.
+    const walked = signs.map > 0 || use.items.length > 0 || use.keyed === true;
+    // A function often refuses every other text, so a try mostly takes one of these.
+    const compared = [...new Set(use.texts)];
+    const texts = compared.length === 0 ? [] : [...Array(Math.max(12, compared.length)).keys()].map((i) => str(compared[i % compared.length]!));
+    if (texts.length > 0) signs.text += 1;
     const order = first
-      .filter((t) => (t !== "record" || use.fields.size > 0) && (t !== "int" || !this.program.script) && (level < LEVELS || (t !== "list" && t !== "map" && t !== "record")))
+      .filter((t) => (t !== "record" || use.fields.size > 0) && (t !== "map" || use.fields.size === 0 || walked) && (t !== "int" || !this.program.script) && (level < LEVELS || (t !== "list" && t !== "map" && t !== "record")))
       .sort((a, b) => (weight.get(b) ?? 0) - (weight.get(a) ?? 0) || first.indexOf(a) - first.indexOf(b));
     // What the compiler concluded from the use comes first.
     const likely = declared?.t === "union" && !declared.of.every((m) => PLAIN.has(m.t)) ? declared.of.filter((m) => m.t !== "null" && m.t !== "undefined").flatMap(within) : [];
-    const other = order.map((t): Option => (t === "record" ? record() : t === "list" ? members() : t === "map" ? table() : { type: t }));
+    const other = order.map((t): Option => (t === "record" ? record() : t === "list" ? members() : t === "map" ? table() : t === "str" && texts.length + this.texts.length > 0 ? { type: t, values: [...texts, ...(this.texts.length > 0 ? this.texts : USUAL_TEXTS)] } : { type: t }));
     const blind = likely.length === 0 && [...weight.values()].every((n) => n <= 0);
     return { ...(blind ? { blind } : {}), options: [...likely, ...other.filter((o) => !likely.some((l) => l.type === o.type && l.type !== "known"))], orNull: orNull || (likely.length > 0 && declared?.t === "union" && declared.of.some((m) => m.t === "null")) };
   }
@@ -280,7 +288,7 @@ function valueOf(c: Choice, picks: Picks, turn: number, special: { none?: Choice
       const entries = o.fields!.filter((f) => f !== special.out).map((f, i): [string, Canonical] => [f.name, valueOf(f.of, picks, turn + i, special)]);
       return o.fields!.some((f) => f.symbol) ? object(entries) : map(entries.map(([k, v]): [Canonical, Canonical] => [str(k), v]));
     }
-    default: return SAMPLES[o.type](turn);
+    default: return o.values?.[turn % o.values.length] ?? SAMPLES[o.type](turn);
   }
 }
 
@@ -317,7 +325,7 @@ function worth(o: ObservationView | undefined, args: readonly Canonical[]): numb
   if (o === undefined || o.kind === "missing") return 0;
   if (o.kind === "throw") return WRONG_KIND.test(o.error.kind.replace(/^.*[.:\\]/, "")) || WRONG_MESSAGE.test(o.error.message) ? 0 : /^IndexError|StopIteration/.test(o.error.kind) ? 0.2 : 0.3;
   const broken = (v: Canonical): boolean =>
-    v.t === "undefined" || (v.t === "float" && v.v === "nan") || (v.t === "str" && /undefined|\bNaN\b|\[object |function|\bNone\b|<\w+ object at/.test(v.v)) || ((v.t === "list" || v.t === "set") && v.v.some(broken)) || (v.t === "map" && v.v.some(([k, x]) => broken(k) || broken(x)));
+    v.t === "undefined" || (v.t === "float" && v.v === "nan") || (v.t === "str" && /undefined|\bNaN\b|\[object |function|\bNone\b|<\w+ object at/.test(v.v)) || ((v.t === "list" || v.t === "set") && v.v.some(broken)) || (v.t === "map" && v.v.some(([k, x]) => !isDigest(k) && (broken(k) || broken(x))));
   if ((o.value.t === "null" || o.value.t === "undefined") && hadEffect(o, args)) return ANSWER;
   if (broken(o.value)) return 0.1;
   return o.value.t === "null" ? 0.5 : 1;
@@ -346,6 +354,8 @@ function acceptedValues(rows: readonly Row[], went: ReadonlyMap<Row, number>, co
 
 const TURNS = 3;
 const TRIES = 420;
+/** Texts with what the program looks for, beside the usual samples. */
+const LONGER_TEXTS = 24;
 
 /** Folders that hold no file of the program itself. */
 const NOT_THE_PROGRAM = /^(?:\..*|node_modules|__pycache__|venv|env|site-packages|dist|build|out|coverage|runs)$/;
@@ -474,7 +484,8 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const { own, header, body } = definitionIn(all, original.name);
   const end = Date.now() + MOST_MS;
   const script = original.script === true;
-  const guesses = new Guesses({ text: all, script });
+  const longer = lookedFor(all).slice(0, LONGER_TEXTS);
+  const guesses = new Guesses({ text: all, script }, longer.length === 0 ? [] : [...USUAL_TEXTS, ...longer.map(str)]);
   /** Names of properties: "name", :name, name:, .name and { name }. */
   const names = new Set([...all.matchAll(/["'](\w+)["']|:(\w+)|\b(\w+):|\.(\w+)|(?<=[{,]\s*)(\w+)(?=\s*[,}=])/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]!));
   /** Where a parameter stands in the code. */
@@ -625,7 +636,8 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   }
   // Small values: with a large one, a function that counts up to it would not come back. Then an empty one in every place, and a length below zero.
   const rng = new Prng(23);
-  const made = [...Array(32).keys()].map((): Case => ({ origin: "generated", args: choices.map((c) => valueOf(c, top.picks, rng.intIn(0, 9))) }));
+  const turns = Math.max(10, 5 + longer.length);
+  const made = [...Array(Math.max(32, 3 * turns)).keys()].map((): Case => ({ origin: "generated", args: choices.map((c) => valueOf(c, top.picks, rng.intIn(0, turns - 1))) }));
   const withOne = (i: number, value: Canonical): Case => ({ origin: "generated", args: argsOf(top.picks, 0).map((v, k) => (k === i ? value : v)) });
   const edges = params.flatMap((p, i) => silent.includes(i) ? [] : [withOne(i, emptyOf(p.type)), ...(whenGiven(p.type).t === "int" ? [withOne(i, int(-1))] : []), ...(mayBeLeftOut(p.type) ? [withOne(i, undef)] : [])]);
   const real = whole.slice(0, 100).map((args): Case => ({ origin: "real", args: [...args] }));
@@ -638,7 +650,7 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   withoutCallbacks();
   supported();
   // What the function answers: the type of what it returned for values of its types.
-  const answers = seen.flatMap((o) => (o?.kind === "return" ? [asRecords(script ? oneNumber(o.value) : o.value, names)] : []));
+  const answers = asAnswers(seen.flatMap((o) => (o?.kind === "return" ? [script ? oneNumber(o.value) : o.value] : [])), names);
   return { ...found, returns: oneNumberType(typeShown(answers, closed(OPEN)) ?? closed(found.returns)) };
 }
 
@@ -680,6 +692,8 @@ const givesBack = (form: string): string => (form === "function" ? "it gives bac
 /** What a runner tells of an object beside its values while types are looked up: a digest of all it holds, and the names of values without a form. */
 const DIGEST = "";
 const FORMLESS = "-";
+/** What an object holds inside may well be nothing: that says nothing against the values it was made with. */
+const isDigest = (k: Canonical): boolean => k.t === "str" && k.v === DIGEST;
 /** Methods that take away what others put in: they do not prepare an object. */
 const TAKES_AWAY = /^(?:delete|remove|clear|reset|pop|shift|close|end|stop|dispose|destroy|discard)/i;
 const OBJECTS = 24;
@@ -954,6 +968,33 @@ function asRecords(v: Canonical, names: ReadonlySet<string>): Canonical {
   const entries = v.v.map(([k, x]): [Canonical, Canonical] => [k, asRecords(x, names)]);
   const record = v.object === true || (entries.length > 0 && entries.every(([k]) => k.t === "str" && names.has(k.v)));
   return record ? { t: "map", v: entries, object: true } : { t: "map", v: entries };
+}
+
+/** So many objects with the same keys show that these do not come out of the input. */
+const SAME_KEYS = 3;
+
+/** The answers of a function, in which an object with keys out of the input is a table. Properties are what the code names, and what every answer has. */
+function asAnswers(values: readonly Canonical[], names: ReadonlySet<string>): Canonical[] {
+  const keysOf = (v: Extract<Canonical, { t: "map" }>): string => v.v.map(([k]) => (k.t === "str" ? k.v : "")).sort().join("\0");
+  /** The keys of all objects that stand at one place of an answer. */
+  const places = new Map<string, string[]>();
+  const visit = (v: Canonical, at: string): void => {
+    if (v.t === "list" || v.t === "set") v.v.forEach((x) => visit(x, `${at}[]`));
+    if (v.t !== "map") return;
+    places.set(at, [...(places.get(at) ?? []), keysOf(v)]);
+    for (const [k, x] of v.v) visit(x, `${at}.${k.t === "str" ? k.v : ""}`);
+  };
+  values.forEach((v) => visit(v, ""));
+  const told = (v: Canonical, at: string): Canonical => {
+    if (v.t === "list" || v.t === "set") return { ...v, v: v.v.map((x) => told(x, `${at}[]`)) };
+    if (v.t !== "map") return v;
+    const entries = v.v.map(([k, x]): [Canonical, Canonical] => [k, told(x, `${at}.${k.t === "str" ? k.v : ""}`)]);
+    const all = places.get(at) ?? [];
+    const named = v.v.every(([k]) => k.t === "str" && names.has(k.v));
+    const record = v.object === true ? named || (all.length >= SAME_KEYS && new Set(all).size === 1) : named && entries.length > 0;
+    return record ? { t: "map", v: entries, object: true } : { t: "map", v: entries };
+  };
+  return values.map((v) => told(v, ""));
 }
 
 /** The first definition of a text: everything up to the next line that starts as far left. */

@@ -51,6 +51,10 @@ export interface BuildResult {
   exitCode: number;
   /** Combined build output; the engine keeps the last 50 lines on failure. */
   output: string;
+  /** The port builds and has the function, but nothing here can call it: why, and what to do. It is then not compared. */
+  cannotCall?: string;
+  /** Set when the build passed and only this function is not in the port. */
+  lacksOnly?: true;
 }
 
 /** Known text for generated inputs. */
@@ -63,8 +67,8 @@ export interface InputDictionary {
   edges?: readonly string[];
   /** Numbers the program is written with: values, lengths and counts on both sides of them are tried. */
   numbers?: readonly string[];
-  /** What the function itself says, and what it uses of its program: its texts, limits and regular expressions. */
-  near?: { strings: readonly string[]; numbers: readonly string[]; patterns: readonly string[]; approximate?: true } | undefined;
+  /** What the function itself says, and what it uses of its program: its texts, limits and regular expressions, and longer texts with what it looks for in them. */
+  near?: { strings: readonly string[]; numbers: readonly string[]; patterns: readonly string[]; lookedFor?: readonly string[]; approximate?: true } | undefined;
   /** Texts for one parameter that decide about the others: a regular expression, with the texts it is tried on. */
   pairs?: readonly { param: number; text: string; others: readonly string[] }[];
 }
@@ -73,6 +77,8 @@ export interface InputDictionary {
 export interface SourceAdapter {
   /** Set when listing the functions runs code of the repository, because its files are loaded to read them. A person has to approve that first. */
   listingRuns?: true;
+  /** The program that runs this original, when it is another one than the command of that name: the interpreter of its virtual environment. */
+  ranWith?(repoRoot: string): string | undefined;
   /** Units in the source checkout; `UnitRef.file` is relative to `repoRoot`. */
   discoverUnits(repoRoot: string): Promise<UnitRef[]>;
   /** Public classes whose methods no Case can call: a run names them as not compared instead of passing without them. */
@@ -211,6 +217,8 @@ export interface AdapterPair {
   nullIsMissing?: true;
   /** Whole numbers of the original grow without end, whatever they count, and those of the port may not (`pastTheEnd`). */
   endlessInts?: true;
+  /** Original and port get the same random numbers for the same seed, so an answer that shows them can be compared. */
+  sameRandom?: true;
   toolchains: ToolchainReq[];
   style?: PortStyle;
   /** Nondeterminism_Signal scan of a source Unit and its callees (Requirement 6.5), when the source language has one. */

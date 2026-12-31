@@ -14,7 +14,7 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AuditLog } from "../../src/audit.js";
 import { appendCost, mockLlmEntry } from "../../src/cost.js";
-import { int } from "../../src/engine/canonical.js";
+import { int, str } from "../../src/engine/canonical.js";
 import { type EngineRunOptions, type EngineRunResult, runEngine } from "../../src/engine/engine-run.js";
 import type { RunConfig } from "../../src/engine/run-config.js";
 import { Sandbox } from "../../src/engine/sandbox.js";
@@ -390,7 +390,7 @@ describe("Refuse_Path (Requirements 10.4, 10.7)", () => {
       { kind: "clock", file: "src/math.fx", line: 12, side: "source" },
       { kind: "random", file: "src/rand.fx", line: 3, side: "source", detail: "Math.random" },
     ]);
-    expect(r.report.reason).toContain("clock at src/math.fx:12 (and 1 more)");
+    expect(r.report.reason).toContain("it uses clock at src/math.fx:12 and in 1 more places");
 
     // Before anything ran: no source Case, no build, no target Case.
     expect(log.count()).toBe(0);
@@ -448,5 +448,54 @@ describe("Refuse_Path (Requirements 10.4, 10.7)", () => {
     // Only the parity Unit has a Patch_Artifact.
     expect(readdirSync(join(outDir(), "patches"))).toHaveLength(1);
     expect(b.files.patch).toBeUndefined();
+  });
+});
+
+describe("a stateful function: the number of differing cases never passes the number of cases", () => {
+  it("counts a Case once when it differs in a fresh process and again after other calls", async () => {
+    const T = { t: "str" } as const;
+    const answer = (v: string) => ({ kind: "return" as const, value: str(v), stdout: "", mutated: [] });
+    const arg = (args: readonly { v?: unknown }[]) => String(args[0]?.v);
+    const project = {
+      units: [
+        {
+          ref: { file: "src/math.fx", symbol: "f" },
+          signature: { params: [{ name: "a", type: T }], returns: T },
+          // Fresh process: f(a) = a. In one process: f(a) = a + "!" after the sixth call.
+          impl: (args: readonly { v?: unknown }[]) => str(arg(args)),
+          // Wrong port: always adds "?", fresh and in sequence.
+          mutant: (args: readonly { v?: unknown }[]) => str(`${arg(args)}?`),
+          realInputs: Array.from({ length: 8 }, (_, i) => [str(`a${i}`)]),
+          target: { kind: "mutant" as const },
+        },
+      ],
+    };
+    const source = createFixtureSource(project);
+    const target = createFixtureTarget(project);
+    const stateful = {
+      ...source,
+      async runCases(_root: string, _sig: unknown, cases: readonly { args: readonly { v?: unknown }[] }[]) {
+        let n = 0;
+        return cases.map((cs) => answer(`${arg(cs.args)}${n++ > 5 ? "!" : ""}`));
+      },
+    };
+    const wrong = {
+      ...target,
+      async runCases(_root: string, _sig: unknown, cases: readonly { args: readonly { v?: unknown }[] }[]) {
+        return cases.map((cs) => answer(`${arg(cs.args)}?`));
+      },
+    };
+    const r = verdictOf(await runEngine(options(project, "f", { source: stateful, target: wrong })));
+    expect(r.verdict).toBe("failed");
+    expect(r.failingCheck).toBe("divergence");
+    const rep = r.report;
+    // Every Case differs in a fresh process and again in the one-process run.
+    expect(rep.divergences.length).toBe(rep.counts.replayed * 2);
+    expect(rep.divergences.some((d) => d.after !== undefined)).toBe(true);
+    expect(rep.divergenceCount).toBe(rep.counts.replayed);
+    expect(rep.divergenceCount).toBeLessThanOrEqual(rep.counts.replayed);
+    const md = readFileSync(r.files.reportMarkdown, "utf8");
+    expect(md).toContain(`- Divergences: ${rep.counts.replayed}`);
+    expect(md).toContain(`- Differing calls: ${rep.divergences.length}`);
   });
 });

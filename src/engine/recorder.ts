@@ -44,7 +44,7 @@ import { isRuntimeLimit, sortedTables } from "../adapters/limits.js";
 import { TIMEOUT_KIND } from "./child-runner.js";
 import { type FixtureFileError, fixtureEvidence, parseFixtureFile } from "./fixture-file.js";
 import { inParallel } from "./parallel.js";
-import { combinations } from "./pinned-env.js";
+import { SEED_MAX, combinations } from "./pinned-env.js";
 import { unitId } from "./run-config.js";
 import { GuardBlockedError, type Sandbox } from "./sandbox.js";
 import { type Toolchain, type TraceCounts, TraceCodecError, countEntries, parseTrace, printTrace, traceDigest, TRACE_FORMAT_HOLES, TRACE_LIMITS } from "./trace-codec.js";
@@ -88,6 +88,8 @@ export interface RecordOptions {
   keyValues?: readonly string[];
   /** `AdapterPair.sortedTables`. */
   sortedTables?: true;
+  /** `AdapterPair.sameRandom`. */
+  sameRandom?: true;
 }
 
 /** A Case the source could not observe (Requirement 3.7). */
@@ -260,6 +262,8 @@ export interface PairOptions<J> {
   stopAtHang?: boolean;
   /** Told when answers in one process depend on the calls made there before them. */
   orderMatters?: () => void;
+  /** The job as its second run gets it; the same one when absent. */
+  second?: (job: J) => J;
 }
 
 /** An input that REWA made up is worth no more time of the original, and the port then has ten times as long. A call of a test that needs longer still gets it, in a process of its own. */
@@ -280,7 +284,7 @@ async function observeTogether<J extends CaseRun>(
   jobs: readonly J[],
   run: (job: J) => Promise<ObservationView>,
   together: RunTogether<J>,
-  { optional, stopAtHang, orderMatters }: PairOptions<J>,
+  { optional, stopAtHang, orderMatters, second: otherwise = (job) => job }: PairOptions<J>,
 ): Promise<(ObservedPair | undefined)[] | undefined> {
   if (jobs.length < MIN_TOGETHER) return undefined;
   const groups = new Map<string, number[]>();
@@ -289,28 +293,33 @@ async function observeTogether<J extends CaseRun>(
     groups.set(key, [...(groups.get(key) ?? []), i]);
   });
   const seen: (ObservationView | undefined)[][] = jobs.map(() => []);
-  const ask = async (orders: readonly { ids: number[]; extra: boolean }[]): Promise<void> => {
-    const answers = await inParallel(orders, ({ ids }) => together(ids.map((i) => jobs[i])));
+  const ask = async (orders: readonly { ids: number[]; extra: boolean }[], as: (job: J) => J): Promise<void> => {
+    const answers = await inParallel(orders, ({ ids }) => together(ids.map((i) => as(jobs[i]))));
     orders.forEach(({ ids, extra }, n) => ids.forEach((i, k) => {
       if (!(extra && k === 0)) seen[i].push(answers[n][k]);
     }));
   };
-  await ask([...groups.values()].map((ids) => ({ ids, extra: false })));
+  await ask([...groups.values()].map((ids) => ({ ids, extra: false })), (job) => job);
   await ask([...groups.values()].flatMap((ids) => {
     // Without the jobs that got no answer: a job that hangs would cost its time again.
     const back = ids.filter((i) => seen[i][0] !== undefined).reverse();
     // One extra call when the count is odd: no job may keep the parity of its position, or a toggle would look stable.
     const extra = back.length % 2 === 1;
     return back.length === 0 ? [] : [{ ids: extra ? [back[0], ...back] : back, extra }];
-  }));
+  }), otherwise);
 
   const pairs: (ObservedPair | undefined)[] = jobs.map(() => undefined);
   let alone: number[] = [];
   const silent: number[] = [];
+  // Optional jobs the shared process never answered: a process that ended early
+  // leaves every Case after it unanswered, so try them one by one instead of
+  // dropping them all. A confirmed hang stops the rest.
+  const retry: number[] = [];
   for (let i = 0; i < jobs.length; i++) {
     const [first, second] = seen[i];
     if (first === undefined && second === undefined) {
       if (!optional?.(jobs[i])) silent.push(i);
+      else retry.push(i);
     } else if (first === undefined || second === undefined) alone.push(i);
     else if (unstable([first, second])) return void orderMatters?.();
     else pairs[i] = [first, second];
@@ -324,8 +333,17 @@ async function observeTogether<J extends CaseRun>(
     if (timedOut(last)) pairs[silent[0]] = [last, last];
   }
   if (silent.length > 0 && pairs[silent[0]] === undefined) alone = [...alone, ...silent].sort((a, b) => a - b);
-  const rest = await observePairs(alone.map((i) => jobs[i]), run, { optional, stopAtHang });
+  const rest = await observePairs(alone.map((i) => jobs[i]), run, { optional, stopAtHang, second: otherwise });
   alone.forEach((i, k) => (pairs[i] = rest[k]));
+  if (retry.length > 0) {
+    // The same time as the shared process gave them: a generated input is worth no more.
+    const quick = retry.map((i) => ({ ...jobs[i], env: { ...jobs[i].env, limits: GENERATED_LIMITS } }));
+    const tried = await observePairs(quick, run, { optional, stopAtHang: true, second: otherwise });
+    retry.forEach((i, k) => {
+      const pair = tried[k];
+      pairs[i] = pair !== undefined && !timedOut(pair[0]) ? pair : undefined;
+    });
+  }
   return pairs;
 }
 
@@ -344,15 +362,15 @@ export async function observePairs<J extends CaseRun>(
   run: (job: J) => Promise<ObservationView>,
   opts: PairOptions<J> = {},
 ): Promise<(ObservedPair | undefined)[]> {
-  const { together, untilUnstable = false, optional, stopAtHang = false, orderMatters } = opts;
-  const quick = together === undefined ? undefined : await observeTogether(jobs, run, together, { optional, stopAtHang, orderMatters });
+  const { together, untilUnstable = false, optional, stopAtHang = false, orderMatters, second = (job: J) => job } = opts;
+  const quick = together === undefined ? undefined : await observeTogether(jobs, run, together, { optional, stopAtHang, orderMatters, second });
   if (quick !== undefined) return quick;
   const alone = async (job: J, before?: ObservationView): Promise<ObservedPair> => {
     const first = await run(job);
-    return before !== undefined && timedOut(before) && timedOut(first) ? [before, first] : [first, await run(job)];
+    return before !== undefined && timedOut(before) && timedOut(first) ? [before, first] : [first, await run(second(job))];
   };
   let late = 0;
-  const flat = await inParallel(jobs.flatMap((job) => [job, job]), async (job) => {
+  const flat = await inParallel(jobs.flatMap((job) => [job, second(job)]), async (job) => {
     if (stopAtHang && late >= 2) return undefined;
     const seen = await run(job);
     if (timedOut(seen)) late++;
@@ -481,6 +499,8 @@ export async function record(opts: RecordOptions): Promise<RecordResult> {
     untilUnstable: true,
     optional: ({ cs }) => cs.origin === "generated",
     orderMatters: () => (summary.orderMatters = true),
+    // A runner starts random numbers from the seed: with another one, an answer that shows them is another one too.
+    ...(opts.sameRandom === true ? {} : { second: (job: (typeof jobs)[number]) => ({ ...job, env: { ...job.env, seed: (job.env.seed + 1) % (SEED_MAX + 1) } }) }),
   });
   for (let i = 0; i < pairs.length; i++) {
     const { cs, env, ci } = jobs[i];

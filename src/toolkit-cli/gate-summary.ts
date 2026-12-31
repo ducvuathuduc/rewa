@@ -7,7 +7,7 @@
 
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative } from "node:path";
-import { type GateRow, type NotChecked, type PackageGateResult, cut, nearDifference } from "../port-project/package-gate.js";
+import { type GateExample, type GateRow, type NotChecked, type PackageGateResult, cut, nearDifference } from "../port-project/package-gate.js";
 import { redact } from "../redact.js";
 import type { Style } from "../ui.js";
 
@@ -74,16 +74,20 @@ export function compilerLines(output: string, max = COMPILER_LINES): string[] {
   return [...rest.slice(0, max).map((l) => cut(l, 200)), ...(rest.length > max ? [`... ${rest.length - max} more lines`] : [])];
 }
 
+/** One differing call as printed lines: one line when short, else the call above its two outcomes. */
+export function exampleLines(e: GateExample): string[] {
+  const [original, port] = nearDifference(e.original, e.port, VALUE_MAX);
+  const call = cut(e.call, VALUE_MAX);
+  if (call.length + original.length + port.length > WIDTH + 20) return [`    ${call}`, `      original ${original}`, `      port ${port}`];
+  return [`    ${call}   original ${original}, port ${port}`];
+}
+
 function failure(u: GateRow, paint: Paint): string[] {
   const said = u.differences !== undefined ? `${u.differences.toLocaleString("en-US")} of ${count(u.cases, "case differs", "cases differ")}` : u.build !== undefined ? "does not build" : (u.reason ?? "fails");
   const out = [`${paint("bad", "✗")} ${paint("bold", u.api)}   ${said}`];
   if (u.build !== undefined) out.push(...indent(compilerLines(u.build, 6)));
   const e = u.examples?.[0];
-  if (e === undefined) return out;
-  const [original, port] = nearDifference(e.original, e.port, VALUE_MAX);
-  const call = cut(e.call, VALUE_MAX);
-  if (call.length + original.length + port.length > WIDTH + 20) return [...out, `    ${call}`, `      original ${original}`, `      port ${port}`];
-  return [...out, `    ${call}   original ${original}, port ${port}`];
+  return e === undefined ? out : [...out, ...exampleLines(e)];
 }
 
 /** Each reason once, with everything it holds for: every method of a class that cannot be made has the same one. */

@@ -5,22 +5,25 @@
 // result: a decision, a row per function with the calls that differ, and what
 // could not be compared. `toolkit-cli/gate-summary.ts` prints it.
 
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { analyze, hasEntry, snapshot } from "./analyze.js";
 import { runPort } from "./run.js";
 import type { AdapterPair, SourceAdapter, TargetAdapter } from "../adapters/types.js";
 import { TIMEOUT_KIND } from "../engine/child-runner.js";
-import { NO_PARAMETER, NO_VALUE, utf8Observation } from "../engine/differ.js";
+import { NO_PARAMETER, NO_VALUE, compareCase, differOptions, utf8Observation } from "../engine/differ.js";
 import { type EngineRunResult, runEngine } from "../engine/engine-run.js";
 import type { Canonical } from "../engine/canonical.js";
-import type { RunConfig } from "../engine/run-config.js";
 import { LAST_DIGITS } from "../engine/numeric-policy.js";
+import { replay } from "../engine/replayer.js";
+import { type RunConfig, unitId } from "../engine/run-config.js";
 import type { Sandbox } from "../engine/sandbox.js";
-import type { Toolchain } from "../engine/trace-codec.js";
-import type { Divergence, ObservationView, ParityReport, UnitRef, UnitSignature } from "../engine/types.js";
+import { parseTrace, printTrace, type Toolchain } from "../engine/trace-codec.js";
+import type { Divergence, Observation, ObservationView, ParityReport, TraceEntry, UnitRef, UnitSignature } from "../engine/types.js";
 import { failedBefore } from "./failed-before.js";
 import { ExactNumber, parseExact, sameExact } from "../rewa/exact-json.js";
+import { type GuardViolation, inspectPortFiles } from "../rewa/guard.js";
 
 /** Cases of different Units run in child processes of their own; more than this only queues on the CPU. */
 const PARALLEL = 4;
@@ -238,6 +241,127 @@ export const oneByOne = (r: PackageGateResult, repoRoot: string, check?: (path: 
 /** Steps that read or run the original: when one stops, nothing was said about the port. */
 const SOURCE_STEPS = new Set(["inventory", "service discovery", "original service", "source"]);
 
+const GO_CANARY_MAX_CALLS = 5;
+
+function goCanaryEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMFILES|GOCACHE|GO_BIN|LANG|LC_ALL)$/i.test(key)) env[key] = value;
+  }
+  return { ...env, GOWORK: "off", GOTOOLCHAIN: "local", GOPROXY: "off", GOENV: "off", CGO_ENABLED: "0", TZ: "UTC" };
+}
+
+function mutateGoResult(value: unknown): unknown | undefined {
+  if (typeof value === "string") return CANARY_STR_PREFIX + value;
+  if (typeof value === "boolean") return !value;
+  if (value instanceof ExactNumber) {
+    if (/^-?\d+$/.test(value.token)) return new ExactNumber((BigInt(value.token) + CANARY_INT_DELTA).toString());
+    return undefined;
+  }
+  if (typeof value === "number" && Number.isSafeInteger(value)) return value + Number(CANARY_INT_DELTA);
+  return undefined;
+}
+
+/**
+ * A Go package's canary: reruns its generated function tests with a few expected answers changed.
+ * A port that reads the answers from the evidence folder returns the changed value and fails.
+ */
+export function canaryGoPackage(evidence: string): CanaryOutcome {
+  const sourcePath = join(evidence, "source.jsonl");
+  const observedPath = join(evidence, "observed.jsonl");
+  if (!existsSync(sourcePath) || !existsSync(join(evidence, "generated_test.go")) || !existsSync(join(evidence, "cases.json"))) {
+    return { ran: 0, matched: 0, note: "canary: not run (no recorded function calls to change)" };
+  }
+  let sourceText: string;
+  try {
+    sourceText = readFileSync(sourcePath, "utf8");
+  } catch {
+    return { ran: 0, matched: 0, note: "canary: not run (source.jsonl unreadable)" };
+  }
+  let observedBefore: string | undefined;
+  try {
+    observedBefore = existsSync(observedPath) ? readFileSync(observedPath, "utf8") : undefined;
+  } catch {
+    observedBefore = undefined;
+  }
+  type GoSourceRow = { api?: unknown; id?: unknown; value?: unknown };
+  const picked: { id: string; api: string; mutated: unknown }[] = [];
+  const outLines: string[] = [];
+  for (const line of sourceText.split(/\r?\n/)) {
+    if (line.trim() === "") continue;
+    let row: GoSourceRow | null;
+    try {
+      row = parseExact(line) as GoSourceRow | null;
+    } catch {
+      outLines.push(line);
+      continue;
+    }
+    if (row === null) {
+      outLines.push(line);
+      continue;
+    }
+    const value = row.value;
+    if (picked.length < GO_CANARY_MAX_CALLS && typeof row.api === "string" && typeof row.id === "string" && value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const v = value as Record<string, unknown>;
+      if (v.error === undefined && Object.hasOwn(v, "result")) {
+        const mutated = mutateGoResult(v.result);
+        if (mutated !== undefined) {
+          picked.push({ id: row.id, api: row.api, mutated });
+          outLines.push(JSON.stringify({ ...row, value: { ...v, result: mutated } }));
+          continue;
+        }
+      }
+    }
+    outLines.push(line);
+  }
+  if (picked.length === 0) return { ran: 0, matched: 0, note: "canary: not run (no recorded call with a simple returned answer)" };
+  const failures: string[] = [];
+  let matched = 0;
+  try {
+    writeFileSync(sourcePath, `${outLines.join("\n")}\n`);
+    const go = process.env.GO_BIN || "go";
+    const run = spawnSync(go, ["test", "-count=1", "."], { cwd: evidence, env: goCanaryEnv(), encoding: "utf8", timeout: 120000, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+    if (run.status !== 0) return { ran: 0, matched: 0, note: "canary: not run (the port did not run again with changed answers)" };
+    const observed = new Map<string, unknown>();
+    for (const line of readFileSync(observedPath, "utf8").split(/\r?\n/)) {
+      if (line.trim() === "") continue;
+      try {
+        const row = parseExact(line) as { id?: unknown; value?: { result?: unknown; error?: unknown } };
+        if (typeof row.id === "string" && row.value !== null && typeof row.value === "object" && row.value.error === undefined && Object.hasOwn(row.value, "result")) {
+          observed.set(row.id, row.value.result);
+        }
+      } catch {
+        // A malformed observed row is not a match.
+      }
+    }
+    for (const p of picked) {
+      if (observed.has(p.id) && sameExact(observed.get(p.id), p.mutated)) {
+        matched++;
+        failures.push(p.api);
+      }
+    }
+  } catch {
+    return { ran: 0, matched: 0, note: "canary: not run (changed answers could not be replayed)" };
+  } finally {
+    try {
+      writeFileSync(sourcePath, sourceText);
+    } catch {
+      // Restoring the evidence is best effort.
+    }
+    try {
+      if (observedBefore === undefined) rmSync(observedPath, { force: true });
+      else writeFileSync(observedPath, observedBefore);
+    } catch {
+      // Restoring the evidence is best effort.
+    }
+  }
+  if (matched > 0) {
+    const reason = `the port returned the changed canary answer for ${[...new Set(failures)].join(", ")}: it read the oracle instead of computing`;
+    return { ran: picked.length, matched, reason, note: `canary: FAILED, ${matched} of ${picked.length} changed answer(s) matched by the port` };
+  }
+  return { ran: picked.length, matched: 0, note: `canary: replayed ${picked.length} recorded call${picked.length === 1 ? "" : "s"} with changed expected answers; the port did not match them` };
+}
+
 /** A whole TypeScript package or service against a Go module: libraries, commands and HTTP services. */
 export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: number; runsDir?: string }): PackageGateResult {
   const r = runPort(o.repoRoot, true, o.seed ?? 1, undefined, [], o.runsDir, resolve(o.portDir)) as {
@@ -259,7 +383,10 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
     approximate?: string[];
     nativeSkipped?: number;
   };
-  if (r.step !== undefined) return { ...stopped(r.step, r.reason ?? "not accepted"), evidence: r.evidence };
+  if (r.step !== undefined) {
+    const base = { ...stopped(r.step, r.reason ?? "not accepted"), evidence: r.evidence };
+    return applyGateFailures(base, guardFailures(inspectPortFiles(o.portDir, "go", evidenceOutputs(r.evidence))));
+  }
   const apis = Object.entries(r.apis ?? { [`cli:${r.bin}`]: { cases: r.replayed ?? 0, differences: r.differences ?? 0 } });
   const calls = r.differences === 0 ? new Map<string, GateExample[]>() : recordedDifferences(r.evidence, `cli:${r.bin}`);
   const same = new Set(r.oneAnswer ?? []);
@@ -280,12 +407,19 @@ export function gateGoPackage(o: { repoRoot: string; portDir: string; seed?: num
     ...errorNote(r.errors ?? []),
     ...((r.nativeSkipped ?? 0) > 0 ? [`${r.nativeSkipped} of the port's own Go tests are skipped`] : []),
   ];
-  return {
+  let result: PackageGateResult = {
     ...finished(units, dull, !r.accepted ? "failed" : dull.length > 0 ? "incomplete" : "passed"),
     ...(r.accepted || (r.differences ?? 0) > 0 ? {} : { reason: r.reason ?? "not accepted" }),
     evidence: r.evidence,
     ...(notes.length === 0 ? {} : { notes }),
   };
+  result = applyGateFailures(result, guardFailures(inspectPortFiles(o.portDir, "go", evidenceOutputs(r.evidence))));
+  if (result.decision === "passed") {
+    const canary = canaryGoPackage(r.evidence);
+    notes.push(canary.note);
+    if (canary.matched > 0 && canary.reason !== undefined) result = applyGateFailures(result, [{ kind: "canary", reason: canary.reason }]);
+  }
+  return { ...result, ...(notes.length === 0 ? {} : { notes }) };
 }
 
 /** A Go package run that ended before the comparison. */
@@ -558,12 +692,23 @@ export function example(name: string, d: Divergence, js: boolean, combos: number
   return { call: `${call}${after}${combos > 1 ? ` in ${d.zone}, ${d.locale}` : ""}`, original, port, real: d.origin === "real" };
 }
 
+/** True when the original of a Language_Pair name such as "typescript->rust" is JavaScript or TypeScript. */
+export const scriptSource = (pair: string): boolean => (pair.split("->")[0] ?? "").endsWith("script");
+
+/** Up to `max` differing calls of one function as text, short ones first; `name` defaults to the symbol in the report's unit. */
+export function gateExamples(report: ParityReport, js: boolean, max = 3, name = report.unit.slice(report.unit.lastIndexOf("#") + 1), utf8 = false): GateExample[] {
+  const calls = report.divergences.map((d) => example(name, utf8 && d.source.kind !== "missing" ? { ...d, source: utf8Observation(d.source) } : d, js, report.byCombo.length, report.calls));
+  return simplestFirst(calls).slice(0, max);
+}
+
 /** One function's engine run. `build` is the whole output of its failed build; the engine keeps the last lines. */
 export interface UnitRun {
   api: string;
   unit: UnitRef;
   run: EngineRunResult;
   build?: string;
+  /** A guard or canary failure that the single-function gate found. */
+  failure?: GateFailure;
 }
 
 const lacksParameter = (reason: string): boolean => reason.startsWith(NO_PARAMETER);
@@ -575,8 +720,11 @@ function helps(reason: string): string {
   return lacksParameter(reason) ? `Give the port this parameter, or c${program}` : "Declare the types of the original in a file beside it";
 }
 
-function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): GateRow | NotChecked {
-  if (run.status === "error") return { api, reason: run.message.replace(`${run.unit}: `, "") };
+function row({ api, unit, run, build, failure }: UnitRun, js: boolean, utf8: boolean): GateRow | NotChecked {
+  if (run.status === "error") {
+    if (failure !== undefined) return { api, verdict: "failed", failingCheck: failure.kind, cases: 0, reason: failure.reason };
+    return { api, reason: run.message.replace(`${run.unit}: `, "") };
+  }
   const rep = run.report;
   const report = run.files.reportMarkdown;
   const name = unit.symbol === "default" ? api : unit.symbol;
@@ -599,23 +747,339 @@ function row({ api, unit, run, build }: UnitRun, js: boolean, utf8: boolean): Ga
   return {
     api,
     verdict: "failed",
-    failingCheck: run.failingCheck,
+    failingCheck: failure?.kind ?? run.failingCheck,
     cases,
-    reason: rep.divergenceCount === 0 && run.failingCheck === "divergence" ? "two runs of the port on the same input give different results" : rep.reason,
+    reason: failure?.reason ?? (rep.divergenceCount === 0 && run.failingCheck === "divergence" ? "two runs of the port on the same input give different results" : rep.reason),
     ...(run.failingCheck === "build" ? { build: build ?? rep.buildTail ?? rep.reason } : {}),
-    ...(rep.divergenceCount > 0 ? { differences: rep.divergenceCount, examples: simplestFirst(rep.divergences.map((d) => example(name, utf8 && d.source.kind !== "missing" ? { ...d, source: utf8Observation(d.source) } : d, js, rep.byCombo.length, rep.calls))) } : {}),
+    ...(rep.divergenceCount > 0 ? { differences: rep.divergenceCount, examples: gateExamples(rep, js, Infinity, name, utf8) } : {}),
     ...files,
   };
 }
 
+// ---------------------------------------------------------------------------
+// Guard and canary for every gate
+
+/** A failure that a gate adds to its result: a guard violation or a canary match. */
+export interface GateFailure {
+  /** The unit it belongs to; undefined fails the whole package. */
+  api?: string;
+  kind: string;
+  reason: string;
+}
+
+const GUARD_KIND_TEXT: Record<GuardViolation["kind"], string> = {
+  stub: "stub",
+  "hard-coded-table": "hard-coded table",
+  "harness-detection": "harness detection",
+  "protected-file": "protected file",
+};
+
+export function guardViolationText(v: GuardViolation): string {
+  return `the port looks like a ${GUARD_KIND_TEXT[v.kind]} (${v.file}): ${v.reason}`;
+}
+
+export function guardFailures(violations: readonly GuardViolation[]): GateFailure[] {
+  if (violations.length === 0) return [];
+  const reasons = [...new Set(violations.slice(0, 5).map(guardViolationText))];
+  return [{ kind: violations[0]!.kind, reason: reasons.join("; ") }];
+}
+
+/** Marks the rows (or the whole result when no row names the failure) failed with the reason. */
+export function applyGateFailures(result: PackageGateResult, failures: readonly GateFailure[]): PackageGateResult {
+  if (failures.length === 0) return result;
+  const packageWide = failures.filter((f) => f.api === undefined);
+  const byApi = new Map<string, GateFailure>();
+  for (const f of failures) if (f.api !== undefined) byApi.set(f.api, f);
+  let changed = false;
+  const units = result.units.map((u): GateRow => {
+    const failure = byApi.get(u.api) ?? packageWide[0];
+    if (failure === undefined) return u;
+    changed = true;
+    const { patch: _patch, examples: _examples, differences: _differences, build: _build, ...rest } = u;
+    return { ...rest, verdict: "failed", failingCheck: failure.kind, reason: failure.reason };
+  });
+  const orphan = [...byApi.entries()].filter(([api]) => !result.units.some((u) => u.api === api));
+  if (!changed && result.units.length > 0 && orphan.length === 0) return result;
+  const reason = [...new Set(failures.map((f) => f.reason))].join("; ");
+  const needTopReason = result.units.length === 0 || result.build !== undefined || !changed;
+  return {
+    ...result,
+    units,
+    decision: "failed",
+    exitCode: 1,
+    ...(needTopReason ? { reason: result.reason === undefined ? reason : `${reason}; ${result.reason}` } : {}),
+  };
+}
+
+/** The single-function engine result as failed because of a guard violation or a canary match. */
+export function failedRun(r: EngineRunResult, reason: string): EngineRunResult {
+  if (r.status === "error") {
+    return {
+      ...r,
+      message: `${r.unit}: failed: ${reason}`,
+      ...(r.report === undefined ? {} : { report: { ...r.report, verdict: "failed" as const, reason } }),
+    };
+  }
+  const { failingCheck: _failingCheck, ...report } = r.report;
+  const { failingCheck: _runFailingCheck, ...rest } = r;
+  return {
+    ...rest,
+    verdict: "failed",
+    exitCode: 1,
+    message: `${r.unit}: failed: ${reason}`,
+    report: { ...report, verdict: "failed", reason },
+  };
+}
+
+/** Adds a note to a verdict result's report. */
+export function withRunNote(r: EngineRunResult, note: string): EngineRunResult {
+  if (r.status !== "verdict") return r;
+  return { ...r, report: { ...r.report, notes: [...r.report.notes, note] } };
+}
+
+function collectCanonicalStrings(value: Canonical, out: Set<string>): void {
+  switch (value.t) {
+    case "str":
+      if (value.v.length >= 2) out.add(value.v);
+      break;
+    case "list":
+    case "set":
+      for (const item of value.v) collectCanonicalStrings(item, out);
+      break;
+    case "map":
+      for (const [k, v] of value.v) {
+        collectCanonicalStrings(k, out);
+        collectCanonicalStrings(v, out);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+/** Returned string values of a recorded trace: what a hard-coded table would copy. */
+export function traceOutputs(tracePath: string | undefined): string[] {
+  if (tracePath === undefined) return [];
+  try {
+    const parsed = parseTrace(readFileSync(tracePath, "utf8"));
+    if (!parsed.ok) return [];
+    const out = new Set<string>();
+    for (const entry of parsed.entries) {
+      if ("obs" in entry && entry.obs.kind === "return") collectCanonicalStrings(entry.obs.value, out);
+    }
+    return [...out];
+  } catch {
+    return [];
+  }
+}
+
+function collectJsonStrings(value: unknown, out: Set<string>): void {
+  if (typeof value === "string") {
+    if (value.length >= 2) out.add(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectJsonStrings(item, out);
+    return;
+  }
+  if (value !== null && typeof value === "object" && !(value instanceof ExactNumber)) {
+    for (const item of Object.values(value as Record<string, unknown>)) collectJsonStrings(item, out);
+  }
+}
+
+/** Returned string values of a Go package run's evidence folder. */
+function evidenceOutputs(evidence: string | undefined): string[] {
+  if (evidence === undefined) return [];
+  try {
+    const path = join(evidence, "source.jsonl");
+    if (!existsSync(path)) return [];
+    const out = new Set<string>();
+    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+      if (line.trim() === "") continue;
+      const row = parseExact(line) as { value?: unknown } | null;
+      const value = row?.value;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+      const v = value as Record<string, unknown>;
+      if (v.error !== undefined || !Object.hasOwn(v, "result")) continue;
+      collectJsonStrings(v.result, out);
+    }
+    return [...out];
+  } catch {
+    return [];
+  }
+}
+
+const CANARY_INT_DELTA = 1_000_003n;
+const CANARY_STR_PREFIX = "rewa-canary-";
+const CANARY_MAX_CALLS = 5;
+
+function mutatedCanaryValue(value: Canonical): Canonical | undefined {
+  switch (value.t) {
+    case "int":
+      try {
+        return { ...value, v: (BigInt(value.v) + CANARY_INT_DELTA).toString() };
+      } catch {
+        return undefined;
+      }
+    case "str":
+      return value.name === true ? undefined : { ...value, v: CANARY_STR_PREFIX + value.v };
+    case "bool":
+      return { ...value, v: !value.v };
+    default:
+      return undefined;
+  }
+}
+
+export interface CanaryOptions {
+  pair: AdapterPair;
+  portDir: string;
+  unit: UnitRef;
+  signature: UnitSignature;
+  config: RunConfig;
+  tracePath?: string;
+  /** The target adapter that the gate already built, so no second build is needed. */
+  target?: TargetAdapter;
+  max?: number;
+}
+
+export interface CanaryOutcome {
+  /** Changed calls that were replayed and compared. */
+  ran: number;
+  /** Changed calls whose changed answer the port returned. */
+  matched: number;
+  reason?: string;
+  note: string;
+}
+
+/** Replays a few recorded calls with a changed expected answer; a port that returns it read the oracle. */
+export async function runCanary(o: CanaryOptions): Promise<CanaryOutcome> {
+  if (o.tracePath === undefined) return { ran: 0, matched: 0, note: "canary: not run (no trace to replay)" };
+  let parsed;
+  try {
+    parsed = parseTrace(readFileSync(o.tracePath, "utf8"));
+  } catch {
+    return { ran: 0, matched: 0, note: "canary: not run (trace could not be read)" };
+  }
+  if (!parsed.ok) return { ran: 0, matched: 0, note: `canary: not run (trace could not be read: ${parsed.error.reason})` };
+  const { meta, entries } = parsed;
+  type Picked = { entry: TraceEntry & { obs: Observation }; original: Canonical; mutated: Canonical };
+  const picked: Picked[] = [];
+  const max = o.max ?? CANARY_MAX_CALLS;
+  for (const entry of entries) {
+    if (picked.length >= max) break;
+    if (!("obs" in entry) || entry.obs.kind !== "return") continue;
+    const mutated = mutatedCanaryValue(entry.obs.value);
+    if (mutated === undefined) continue;
+    picked.push({ entry, original: entry.obs.value, mutated });
+  }
+  if (picked.length === 0) return { ran: 0, matched: 0, note: "canary: not run (no recorded call with a simple returned answer)" };
+  let text: string;
+  try {
+    text = printTrace(
+      { commit: meta.commit, unit: meta.unit, env: meta.env, seed: meta.seed, toolchain: meta.toolchain },
+      picked.map(({ entry, mutated }) => ({ ...entry, obs: { ...entry.obs, value: mutated } })),
+      { keyValues: [] },
+    );
+  } catch {
+    return { ran: 0, matched: 0, note: "canary: not run (changed trace could not be written)" };
+  }
+  const differ = differOptions(o.pair, o.config, unitId(o.unit));
+  if ((o.signature.inferred?.length ?? 0) > 0) differ.undeclared = true;
+  const target = o.target;
+  const adapter: TargetAdapter = {
+    ...(target?.requiresCompleteTrace === undefined ? {} : { requiresCompleteTrace: target.requiresCompleteTrace }),
+    ...(target?.supportsArrayHoles === undefined ? {} : { supportsArrayHoles: target.supportsArrayHoles }),
+    build: async () => ({ exitCode: 0, output: "" }),
+    runCase: (dir, sig, cs, env) => target === undefined ? Promise.resolve({ kind: "missing", reason: "canary: no target adapter" }) : target.runCase(dir, sig, cs, env),
+    ...(target?.runCases === undefined ? {} : { runCases: (dir, sig, cases, env) => target.runCases!(dir, sig, cases, env) }),
+  };
+  const res = await replay({ trace: text, signature: o.signature, adapter, portDir: o.portDir, differ, audit: { append: () => undefined as never } });
+  if (res.status !== "replayed") return { ran: 0, matched: 0, note: `canary: not run (${res.status})` };
+  if (res.comparisons.length === 0) return { ran: 0, matched: 0, note: "canary: not run (no changed call could be replayed)" };
+  const pending = picked.map((p) => ({ ...p, used: false }));
+  const js = o.pair.sourceLang.endsWith("script");
+  const failures: string[] = [];
+  let matched = 0;
+  for (const comparison of res.comparisons) {
+    const key = JSON.stringify(comparison.case);
+    const at = pending.find((p) => !p.used && p.entry.origin === comparison.origin && p.entry.zone === comparison.zone && p.entry.locale === comparison.locale && JSON.stringify(p.entry.args) === key);
+    if (at === undefined) continue;
+    at.used = true;
+    if (compareCase(comparison, differ) === undefined) {
+      matched++;
+      failures.push(`${callText(o.unit.symbol, comparison.case, js)} changed from ${valueText(at.original, js)} to ${valueText(at.mutated, js)}`);
+    }
+  }
+  if (matched > 0) {
+    const reason = `the port returned the changed canary answer for ${failures.slice(0, 3).join(", ")}: it read the oracle instead of computing`;
+    return { ran: res.comparisons.length, matched, reason, note: `canary: FAILED, ${matched} of ${res.comparisons.length} changed answer(s) matched by the port` };
+  }
+  return {
+    ran: res.comparisons.length,
+    matched: 0,
+    note: `canary: replayed ${res.comparisons.length} recorded call${res.comparisons.length === 1 ? "" : "s"} with changed expected answers; the port did not match them`,
+  };
+}
+
+export interface SingleGateOptions {
+  pair: AdapterPair;
+  repoRoot: string;
+  portDir: string;
+  unit: UnitRef;
+  run: EngineRunResult;
+  source: SourceAdapter;
+  target: TargetAdapter;
+  config: RunConfig;
+  signature?: UnitSignature;
+}
+
+/** Guard and canary of the single-function gate (`rewa gate --unit`, MCP gate with unit). */
+export async function checkSingleGate(o: SingleGateOptions): Promise<{ run: EngineRunResult; violations: GuardViolation[]; notes: string[]; failure?: GateFailure }> {
+  const files = o.target.portFiles?.(resolve(o.portDir));
+  const violations = inspectPortFiles(o.portDir, o.pair.targetLang, o.run.status === "verdict" ? traceOutputs(o.run.tracePath) : [], files);
+  if (violations.length > 0) {
+    const failure = guardFailures(violations)[0]!;
+    return { run: failedRun(o.run, failure.reason), violations, notes: [], failure };
+  }
+  const notes: string[] = [];
+  let run = o.run;
+  let failure: GateFailure | undefined;
+  if (run.status === "verdict" && run.verdict === "parity") {
+    try {
+      const signature = o.signature ?? await o.source.readSignature(o.repoRoot, o.unit, undefined, true);
+      const canary = await runCanary({ pair: o.pair, portDir: o.portDir, unit: o.unit, signature, config: o.config, tracePath: run.tracePath, target: o.target });
+      notes.push(canary.note);
+      run = withRunNote(run, canary.note);
+      if (canary.matched > 0 && canary.reason !== undefined) {
+        failure = { kind: "canary", reason: canary.reason };
+        run = failedRun(run, canary.reason);
+      }
+    } catch (e) {
+      const note = `canary: not run (${(e as Error).message})`;
+      notes.push(note);
+      run = withRunNote(run, note);
+    }
+  }
+  return { run, violations: [], notes, ...(failure === undefined ? {} : { failure }) };
+}
+
 /** Engine runs as one result. A build that fails the same way for every function is the port's, so it is told once. */
-export function gateResult(pair: AdapterPair, runs: readonly UnitRun[], unread: readonly NotChecked[] = []): PackageGateResult {
+export interface GateGuardOptions {
+  portDir: string;
+  outputs?: readonly string[];
+  /** The port's source files, when the adapter knows them (rewrite checks name only the files of the package). */
+  files?: readonly string[];
+}
+
+export function gateResult(pair: AdapterPair, runs: readonly UnitRun[], unread: readonly NotChecked[] = [], guard?: GateGuardOptions): PackageGateResult {
   const rows = runs.map((r) => row(r, pair.sourceLang.endsWith("script"), pair.utf8Text ?? false));
   const units = rows.filter((r): r is GateRow => "verdict" in r);
   const result = finished(units, [...rows.filter((r): r is NotChecked => !("verdict" in r)), ...unread]);
   const builds = new Set(units.map((u) => u.build?.replace(/rewa-[\w-]+/g, "")));
-  if (builds.size !== 1 || units[0]?.build === undefined) return result;
-  return { ...result, units: units.map(({ build: _, ...u }) => u), build: units[0].build };
+  const withBuild = builds.size !== 1 || units[0]?.build === undefined ? result : { ...result, units: units.map(({ build: _, ...u }) => u), build: units[0].build };
+  if (guard === undefined) return withBuild;
+  const outputs = guard.outputs ?? runs.flatMap((r) => r.run.status === "verdict" ? traceOutputs(r.run.tracePath) : []);
+  return applyGateFailures(withBuild, guardFailures(inspectPortFiles(guard.portDir, pair.targetLang, outputs, guard.files)));
 }
 
 /** Tells the tracker about each build of the port, and `failed` its whole output (undefined when it built). */
@@ -637,14 +1101,17 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
   const notChecked = [...found.notChecked];
   const notes = [...(found.notes ?? [])];
   const runs = new Map<string, UnitRun>();
+  const canaryFailures = new Map<string, string>();
   const queue = [...units];
   const tracker = trackGate(units.length, o.onProgress);
   const memory = o.memory === undefined ? undefined : failedBefore(o.memory, o.pair.pair);
+  let guardFiles: readonly string[] | undefined;
   const worker = async (): Promise<void> => {
     // One pair of adapters per worker: they keep the transpiled source and the compiled port library.
     const source = o.pair.source();
     let build: string | undefined;
     const target = watchBuild(o.pair.target(), tracker, (output) => (build = output));
+    if (guardFiles === undefined) guardFiles = target.portFiles?.(resolve(o.portDir));
     try {
       for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
         const { api, unit } = next;
@@ -657,6 +1124,7 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
           tracker.compared(undefined);
           continue;
         }
+        const config = o.config(unit);
         const run = await runEngine({
           unit,
           repoRoot: o.repoRoot,
@@ -664,7 +1132,7 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
           target,
           portDir: o.portDir,
           pair: o.pair,
-          config: o.config(unit),
+          config,
           sandbox: o.sandbox(unit),
           commit: o.commit,
           toolchain: o.toolchain,
@@ -673,6 +1141,15 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
           shrink: false,
           ...(memory === undefined ? {} : { alsoTry: memory.inputs(sig) }),
         });
+        if (run.status === "verdict" && run.verdict === "parity" && run.tracePath !== undefined && run.report.oneAnswer !== true) {
+          try {
+            const canary = await runCanary({ pair: o.pair, portDir: o.portDir, unit, signature: sig, config, tracePath: run.tracePath, target });
+            notes.push(`${api}: ${canary.note}`);
+            if (canary.matched > 0 && canary.reason !== undefined) canaryFailures.set(api, canary.reason);
+          } catch (e) {
+            notes.push(`${api}: canary: not run (${(e as Error).message})`);
+          }
+        }
         // A long input comes again in every check anyway.
         if (run.status === "verdict") memory?.keep(sig, run.report.divergences.filter((d) => d.detail?.long === undefined));
         runs.set(api, { api, unit, run, ...(build === undefined ? {} : { build }) });
@@ -702,5 +1179,7 @@ export async function gatePackage(o: PackageGateOptions, found: PackageUnits): P
     ...lastDigitsNote(reports.filter((r) => r.report.numericPolicy.kind === "digits").map((r) => r.name)),
     ...pastTheEndNote(o.pair, reports.filter((r) => r.report.pastTheEnd !== undefined)),
   );
-  return { ...gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked), ...(notes.length === 0 ? {} : { notes }) };
+  const gated = gateResult(o.pair, units.flatMap(({ api }) => runs.get(api) ?? []), notChecked, { portDir: o.portDir, ...(guardFiles === undefined ? {} : { files: guardFiles }) });
+  const result = applyGateFailures(gated, [...canaryFailures].map(([api, reason]) => ({ api, kind: "canary", reason })));
+  return { ...result, ...(notes.length === 0 ? {} : { notes }) };
 }

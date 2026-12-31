@@ -97,23 +97,46 @@ function* strings(text: string): Generator<Text & { start: number }> {
 export function bodyOf(code: string, symbol: string): string | undefined {
   const name = symbol.replace(/[^\w]/g, "\\$&");
   const lines = code.split(/\r?\n/);
-  // `return parse(x)` has the look of a typed definition, `double parse(x)`. A method may name what it returns: `parse(x: string): number {`.
-  const defines = new RegExp(`^\\s*(?:(?:async|static|get|set)\\s+|\\*\\s*)*${name}\\s*\\([^;{}]*\\)\\s*(?::[^;{}]*)?\\{|(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:\\([^)]*\\)\\s*)?(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
   const deep = (l: string): number => l.length - l.trimStart().length;
   const blockAt = (at: number): string => {
     const end = lines.findIndex((l, i) => i > at && l.trim() !== "" && deep(l) <= deep(lines[at]!) && !/^\s*[)\]}]/.test(l));
     return lines.slice(at, end < 0 ? undefined : end).join("\n");
   };
-  const bodies = lines.flatMap((line, at) => (defines.test(line) ? [blockAt(at)] : []));
-  if (bodies.length > 0) return bodies.join("\n");
   // `new Range(x)` and `Range(x)` run the constructor, which a class may take from another one.
+  // A class comes before a function: `class Problem(Exception)` would otherwise look like a call with a return type.
   const at = lines.findIndex((l) => new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:[\\w.]+\\s*=\\s*)?class\\s+${name}\\b`).test(l));
-  if (at < 0) return undefined;
-  const cls = blockAt(at);
-  const base = /\bextends\s+([\w$]+)|^\s*class\s+\w+\(\s*(\w+)/.exec(lines[at]!);
-  const from = base?.[1] ?? base?.[2];
-  const makes = ["__init__", "__post_init__"].find((name) => cls.includes(`def ${name}(`)) ?? "constructor";
-  return bodyOf(cls.slice(lines[at]!.length), makes) ?? (from === undefined || from === symbol ? undefined : bodyOf(code, from));
+  if (at >= 0) {
+    const cls = blockAt(at);
+    const body = cls.slice(lines[at]!.length);
+    const base = /\bextends\s+([\w$]+)|^\s*class\s+\w+\(\s*(\w+)/.exec(lines[at]!);
+    const from = base?.[1] ?? base?.[2];
+    const makes = ["__init__", "__post_init__"].find((m) => cls.includes(`def ${m}(`)) ?? "constructor";
+    const seen = new Set<string>([makes]);
+    // A constructor that calls a method of its own object reaches what that method does.
+    const collect = (text: string | undefined): string | undefined => {
+      if (text === undefined) return undefined;
+      let out = text;
+      for (const m of text.matchAll(/\b(?:this|self)\.#?(\w+)\s*\(/g)) {
+        const member = m[1]!;
+        if (seen.has(member)) continue;
+        seen.add(member);
+        const next = bodyOf(body, member);
+        if (next !== undefined) out += "\n" + (collect(next) ?? "");
+      }
+      return out;
+    };
+    const made = collect(bodyOf(body, makes));
+    // A constructor that calls `super(...)` reaches the constructor of its base.
+    if (made !== undefined && from !== undefined && from !== symbol && /\bsuper\s*(?:\(|\.)/.test(made)) {
+      const parent = bodyOf(code, from);
+      if (parent !== undefined) return `${made}\n${parent}`;
+    }
+    return made ?? (from === undefined || from === symbol ? undefined : bodyOf(code, from));
+  }
+  // `return parse(x)` has the look of a typed definition, `double parse(x)`. A method may name what it returns: `parse(x: string): number {`.
+  const defines = new RegExp(`^\\s*(?:(?:async|static|get|set)\\s+|\\*\\s*)*${name}\\s*\\([^;{}]*\\)\\s*(?::[^;{}]*)?\\{|(?:\\b(?:function\\*?|def|fun|fn|func)\\s+(?:\\([^)]*\\)\\s*)?(?:self\\.)?${name}\\b|\\b${name}\\s*(?::[^=]*)?=|^\\s*(?!(?:return|await|throw|new|else|yield|case|in|not|raise|assert|print|del|import|from|with|if|elif|while|for|except|try|class|def|let|const|var|using)\\b)(?:[\\w:<>\\[\\],?.*&]+\\s+)+[*&]*${name}\\s*\\()`);
+  const bodies = lines.flatMap((line, at) => (defines.test(line) ? [blockAt(at)] : []));
+  return bodies.length > 0 ? bodies.join("\n") : undefined;
 }
 
 /** What stands before the text of a pattern in the languages REWA reads. */

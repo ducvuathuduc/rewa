@@ -13,6 +13,7 @@ import { codeFile } from "../adapters/lang/near.js";
 import { PythonToolError } from "../adapters/lang/python.js";
 import type { AdapterPair, SourceAdapter } from "../adapters/types.js";
 import { inParallel } from "../engine/parallel.js";
+import { ACTS } from "../engine/side-effects.js";
 import type { UnitRef, UnitSignature } from "../engine/types.js";
 import { rewaVersion } from "../rewa/app/record.js";
 import type { CommandContext } from "../toolkit-cli/command.js";
@@ -281,31 +282,6 @@ export interface Declared {
   error?: string;
 }
 
-/** The words with a small or a capital letter in front: `remove` and `Remove`. */
-const either = (words: string): string => words.split("|").map((w) => `[${w[0]!.toUpperCase()}${w[0]}]${w.slice(1)}`).join("|");
-/**
- * Code that changes files or a database, starts programs or talks to other computers, in any language. A check of a
- * whole project calls every function it finds, with values such as "" and ".": never one that could delete something.
- */
-const ACTS = new RegExp(
-  [
-    // Files, by names that mean nothing else.
-    String.raw`\b(?:${either("unlink|rmdir|rmtree|rimraf|mkdir|mkdtemp|writeFile|appendFile|copyFile|createWriteStream|ftruncate|fwrite|fputs|deleteRecursively|writeAsString|writeAsBytes|writeText|writeBytes")}|makedirs|file_put_contents|write_text|write_bytes|FileWriter|FileOutputStream|StreamWriter|ofstream|FileUtils|OpenOptions|O_(?:WRONLY|RDWR|CREATE|APPEND|TRUNC))`,
-    String.raw`\b(?:rm|cp|rename|truncate|chmod|chown|symlink|link|delete|create)Sync\b|\bawait\s+(?:rm|cp|rename|truncate|chmod|symlink)\s*\(`,
-    // Names that others use as well, so what stands before or in them counts.
-    String.raw`\b(?:fs|fsp|fse|fsPromises|os|shutil|File|Files|IO|Directory|filesystem)\s*(?:\.|::)\s*(?:promises\.)?(?:${either("rm|cp|remove|delete|rename|move|copy|create|write|append|output|empty|truncate|chmod|chown|symlink|link|replace|touch|system|popen|exec|spawn|kill")})`,
-    String.raw`\b(?:path|Path(?:\([^()]*\))?)\s*\.\s*(?:rename|touch|chmod|symlink_to)|\.(?:${either("delete")})\s*\(\s*\)|\.(?:renameTo|createNewFile)\s*\(|\bremove\(\w+\.c_str\(\)\)|(?<![\w$>:])(?:rename|copy|touch|chmod|symlink)\s*\(\s*\$`,
-    String.raw`\bf?open\s*\([^()]*,\s*["'][rwaxb+]*[wax+][rwaxb+]*["']`,
-    // Databases.
-    String.raw`\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|(?:CREATE|DROP|ALTER|TRUNCATE)\s+TABLE)\b`,
-    String.raw`\b(?:db|database|conn|connection|cur|cursor|session|tx|trx|pool|client|pdo|mysqli|stmt|statement|knex)\s*(?:\.|->)\s*(?:${either("exec|execute|query|run|commit|add|insert|update|delete|merge|flush|save")})\w*\s*\(`,
-    String.raw`\.(?:save|destroy|commit|(?:insert|update|delete)(?:One|Many)|find(?:One|ById)And\w+|bulkWrite|bulk_(?:create|update)|(?:get|update)_or_create|executemany|executescript|executeUpdate|ExecuteNonQuery|SaveChanges\w*|saveAll)\s*\(|\.(?:save|create|update|destroy)!|\.(?:delete|update|destroy)_all\b`,
-    // Programs and other computers.
-    String.raw`\bchild_process\b|(?<![.\w])(?:exec|execSync|execFile|execFileSync|spawn|spawnSync|fork|system|popen|shell_exec|passthru|proc_open)\s*\((?![^()]*\)[^;{}]*\{)|(?<![.\w"'])system\s+["']|\bsubprocess\b|\.(?:spawn|spawnSync|execSync|execFile|execFileSync)\s*\(|\bexeca\w*\s*\(|\bshell\.open(?:External|Path)\b|\bwebbrowser\.open|\bos\.startfile\b|ProcessBuilder|getRuntime\(\)\.exec|\bProcess\.(?:${either("start|run")})|\bexec\.Command|\bCommand::new`,
-    String.raw`(?<![.\w])fetch\s*\(\s*[^)\s]|\baxios\b|XMLHttpRequest|WebSocket|\bhttps?\.(?:${either("get|request|post|put|createServer|listenAndServe")})|\brequests\.(?:get|post|put|patch|delete|head|request|Session)\b|\burllib|\bhttpx\b|\baiohttp\b|HttpClient|HttpURLConnection|\bsocket\.|\bnet\.(?:Dial|Listen|connect|createConnection|createServer)|\breqwest\b|\bcurl_|Net::HTTP|\.listen\s*\(|\bsmtplib\b|\b(?:sendMail|send_mail)\b`,
-  ].join("|"),
-);
-
 /**
  * The declarations of a package's functions, kept in `briefs/`. `run`: the original may be called, which shows what a
  * parameter without a type takes. After the time `until` the rest is left for the next command that needs it.
@@ -488,9 +464,14 @@ function members(cls: Source, name: string, seen = new Set<string>()): string[] 
 function reached(own: Source, begins: readonly string[], names: readonly string[], others: () => readonly Source[]): string {
   const texts = [...begins];
   const seen = new Set(names);
+  // `self.foo()`, `this.foo()` and `super().__init__()` stay in the object or its base, not every class that has that name.
+  // A definition is already in the text: looking its name up again would pull in another class that has the same one.
+  const skip = /(?:(?:super\s*\(\s*\)|self|this)\s*\.\s*#?|\b(?:def|function|fn|func|fun|class|interface|struct|enum|type)\s+)$/;
   for (let at = 0; at < texts.length && texts.length < MOST_BODIES; at++) {
-    for (const [, called, given] of texts[at]!.matchAll(USED)) {
-      const next = called ?? given!;
+    const text = texts[at]!;
+    for (const match of text.matchAll(USED)) {
+      const next = match[1] ?? match[2]!;
+      if (skip.test(text.slice(0, match.index))) continue;
       if (seen.has(next)) continue;
       seen.add(next);
       const here = bodyIn(own, next);

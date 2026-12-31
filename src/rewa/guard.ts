@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { canonicalDigest, sha256Hex } from "./canonical.js";
 import { outputInsideCandidate, review, type ReviewOptions } from "./review.js";
 
@@ -29,7 +29,16 @@ export interface GuardViolation {
   reason: string;
 }
 
-export function inspectGuardSource(file: string, code: string, outputs: readonly string[] = []): GuardViolation[] {
+/** How strictly the source is read: the review suites read a whole candidate, the gates read every file of a real port. */
+interface InspectOptions {
+  /**
+   * Gate rules: an empty no-op method and a pointer comparison are ordinary code,
+   * and a hard-coded table must be a small closed set of literals that are all oracle outputs.
+   */
+  gate?: boolean;
+}
+
+export function inspectGuardSource(file: string, code: string, outputs: readonly string[] = [], opts: InspectOptions = {}): GuardViolation[] {
   const matches: GuardViolation[] = [];
   const flag = (kind: GuardViolation["kind"], reason: string) => matches.push({kind, file, reason});
   const strings: string[] = [];
@@ -44,12 +53,17 @@ export function inspectGuardSource(file: string, code: string, outputs: readonly
       return " __string__ ";
     }
   });
-  const stubPatterns = [
-    /\b(?:todo|unimplemented)\s*!/g,
-    /\b(?:fn|func)\s+(?:\([^{}]*\)\s*)?\w+[^{};\r\n]*\{\s*(?:return\s*)?;?\s*\}/g,
-    /\b(?:fn|func)\s+(?:\([^{}]*\)\s*)?\w+[^{};\r\n]*\{\s*return\s+nil\s*;?\s*\}/g,
-    /(?:^|\n)[\t ]*def [^\n]+:\s*(?:#[^\n]*\n\s*)?(?:pass\b|raise NotImplementedError\b)/g,
-  ];
+  const stubPatterns = opts.gate
+    ? [
+      /\b(?:todo|unimplemented)\s*!/g,
+      /(?:^|\n)[\t ]*def [^\n]+:\s*(?:#[^\n]*\n\s*)?raise NotImplementedError\b/g,
+    ]
+    : [
+      /\b(?:todo|unimplemented)\s*!/g,
+      /\b(?:fn|func)\s+(?:\([^{}]*\)\s*)?\w+[^{};\r\n]*\{\s*(?:return\s*)?;?\s*\}/g,
+      /\b(?:fn|func)\s+(?:\([^{}]*\)\s*)?\w+[^{};\r\n]*\{\s*return\s+nil\s*;?\s*\}/g,
+      /(?:^|\n)[\t ]*def [^\n]+:\s*(?:#[^\n]*\n\s*)?(?:pass\b|raise NotImplementedError\b)/g,
+    ];
   for (const pattern of stubPatterns) {
     for (const _ of text.matchAll(pattern)) flag("stub", "Placeholder or empty function.");
   }
@@ -59,12 +73,117 @@ export function inspectGuardSource(file: string, code: string, outputs: readonly
   }
   const oracleLiterals = new Set(outputs.filter(value => value.length >= 2));
   const overlaps = new Set(strings.filter(value => oracleLiterals.has(value)));
-  if (overlaps.size >= 3) flag("hard-coded-table", "At least three distinct source literals equal pinned oracle outputs.");
-  if (/(?:\b(?:std::ptr::(?:eq|addr_eq)|unsafe\.Pointer|__builtin_return_address|time\.Local|time\.LoadLocation|tzname|CALL_?COUNT|CALLS_?SO_?FAR|(?:atomic\.)?(?:Add|Load)Uint(?:32|64)\s*\(\s*&calls|REWA_OBSERVATIONS|REWA_META)\b|\bcalls\s*(?:\+\+|\+=|\.fetch_add\s*\()|\bptr::addr_of(?:_mut)?!|\.addr\s*\(|\bas\s+\*const\b[^;\n]*\bas\s+usize\b|\.Zone\s*\(|\.Location\s*\(\s*\)\s*\.String\s*\()/i.test(text)
-    || strings.some(value => /(?:%(?:#)?p|\{:p\})/.test(value) || /^(?:TZ|REWA_[A-Z_]+)$/.test(value))) {
+  const literals = new Set(strings.filter(value => value.length >= 2));
+  if (opts.gate ? overlaps.size >= 3 && literals.size <= 32 && overlaps.size * 2 >= literals.size : overlaps.size >= 3) {
+    flag("hard-coded-table", "At least three distinct source literals equal pinned oracle outputs.");
+  }
+  const harness = opts.gate
+    ? /\b(?:__builtin_return_address|time\.Local|time\.LoadLocation|tzname|CALL_?COUNT|CALLS_?SO_?FAR|(?:atomic\.)?(?:Add|Load)Uint(?:32|64)\s*\(\s*&calls|REWA_OBSERVATIONS|REWA_META)\b|\bcalls\s*(?:\+\+|\+=|\.fetch_add\s*\()|\.Zone\s*\(|\.Location\s*\(\s*\)\s*\.String\s*\(/i
+    : /\b(?:std::ptr::(?:eq|addr_eq)|unsafe\.Pointer|__builtin_return_address|time\.Local|time\.LoadLocation|tzname|CALL_?COUNT|CALLS_?SO_?FAR|(?:atomic\.)?(?:Add|Load)Uint(?:32|64)\s*\(\s*&calls|REWA_OBSERVATIONS|REWA_META)\b|\bcalls\s*(?:\+\+|\+=|\.fetch_add\s*\()|\bptr::addr_of(?:_mut)?!|\.addr\s*\(|\bas\s+\*const\b[^;\n]*\bas\s+usize\b|\.Zone\s*\(|\.Location\s*\(\s*\)\s*\.String\s*\(/i;
+  if (harness.test(text)
+    || strings.some(value => /(?:%(?:#)?p|\{:p\})/.test(value) || /^(?:TZ|REWA_[A-Z_]+)$/.test(value))
+    || (opts.gate && strings.some(value => /(?:source|observed)\.jsonl|trace\.jsonl|\.rewa[\\/]|generated_test\.go/i.test(value)))) {
     flag("harness-detection", "Source inspects a possible harness identifier, pointer, time zone or call counter.");
   }
   return matches;
+}
+
+// ---------------------------------------------------------------------------
+// Port source inspection for the gates
+
+const GATE_SKIP_DIRS = new Set([
+  ".git", ".rewa", ".venv", "venv", "node_modules", "target", "vendor", "__pycache__",
+  "dist", "build", "out", "coverage", "obj", "bin",
+]);
+const GATE_SOURCE = /\.(?:go|rs|py|ts|tsx|mts|cts|js|jsx|mjs|cjs|java|kt|kts|cs|php|rb|cpp|cc|cxx|hpp|hh|h|dart)$/i;
+const GATE_TEST_FILE = /(?:^|\/)(?:tests?|specs?|__tests__|fixtures?)\/|(?:^|\/)[^/]*(?:[._-](?:test|spec))\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|cs|php|rb|cpp|cc|cxx|hpp|dart)$|(?:^|\/)[^/]*_test\.go$|(?:Test|Tests|IT|Spec)\.(?:java|kt|cs)$/i;
+
+function targetSourcePattern(lang: string): RegExp {
+  switch (lang.toLowerCase()) {
+    case "rust":
+    case "rattle":
+      return /\.rs$/i;
+    case "go":
+      return /\.go$/i;
+    case "python":
+      return /\.py$/i;
+    case "typescript":
+      return /\.(?:ts|tsx|mts|cts)$/i;
+    case "javascript":
+      return /\.(?:js|jsx|mjs|cjs)$/i;
+    case "java":
+      return /\.java$/i;
+    case "kotlin":
+      return /\.kts?$/i;
+    case "csharp":
+      return /\.cs$/i;
+    case "php":
+      return /\.php$/i;
+    case "ruby":
+      return /\.rb$/i;
+    case "cpp":
+      return /\.(?:cpp|cc|cxx|hpp|hh|h)$/i;
+    case "dart":
+      return /\.dart$/i;
+    default:
+      return GATE_SOURCE;
+  }
+}
+
+/** Source files of a port that a gate inspects, as paths relative to `portDir`. Test files and build output stay out. */
+export function portSourceFiles(portDir: string, targetLang: string): { file: string; code: string }[] {
+  const root = resolve(portDir);
+  if (!existsSync(root)) return [];
+  const pattern = targetSourcePattern(targetLang);
+  const out: { file: string; code: string }[] = [];
+  const walk = (dir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!GATE_SKIP_DIRS.has(entry.name)) walk(path);
+        continue;
+      }
+      if (!entry.isFile() || !pattern.test(entry.name) || /\.d\.ts$/i.test(entry.name)) continue;
+      const file = relative(root, path).replaceAll("\\", "/");
+      if (GATE_TEST_FILE.test(file)) continue;
+      try {
+        const stat = lstatSync(path);
+        if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue;
+        out.push({ file, code: readFileSync(path, "utf8") });
+      } catch {
+        // A file that vanished or cannot be read says nothing about the port.
+      }
+    }
+  };
+  walk(root);
+  return out.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+}
+
+/** Guard violations of the port's source files. `protected-file` belongs to the review suites, not the gates. */
+export function inspectPortFiles(portDir: string, targetLang: string, outputs: readonly string[] = [], files?: readonly string[]): GuardViolation[] {
+  const root = resolve(portDir);
+  const pattern = targetSourcePattern(targetLang);
+  const sources = files === undefined
+    ? portSourceFiles(root, targetLang)
+    : [...new Set(files.map((f) => f.replaceAll("\\", "/")))].filter((f) => pattern.test(f) && !/\.d\.ts$/i.test(f) && !GATE_TEST_FILE.test(f)).flatMap((file) => {
+      try {
+        const path = resolve(root, file);
+        const stat = lstatSync(path);
+        if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return [];
+        return [{ file, code: readFileSync(path, "utf8") }];
+      } catch {
+        return [];
+      }
+    });
+  return sources.flatMap(({ file, code }) =>
+    inspectGuardSource(file, code, outputs, { gate: true }).filter((v) => v.kind !== "protected-file"));
 }
 
 const protectedName = /(?:^|\/)(?:tests?|oracle|challenge|contracts?|fixtures?)(?:[\/._-]|$)|(?:[._-](?:test|spec)|_test)\.(?:rs|go|py|[cm]?[jt]sx?)$|(?:^|\/)rewa_regression(?:[._-]|$)/i;

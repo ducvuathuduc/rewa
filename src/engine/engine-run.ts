@@ -64,6 +64,7 @@ import { type Scanner, fromRun, fromScan, mustRefuse, refuse } from "./refuse.js
 import { type ReplayResult, UNCOMPARED_REASONS, lastLines, replay, replayInOneProcess } from "./replayer.js";
 import { type RunConfig, numericPolicy, unitId } from "./run-config.js";
 import { GuardBlockedError, type Sandbox } from "./sandbox.js";
+import { sideEffectsIn } from "./side-effects.js";
 import { shortenCalls, shrinkAndRecord } from "./shrinker.js";
 import { type Toolchain, TRACE_LIMITS, parseTrace } from "./trace-codec.js";
 import type {
@@ -347,6 +348,18 @@ export async function runEngine(opts: EngineRunOptions): Promise<EngineRunResult
 async function runEngineSteps(opts: EngineRunOptions): Promise<EngineRunResult> {
   const id = unitId(opts.unit);
   const sandbox = opts.sandbox;
+  // The original is called with values that REWA made up: never a function that could change something.
+  if (opts.tracePath === undefined) {
+    try {
+      const code = readFileSync(join(opts.repoRoot, opts.unit.file), "utf8");
+      const method = opts.unit.symbol.includes(".");
+      if (sideEffectsIn(code, opts.unit.symbol, method)) {
+        return { status: "error", unit: id, exitCode: 1, message: `${id}: it changes files or a database, starts programs or uses the network, and REWA calls no such ${method ? "method" : "function"}` };
+      }
+    } catch {
+      // A file that cannot be read is named by the adapter.
+    }
+  }
   const keyValues = opts.keyValues ?? currentKeyValues();
   const sieConfigured = opts.sieConfigured ?? (process.env.SIE_API_KEY ?? "").trim() !== "";
   const combos = combinations(opts.config.pinned);

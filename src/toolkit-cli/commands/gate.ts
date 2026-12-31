@@ -22,7 +22,7 @@ import { currentKeyValues } from "../../config.js";
 import type { AdapterPair } from "../../adapters/types.js";
 import type { Sandbox } from "../../engine/sandbox.js";
 import type { UnitRef } from "../../engine/types.js";
-import { type PackageGateResult, gateGoPackage, gatePackage, gateResult, gateUnits, isGoPackage, oneByOne, trackGate, watchBuild } from "../../port-project/package-gate.js";
+import { type PackageGateResult, checkSingleGate, gateGoPackage, gatePackage, gateResult, gateUnits, isGoPackage, oneByOne, trackGate, watchBuild } from "../../port-project/package-gate.js";
 import { redact } from "../../redact.js";
 import { gateCard } from "../../tui/card.js";
 import { terminalOf } from "../../tui/terminal.js";
@@ -88,11 +88,13 @@ export const gateCommand: CommandSpec = {
     const started = Date.now();
     let build: string | undefined;
     const line = progress(flags, ctx);
+    const source = pair.source();
+    const target = watchBuild(pair.target(), trackGate(1, line.tell), (output) => (build = output));
     const r = await runEngine({
       unit,
       repoRoot,
-      source: pair.source(),
-      target: watchBuild(pair.target(), trackGate(1, line.tell), (output) => (build = output)),
+      source,
+      target,
       portDir: flags["port-dir"] as string,
       pair,
       config,
@@ -104,11 +106,14 @@ export const gateCommand: CommandSpec = {
       keyValues,
       shrink: false,
     }).finally(line.end);
+    const checked = await checkSingleGate({ pair, repoRoot, portDir: flags["port-dir"] as string, unit, run: r, source, target, config });
+    const gated = gateResult(pair, [{ api: unit.symbol, unit, run: checked.run, ...(checked.failure === undefined ? {} : { failure: checked.failure }), ...(build === undefined ? {} : { build }) }]);
+    const withNotes = checked.notes.length === 0 ? gated : { ...gated, notes: [...(gated.notes ?? []), ...checked.notes] };
     const code =
       ctx.product.cliName === "rewa" || flags.json === true
-        ? printGate(flags, ctx, pair, repoRoot, gateResult(pair, [{ api: unit.symbol, unit, run: r, ...(build === undefined ? {} : { build }) }]), started)
-        : printEngineResult(ctx, GATE_COMMAND, r, sandbox);
-    sandbox.audit.append("toolkit-cli", "run_done", { command: GATE_COMMAND, unit: r.unit, ...(r.status === "verdict" ? { verdict: r.verdict } : { error: r.message }), exitCode: code });
+        ? printGate(flags, ctx, pair, repoRoot, withNotes, started)
+        : printEngineResult(ctx, GATE_COMMAND, checked.run, sandbox);
+    sandbox.audit.append("toolkit-cli", "run_done", { command: GATE_COMMAND, unit: checked.run.unit, ...(checked.run.status === "verdict" ? { verdict: checked.run.verdict } : { error: checked.run.message }), exitCode: code });
     return code;
   },
 };

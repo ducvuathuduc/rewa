@@ -451,6 +451,15 @@ describe("Refuse_Path (Requirements 10.4, 10.7)", () => {
   });
 });
 
+describe("the side-effect guard runs before the original is called", () => {
+  it("refuses a function that writes a file, before it records anything", async () => {
+    writeFileSync(join(root, "source", "src", "math.fx"), 'import { writeFileSync } from "node:fs"\nexport add = (a, b) => { writeFileSync("x", String(a + b)); return a + b }\n');
+    const r = await runEngine(options({ units: [addUnit("add")] }, "add"));
+    expect(r).toMatchObject({ status: "error", message: expect.stringContaining("it changes files or a database, starts programs or uses the network, and REWA calls no such function") });
+    expect(log.count()).toBe(0);
+  });
+});
+
 describe("a stateful function: the number of differing cases never passes the number of cases", () => {
   it("counts a Case once when it differs in a fresh process and again after other calls", async () => {
     const T = { t: "str" } as const;

@@ -55,6 +55,8 @@ Close other programs first. When they use more than half of the processors, REWA
 
 For `rewa.app.json`, the table shows the time of all cases, the start time, memory and size.
 
+When the configuration has a Rust `build` command, REWA uses an installed toolchain that links. When none links, it ends with exit code `3` and says what helps.
+
 ## Share the result
 
 REWA writes the table for a pull request to `.rewa/last/measure.md`. All numbers are in `.rewa/last/measure.json`.

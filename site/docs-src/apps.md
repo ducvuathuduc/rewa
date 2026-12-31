@@ -53,6 +53,12 @@ For bytes that are no text, write `stdinBase64` in place of `stdin`:
 {"name": "latin-1", "args": [], "stdinBase64": "Y2Fm6SAxCg=="}
 ```
 
+A case can set its own `env`. Those values win over the `env` of the configuration:
+
+```json
+{"name": "wide", "args": [], "env": { "COLUMNS": "40" }}
+```
+
 ## Read the answer
 
 The first run also records the original. This port matches in every recorded case, and still differs:
@@ -90,10 +96,13 @@ rewa app replay --extra 1000
 
 | What changes | Kinds |
 | --- | --- |
-| The value of an option or an argument | `an empty value`, `a blank value`, `a long value`, `special letters in a value`, `a number in another form` |
+| The value of an option or an argument | `an empty value`, `a blank value`, `a long value`, `special letters in a value`, `a number in another form`, `a number at the edge` |
 | An option | `an option without its value`, `an option twice`, `an option in another form`, `an unknown option`, `two options together` |
-| Standard input, or a file that an argument names | `empty input`, `input that ends inside of a character`, `input without a last line end`, `input with other line ends`, `input with a byte order mark`, `input with a zero byte`, `input that is not UTF-8`, `a long line in the input` |
+| Standard input, or a file that an argument names | `empty input`, `input that ends inside of a character`, `input without a last line end`, `input with other line ends`, `input with a byte order mark`, `input with a zero byte`, `input that is not UTF-8`, `a long line in the input`, `a number at the edge in the input`, `special letters in the input` |
 | Files | `a missing file`, `a folder in place of a file`, `special letters in a file name`, `an output file that exists` |
+| Environment variables | `a variable in the environment` |
+
+REWA also puts numbers at the edge, such as `9007199254740993` and `1e999`, and rare letters such as `İßǅ`, in option values and input. It changes variables that the source reads, such as `process.env.COLUMNS`, and variables that a recorded case sets.
 
 Exit code, standard output and files must be the same. Three things belong to a language and not to your program:
 

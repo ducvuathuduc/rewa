@@ -48,6 +48,8 @@ Every differing call: .rewa/last/report.md   Data: .rewa/last/report.json
 
 Exit code `1`. REWA shows one differing call for each function. Read `.rewa/last/report.md` for the others. Use `.rewa/last/report.json` in a script.
 
+REWA counts a case once, also when it differs in a fresh process and again after other calls.
+
 Here the port measured the title in bytes. An accented letter takes two bytes, so a short title looked too long.
 
 ### Does not build
@@ -83,6 +85,7 @@ Exit code `3`. Nothing differs, but REWA could not compare everything. Each miss
 - Arguments that the function changes in place.
 - Text printed to stdout.
 - Answers that depend on earlier calls. REWA then also runs both sides in one process, in order.
+- An object whose keys come out of the input: REWA compares it as a table.
 
 ## Methods of a class
 
@@ -104,6 +107,22 @@ An object of the port shows its properties in two ways: a method with `&self` an
       port does not show cents (add a method cents(&self) or a public field cents with a plain value), leaves the object with {"currency": "EUR", "label": "EUR 0.00"}
 ```
 
+### Forms that a Rust port may have
+
+REWA accepts the forms that Rust programmers usually choose:
+
+- Text: `impl fmt::Display` stands for `toString()` and `__str__`.
+- Files: methods may stand in `impl` blocks of other files and private modules, such as `impl super::Cart`.
+- Generic types: REWA fills the type parameters of `Cache<K, V>` with values of the original.
+- Chaining: a method may return `Self`, `&Self` or `&mut Self`. REWA then compares the object itself.
+- New objects: a method may return a new object of its class. REWA compares what it holds.
+- Owned `self`: a method may take `self` when its type is `Clone`.
+- No `new`: REWA makes the object from its public fields or from its `Default`.
+- Wrappers: `Rc<RefCell<T>>`, `Cell`, `Mutex` and `RwLock` show the value inside.
+- Many parameters: one struct may take several parameters of the original, as fields with the same names. Its `Default` gives what a call leaves out, and a missing field is named.
+
+A field without a plain value does no harm when it is an `Option` or the struct has a `Default`.
+
 The class needs no declared types. REWA uses the first of these that says enough:
 
 1. A `.d.ts` or `.pyi` file beside the original.
@@ -120,6 +139,12 @@ basket.js#Basket.add
 
 After each call REWA also compares what the object shows: its getters and the properties that the constructor sets. In classes without declared types, it leaves out names that begin with `_`, functions, and objects of other classes.
 
+Static and class methods of a Python class are compared as functions with the name `Class.method`. In TypeScript a port may have a static method or a function such as `fontHeight`; in Go a function such as `FontHeight`. Static methods of TypeScript and JavaScript originals are compared as functions named `Class.method`.
+
+A static or class method of a Python class is only compared with the method of the same type in the port. It may also be compared with a function such as `point_parse`. A method of another class never stands in for it. A method of the original is only compared with the type of the same name in the port. A function is no longer matched with a method of some type.
+
+`__str__` of a Python class is compared with the text form of the port, such as `Display` (`to_string`), `toString` or `to_s`. The other operators, such as `__eq__`, `__add__` and `__len__`, are named as not compared.
+
 The port needs every public method that REWA can call, because each one can come before the call that counts.
 
 Some constructors refuse most made-up values. REWA therefore starts from the objects in the tests of the original, such as `new Price("EUR 20.50")`, and changes one argument at a time.
@@ -135,7 +160,15 @@ Some values have no form in another language: a callback, a stream, a compiled p
 ! no call of render gives hook (Callable has no form in another language): REWA cannot write such a value
 ```
 
-A required parameter of this kind keeps the function from being compared. The same holds for a function that gives back a function, such as a decorator or a middleware. Your port needs no public function for it.
+Your port may leave such a parameter out too. A port that lacks any other parameter never passes. A required parameter of this kind keeps the function from being compared. The same holds for a function that gives back a function, such as a decorator or a middleware. Your port needs no public function for it.
+
+## Functions that REWA cannot call
+
+When nothing can call a function of the port, REWA does not report a difference. This happens when a type has no plain value, such as a closure, a `Regex` or a type of another crate. REWA names the type and its place, and the run is incomplete with exit code `3` when nothing else differs:
+
+```text
+! not checked: select   REWA cannot call it in the port: its parameter keep is a function, which has no plain value. Compare a small program that calls it, once in each language: rewa app replay --help
+```
 
 ## Regular expressions as parameters
 
@@ -145,16 +178,33 @@ A port gets another engine for regular expressions, and engines agree on simple 
 
 Whole numbers of Python and Ruby have no limit, those of most other languages do. A port that stops with an error at that point is right. A port that goes on with a wrong number for ordinary input is not.
 
+## Python as the original
+
+REWA runs a Python original with the virtual environment of its project. It looks for `.venv`, `venv` and `env` in the project folder, then uses the active environment in `VIRTUAL_ENV`. Set `TWINPORT_PYTHON` to choose another interpreter. `rewa gate` names the interpreter in the result:
+
+```text
+The original ran with .venv/Scripts/python.exe.
+```
+
+When a library is missing, REWA names it and stops within seconds, with the command that installs it. The hint names the package, such as `PyYAML` for `yaml`, and mentions `pyproject.toml`.
+
+A Python function that takes `**options` gets one parameter for each name that the code reads, with its defaults and allowed values. When the code does not show which names it reads, the function is not checked.
+
+For a Python class, the constructor of a class with several bases comes from the first base that has one. A class that extends `str` under another name is compared as text. A mixin that works only as a base of other classes is named with that reason.
+
 ## Where the inputs come from
 
 - Calls found in the tests of the original.
 - Edge values for each parameter type.
 - Numbers and texts written in the source, and the values one below and one above each number.
 - Days that date code gets wrong, such as `1900-02-29`, when the function reads dates.
+- Texts that a function looks for with `startsWith`, `endsWith`, `indexOf` or `in`, also inside longer texts.
 - Equal values and swapped parts of known texts.
 - Random values from a fixed seed. A second run on the same files uses the same inputs.
 
 A function usually gets 250 to 350 inputs. 200 of them are random by default.
+
+A random salt that never shows in an answer does not stop the comparison. A function whose answer changes between two runs is named as not checked, not reported as different.
 
 An input that a port failed once is kept in `.rewa/failed` and tried again in every later check.
 
@@ -196,6 +246,8 @@ When more than half of the inputs are left out, the result says so:
 
 ! countDown: 472 of 539 inputs are left out, because the original itself took too long for them or ran out of stack or memory. Add calls that it answers quickly to its tests
 ```
+
+When one input is slow or its answer too large, REWA keeps the other inputs and says how many were left out.
 
 ## Useful options
 

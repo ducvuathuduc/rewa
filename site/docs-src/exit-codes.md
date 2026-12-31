@@ -17,6 +17,8 @@ Every check uses the same codes.
 
 `--approve` is missing? The command stops with `3`, because nothing was compared.
 
+A function or method of the port that nothing can call, such as one that takes a closure, also ends incomplete with exit code `3`. The result names the type.
+
 ## In a CI job
 
 Run the check as a normal step. Any code other than `0` stops the job.
@@ -39,7 +41,7 @@ A step for GitHub Actions. This file is an example and was not run for these doc
 
 `--approve` runs the code of the pull request. Do not give this job any secrets.
 
-Pin a version, such as `rewa-agents@0.3.0-beta.2`, so that a new release cannot change the result of an old commit.
+Pin a version, such as `rewa-agents@0.3.0-beta.3`, so that a new release cannot change the result of an old commit.
 
 ## Accept an incomplete result
 

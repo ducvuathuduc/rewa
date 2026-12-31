@@ -125,6 +125,8 @@ REWA sends each request to the original twice. A value that changes between the 
 
 The extra requests come from yours: a missing field, an unknown id, broken JSON or another method. REWA also tries forms that few people send, such as a broken `%` in the path or a doubled slash. Both servers must answer them alike. REWA makes 60 to 300 of them, as many as the original answers in about two seconds. `--extra 1000` sets another number, and `--extra 0` makes none.
 
+It also puts numbers at the edge into path parts, query values and body text, such as `/bytes/9007199254740993` and `?delay=1e21`. Rare letters such as `İßǅ` go into the same places.
+
 The answer shows up to five differences. Find all of them in `.rewa/last/http.json`.
 
 The check is incomplete, with exit code `3`, when every request ended with an error. Then no right answer was compared.
@@ -290,7 +292,7 @@ Write this object under `ignore` in `rewa.http.json`:
 - `headers` also takes `set-cookie` for all cookies and `status text` for the words behind the status.
 - In a `json` path, `*` stands for one key or index and `**` for any number of them.
 - `bodies` holds names of requests. REWA still compares their status and headers.
-- `extra` holds kinds of extra requests, by the words that the result uses: `a number out of range`, `half of an emoji`, `200 nested lists`, `a field with a special name`, `a header outside ASCII`, `a broken content type`, `the same header twice`, `a standard header with an edge value`, `a long list of mixed values`, `an error many times`, `several requests at once`, `a raw request`.
+- `extra` holds kinds of extra requests, by the words that the result uses: `a number out of range`, `a number at the edge`, `half of an emoji`, `200 nested lists`, `a field with a special name`, `a header outside ASCII`, `a broken content type`, `the same header twice`, `a standard header with an edge value`, `a long list of mixed values`, `an error many times`, `several requests at once`, `a raw request`.
 
 REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Server` and `X-Powered-By`. It compares `Content-Length` only for `HEAD`. It names server-sent events and the messages of a WebSocket as not compared.
 

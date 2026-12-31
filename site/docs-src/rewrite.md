@@ -57,6 +57,21 @@ shop in Go: 5 packages in 4 waves. The packages of one wave can be written at th
   rewa rewrite brief labels  # 1 file, 3 lines, no function to call
 ```
 
+## What is left out
+
+REWA plans what users of a package get. Its package files say that: `package.json`, `.npmignore`, `pyproject.toml`, `setup.cfg`, `setup.py` or `MANIFEST.in`.
+
+Code that the manifest leaves out, and that nothing shipped loads, is listed with its reason:
+
+```text
+Not rewritten: demo.js. Users of the package do not get this code: package.json leaves it out, and nothing that is shipped loads it.
+  To rewrite the code that users do not get too: rewa rewrite start --to rust --only .
+```
+
+The plan keeps the source that a build makes the shipped files from, and a command whose source lies beside `src`. It also keeps the scripts that `setup.py`, `setup.cfg` and `pyproject.toml` install.
+
+`--only .` brings the left-out code back and plans everything that is left. Scripts that only the pages of an app load stay with the pages. Add `--pages` to rewrite the pages and their scripts too.
+
 ## Check one part
 
 ```bash
@@ -79,6 +94,8 @@ After the repair:
 ```text
 ✓ round passed: 2 of 2 functions match the original in 954 calls, 10.2 s.
 ```
+
+A function that only the original itself calls may be missing from the port. REWA compares it when it is there, and names the others as internal. A function that users can call must still be in the port. Methods of objects that a public function returns or a public field holds count as public.
 
 A writer that is stuck names the reason, and the others go on:
 
@@ -136,6 +153,12 @@ The same command takes out a function that the new program does not need, becaus
 rewa rewrite note --skip "padLeft" --why "the formatting of the standard library does it"
 ```
 
+A file name takes out every function that the file declares:
+
+```bash
+rewa rewrite note --skip "cart/sum.js" --why "the database adds them up"
+```
+
 When the original is also a library, the final check is incomplete until at least one of its functions was compared. When nobody calls the library any more, take it out with `--skip "the library"`.
 
 REWA finds routes in the source of common web frameworks for JavaScript, TypeScript, Python, Go, Java, Kotlin, Ruby, PHP and C#. It also reads OpenAPI files. A route that the program puts together while it runs is not in the list.
@@ -158,8 +181,13 @@ The finished program:
 
 The full report is `.rewa/rewrite/report.md`. It names what was compared and what was not. For each program and server, the check also says how many extra cases or requests REWA made, and what it saw and did not compare.
 
+- The report counts only calls that ran in the port. A function that no call reached does not count.
+- The report names packages that were compared as part of the finished program.
 - A blocked package takes part too, when it compiles. The report repeats what its last check found.
 - A function can match while the new program never calls it. The final check names such functions, because their match says nothing about the program.
+- When the port builds alone but not with the calls that compare its functions, the check shows the first lines of the compiler.
+
+REWA builds a Rust port with an installed toolchain that links. When none links, the check ends with exit code `3` and says what helps. `rewa app`, `rewa http` and `rewa measure` choose the same toolchain for their builds.
 
 A second check takes over the results of packages that have not changed. In this project it takes 0.9 s instead of 9.4 s. End your work with one check of everything:
 
@@ -177,6 +205,8 @@ rewa rewrite note --known "prices above 9e15" --why "no shop has them"
 
 The headline of the final check then says `PASSED, 1 known difference`, and the report lists it with your reason. A note changes no result: a difference that a check finds still fails.
 
+A note may begin with the name of an option, such as `--trace: no stack of Node`.
+
 ## Go on with a newer version
 
 A newer version of REWA can find functions that an older plan lacks. The check names them with the command that adds them. What is written, checked and noted stays:
@@ -184,6 +214,8 @@ A newer version of REWA can find functions that an older plan lacks. The check n
 ```bash
 rewa rewrite start --to rust --approve
 ```
+
+On an open rewrite this ends with exit code `0`, also when it adds nothing. It says whether the plan lacked functions.
 
 ## Compare a library that REWA cannot call
 
@@ -221,6 +253,8 @@ rewa rewrite start --to go --only server
 ```
 
 Then compare its answers with [`rewa http`](../http/), and open the same pages with [`rewa web`](../web/). The pages must show the same with the new server.
+
+Scripts that only the pages load stay with the pages. To rewrite the pages too, add `--pages` to `rewa rewrite start`.
 
 ## Stop and go on
 

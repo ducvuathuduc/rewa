@@ -32,6 +32,14 @@ src/index.ts#joinTags
   - `"é😀".length` gives 3. In the port, `"é😀".len()` gives 6. Use `s.encode_utf16().count()`.
 ```
 
+For a Rust port with more than four parameters, the plan adds this comment under the declaration:
+
+```text
+// Several of these parameters may also be the fields of one struct, under the same names. A Default gives what a call leaves out.
+```
+
+One struct can then take several parameters of the original, as fields with the same names. Its `Default` gives what a call leaves out, and a missing field is named.
+
 The plan has three parts:
 
 - **Declarations.** Write the port with these names and types, so that the check can call it.
@@ -61,6 +69,8 @@ Put the types into `mustache.d.ts`, beside `mustache.js`. The original stays as 
 ```ts
 export function render(template: string, view: Record<string, string>): string;
 ```
+
+For a Python function that takes `**options`, each name that the code reads is a parameter, with its defaults and allowed values. When the code does not show which names it reads, the plan names the function and the reason.
 
 REWA keeps what it learned until a file of the program changes. For the 42 functions of semver, the first plan took 43 seconds and the second one 3 seconds.
 

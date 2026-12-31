@@ -73,8 +73,9 @@
 <p>REWA names these in the result, and the exit code is <code>3</code>.</p>
 <ul>
 <li>Methods of a class, unless the original is TypeScript, JavaScript or Python and the port is Rust.</li>
-<li>Methods that take or give back an object of a class of the program.</li>
+<li>Methods that take or give back an object of a class of the program. A method that gives back its own object is compared.</li>
 <li>Functions that give back a function, such as a decorator or a middleware.</li>
+<li>Functions of the port that REWA cannot call, such as one that takes a closure or a <code>Regex</code>.</li>
 <li>Functions that gave the same answer to every input. A port that ignores its input would match too.</li>
 <li>Exports that are not functions.</li>
 <li>Commands of the package. Check them with <a href="../apps/"><code>rewa app</code></a>.</li>

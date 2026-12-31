@@ -70,20 +70,20 @@
 <table>
 <thead><tr><th scope="col">Project</th><th scope="col" class="num">Set-ups that match</th><th scope="col">Whole check</th><th scope="col" class="num">Time of the command</th><th scope="col" class="num">Peak memory</th></tr></thead>
 <tbody>
-<tr><td>json-server</td><td class="num">4 of 4</td><td>passed</td><td class="num">11x faster</td><td class="num">4.7x less</td></tr>
-<tr><td>httpbin</td><td class="num">2 of 2</td><td>passed</td><td class="num">26x faster</td><td class="num">6.7x less</td></tr>
-<tr><td>semver</td><td class="num">1 of 1</td><td>differs</td><td class="num">4.4x faster</td><td class="num">12x less</td></tr>
-<tr><td>mustache.js</td><td class="num">1 of 1</td><td>differs</td><td class="num">3.0x faster</td><td class="num">4.3x less</td></tr>
-<tr><td>tabulate</td><td class="num">2 of 2</td><td>differs</td><td class="num">4.0x faster</td><td class="num">4.9x less</td></tr>
-<tr><td>markdown2</td><td class="num">3 of 3</td><td>differs</td><td class="num">6.0x faster</td><td class="num">5.4x less</td></tr>
-<tr><td>sqlparse</td><td class="num">2 of 2</td><td>differs</td><td class="num">3.8x faster</td><td class="num">1.7x less</td></tr>
-<tr><td>js-yaml</td><td class="num">2 of 3</td><td>differs</td><td class="num">3.4x faster</td><td class="num">no clear difference</td></tr>
-<tr><td>pyfiglet</td><td class="num">6 of 7</td><td>differs</td><td class="num">5.8x faster</td><td class="num">4.0x less</td></tr>
-<tr><td>http-server</td><td class="num">16 of 20</td><td>differs</td><td class="num">6.5x faster</td><td class="num">6.0x less</td></tr>
+<tr><td>json-server</td><td class="num">4 of 4</td><td>passed</td><td class="num">11x faster</td><td class="num">no clear difference</td></tr>
+<tr><td>http-server</td><td class="num">20 of 20</td><td>differs</td><td class="num">6.2x faster</td><td class="num">13x less</td></tr>
+<tr><td>semver</td><td class="num">1 of 1</td><td>passed</td><td class="num">4.3x faster</td><td class="num">13x less</td></tr>
+<tr><td>mustache.js</td><td class="num">1 of 1</td><td>passed</td><td class="num">3.1x faster</td><td class="num">4.3x less</td></tr>
+<tr><td>js-yaml</td><td class="num">3 of 3</td><td>incomplete</td><td class="num">3.2x faster</td><td class="num">4.1x less</td></tr>
+<tr><td>tabulate</td><td class="num">2 of 2</td><td>incomplete</td><td class="num">4.2x faster</td><td class="num">4.9x less</td></tr>
+<tr><td>markdown2</td><td class="num">3 of 3</td><td>differs</td><td class="num">6.0x faster</td><td class="num">3.5x less</td></tr>
+<tr><td>pyfiglet</td><td class="num">7 of 7</td><td>passed</td><td class="num">5.9x faster</td><td class="num">4.0x less</td></tr>
+<tr><td>httpbin</td><td class="num">2 of 2</td><td>passed</td><td class="num">24x faster</td><td class="num">12x less</td></tr>
+<tr><td>sqlparse</td><td class="num">2 of 2</td><td>differs</td><td class="num">4.0x faster</td><td class="num">2.2x less</td></tr>
 </tbody>
 </table>
 </div>
-<p>A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. It passes for 2<!--@rewa.projects.whole-checks-passed--> of the 10<!--@rewa.projects.count--> projects. It differs where the port has another result, or a shape that REWA cannot call yet.</p>
+<p>A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. 45<!--@rewa.projects.setups-that-match--> of the 45<!--@rewa.projects.setups--> set-ups match in every compared case, and 5<!--@rewa.projects.whole-checks-passed--> of the 10<!--@rewa.projects.count--> whole checks pass. Two more are incomplete: nothing differs, but a part could not be compared. Three fail: where the port has another result, where a part could not be compared, or where the calls that compare the functions of a library do not build.</p>
 <p>After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and the check now tries many of them by itself.</p>
 <p>Limits: everything ran on one Windows laptop, and the same kind of agent wrote and searched.</p>
 <p>Folder: <code>bench/rewritten-projects</code>, with the desktop app that was rewritten too.</p>
@@ -166,7 +166,7 @@
 <p><a href="../limits/">What the check does not cover</a></p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
-<a href="../upgrade/"><span class="pager-label">Previous</span><span class="pager-title">Upgrade</span><span class="pager-desc">Move from version 0.2 or 0.3.0-beta.1 to the newest one. Run setup again and check your ports.</span></a>
+<a href="../upgrade/"><span class="pager-label">Previous</span><span class="pager-title">Upgrade</span><span class="pager-desc">Move from version 0.2, 0.3.0-beta.1 or 0.3.0-beta.2 to the newest one. Run setup again and check your ports.</span></a>
 <a class="pager-next" href="../limits/"><span class="pager-label">Next</span><span class="pager-title">Limits</span><span class="pager-desc">What a pass means, what is never compared and what to know before you let REWA run code.</span></a>
     </nav>
   </main>

@@ -13,18 +13,18 @@ A coding agent rewrote ten open-source programs in JavaScript and Python with RE
 
 | Project | Set-ups that match | Whole check | Time of the command | Peak memory |
 | --- | ---: | --- | ---: | ---: |
-| json-server | 4 of 4 | passed | 11x faster | 4.7x less |
-| httpbin | 2 of 2 | passed | 26x faster | 6.7x less |
-| semver | 1 of 1 | differs | 4.4x faster | 12x less |
-| mustache.js | 1 of 1 | differs | 3.0x faster | 4.3x less |
-| tabulate | 2 of 2 | differs | 4.0x faster | 4.9x less |
-| markdown2 | 3 of 3 | differs | 6.0x faster | 5.4x less |
-| sqlparse | 2 of 2 | differs | 3.8x faster | 1.7x less |
-| js-yaml | 2 of 3 | differs | 3.4x faster | no clear difference |
-| pyfiglet | 6 of 7 | differs | 5.8x faster | 4.0x less |
-| http-server | 16 of 20 | differs | 6.5x faster | 6.0x less |
+| json-server | 4 of 4 | passed | 11x faster | no clear difference |
+| http-server | 20 of 20 | differs | 6.2x faster | 13x less |
+| semver | 1 of 1 | passed | 4.3x faster | 13x less |
+| mustache.js | 1 of 1 | passed | 3.1x faster | 4.3x less |
+| js-yaml | 3 of 3 | incomplete | 3.2x faster | 4.1x less |
+| tabulate | 2 of 2 | incomplete | 4.2x faster | 4.9x less |
+| markdown2 | 3 of 3 | differs | 6.0x faster | 3.5x less |
+| pyfiglet | 7 of 7 | passed | 5.9x faster | 4.0x less |
+| httpbin | 2 of 2 | passed | 24x faster | 12x less |
+| sqlparse | 2 of 2 | differs | 4.0x faster | 2.2x less |
 
-A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. It passes for 2<!--@rewa.projects.whole-checks-passed--> of the 10<!--@rewa.projects.count--> projects. It differs where the port has another result, or a shape that REWA cannot call yet.
+A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. 45<!--@rewa.projects.setups-that-match--> of the 45<!--@rewa.projects.setups--> set-ups match in every compared case, and 5<!--@rewa.projects.whole-checks-passed--> of the 10<!--@rewa.projects.count--> whole checks pass. Two more are incomplete: nothing differs, but a part could not be compared. Three fail: where the port has another result, where a part could not be compared, or where the calls that compare the functions of a library do not build.
 
 After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and the check now tries many of them by itself.
 

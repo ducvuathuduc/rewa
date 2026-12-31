@@ -72,6 +72,7 @@
 </table>
 </div>
 <p><code>--approve</code> is missing? The command stops with <code>3</code>, because nothing was compared.</p>
+<p>A function or method of the port that nothing can call, such as one that takes a closure, also ends incomplete with exit code <code>3</code>. The result names the type.</p>
 <h2 id="in-a-ci-job">In a CI job</h2>
 <p>Run the check as a normal step. Any code other than <code>0</code> stops the job.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npx -y rewa-agents gate --repo . --port-dir go-port --approve</code></pre></div>
@@ -84,7 +85,7 @@
     go-version: stable
 - run: npx -y rewa-agents gate --repo . --port-dir go-port --approve</code></pre></div>
 <p><code>--approve</code> runs the code of the pull request. Do not give this job any secrets.</p>
-<p>Pin a version, such as <code>rewa-agents@0.3.0-beta.2</code>, so that a new release cannot change the result of an old commit.</p>
+<p>Pin a version, such as <code>rewa-agents@0.3.0-beta.3</code>, so that a new release cannot change the result of an old commit.</p>
 <h2 id="accept-an-incomplete-result">Accept an incomplete result</h2>
 <p>Some packages have parts that REWA cannot call. Accept code <code>3</code> only when you test those parts another way.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]</code></pre></div>
@@ -96,7 +97,7 @@
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../language-pairs/"><span class="pager-label">Previous</span><span class="pager-title">Languages and pairs</span><span class="pager-desc">Twelve languages to port from, eleven to port to, and what each one needs on your computer.</span></a>
-<a class="pager-next" href="../upgrade/"><span class="pager-label">Next</span><span class="pager-title">Upgrade</span><span class="pager-desc">Move from version 0.2 or 0.3.0-beta.1 to the newest one. Run setup again and check your ports.</span></a>
+<a class="pager-next" href="../upgrade/"><span class="pager-label">Next</span><span class="pager-title">Upgrade</span><span class="pager-desc">Move from version 0.2, 0.3.0-beta.1 or 0.3.0-beta.2 to the newest one. Run setup again and check your ports.</span></a>
     </nav>
   </main>
 

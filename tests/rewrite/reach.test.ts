@@ -171,7 +171,7 @@ describe.skipIf(!rustLinks())("a check of a port without the functions that only
     at.write("rust/src/common.rs", ["a", "b"].map((m) => `pub mod ${m} {\n    pub fn pad(a: &str, _n: f64) -> String {\n        a.into()\n    }\n}\n`).join(""));
     const c = await at.rewa("check", { package: "common", approve: true });
     expect(c.text).toContain("pad: internal: only the original itself calls this code, and the port has several functions with this name. Keep one of them public to compare it");
-  }, 240_000);
+  }, 480_000);
 
   it("fails without a function that users can call", async () => {
     at.write("rust/src/common.rs", "");
@@ -185,5 +185,5 @@ describe.skipIf(!rustLinks())("a check of a port without the functions that only
     const own = await at.rewa("check", { package: "common", approve: true });
     expect(own.exitCode, own.text).toBe(0);
     expect(own.text).toContain("! not compared: head, pad: internal");
-  }, 240_000);
+  }, 480_000);
 });

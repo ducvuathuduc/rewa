@@ -51,6 +51,7 @@
 <li class="toc-h2"><a href="#what-happens">What happens</a></li>
 <li class="toc-h2"><a href="#start-with-your-agent">Start with your agent</a></li>
 <li class="toc-h2"><a href="#start-by-hand">Start by hand</a></li>
+<li class="toc-h2"><a href="#what-is-left-out">What is left out</a></li>
 <li class="toc-h2"><a href="#check-one-part">Check one part</a></li>
 <li class="toc-h2"><a href="#classes">Classes</a></li>
 <li class="toc-h2"><a href="#record-everything-the-original-offers">Record everything the original offers</a></li>
@@ -96,23 +97,31 @@
 <div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5">0 of 5 packages done. 2 can be written now:
   rewa rewrite brief round   # 1 file, 8 lines, 2 functions
   rewa rewrite brief labels  # 1 file, 3 lines, no function to call</code></pre></div>
+<h2 id="what-is-left-out">What is left out</h2>
+<p>REWA plans what users of a package get. Its package files say that: <code>package.json</code>, <code>.npmignore</code>, <code>pyproject.toml</code>, <code>setup.cfg</code>, <code>setup.py</code> or <code>MANIFEST.in</code>.</p>
+<p>Code that the manifest leaves out, and that nothing shipped loads, is listed with its reason:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6">Not rewritten: demo.js. Users of the package do not get this code: package.json leaves it out, and nothing that is shipped loads it.
+  To rewrite the code that users do not get too: rewa rewrite start --to rust --only .</code></pre></div>
+<p>The plan keeps the source that a build makes the shipped files from, and a command whose source lies beside <code>src</code>. It also keeps the scripts that <code>setup.py</code>, <code>setup.cfg</code> and <code>pyproject.toml</code> install.</p>
+<p><code>--only .</code> brings the left-out code back and plans everything that is left. Scripts that only the pages of an app load stay with the pages. Add <code>--pages</code> to rewrite the pages and their scripts too.</p>
 <h2 id="check-one-part">Check one part</h2>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6" class="language-bash">rewa rewrite check round --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7" class="language-bash">rewa rewrite check round --approve</code></pre></div>
 <p><code>--approve</code> allows REWA to run the code of both versions. This part rounds the wrong way:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7">✗ 2 of 2 functions differ   typescript -&gt; go   956 cases   11.2 s
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">✗ 2 of 2 functions differ   typescript -&gt; go   956 cases   11.2 s
 
 ✗ cents   60 of 326 cases differ
     cents(2.675)   original returns 2.68, port returns 2.67
 ✗ money   90 of 630 cases differ
     money(-64.4, &quot;&quot;)   original returns &quot;-64.40&quot;, port returns &quot;-64.41&quot;</code></pre></div>
 <p>After the repair:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">✓ round passed: 2 of 2 functions match the original in 954 calls, 10.2 s.</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9">✓ round passed: 2 of 2 functions match the original in 954 calls, 10.2 s.</code></pre></div>
+<p>A function that only the original itself calls may be missing from the port. REWA compares it when it is there, and names the others as internal. A function that users can call must still be in the port. Methods of objects that a public function returns or a public field holds count as public.</p>
 <p>A writer that is stuck names the reason, and the others go on:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-9" hidden>Copy</button></div><pre><code id="docs-code-9" class="language-bash">rewa rewrite block round --why &quot;needs the exchange rates of the bank&quot;</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10" class="language-bash">rewa rewrite block round --why &quot;needs the exchange rates of the bank&quot;</code></pre></div>
 <h2 id="classes">Classes</h2>
 <p>For a TypeScript, JavaScript or Python project that goes to Rust, REWA compares the methods of classes too. It makes an object, calls other methods first, and compares the answer and what the object shows after it.</p>
 <p>The brief shows each class once:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-10" hidden>Copy</button></div><pre><code id="docs-code-10">REWA calls 4 methods and compares each with the original.
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11">REWA calls 4 methods and compares each with the original.
   rust/src/lru.rs
     impl LruCache {
       pub fn new(max: f64) -&gt; Result&lt;LruCache, (&amp;'static str, String)&gt;
@@ -125,21 +134,23 @@
 <p>REWA leaves out a class when any of its code changes files, starts programs or uses the network. The brief and the check name each one with the reason.</p>
 <h2 id="record-everything-the-original-offers">Record everything the original offers</h2>
 <p>The final check compares what you recorded. REWA reads which routes, commands and options the original has, and names the ones without a record.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-11" hidden>Copy</button></div><pre><code id="docs-code-11" class="language-bash">rewa rewrite status</code></pre></div>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-12" hidden>Copy</button></div><pre><code id="docs-code-12">The finished program:
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-12" hidden>Copy</button></div><pre><code id="docs-code-12" class="language-bash">rewa rewrite status</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-13" hidden>Copy</button></div><pre><code id="docs-code-13">The finished program:
   routes (service): rewa.http.json, compared by rewa rewrite check --all --approve
     1 of 3 routes recorded
     Not recorded: GET /tax, POST /orders</code></pre></div>
 <p>Add a request for each route, and a case for each command and option. While one is missing, the final check ends with exit code <code>3</code> and names it with its file and line. A request that the original answers with 404 does not count.</p>
 <p>Take out what nobody needs any more. The report keeps your reason:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-13" hidden>Copy</button></div><pre><code id="docs-code-13" class="language-bash">rewa rewrite note --skip &quot;POST /orders&quot; --why &quot;the shop takes no orders any more&quot;</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-14" hidden>Copy</button></div><pre><code id="docs-code-14" class="language-bash">rewa rewrite note --skip &quot;POST /orders&quot; --why &quot;the shop takes no orders any more&quot;</code></pre></div>
 <p>The same command takes out a function that the new program does not need, because a library of the new language does its work:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-14" hidden>Copy</button></div><pre><code id="docs-code-14" class="language-bash">rewa rewrite note --skip &quot;padLeft&quot; --why &quot;the formatting of the standard library does it&quot;</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-15" hidden>Copy</button></div><pre><code id="docs-code-15" class="language-bash">rewa rewrite note --skip &quot;padLeft&quot; --why &quot;the formatting of the standard library does it&quot;</code></pre></div>
+<p>A file name takes out every function that the file declares:</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-16" hidden>Copy</button></div><pre><code id="docs-code-16" class="language-bash">rewa rewrite note --skip &quot;cart/sum.js&quot; --why &quot;the database adds them up&quot;</code></pre></div>
 <p>When the original is also a library, the final check is incomplete until at least one of its functions was compared. When nobody calls the library any more, take it out with <code>--skip &quot;the library&quot;</code>.</p>
 <p>REWA finds routes in the source of common web frameworks for JavaScript, TypeScript, Python, Go, Java, Kotlin, Ruby, PHP and C#. It also reads OpenAPI files. A route that the program puts together while it runs is not in the list.</p>
 <h2 id="check-the-finished-project">Check the finished project</h2>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-15" hidden>Copy</button></div><pre><code id="docs-code-15" class="language-bash">rewa rewrite check --all --approve</code></pre></div>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-16" hidden>Copy</button></div><pre><code id="docs-code-16">✓ PASSED   shop in Go does what the original does in every compared case
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-17" hidden>Copy</button></div><pre><code id="docs-code-17" class="language-bash">rewa rewrite check --all --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-18" hidden>Copy</button></div><pre><code id="docs-code-18">✓ PASSED   shop in Go does what the original does in every compared case
 
 5 of 5 packages done, 8 functions compared in 4,560 calls, 18.2 s.
 Only compiled, nothing in them was called: labels, main
@@ -148,37 +159,44 @@ The finished program:
   shop (command): passed</code></pre></div>
 <p>The full report is <code>.rewa/rewrite/report.md</code>. It names what was compared and what was not. For each program and server, the check also says how many extra cases or requests REWA made, and what it saw and did not compare.</p>
 <ul>
+<li>The report counts only calls that ran in the port. A function that no call reached does not count.</li>
+<li>The report names packages that were compared as part of the finished program.</li>
 <li>A blocked package takes part too, when it compiles. The report repeats what its last check found.</li>
 <li>A function can match while the new program never calls it. The final check names such functions, because their match says nothing about the program.</li>
+<li>When the port builds alone but not with the calls that compare its functions, the check shows the first lines of the compiler.</li>
 </ul>
+<p>REWA builds a Rust port with an installed toolchain that links. When none links, the check ends with exit code <code>3</code> and says what helps. <code>rewa app</code>, <code>rewa http</code> and <code>rewa measure</code> choose the same toolchain for their builds.</p>
 <p>A second check takes over the results of packages that have not changed. In this project it takes 0.9 s instead of 9.4 s. End your work with one check of everything:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-17" hidden>Copy</button></div><pre><code id="docs-code-17" class="language-bash">rewa rewrite check --all --fresh --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-19" hidden>Copy</button></div><pre><code id="docs-code-19" class="language-bash">rewa rewrite check --all --fresh --approve</code></pre></div>
 <h2 id="keep-a-known-difference">Keep a known difference</h2>
 <p>Some differences are kept on purpose, for example when you left a case out of the record. Note them, so that nobody has to find them again:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-18" hidden>Copy</button></div><pre><code id="docs-code-18" class="language-bash">rewa rewrite note --known &quot;prices above 9e15&quot; --why &quot;no shop has them&quot;</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-20" hidden>Copy</button></div><pre><code id="docs-code-20" class="language-bash">rewa rewrite note --known &quot;prices above 9e15&quot; --why &quot;no shop has them&quot;</code></pre></div>
 <p>The headline of the final check then says <code>PASSED, 1 known difference</code>, and the report lists it with your reason. A note changes no result: a difference that a check finds still fails.</p>
+<p>A note may begin with the name of an option, such as <code>--trace: no stack of Node</code>.</p>
 <h2 id="go-on-with-a-newer-version">Go on with a newer version</h2>
 <p>A newer version of REWA can find functions that an older plan lacks. The check names them with the command that adds them. What is written, checked and noted stays:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-19" hidden>Copy</button></div><pre><code id="docs-code-19" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-21" hidden>Copy</button></div><pre><code id="docs-code-21" class="language-bash">rewa rewrite start --to rust --approve</code></pre></div>
+<p>On an open rewrite this ends with exit code <code>0</code>, also when it adds nothing. It says whether the plan lacked functions.</p>
 <h2 id="compare-a-library-that-rewa-cannot-call">Compare a library that REWA cannot call</h2>
 <p>Some functions take a callback or another value that REWA cannot make. When nothing else is compared, the final check says so:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-20" hidden>Copy</button></div><pre><code id="docs-code-20">! INCOMPLETE   walk in Go compiles, but nothing of it was compared</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-22" hidden>Copy</button></div><pre><code id="docs-code-22">! INCOMPLETE   walk in Go compiles, but nothing of it was compared</code></pre></div>
 <p>Write a small program that calls the library and prints what it gets, once in each language. Then compare both programs with <a href="../apps/"><code>rewa app</code></a>. The check prints an example of the configuration.</p>
 <h2 id="pass-on-what-a-writer-learned">Pass on what a writer learned</h2>
 <p>The declarations of a package do not show everything. One sentence reaches the writers of all packages that use it:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-21" hidden>Copy</button></div><pre><code id="docs-code-21" class="language-bash">rewa rewrite note --for round &quot;Cents rounds halves up, also for negative amounts&quot;</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-23" hidden>Copy</button></div><pre><code id="docs-code-23" class="language-bash">rewa rewrite note --for round &quot;Cents rounds halves up, also for negative amounts&quot;</code></pre></div>
 <p><code>rewa rewrite note &quot;&lt;decision&gt;&quot;</code> tells every later writer what you decided for the whole project.</p>
 <p>When several packages have the same mistake, <code>rewa rewrite next</code> starts with one rule for all of them:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-22" hidden>Copy</button></div><pre><code id="docs-code-22">The same mistake in 3 packages (cart, tax, fees): a number is rounded another way.
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-24" hidden>Copy</button></div><pre><code id="docs-code-24">The same mistake in 3 packages (cart, tax, fees): a number is rounded another way.
   `Math.round(-2.5)` gives -2. In the port, `math.Round(-2.5)` gives -3. Use `math.Floor(x)`, plus 1 when the rest is at least 0.5, then `math.Copysign(r, x)`.</code></pre></div>
 <h2 id="backend-and-frontend">Backend and frontend</h2>
 <p>You can rewrite the server and keep the pages. Name the folder of the server:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-23" hidden>Copy</button></div><pre><code id="docs-code-23" class="language-bash">rewa rewrite start --to go --only server</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-25" hidden>Copy</button></div><pre><code id="docs-code-25" class="language-bash">rewa rewrite start --to go --only server</code></pre></div>
 <p>Then compare its answers with <a href="../http/"><code>rewa http</code></a>, and open the same pages with <a href="../web/"><code>rewa web</code></a>. The pages must show the same with the new server.</p>
+<p>Scripts that only the pages load stay with the pages. To rewrite the pages too, add <code>--pages</code> to <code>rewa rewrite start</code>.</p>
 <h2 id="stop-and-go-on">Stop and go on</h2>
 <p>Close the computer when you like. <code>rewa rewrite status</code> shows the progress, and <code>rewa rewrite next</code> goes on. Progress is stored in <code>.rewa/rewrite/</code> inside the project.</p>
 <p>A part whose writer is gone is free again after two hours. To hand it over at once, run its brief again:</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-24" hidden>Copy</button></div><pre><code id="docs-code-24" class="language-bash">rewa rewrite brief round --again</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-26" hidden>Copy</button></div><pre><code id="docs-code-26" class="language-bash">rewa rewrite brief round --again</code></pre></div>
 <p><a href="../systems/">Large and mixed systems</a> shows how to rewrite one folder or one service at a time.</p>
 <h2 id="what-a-pass-means">What a pass means</h2>
 <p>REWA found no difference in anything it tried. It cannot try everything, so read the list of parts that were only compiled. <a href="../limits/">Limits</a> explains the rest.</p>
@@ -204,6 +222,7 @@ The finished program:
                 <li class="toc-h2"><a href="#what-happens">What happens</a></li>
                 <li class="toc-h2"><a href="#start-with-your-agent">Start with your agent</a></li>
                 <li class="toc-h2"><a href="#start-by-hand">Start by hand</a></li>
+                <li class="toc-h2"><a href="#what-is-left-out">What is left out</a></li>
                 <li class="toc-h2"><a href="#check-one-part">Check one part</a></li>
                 <li class="toc-h2"><a href="#classes">Classes</a></li>
                 <li class="toc-h2"><a href="#record-everything-the-original-offers">Record everything the original offers</a></li>
@@ -278,6 +297,7 @@ The finished program:
                 <li class="toc-h2"><a href="#what-happens">What happens</a></li>
                 <li class="toc-h2"><a href="#start-with-your-agent">Start with your agent</a></li>
                 <li class="toc-h2"><a href="#start-by-hand">Start by hand</a></li>
+                <li class="toc-h2"><a href="#what-is-left-out">What is left out</a></li>
                 <li class="toc-h2"><a href="#check-one-part">Check one part</a></li>
                 <li class="toc-h2"><a href="#classes">Classes</a></li>
                 <li class="toc-h2"><a href="#record-everything-the-original-offers">Record everything the original offers</a></li>

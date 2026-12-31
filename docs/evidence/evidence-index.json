@@ -3492,28 +3492,28 @@
     },
     {
       "id": "rewa.projects.setups-that-match",
-      "number": "39",
+      "number": "45",
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "rewrittenProjects.setupsThatMatch"
     },
     {
       "id": "rewa.projects.whole-checks-passed",
-      "number": "2",
+      "number": "5",
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "rewrittenProjects.wholeChecksPassed"
     },
     {
       "id": "rewa.projects.faster-from",
-      "number": "3",
+      "number": "3.1",
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "rewrittenProjects.fasterFrom"
     },
     {
       "id": "rewa.projects.faster-to",
-      "number": "26",
+      "number": "24",
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "rewrittenProjects.fasterTo"

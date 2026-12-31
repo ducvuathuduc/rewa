@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0-beta.3 (unreleased)
+## 0.3.0-beta.3
 
 ### Added
 
@@ -49,6 +49,7 @@
 - The option of another script beside a command no longer counts as an option of the command, and a Python package is asked for once as a program.
 - `rewa rewrite start` did not end on a Python file with Windows line ends and a long `try`.
 - REWA asks for options that a Python module adds to a parser made in another module.
+- A class exported under two names in CommonJS, such as `exports.A = exports.B = C`, was compared as a function under one name and as a class under the other.
 
 ## 0.3.0-beta.2
 

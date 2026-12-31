@@ -33,14 +33,14 @@
     }
   },
   "rewrittenProjects": {
-    "from": "bench/rewritten-projects/results/2026-12-28.json",
+    "from": "bench/rewritten-projects/results/2026-12-31.json",
     "projects": 10,
     "setups": 45,
-    "setupsThatMatch": 39,
-    "wholeChecksPassed": 2,
+    "setupsThatMatch": 45,
+    "wholeChecksPassed": 5,
     "commandsTimed": 10,
-    "fasterFrom": "3",
-    "fasterTo": "26",
+    "fasterFrom": "3.1",
+    "fasterTo": "24",
     "smallerFrom": "4",
     "smallerTo": "55"
   }

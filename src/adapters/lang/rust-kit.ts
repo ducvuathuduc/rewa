@@ -490,15 +490,26 @@ function union(of: readonly CanonicalType[]): CanonicalType {
 class Names {
   constructor(readonly program: Program) {}
 
-  private pick<T extends { module: Module; name: string }>(all: readonly T[], name: string, from: Module): T | undefined {
-    const hits = all.filter((d) => d.name === name);
+  /** Whether `t` names `d`: by its name alone, or by a path that ends with the module of `d` (with the crate name in front, if any). `std::error::Error` names no alias `Error` of the program. */
+  private names(d: { module: Module; name: string }, t: Type & { k: "path" }, from: Module): boolean {
+    if (d.name !== t.name) return false;
+    if (!t.path.includes("::")) return true;
+    const at = this.place(t.path, from);
+    if (at !== undefined) return at === d.module.path.join("::");
+    const parts = t.path.split("::").slice(0, -1).map(bare);
+    const mod = d.module.path;
+    return parts.length === mod.length ? mod.every((p, i) => p === parts[i]) : parts.length === mod.length + 1 ? mod.every((p, i) => p === parts[i + 1]) : false;
+  }
+
+  private pick<T extends { module: Module; name: string }>(all: readonly T[], t: Type & { k: "path" }, from: Module): T | undefined {
+    const hits = all.filter((d) => this.names(d, t, from));
     return hits.find((d) => d.module.path.join("::") === from.path.join("::")) ?? (hits.length === 1 ? hits[0] : undefined);
   }
 
   data(t: Type, from: Module): Data | undefined {
     if (t.k !== "path") return undefined;
     const at = this.place(t.path, from);
-    return (at === undefined ? undefined : this.program.data.find((d) => d.name === t.name && d.module.path.join("::") === at)) ?? this.pick(this.program.data, t.name, from);
+    return (at === undefined ? undefined : this.program.data.find((d) => d.name === t.name && d.module.path.join("::") === at)) ?? this.pick(this.program.data, t, from);
   }
 
   /** The module that `crate::a::X`, `self::X` or `super::X` names. */
@@ -512,7 +523,7 @@ class Names {
 
   /** The type behind `type` aliases. One is used once: `type Result<T> = std::result::Result<T, Error>` has the name of what it stands for. */
   real(t: Type, from: Module, used: readonly object[] = []): Type {
-    const a = t.k === "path" && this.pick(this.program.data, t.name, from) === undefined ? this.pick(this.program.aliases, t.name, from) : undefined;
+    const a = t.k === "path" && this.pick(this.program.data, t, from) === undefined ? this.pick(this.program.aliases, t, from) : undefined;
     if (a === undefined || t.k !== "path" || used.includes(a)) return t;
     const env = new Map(a.generics.types.map((g, i) => [g.name, t.args[i] ?? STRING]));
     return this.real(replaced(a.type, env), from, [...used, a]);

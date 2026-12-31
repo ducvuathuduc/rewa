@@ -69,7 +69,7 @@ def clean(text, options=None):
 
   it("are those that the function reads, with the kind of what stands in for a missing one", async () => {
     expect(await options(python, root, "forms.py", "norm")).toBe("{ width?: int }");
-    expect(await options(python, root, "forms.py", "asked")).toBe("{ upper?: float, lower?: float }");
+    expect(await options(python, root, "forms.py", "asked")).toBe("{ upper?: int, lower?: int }");
     expect(await options(python, root, "forms.py", "filled")).toBe("{ allowed?: bool }");
     expect(await options(python, root, "forms.py", "clean")).toBe("null|undefined|{ case?: str, strip?: bool }");
     expect(await options(python, root, "other/check.py", "validate")).toBe("{ reindent?: bool }");
@@ -88,10 +88,10 @@ exports.inHeader = function (text, { width = 3, fill = '.' } = {}) { return text
   });
 
   it("are those that the function reads, with the kind of what stands in for a missing one", async () => {
-    expect(await options(node, root, "forms.js", "dot")).toBe("null|{ width?: float|null, fill?: null|str }");
-    expect(await options(node, root, "forms.js", "quoted")).toBe("{ width: float, fill?: null|str }");
-    expect(await options(node, root, "forms.js", "asked")).toBe("{ upper?: float, bang?: float, dots?: float }");
-    expect(await options(node, root, "forms.js", "taken")).toBe("null|{ width?: float, fill?: str }");
+    expect(await options(node, root, "forms.js", "dot")).toBe("null|{ width?: int|null, fill?: null|str }");
+    expect(await options(node, root, "forms.js", "quoted")).toBe("{ width: int, fill?: null|str }");
+    expect(await options(node, root, "forms.js", "asked")).toBe("{ upper?: int, bang?: int, dots?: int }");
+    expect(await options(node, root, "forms.js", "taken")).toBe("null|{ width?: int, fill?: str }");
     expect(await options(node, root, "forms.js", "inHeader")).toBe("undefined|{ width?: float, fill?: str }");
   });
 });

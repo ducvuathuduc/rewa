@@ -183,7 +183,10 @@ export const rustStyle: PortStyle = {
         return [...(first === undefined ? [] : [first]), ...params.map((p, i) => `${rustName(names[i]!)}: ${types.borrowed(p.type, p.name, sig.calls === undefined && (sig.returns.t === "null" || sig.returns.t === "undefined"))}`)].join(", ");
       };
       const result = failing(types.type(sig.returns, `${name}_result`), throws);
-      const fn = (params: string): string => `pub fn ${rustName(name)}(${params})${result === "()" ? "" : ` -> ${result}`}`;
+      // A method that gives a new object of its class back has no type of its own in the signature; it gives Self.
+      const givesSelf = sig.calls !== undefined && sig.returns.t === "null" && (sig.returns as { self?: true }).self === true;
+      const returned = givesSelf ? failing("Self", throws) : result;
+      const fn = (params: string): string => `pub fn ${rustName(name)}(${params})${returned === "()" ? "" : ` -> ${returned}`}`;
       if (sig.calls === undefined) {
         const own = fn(list(sig.params));
         const ofClass = nameWithoutClasses(sig) !== name;

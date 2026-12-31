@@ -572,8 +572,10 @@ function formOf(checker: ts.TypeChecker, type: ts.Type, where: string, depth: nu
       case "Date":
         return { t: "datetime" };
       case "Uint8Array":
-      case "Buffer":
         return { t: "bytes" };
+      // Node's Buffer is a Uint8Array that decodes text in toString; a plain Uint8Array stays one.
+      case "Buffer":
+        return { t: "bytes", buffer: true } as CanonicalType;
       case "Set":
       case "ReadonlySet":
         return { t: "set", of: canonicalTypeOf(checker, args()[0], where, depth + 1, path) };
@@ -1043,8 +1045,9 @@ function methodSignature(checker: ts.TypeChecker, sf: ts.SourceFile, unit: UnitR
   };
   const returnsOf = (d: ts.SignatureDeclaration, where: string): CanonicalType => {
     const type = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(d)!);
-    // A method that gives the object back for the next call gives nothing new.
-    if ((type as { isThisType?: boolean }).isThisType === true || type.symbol?.valueDeclaration === cls) return { t: "null" };
+    // A method that gives the object back for the next call gives nothing new; one that gives a new object of its class does.
+    if ((type as { isThisType?: boolean }).isThisType === true) return { t: "null" };
+    if (type.symbol?.valueDeclaration === cls) return { t: "null", self: true } as CanonicalType;
     return canonicalTypeOf(checker, checker.getAwaitedType(type) ?? type, `${where} return`);
   };
   const methods = members.filter((m): m is ts.MethodDeclaration => ts.isMethodDeclaration(m) && (declared || m.body !== undefined));
@@ -2469,43 +2472,49 @@ function accessExpression(access: UnitAccess): string {
  * `Symbol.for("twinport.caseArgs")`): in JavaScript an int only comes from a
  * bigint. Omitted parameters are not passed.
  */
-function shimSource(spec: string, access: UnitAccess, params: CanonicalType[], gaps: readonly number[]): string {
+function shimSource(spec: string, access: UnitAccess, params: CanonicalType[], gaps: readonly number[], numbers: readonly boolean[] = []): string {
   return `import * as m from ${JSON.stringify(spec)};
 ${FILL}
 const PLAN = ${JSON.stringify(params)};
+const NUM = ${JSON.stringify(numbers)};
 const RAW = Symbol.for("twinport.caseArgs");
 function tags(t) { return t.t === "union" ? t.of.flatMap(tags) : [t.t]; }
 function member(t, tag) {
   if (t.t === "union") { for (const x of t.of) { const h = member(x, tag); if (h) return h; } return undefined; }
   return t.t === tag ? t : undefined;
 }
-function conv(v, t) {
+function conv(v, t, loose) {
   const ts = tags(t);
   const int = ts.includes("int"), flt = ts.includes("float");
-  if (typeof v === "number" && int && !flt && Number.isInteger(v)) return BigInt(v);
+  if (typeof v === "number" && int && !flt && Number.isInteger(v) && !loose) return BigInt(v);
   if (typeof v === "bigint" && flt && !int) return Number(v);
+  if (v instanceof Uint8Array) {
+    const b = member(t, "bytes");
+    return b && b.buffer === true && !Buffer.isBuffer(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : v;
+  }
   if (Array.isArray(v)) {
     const l = member(t, "list");
-    if (l) v.forEach((x, i) => { v[i] = conv(x, l.items?.[i] ?? l.of); });
+    if (l) v.forEach((x, i) => { v[i] = conv(x, l.items?.[i] ?? l.of, loose); });
   } else if (v instanceof Set) {
     const s = member(t, "set"), xs = [...v];
-    if (s) { v.clear(); for (const x of xs) v.add(conv(x, s.of)); }
+    if (s) { v.clear(); for (const x of xs) v.add(conv(x, s.of, loose)); }
   } else if (v instanceof Map) {
     const mp = member(t, "map"), es = [...v];
-    if (mp) { v.clear(); for (const [k, x] of es) v.set(conv(k, mp.key), conv(x, mp.value)); }
+    if (mp) { v.clear(); for (const [k, x] of es) v.set(conv(k, mp.key, loose), conv(x, mp.value, loose)); }
   } else if (v !== null && typeof v === "object" && Object.getPrototypeOf(v) === Object.prototype) {
     const mp = member(t, "map");
-    if (mp) for (const k of Object.keys(v)) v[k] = conv(v[k], mp.fields?.find((f) => f.name === k)?.type ?? mp.value);
+    if (mp) for (const k of Object.keys(v)) v[k] = conv(v[k], mp.fields?.find((f) => f.name === k)?.type ?? mp.value, loose);
   }
   return v;
 }
-function top(v, t, raw) {
+function top(v, t, raw, loose) {
   const ts = tags(t);
   if (raw && ts.includes("int") && ts.includes("float")) {
+    if (loose) return v;
     if (raw.t === "int") return BigInt(raw.v);
     if (raw.t === "float") return typeof v === "bigint" ? Number(v) : v;
   }
-  return conv(v, t);
+  return conv(v, t, loose);
 }
 export function call(...args) {
   const raw = Array.isArray(globalThis[RAW]) ? globalThis[RAW] : [];
@@ -2513,7 +2522,7 @@ export function call(...args) {
   if (typeof fn !== "function") throw new TypeError("twinport shim: the Unit is not a function");
   // A function in \`module.exports = { ... }\` may use its neighbours through \`this\`.
   const self = m.default?.[fn.name] === fn ? m.default : undefined;
-  return fn.apply(self, fill(args.map((a, i) => (i < PLAN.length ? top(a, PLAN[i], raw[i]) : a)), ${JSON.stringify(gaps)}));
+  return fn.apply(self, fill(args.map((a, i) => (i < PLAN.length ? top(a, PLAN[i], raw[i], NUM[i] === true) : a)), ${JSON.stringify(gaps)}));
 }
 `;
 }
@@ -2637,10 +2646,10 @@ export async function call(...args) {
 }
 
 /** Writes the call shim for a Unit next to the tree root; returns its path relative to the tree. */
-function emitShim(tree: EmitTree, unitRel: string, access: UnitAccess, params: CanonicalType[], gaps: readonly number[]): string {
-  const name = `__twinport_shim_${createHash("sha256").update(`${unitRel}\0${JSON.stringify([access, params, gaps])}`).digest("hex").slice(0, 16)}.mjs`;
+function emitShim(tree: EmitTree, unitRel: string, access: UnitAccess, params: CanonicalType[], gaps: readonly number[], numbers: readonly boolean[] = []): string {
+  const name = `__twinport_shim_${createHash("sha256").update(`${unitRel}\0${JSON.stringify([access, params, gaps, numbers])}`).digest("hex").slice(0, 16)}.mjs`;
   const dst = join(tree.outDir, name);
-  if (!existsSync(dst)) writeFileSync(dst, shimSource(relSpec(name, unitRel), access, params, gaps), "utf-8");
+  if (!existsSync(dst)) writeFileSync(dst, shimSource(relSpec(name, unitRel), access, params, gaps, numbers), "utf-8");
   return name;
 }
 
@@ -2675,7 +2684,9 @@ async function runInTree(
       const own = side === "source" ? signature : access === undefined ? null : sigs.tryRead(absFile, symbol);
       if (access !== undefined && own !== null) {
         if (access.kind === "hidden") exposeHidden(tree, absFile, access.name);
-        rel = emitShim(tree, emitClosure(tree, absFile), access, own.params.map((p) => p.type), gapsOf(own).gaps);
+        // An untyped number of JavaScript is a number, not the bigint that an int of a declared type is.
+        const numbers = side === "source" ? own.params.map((p) => own.inferred?.includes(p.name) === true) : [];
+        rel = emitShim(tree, emitClosure(tree, absFile), access, own.params.map((p) => p.type), gapsOf(own).gaps, numbers);
         symbol = "call";
       } else rel = emitClosure(tree, absFile);
     } else rel = emitClosure(tree, absFile);

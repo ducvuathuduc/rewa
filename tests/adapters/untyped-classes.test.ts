@@ -65,8 +65,8 @@ module.exports = { Counter }
       "test/counter.js": "const { Counter } = require('../counter')\nlet c\nbeforeEach(() => { c = new Counter(4) })\nit('adds', () => { c.add(2, 'two').add(3) })\n",
     });
     expect(await node.discoverUnits(root)).toEqual([{ file: "counter.js", symbol: "Counter.add" }, { file: "counter.js", symbol: "Counter.notes" }]);
-    expect(await read(root, "counter.js", "Counter.add")).toBe("new start: float; add(step: float, note: str|undefined) -> null; shows count: float, double: float");
-    expect(await read(root, "counter.js", "Counter.notes")).toBe("new start: float; notes() -> [str]; shows count: float, double: float");
+    expect(await read(root, "counter.js", "Counter.add")).toBe("new start: int; add(step: int, note: str|undefined) -> null; shows count: float, double: float");
+    expect(await read(root, "counter.js", "Counter.notes")).toBe("new start: int; notes() -> [str]; shows count: float, double: float");
     const { cases } = await node.harvestRealInputs(root, await node.readSignature(root, { file: "counter.js", symbol: "Counter.add" }, undefined, true));
     // The second call comes after the first one, as it does in the test.
     expect(cases[0]!.args.slice(1)).toMatchObject([{ v: [] }, { v: "2" }, { v: "two" }]);
@@ -75,7 +75,7 @@ module.exports = { Counter }
 
   it("is made by trying when no test makes one", async () => {
     const root = project({ "counter.js": COUNTER });
-    expect(await read(root, "counter.js", "Counter.add")).toBe("new start: float; add(step: float, note: str) -> null; shows count: float, double: float");
+    expect(await read(root, "counter.js", "Counter.add")).toBe("new start: int; add(step: int, note: str) -> null; shows count: float, double: float");
   });
 
   it("is named with the reason and with what to do when nothing makes one", async () => {
@@ -124,6 +124,14 @@ describe("what a call of a class runs", () => {
     expect(bodyOf(js, "major")).toMatch(/^ {2}major \(loose\) \{\n {4}return new Version\(loose\)\n/);
     expect(bodyOf("class Money:\n    def __init__(self, text):\n        raise ValueError(text)\n\n    def label(self):\n        return 1\n", "Money")).toBe("    def __init__(self, text):\n        raise ValueError(text)\n");
     expect(bodyOf("const a = 1\nif (check(a)) {\n  check(a)\n}\n", "check")).toBeUndefined();
+  });
+
+  it("keeps a class to its own constructor, and a call line is no definition", () => {
+    const py = "class Problem(Exception):\n    def __init__(self, msg):\n        super().__init__(msg)\n\nclass Store:\n    def __init__(self, path):\n        shutil.copy('a', path)\n\ndef f(x):\n    raise Problem(x)\n";
+    expect(bodyOf(py, "Problem")).toBe("    def __init__(self, msg):\n        super().__init__(msg)\n");
+    expect(bodyOf(py, "Problem")).not.toContain("shutil.copy");
+    expect(bodyOf(py, "f")).toContain("raise Problem(x)");
+    expect(bodyOf(py, "Problem")).not.toContain("raise Problem(x)");
   });
 });
 

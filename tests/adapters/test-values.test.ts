@@ -159,7 +159,7 @@ describe("types that nothing supports", () => {
     );
     // Two numbers that are added say nothing either, but they show in the answer.
     const sum = project({ "add.js": "module.exports = function add (a, b) { return a + b }\n" });
-    expect((await read(node, sum, "add.js", "add")).type).toBe("a: float, b: float -> float");
+    expect((await read(node, sum, "add.js", "add")).type).toBe("a: int, b: int -> float");
   });
 
   it("are given for a function that only prints or changes what it gets", async () => {

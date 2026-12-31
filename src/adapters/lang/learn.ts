@@ -213,16 +213,17 @@ class Guesses {
 
     const weight = new Map<Option["type"], number>();
     const add = (type: Option["type"], n: number): void => void weight.set(type, (weight.get(type) ?? 0) + n);
-    add("float", signs.number * 2 + signs.int);
-    add("int", signs.int * 3 + (signs.int > 0 ? signs.number * 2 : 0) + (WHOLE.test(word) ? 1.5 : 0));
+    // Whole numbers fit every port's integer type; a fractional one only where a float is asked for.
+    add("float", signs.number + signs.int);
+    add("int", signs.number * 2 + signs.int * 3 + (WHOLE.test(word) ? 1.5 : 0));
     add("str", signs.text * 2 + (WORDED.test(word) ? 1.5 : 0));
     add("bool", signs.bool + (YES_NO.test(word) ? 2.5 : 0));
     add("list", signs.list * 2 + (use.items.length > 0 ? 3 : 0) + (use.columns.length > 0 ? 3 : 0));
     add("map", signs.map * 2);
     add("record", use.fields.size > 0 ? 4 + use.fields.size : -1);
-    if (hint !== undefined && hint !== "null") add(hint, hint === "int" || hint === "float" ? 5 : 8);
-    // Without any sign a number is the first guess: most functions that say nothing calculate.
-    const first: Option["type"][] = ["float", "str", "int", "bool", "list", "record", "map"];
+    if (hint !== undefined && hint !== "null") add(hint, hint === "float" ? signs.number * 2 + signs.int * 3 + 5 : hint === "int" ? signs.int * 3 + signs.number * 2 + 5 : 8);
+    // Without any sign a number is the first guess: most functions that say nothing calculate, and whole numbers fit every port's integer type.
+    const first: Option["type"][] = ["int", "float", "str", "bool", "list", "record", "map"];
     // What the code asks for fixed names is no table with any names: one without these names would seem to work.
     const walked = signs.map > 0 || use.items.length > 0 || use.keyed === true;
     // A function often refuses every other text, so a try mostly takes one of these.
@@ -230,7 +231,7 @@ class Guesses {
     const texts = compared.length === 0 ? [] : [...Array(Math.max(12, compared.length)).keys()].map((i) => str(compared[i % compared.length]!));
     if (texts.length > 0) signs.text += 1;
     const order = first
-      .filter((t) => (t !== "record" || use.fields.size > 0) && (t !== "map" || use.fields.size === 0 || walked) && (t !== "int" || !this.program.script) && (level < LEVELS || (t !== "list" && t !== "map" && t !== "record")))
+      .filter((t) => (t !== "record" || use.fields.size > 0) && (t !== "map" || use.fields.size === 0 || walked) && (level < LEVELS || (t !== "list" && t !== "map" && t !== "record")))
       .sort((a, b) => (weight.get(b) ?? 0) - (weight.get(a) ?? 0) || first.indexOf(a) - first.indexOf(b));
     // What the compiler concluded from the use comes first.
     const likely = declared?.t === "union" && !declared.of.every((m) => PLAIN.has(m.t)) ? declared.of.filter((m) => m.t !== "null" && m.t !== "undefined").flatMap(within) : [];
@@ -507,7 +508,8 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const choices = signature.params.map((p, i): Choice => {
     // An object of which the code reads nothing.
     const bare = original.calls.some((r) => r[i]?.t === "map" && r[i].v.length > 0) && values[i]!.some((v) => v.t === "map" && v.object === true) ? NO_PROPERTIES : undefined;
-    const shown = undeclared.includes(i) ? (typeShown(values[i]!) ?? bare ?? (isOpen(p.type) ? undefined : p.type)) : p.type;
+    const raw = undeclared.includes(i) ? (typeShown(values[i]!) ?? bare ?? (isOpen(p.type) ? undefined : p.type)) : p.type;
+    const shown = raw !== undefined && undeclared.includes(i) ? wholeNumbers(raw, values[i]!, script) : raw;
     if (shown !== undefined && shown.t !== "null") return { options: [{ type: "known", known: shown, ...(values[i]!.length === 0 ? {} : { values: values[i]! }) }], orNull: false };
     const place = placeOf(p.name);
     const formless = script && values[i]!.length === 0 ? formlessIn(place) : undefined;
@@ -621,7 +623,7 @@ async function learn(declared: UnitSignature, original: Original): Promise<UnitS
   const params = declared.params.map((p, i) => {
     if (!undeclared.includes(i)) return p;
     if (silent.includes(i)) return { ...p, type: { t: "undefined" as const } };
-    const type = typeOf(choices[i]!, top.picks, nulls, left);
+    const type = wholeNumbers(typeOf(choices[i]!, top.picks, nulls, left), values[i]!, script);
     return { ...p, type: mayBeLeftOut(p.type) ? orLeftOut(type) : type };
   });
   // A guess that nothing answers has no support: no port in a language with types could be right for it.
@@ -925,6 +927,46 @@ export function fitted(v: Canonical, type: CanonicalType): Canonical | undefined
   if (v.t !== "map" || t.t !== "map" || t.fields === undefined) return v;
   const known = new Map(t.fields.map((f) => [f.name, f.type]));
   return { ...v, v: v.v.flatMap(([k, x]): [Canonical, Canonical][] => ((of) => (of === undefined || (isLeftOut(x) && !mayBeLeftOut(of)) ? [] : [[k, fitted(x, of) ?? x]]))(k.t === "str" ? known.get(k.v) : undefined)) };
+}
+
+/** A whole number of a value that nothing declares: mostly non-negative, so it fits an unsigned port as well as a signed one, with a few small negatives to catch a port that mishandles them. JavaScript numbers keep to the integers a double holds exactly. */
+const wholeInt = (script: boolean): CanonicalType => ({ t: "int", range: { min: "-10", max: script ? "9007199254740991" : "9223372036854775807" } });
+
+/** A number a test passes as a float that is a whole number a double holds exactly. */
+const wholeFloat = (v: Extract<Canonical, { t: "float" }>): boolean => {
+  const n = Number(v.v);
+  return Number.isSafeInteger(n) && !Object.is(n, -0);
+};
+
+/** The whole numbers a value that nothing declares is given: a float that every value shows as whole becomes an int, and every int is kept to whole numbers that fit a port's integer type. */
+function wholeNumbers(type: CanonicalType, values: readonly Canonical[], script: boolean): CanonicalType {
+  switch (type.t) {
+    case "int":
+      return wholeInt(script);
+    case "float": {
+      const numbers = values.flatMap((v) => (v.t === "float" || v.t === "int" ? [v] : []));
+      // In JavaScript a number is one kind: a value that every test passes as a whole number can be tried as an int.
+      return script && numbers.length > 0 && numbers.every((v) => v.t === "int" || wholeFloat(v)) ? wholeInt(script) : type;
+    }
+    case "union": {
+      const of = type.of.map((m) => wholeNumbers(m, values, script));
+      const once = [...new Map(of.map((m) => [JSON.stringify(m), m])).values()];
+      return once.length === 1 ? once[0]! : { ...type, of: once };
+    }
+    case "list": {
+      const items = values.flatMap((v) => (v.t === "list" ? v.v : []));
+      return { ...type, of: wholeNumbers(type.of, items, script), ...(type.items === undefined ? {} : { items: type.items.map((t, i) => wholeNumbers(t, items.filter((_, k) => k === i), script)) }) };
+    }
+    case "set":
+      return { ...type, of: wholeNumbers(type.of, values.flatMap((v) => (v.t === "set" ? v.v : [])), script) };
+    case "map": {
+      const entries = values.flatMap((v) => (v.t === "map" ? v.v : []));
+      const field = (name: string): Canonical[] => entries.flatMap(([k, x]) => (k.t === "str" && k.v === name ? [x] : []));
+      return { ...type, key: wholeNumbers(type.key, entries.map(([k]) => k), script), value: wholeNumbers(type.value, entries.map(([, x]) => x), script), ...(type.fields === undefined ? {} : { fields: type.fields.map((f) => ({ ...f, type: wholeNumbers(f.type, field(f.name), script) })) }) };
+    }
+    default:
+      return type;
+  }
 }
 
 /** A result that is sometimes 0 and sometimes 0.5 is one number, not one of two types. */

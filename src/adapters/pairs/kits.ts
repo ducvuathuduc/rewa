@@ -5,7 +5,7 @@ import { CANONICAL_TAGS } from "../../engine/canonical.js";
 import type { Canonical } from "../../engine/canonical.js";
 import type { Case, CanonicalType, ObservationView, UnitRef, UnitSignature } from "../../engine/types.js";
 import { createGoTargetAdapter, goToolchain } from "../lang/go.js";
-import { type ErrorConcept, type LanguageKit, createKitSource, createKitTarget, kitStyle, matchFunction, notGiven } from "../lang/kit.js";
+import { type ErrorConcept, createKitSource, createKitTarget, kitStyle, matchFunction, nameInPort, nameWithoutClasses, notGiven } from "../lang/kit.js";
 import { KITS } from "../lang/kits.js";
 import { NodeSourceAdapter, NodeTargetAdapter, nodeToolchain, staticMethods, tscToolchain } from "../lang/node.js";
 import { createPythonSource, pythonToolchain } from "../lang/python.js";
@@ -62,6 +62,20 @@ const GO_TYPES: Types = { null: "nil", bool: "bool", int: "int64", float: "float
 
 export const TYPESCRIPT_STYLE: PortStyle = { ...typescriptStyle, rules: [...typescriptStyle.rules, "Use bigint for an integer that can exceed 2^53 (Python int, Java long) and number for a 32-bit one."] };
 
+/** A kit target's style: a function that belongs to a Python class carries the class in its name, as in Go, TypeScript and Rust. */
+function withClassNames(style: PortStyle): PortStyle {
+  return {
+    ...style,
+    signatures: () => {
+      const declare = style.signatures();
+      return (sig, throws, makingThrows) => {
+        const name = nameWithoutClasses(sig);
+        return declare(name === nameInPort(sig.unit) ? sig : { ...sig, unit: { ...sig.unit, symbol: name } }, throws, makingThrows);
+      };
+    },
+  };
+}
+
 const as = (adapter: "source" | "target", t: Omit<ToolchainReq, "adapter">): ToolchainReq => ({ adapter, ...t });
 
 const node = (id: "typescript" | "javascript"): Source => ({ id, create: (target) => new NodeSourceAdapter({ methods: target.methods === true }), types: JS_TYPES, errors: JS_ERRORS, toolchains: () => [nodeToolchain("source")], scanner: nodeScanner });
@@ -80,7 +94,7 @@ const TARGETS: readonly Target[] = [
   { id: "typescript", create: () => byExportName(new NodeTargetAdapter()), types: { ...JS_TYPES, int: "number/bigint", decimal: "string" }, errors: JS_ERRORS, int: "unbounded", toolchains: () => [nodeToolchain("target"), tscToolchain("target")], style: TYPESCRIPT_STYLE, undefined: true },
   { id: "go", create: (errorMap) => createGoTargetAdapter({ errorMap }), types: GO_TYPES, errors: GO_ERRORS, int: GO_INT64_RANGE, toolchains: () => [goToolchain()], style: goStyle, utf8Text: true, sortedTables: true },
   { id: "rust", create: () => ({ ...createKitTarget(rust), requiresCompleteTrace: true }), types: rust.types, errors: rust.errors, int: rust.int, toolchains: () => [rustToolchain()], style: rustStyle, utf8Text: true, sortedTables: true, methods: true },
-  ...KITS.filter((k) => k !== rust && !k.sourceOnly).map((k): Target => ({ id: k.id, create: () => createKitTarget(k), types: k.types, errors: k.errors, int: k.int, toolchains: () => [as("target", k.toolchain())], style: kitStyle(k), utf8Text: k.utf8Text, sortedTables: k.sortedTables, zeroEndsMessage: k.zeroEndsMessage })),
+  ...KITS.filter((k) => k !== rust && !k.sourceOnly).map((k): Target => ({ id: k.id, create: () => createKitTarget(k), types: k.types, errors: k.errors, int: k.int, toolchains: () => [as("target", k.toolchain())], style: withClassNames(kitStyle(k)), utf8Text: k.utf8Text, sortedTables: k.sortedTables, zeroEndsMessage: k.zeroEndsMessage })),
 ];
 
 /** Meanings a port may answer with for an error of the original. A crash never stands for a deliberate error. */

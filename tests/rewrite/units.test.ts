@@ -99,6 +99,22 @@ describe("functions that no check calls", () => {
     expect(await about({ [file]: text })).toBeUndefined();
   });
 
+  it("does not refuse a pure function that raises a class, when another class of the file writes a file", async () => {
+    const py = `import shutil
+class Problem(Exception):
+    def __init__(self, msg):
+        super().__init__(msg)
+class Store:
+    def __init__(self, path):
+        shutil.copy("a", path)
+def f(x):
+    if x:
+        raise Problem(x)
+    return x
+`;
+    expect(await about({ "a.py": py }, "python")).toBeUndefined();
+  });
+
   it("follows the functions that one calls or hands on, also into other files", async () => {
     const save = "export function save(x: string) { writeFileSync(x, x); }";
     const no = /^it changes files/;
@@ -223,7 +239,7 @@ describe("declarations", () => {
       expect(total).toMatchObject({ name: "total", undeclared: expect.arrayContaining(["prices"]) });
       expect(wipe!.error).toMatch(/^it changes files/);
       const [found] = await declarations(python, r, p, true);
-      expect(found).toMatchObject({ name: "total", port: expect.stringMatching(/^export function total\(prices: number\[\], rate: number\): number/m), found: expect.arrayContaining(["prices", "rate"]) });
+      expect(found).toMatchObject({ name: "total", port: expect.stringMatching(/^export function total\(prices: bigint\[\], rate: bigint\): bigint/m), found: expect.arrayContaining(["prices", "rate"]) });
     } finally {
       real.disposeAll();
     }

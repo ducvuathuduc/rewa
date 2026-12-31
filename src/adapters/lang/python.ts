@@ -213,6 +213,7 @@ const signatureSchema = z
           annotation: z.string().nullable(),
           mutable: z.literal(true).optional(),
           after: canonicalTypeSchema.optional(),
+          default: canonicalSchema.optional(),
         })
         .strict(),
     ),
@@ -383,7 +384,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
     const from = lines.findIndex((l) => new RegExp(`^class\\s+${owner}\\b`).test(l));
     const end = lines.findIndex((l, i) => i > from && /^[^\s#)\]}]/.test(l));
     const cls = lines.slice(Math.max(0, from), end < 0 ? undefined : end).join("\n");
-    const open = (d: PythonSignatureDetail): UnitSignature => ({ unit: d.unit, params: d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}) })), returns: d.returns, ...(d.untyped.length > 0 ? { inferred: d.untyped.filter((n) => n !== "<return>") } : {}), ...(d.omitted === undefined ? {} : { omitted: d.omitted }) });
+    const open = (d: PythonSignatureDetail): UnitSignature => ({ unit: d.unit, params: d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}), ...(p.default === undefined ? {} : { default: p.default }) })), returns: d.returns, ...(d.untyped.length > 0 ? { inferred: d.untyped.filter((n) => n !== "<return>") } : {}), ...(d.omitted === undefined ? {} : { omitted: d.omitted }) });
     const text = (method = "__init__"): string => [bodyOf(cls, method) ?? "", cls, textOf(repoRoot, unit.file, code, method)].join("\n");
     const { methods: found, lost } = await learnedClass({
       owner, constructorName: "__init__", made: { ...open(made), returns: OPEN, calls: made.params.length }, methods: new Map(Object.entries(methods).map(([m, d]) => [m, open(d)])), rows, text,
@@ -480,7 +481,7 @@ export function createPythonSource(opts: PythonAdapterOptions = {}): PythonSourc
 
     async readSignature(repoRoot: string, unit: UnitRef, evidence: readonly Case[] = [], run = false): Promise<UnitSignature> {
       const d = await readSignatureDetail(repoRoot, unit);
-      const params: ParamSignature[] = d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}), ...(p.after === undefined ? {} : { after: p.after }) }));
+      const params: ParamSignature[] = d.params.map((p) => ({ name: p.name, type: p.type, ...(p.mutable ? { mutable: true } : {}), ...(p.after === undefined ? {} : { after: p.after }), ...(p.default === undefined ? {} : { default: p.default }) }));
       const signature: UnitSignature = { unit: { file: d.unit.file, symbol: d.unit.symbol }, params, returns: d.returns, ...(d.calls === undefined ? {} : { calls: d.calls }), ...(d.omitted === undefined ? {} : { omitted: d.omitted }) };
       if (!run) return signature;
       if (!needsLearning(signature)) {

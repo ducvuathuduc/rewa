@@ -50,6 +50,8 @@ export interface ParamSignature {
   after?: CanonicalType;
   /** A call that leaves this one out leaves out every one up to this position too: the language of the original gives values from the left. */
   leavesOutTo?: number;
+  /** The value the original uses when a call leaves this parameter out; a port receives it in place of undefined. */
+  default?: Canonical;
 }
 
 /** The declared input and output types of a Unit, in Canonical_Value types. */

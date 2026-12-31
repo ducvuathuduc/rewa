@@ -90,8 +90,8 @@ const LANGUAGES: Language[] = [
     installed: spawnSync(pythonCommand(), ["--version"]).status === 0,
     types: {
       slug: "str, int|undefined -> str",
-      invoice: "{lines: [{price: float, qty: float}], coupon?: bool, id: int} -> {id: int, total: float}",
-      average: "[float] -> float|null",
+      invoice: "{lines: [{price: int, qty: int}], coupon?: bool, id: int} -> {id: int, total: float}",
+      average: "[int] -> float|null",
       by_city: "[{city: str, name: str}] -> map<str, [str]>",
       first_of: "{name: str} -> str",
     },
@@ -111,9 +111,9 @@ exports.byCity = function (people) {
 }
 `,
     types: {
-      slug: "str, float|null -> str",
-      invoice: "{lines: [{price: float, qty: float}], id: float, coupon?: bool} -> {id: float, total: float}",
-      average: "[float] -> float|null",
+      slug: "str, int|null -> str",
+      invoice: "{lines: [{price: int, qty: int}], id: int, coupon?: bool} -> {id: float, total: float}",
+      average: "[int] -> float|null",
       byCity: "[{city: str, name: str}] -> map<str, [str]>",
     },
   },
@@ -137,7 +137,7 @@ end
 `,
     types: {
       "Util.slug": "str, int|undefined -> null|str",
-      "Util.invoice": "{lines: [{price: float, qty: float}], coupon?: bool, id: int} -> {id: int, total: float}",
+      "Util.invoice": "{lines: [{price: int, qty: int}], coupon?: bool, id: int} -> {id: int, total: float}",
       "Util.by_city": "[{city: str, name: str}] -> map<str, [str]>",
     },
   },
@@ -155,8 +155,8 @@ function prices(array $rows) { return array_sum(array_column($rows, 'price')); }
 `,
     types: {
       slug: "str, int|undefined -> str",
-      invoice: "{lines: [{price: float, qty: float}], coupon?: bool, id: int} -> {id: int, total: float}",
-      prices: "[{price: float}] -> float",
+      invoice: "{lines: [{price: int, qty: int}], coupon?: bool, id: int} -> {id: int, total: float}",
+      prices: "[{price: int}] -> int",
     },
   },
 ];

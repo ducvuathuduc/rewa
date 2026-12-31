@@ -6,8 +6,10 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { defaultPairs } from "../../src/adapters/index.js";
 import { resolveGoSymbol } from "../../src/adapters/lang/go.js";
+import { SignatureCache } from "../../src/adapters/lang/node.js";
 import { createPythonSource } from "../../src/adapters/lang/python.js";
 import { goStyle, rustStyle, typescriptStyle } from "../../src/adapters/pairs/style.js";
+import { kitPair } from "../../src/adapters/pairs/kits.js";
 import type { CaseEnv } from "../../src/adapters/types.js";
 import { type Canonical, bool, int, list, str, undef } from "../../src/engine/canonical.js";
 import type { UnitSignature } from "../../src/engine/types.js";
@@ -65,7 +67,25 @@ describe("a port of a function that belongs to a class", () => {
       "func PageHeight(rows int64) int64",
       "impl Page { pub fn height(rows: i64) -> i64 }",
     ]);
+    expect(["java", "csharp", "php", "ruby"].map((t) => kitPair("python", t).style!.signatures()(s, false))).toEqual([
+      "public static long pageHeight(long rows)",
+      "public static long PageHeight(long rows)",
+      "function pageHeight(int $rows): int",
+      "def page_height(rows)  # rows [Integer] -> [Integer]",
+    ]);
     expect([["FontHeight", "PageHeight", "Height"], ["Height"], ["FontHeight"]].map((names) => resolveGoSymbol("Page.height", names))).toEqual(["PageHeight", "Height", undefined]);
+  });
+
+  it("shows the return type of a method that gives a new object of its class", () => {
+    const dir = join(work, "m5-point");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "point.ts"), "export class Point {\n  constructor(readonly x: number) {}\n  shift(dx: number): Point { return new Point(this.x + dx); }\n  me(): this { return this; }\n  set(x: number): void { void x; }\n}\n");
+    const cache = new SignatureCache();
+    const s = cache.read(join(dir, "point.ts"), { file: "point.ts", symbol: "Point.shift" });
+    expect(rustStyle.signatures()(s, false)).toBe("impl Point { pub fn new(x: f64) -> Point; pub fn x(&self) -> f64; pub fn shift(&mut self, dx: f64) -> Self }");
+    expect(rustStyle.signatures()(cache.read(join(dir, "point.ts"), { file: "point.ts", symbol: "Point.me" }), false)).not.toContain("-> Self");
+    expect(rustStyle.signatures()(cache.read(join(dir, "point.ts"), { file: "point.ts", symbol: "Point.set" }), false)).toContain("pub fn set(&mut self, x: f64) }");
+    cache.clear();
   });
 
   it("is found in TypeScript as a static method and as a function with the class in its name", { timeout: 60_000 }, async () => {
@@ -119,7 +139,11 @@ describe("a class with a text form and operators", () => {
 describe("options by name", () => {
   it("are parameters with the names, types and defaults of the function that takes them", async () => {
     const s = await signature("draw");
-    expect(s.params).toEqual([{ name: "text", type: { t: "str" } }, { name: "width", type: { t: "union", of: [{ t: "int" }, { t: "undefined" }] } }, { name: "fill", type: { t: "union", of: [{ t: "str" }, { t: "undefined" }] } }]);
+    expect(s.params).toEqual([
+      { name: "text", type: { t: "str" } },
+      { name: "width", type: { t: "union", of: [{ t: "int" }, { t: "undefined" }] }, default: { t: "int", v: "5" } },
+      { name: "fill", type: { t: "union", of: [{ t: "str" }, { t: "undefined" }] }, default: { t: "str", v: "*" } },
+    ]);
     expect(s.returns).toEqual({ t: "str" });
     expect(await answers(s, [str("ab"), int(4), str("-")], [str("ab"), undef, undef])).toEqual(["ab-", "ab*"]);
   });

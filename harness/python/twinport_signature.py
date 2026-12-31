@@ -56,7 +56,9 @@ signature -> {"unit": {...}, "params": [{"name", "type", "annotation", "mutable"
 from __future__ import annotations
 
 import ast
+import base64
 import json
+import math
 import os
 import re
 import sys
@@ -872,6 +874,52 @@ def optional_type(t: dict) -> dict:
     return {**t, "of": [*t["of"], missing]} if t["t"] == "union" else {"t": "union", "of": [t, missing]}
 
 
+def canonical_value(value) -> dict | None:
+    """A constant of a default as a Canonical_Value, or None when it has no form."""
+    if value is None:
+        return {"t": "null"}
+    if isinstance(value, bool):
+        return {"t": "bool", "v": value}
+    if isinstance(value, int):
+        return {"t": "int", "v": str(value)}
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return None
+        if value == 0 and math.copysign(1.0, value) < 0:
+            return {"t": "float", "v": "-0"}
+        return {"t": "float", "v": repr(value).replace("e+", "e")}
+    if isinstance(value, str):
+        return {"t": "str", "v": value}
+    if isinstance(value, (bytes, bytearray)):
+        return {"t": "bytes", "v": base64.b64encode(bytes(value)).decode("ascii")}
+    if isinstance(value, (list, tuple)):
+        items = [canonical_value(x) for x in value]
+        return None if any(x is None for x in items) else {"t": "list", "v": items}
+    if isinstance(value, (set, frozenset)):
+        items = [canonical_value(x) for x in value]
+        return None if any(x is None for x in items) else {"t": "set", "v": items}
+    if isinstance(value, dict):
+        pairs = []
+        for k, x in value.items():
+            key, val = canonical_value(k), canonical_value(x)
+            if key is None or val is None:
+                return None
+            pairs.append([key, val])
+        return {"t": "map", "v": pairs}
+    return None
+
+
+def canonical_default(node) -> dict | None:
+    """The Canonical_Value of a default written as a constant, or None when the default is no constant."""
+    if node is None:
+        return None
+    try:
+        value = ast.literal_eval(node)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        return None
+    return canonical_value(value)
+
+
 class Taken:
     """The names that a function takes in its `**options`, from how it reads them and where it hands them on."""
 
@@ -1008,7 +1056,11 @@ def by_name(at: Place, cls: ast.ClassDef | None, fn, untyped: list) -> tuple:
         except Unsupported as e:
             params.append(never(f.name, e))
             continue
-        params.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None if f.hint is None else ast.unparse(f.hint)})
+        entry = {"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None if f.hint is None else ast.unparse(f.hint)}
+        default = canonical_default(f.default)
+        if default is not None:
+            entry["default"] = default
+        params.append(entry)
     if taken.others:
         rest = Unsupported("other names than the ones the code reads")
         params.append(never(fn.args.kwarg.arg, rest))
@@ -1021,9 +1073,10 @@ def described(fn, changed: set, at: Place, first: int = 0, cls: ast.ClassDef | N
     untyped, unsupported, params = [], [], []
     positional = [*getattr(a, "posonlyargs", []), *a.args]
     required = len(positional) - len(a.defaults)
-    listed = [(p, i >= required) for i, p in enumerate(positional)][first:]
-    listed += [(p, default is not None) for p, default in zip(a.kwonlyargs, a.kw_defaults)]
-    for p, optional in listed:
+    listed = [(p, a.defaults[i - required] if i >= required else None) for i, p in enumerate(positional)][first:]
+    listed += [(p, default) for p, default in zip(a.kwonlyargs, a.kw_defaults)]
+    for p, default in listed:
+        optional = default is not None
         hint = ast.unparse(p.annotation) if p.annotation is not None else None
         try:
             t = convert(p.annotation, untyped, p.arg, at)
@@ -1034,6 +1087,9 @@ def described(fn, changed: set, at: Place, first: int = 0, cls: ast.ClassDef | N
                 unsupported.append({"name": p.arg, "annotation": hint, "reason": str(e)})
             continue
         entry = {"name": p.arg, "type": optional_type(t) if optional else t, "annotation": hint}
+        value = canonical_default(default)
+        if value is not None:
+            entry["default"] = value
         if is_container(t) and p.arg in changed:
             entry["mutable"] = True
         params.append(entry)
@@ -1110,7 +1166,11 @@ def made_by_fields(at: Place, cls: ast.ClassDef, untyped: list | None) -> list:
                 raise
             out.append(never(f.name, e))
             continue
-        out.append({"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None})
+        entry = {"name": f.name, "type": t if f.default is None else optional_type(t), "annotation": None}
+        value = canonical_default(f.default)
+        if value is not None:
+            entry["default"] = value
+        out.append(entry)
     return out
 
 

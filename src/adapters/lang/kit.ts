@@ -618,16 +618,39 @@ export function createKitTarget(kit: LanguageKit): TargetAdapter {
   const project = new KitProject(kit);
   const shared = sharedBy(kit);
   const ready = new Set<string>();
-  const sent = (signature: UnitSignature, c: Case, fit?: Fit): Case => {
-    const args = c.args.map((a, i) => (signature.params[i] === undefined ? a : marked(a, signature.params[i]!.type)));
+  /** A value as the port's parameter takes it, where both are the same number: an exact int for a float, a whole float for an integer. */
+  const inPortType = (value: Canonical, type: CanonicalType | null): Canonical => {
+    if (type === null) return value;
+    const members = type.t === "union" ? type.of : [type];
+    if (value.t === "int") {
+      const n = Number(value.v);
+      return !members.some((m) => m.t === "int") && members.some((m) => m.t === "float") && Number.isFinite(n) && BigInt(n) === BigInt(value.v) ? float(n) : value;
+    }
+    if (value.t !== "float" || value.v === "-0") return value;
+    const n = Number(value.v);
+    if (!Number.isFinite(n) || !Number.isInteger(n)) return value;
+    const whole = BigInt(n);
+    const fits = members.some((m) => m.t === "int" && (m.range === undefined || (whole >= BigInt(m.range.min) && whole <= BigInt(m.range.max))));
+    return fits ? { t: "int", v: whole.toString() } : value;
+  };
+  /** A port parameter that takes a missing value: a port's Option<T> or a nullable type. Its own default is then compared, so undefined stays. */
+  const admitsMissing = (type: CanonicalType | null): boolean =>
+    type !== null && (type.t === "undefined" || type.t === "null" || (type.t === "union" && type.of.some((m) => admitsMissing(m))));
+  const sent = (signature: UnitSignature, c: Case, fit: Fit | undefined, portParams: readonly KitFunction["params"][number][]): Case => {
+    const args = c.args.map((a, i) => {
+      const p = signature.params[i];
+      const given = a.t === "undefined" && p?.default !== undefined && !admitsMissing(portParams[i]?.type ?? null) ? p.default : a;
+      if (p === undefined) return given;
+      return marked(fit === undefined ? inPortType(given, portParams[i]?.type ?? null) : given, p.type);
+    });
     return { ...c, args: fit?.args(args) ?? args };
   };
-  const portOf = async (portDir: string, signature: UnitSignature): Promise<{ command: ChildCommand; signature: UnitSignature; fit?: Fit } | string> => {
+  const portOf = async (portDir: string, signature: UnitSignature): Promise<{ command: ChildCommand; signature: UnitSignature; fit?: Fit; params: KitFunction["params"] } | string> => {
     if (!ready.has(resolve(portDir))) return `the ${kit.title} port in ${portDir} is not built`;
     const { command, functions } = await project.prepare(portDir, false);
     const found = counterpart(functions, signature, kit.title);
     if (!("f" in found)) return "missing" in found ? found.missing : found.cannotCall;
-    return { command: runner(command), signature: { ...(found.fit?.signature ?? signature), unit: { file: found.f.file, symbol: found.f.symbol } }, ...(found.fit === undefined ? {} : { fit: found.fit }) };
+    return { command: runner(command), signature: { ...(found.fit?.signature ?? signature), unit: { file: found.f.file, symbol: found.f.symbol } }, ...(found.fit === undefined ? {} : { fit: found.fit }), params: found.f.params };
   };
   return {
     portFiles: (portDir) => filesUnder(resolve(portDir), kit.file).filter((f) => !kit.test.test(f)),
@@ -648,13 +671,13 @@ export function createKitTarget(kit: LanguageKit): TargetAdapter {
     async runCase(portDir, signature, cs, env): Promise<ObservationView> {
       const p = await portOf(portDir, signature);
       if (typeof p === "string") return { kind: "missing", reason: p };
-      const o = await runCaseInChild(p.command, p.signature, sent(signature, cs, p.fit), pinned(env), caseOptions());
+      const o = await runCaseInChild(p.command, p.signature, sent(signature, cs, p.fit, p.params), pinned(env), caseOptions());
       return shaped(p.fit?.back(o, cs.args) ?? o, signature, shared);
     },
     async runCases(portDir, signature, cases, env) {
       const p = await portOf(portDir, signature);
       if (typeof p === "string") return cases.map((): ObservationView => ({ kind: "missing", reason: p }));
-      return (await runCasesInChild(p.command, p.signature, cases.map((c) => sent(signature, c, p.fit)), pinned(env), caseOptions())).map((o, i) => (o === undefined ? undefined : shaped(p.fit?.back(o, cases[i]!.args) ?? o, signature, shared)));
+      return (await runCasesInChild(p.command, p.signature, cases.map((c) => sent(signature, c, p.fit, p.params)), pinned(env), caseOptions())).map((o, i) => (o === undefined ? undefined : shaped(p.fit?.back(o, cases[i]!.args) ?? o, signature, shared)));
     },
   };
 }

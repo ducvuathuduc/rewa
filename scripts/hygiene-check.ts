@@ -22,6 +22,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT_MARKDOWN = [
+  "AGENTS.md",
   "README.md",
   "README.vi.md",
   "CONTRIBUTING.md",

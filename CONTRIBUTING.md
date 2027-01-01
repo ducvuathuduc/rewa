@@ -14,12 +14,20 @@ npm run build
 npx vitest run tests/kits/rust-kit.test.ts
 ```
 
+Install the browser that the web tests use:
+
+```bash
+npx playwright-core install --only-shell chromium
+```
+
 The whole suite takes about ten minutes. Run the files of your area while you work, and the whole suite before you send the change:
 
 ```bash
 npm run typecheck
 npm test
 ```
+
+The test file names say what a test needs. `*.unit.test.ts` tests need no compiler. `*.prop.test.ts` tests are property tests with fast-check. The other `*.test.ts` files are everything else.
 
 A few older tests read the source of date-fns. Get it once:
 
@@ -42,14 +50,25 @@ git -C vendor/date-fns checkout a9739fb3e5384a810e90d7376446f6d84ecc5029
 
 [Architecture](docs/architecture.md) follows one check through the source files and explains how to add a language.
 
+## Checks
+
+`npm run checks` runs the typecheck, the tests and the repository checks. Enable the pre-commit hook once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The hook runs the secret scan on the staged files. The key value checks need `SIE_API_KEY` and `FIREWORKS_API_KEY` in `.env`. Without them, the scan names the value checks it skipped and still blocks a commit that holds a key pattern.
+
 ## Send a change
 
 1. Write a test that fails because of the problem. Then make it pass.
 2. Prove both sides: a wrong port that is stopped, and a right port that still passes.
 3. After a change in `templates`, run `npm run build:scripts && npm run catalog-gen` and commit the generated files too.
-4. After a change in the comparison, run `npm run benchmark:gate`. No wrong port may pass, and no right port may be refused.
-5. Write texts as the [style guide](docs/style-guide.md) says: plain words, short sentences.
-6. Keep one change in one pull request, and say which commands you ran.
+4. After a change in `site/docs-src`, run `npm run site-build` and commit the generated pages too.
+5. After a change in the comparison, run `npm run benchmark:gate`. No wrong port may pass, and no right port may be refused.
+6. Write texts as the [style guide](docs/style-guide.md) says: plain words, short sentences.
+7. Keep one change in one pull request, and say which commands you ran.
 
 ## Numbers
 

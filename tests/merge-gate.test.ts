@@ -64,7 +64,7 @@ describe("Merge_Gate runner", () => {
       "node dist-scripts/scripts/site-check.js",
       "npm run evidence-check",
       "npx vitest run tests/legacy-cli-regression.test.ts",
-      "npm run secret-scan -- --history",
+      "npm run secret-scan:history",
       "git config core.hooksPath",
       "git status --porcelain",
       "git rev-parse HEAD",

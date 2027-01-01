@@ -39,6 +39,8 @@ describe("hygiene-check", () => {
   });
 
   it("passes a clean list", () => {
-    expect(run({ "README.md": "# x", "src/a.ts": "export {}", "CHANGELOG.md": "x", "LICENSE": "MIT" }).problems).toEqual([]);
+    expect(
+      run({ "AGENTS.md": "# Agent notes", "README.md": "# x", "src/a.ts": "export {}", "CHANGELOG.md": "x", "LICENSE": "MIT" }).problems,
+    ).toEqual([]);
   });
 });

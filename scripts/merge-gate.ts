@@ -16,7 +16,7 @@
  *   site-check        node dist-scripts/scripts/site-check.js
  *   evidence-check    npm run evidence-check (the check extended by Requirement 33)
  *   legacy-cli        npx vitest run tests/legacy-cli-regression.test.ts
- *   secret-scan       npm run secret-scan -- --history (scans `git rev-list --all`)
+ *   secret-scan       npm run secret-scan:history (scans `git rev-list --all`, key values required)
  *   hooks-path        git config core.hooksPath, which must print `.githooks`
  *   tree-clean-after  git status --porcelain, which must print nothing (a step
  *                     changed a tracked file, e.g. a stale committed site build)
@@ -99,7 +99,7 @@ export function defaultSteps(headSha: string): GateStep[] {
     { id: "site-check", command: "node dist-scripts/scripts/site-check.js" },
     { id: "evidence-check", command: "npm run evidence-check" },
     { id: "legacy-cli", command: "npx vitest run tests/legacy-cli-regression.test.ts" },
-    { id: "secret-scan", command: "npm run secret-scan -- --history" },
+    { id: "secret-scan", command: "npm run secret-scan:history" },
     { id: "hooks-path", command: "git config core.hooksPath", expectStdout: ".githooks" },
     { id: "tree-clean-after", command: "git status --porcelain", expectStdout: "" },
     { id: "head-unchanged", command: "git rev-parse HEAD", expectStdout: headSha },

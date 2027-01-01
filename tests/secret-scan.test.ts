@@ -174,10 +174,15 @@ function entry(value: string, path = ALLOWED_PATH): Record<string, string> {
   return { sha256: sha(value), path, reason: "test fake", approvedBy: "Owner", date: "2026-12-09" };
 }
 
-function scanIn(cwd: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
+function scanIn(
+  cwd: string,
+  args: string[],
+  keys: Keys = { SIE_API_KEY: FAKE_SIE, FIREWORKS_API_KEY: FAKE_FW },
+): { status: number | null; stdout: string; stderr: string } {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const name of KEY_ENV_NAMES) delete env[name];
-  Object.assign(env, { SIE_API_KEY: FAKE_SIE, FIREWORKS_API_KEY: FAKE_FW });
+  const home = join(cwd, "home");
+  Object.assign(env, { HOME: home, USERPROFILE: home }, keys);
   const r = spawnSync(process.execPath, ["--import", TSX_LOADER, SCRIPT_ABS, ...args, "--no-dotenv"], {
     cwd,
     env,
@@ -268,5 +273,88 @@ describe("Secret_Scan history allowlist", () => {
     expect(r.status).toBe(2);
     expect(r.stderr).toContain("real keys can never be allowlisted");
     expectNoLeak(r.stdout + r.stderr, [FAKE_SIE, FAKE_FW]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// --tracked and --without-key-values
+// ---------------------------------------------------------------------------
+
+const NO_KEYS: Keys = {};
+// Built at runtime so no source line in this repo matches a key pattern.
+const FAKE_PATTERN = ["sk", "A".repeat(24)].join("-");
+const PATTERN_LINE = `const x = "${FAKE_PATTERN}";\n`;
+
+function repoWithTracked(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "secret-scan-tracked-"));
+  tmpRepos.push(root);
+  git(root, ["init", "-q", "-b", "main"]);
+  write(root, ".gitignore", ".env\n");
+  for (const [rel, text] of Object.entries(files)) write(root, rel, text);
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-q", "--no-verify", "-m", "init"]);
+  return root;
+}
+
+describe("Secret_Scan --tracked and --without-key-values", () => {
+  it("--tracked scans the tracked working tree", { timeout: 60_000 }, () => {
+    const root = repoWithTracked({ "src/a.ts": "export const a = 1;\n" });
+    write(root, "src/a.ts", PATTERN_LINE);
+    const r = scanIn(root, ["--tracked"]);
+    expect(r.status).toBe(1);
+    expect(r.stdout.trim().split(/\r?\n/)).toEqual(["worktree:src/a.ts:1: pattern sk-"]);
+    expectNoLeak(r.stdout + r.stderr, [FAKE_PATTERN]);
+  });
+
+  it("--tracked leaves out the staged and history scopes", { timeout: 60_000 }, () => {
+    const root = repoWithTracked({ "src/a.ts": "export const a = 1;\n" });
+    // The index holds the pattern; the working tree does not.
+    write(root, "src/a.ts", PATTERN_LINE);
+    git(root, ["add", "src/a.ts"]);
+    write(root, "src/a.ts", "export const a = 1;\n");
+    const tracked = scanIn(root, ["--tracked"]);
+    expect(tracked.status).toBe(0);
+    expect(tracked.stdout).toBe("");
+    const staged = scanIn(root, ["--staged"]);
+    expect(staged.status).toBe(1);
+    expect(staged.stdout).toContain("staged:src/a.ts:1: pattern sk-");
+
+    const histRoot = historyRepo({ "src/hist.ts": PATTERN_LINE }, []);
+    const histTracked = scanIn(histRoot, ["--tracked"]);
+    expect(histTracked.status).toBe(0);
+    expect(histTracked.stdout).toBe("");
+    const history = scanIn(histRoot, ["--history"]);
+    expect(history.status).toBe(1);
+    expect(history.stdout).toContain("src/hist.ts:1: pattern sk-");
+  });
+
+  it("--without-key-values exits 0 and names the skipped value checks when the keys are unset", { timeout: 60_000 }, () => {
+    const root = repoWithTracked({ "src/a.ts": "export const a = 1;\n" });
+    const r = scanIn(root, ["--tracked", "--without-key-values"], NO_KEYS);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/check not run: SIE_API_KEY value/);
+    expect(r.stderr).toMatch(/check not run: FIREWORKS_API_KEY value/);
+    expect(r.stderr).toContain("clean: 0 matches; value checks not run: SIE_API_KEY, FIREWORKS_API_KEY");
+    expect(r.stderr).not.toContain("INCOMPLETE");
+  });
+
+  it("--without-key-values still exits 1 on a pattern match", { timeout: 60_000 }, () => {
+    const root = repoWithTracked({ "src/a.ts": PATTERN_LINE });
+    const r = scanIn(root, ["--tracked", "--without-key-values"], NO_KEYS);
+    expect(r.status).toBe(1);
+    expect(r.stdout.trim().split(/\r?\n/)).toEqual(["worktree:src/a.ts:1: pattern sk-"]);
+    expect(r.stderr).toMatch(/check not run: SIE_API_KEY value/);
+    expectNoLeak(r.stdout + r.stderr, [FAKE_PATTERN]);
+  });
+
+  it("without --without-key-values, missing keys still exit 2", { timeout: 60_000 }, () => {
+    const root = repoWithTracked({ "src/a.ts": "export const a = 1;\n" });
+    const r = scanIn(root, ["--tracked"], NO_KEYS);
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe("");
+    expect(r.stderr).toMatch(/check not run: SIE_API_KEY value/);
+    expect(r.stderr).toContain("INCOMPLETE");
+    expect(r.stderr).not.toContain("clean: 0 matches");
   });
 });

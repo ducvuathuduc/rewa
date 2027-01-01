@@ -1,14 +1,18 @@
 /**
  * Secret_Scan (task 2.3; Requirements 1.4, 1.5, 14.10, 15.1, 15.2, 15.3, 15.5, 15.8).
  *
- * Usage: node dist-scripts/scripts/secret-scan.js [mode...] [--no-dotenv]
+ * Usage: node dist-scripts/scripts/secret-scan.js [mode...] [--no-dotenv] [--without-key-values]
  *   --paths <p...>   files or directories on disk (tracked or not)
+ *   --tracked        the tracked working tree and the local output surfaces
  *   --staged         files in the git index
  *   --history        every commit from `git rev-list --all` (local branches,
  *                    remote-tracking branches and tags)
  *   --commit <sha>   one commit (repeatable)
  *   --no-dotenv      read key values from the process environment only, not
  *                    from `<repo>/.env` (lets tests run with a key unset)
+ *   --without-key-values
+ *                    a required key value that cannot be read is named on
+ *                    stderr and skipped instead of making the scan incomplete
  *   (no mode)        --staged --history, tracked working tree and local output surfaces
  *
  * Checks, in every mode:
@@ -24,9 +28,12 @@
  * Exit codes, highest precedence first:
  *   2  git failed or a path could not be read (the scan is incomplete);
  *   1  at least one match (a check that could not run is still named);
- *   2  a required key value could not be read, so its check did not run;
- *   0  zero matches and every check ran.
- * An incomplete scan is never reported clean.
+ *   2  a required key value could not be read, so its check did not run
+ *      (unless --without-key-values was given);
+ *   0  zero matches and every check ran, or zero matches and only key value
+ *      checks were skipped under --without-key-values.
+ * An incomplete scan is never reported clean. A clean scan that skipped value
+ * checks prints `clean: 0 matches; value checks not run: <names>`.
  *
  * Key values reach child processes only through stdin
  * (`git grep -F -f -`): never through argv, and the child env has every key
@@ -296,12 +303,22 @@ interface Args {
   worktree: boolean;
   commits: string[];
   noDotEnv: boolean;
+  withoutKeyValues: boolean;
 }
 
-const USAGE = "usage: secret-scan [--paths <p...>] [--staged] [--history] [--commit <sha>] [--no-dotenv]";
+const USAGE =
+  "usage: secret-scan [--paths <p...>] [--tracked] [--staged] [--history] [--commit <sha>] [--no-dotenv] [--without-key-values]";
 
 export function parseArgs(argv: string[]): Args {
-  const a: Args = { paths: [], staged: false, history: false, worktree: false, commits: [], noDotEnv: false };
+  const a: Args = {
+    paths: [],
+    staged: false,
+    history: false,
+    worktree: false,
+    commits: [],
+    noDotEnv: false,
+    withoutKeyValues: false,
+  };
   let modeGiven = false;
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
@@ -310,6 +327,9 @@ export function parseArgs(argv: string[]): Args {
       const start = i;
       while (i + 1 < argv.length && !argv[i + 1].startsWith("--")) a.paths.push(argv[++i]);
       if (i === start) throw new ScanError(`--paths needs at least one path\n${USAGE}`);
+    } else if (t === "--tracked") {
+      modeGiven = true;
+      a.worktree = true;
     } else if (t === "--staged") {
       modeGiven = true;
       a.staged = true;
@@ -322,6 +342,7 @@ export function parseArgs(argv: string[]): Args {
       if (!sha || sha.startsWith("-")) throw new ScanError(`--commit needs a commit id\n${USAGE}`);
       a.commits.push(sha);
     } else if (t === "--no-dotenv") a.noDotEnv = true;
+    else if (t === "--without-key-values") a.withoutKeyValues = true;
     else throw new ScanError(`unknown argument: ${t}\n${USAGE}`);
   }
   if (!modeGiven) {
@@ -419,8 +440,12 @@ export function main(argv: string[]): number {
       return 1;
     }
     if (source.missing.length > 0) {
-      err("INCOMPLETE: not every key value check ran, so the scan is not clean");
-      return 2;
+      if (!args.withoutKeyValues) {
+        err("INCOMPLETE: not every key value check ran, so the scan is not clean");
+        return 2;
+      }
+      err(`clean: 0 matches; value checks not run: ${source.missing.join(", ")}`);
+      return 0;
     }
     err("clean: 0 matches, every check ran");
     return 0;

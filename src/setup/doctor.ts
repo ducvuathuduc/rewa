@@ -4,13 +4,15 @@
 // `doctorReport` has no side effect beyond running version and link probes, so
 // the CLI and an MCP tool can share it.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createDefaultRegistry } from "../adapters/index.js";
 import { linkingToolchain, rustLinkProbe } from "../adapters/lang/rust.js";
 import { languageName } from "../toolkit-cli/languages.js";
 import type { Style } from "../ui.js";
+import { readSetupState, type ManagedFile, type StateProblem } from "./installer.js";
 import { withLocalPaths } from "./launch.js";
+import { readTrustState, trustedProjectStates, type TrustedProject } from "./trust.js";
 
 export const DOCTOR_TASKS = ["review-go", "review-rust", "review-python", "project", "hooks"] as const;
 export type DoctorTask = (typeof DOCTOR_TASKS)[number];
@@ -29,6 +31,33 @@ export interface DoctorCheck {
   languages?: string[];
 }
 
+export interface SetupState {
+  /** The folder that holds the records: ~/.rewa/setup-v1 */
+  dir: string;
+  files: ManagedFile[];
+  problems: StateProblem[];
+}
+
+export interface TrustedHooksState {
+  /** The trust file: ~/.rewa/trusted-hooks.json */
+  path: string;
+  projects: TrustedProject[];
+  problems: StateProblem[];
+}
+
+export interface ConfigCheck {
+  path: string;
+  ok: boolean;
+  schema?: string;
+  problem?: string;
+}
+
+export interface DoctorState {
+  setup: SetupState;
+  trustedHooks: TrustedHooksState;
+  configs: ConfigCheck[];
+}
+
 export interface DoctorReport {
   /** With a task: everything it needs is here. Without: at least one language pair can run and nothing found is broken. */
   ok: boolean;
@@ -37,6 +66,9 @@ export interface DoctorReport {
   checks: DoctorCheck[];
   /** Languages whose toolchains are all here; absent with a task. */
   ready?: string[];
+  setup?: SetupState;
+  trustedHooks?: TrustedHooksState;
+  configs?: ConfigCheck[];
 }
 
 export interface DoctorOptions {
@@ -44,6 +76,10 @@ export interface DoctorOptions {
   home: string;
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
+  /** The folder whose run configurations are checked. Default: the current folder. */
+  cwd?: string;
+  /** Also check setup state, trusted hooks and run configurations. */
+  state?: boolean;
   /** Replaces the version probe in tests: returns the first output line, or undefined when the tool is missing. */
   probe?: (command: string, args: string[], env: NodeJS.ProcessEnv) => string | undefined;
   /** Replaces the rustc link probe in tests: undefined when rustc links, else the reason. */
@@ -93,6 +129,19 @@ function defaultProbe(command: string, args: string[], env: NodeJS.ProcessEnv): 
   });
 }
 
+/** The Python 3 version on PATH, or undefined. */
+export async function probePython(
+  env: NodeJS.ProcessEnv,
+  probe: (command: string, args: string[], env: NodeJS.ProcessEnv) => string | undefined | Promise<string | undefined> = defaultProbe,
+): Promise<string | undefined> {
+  const tries: [string, string[]][] = [["python3", ["--version"]], ["python", ["--version"]], ["py", ["-3", "--version"]]];
+  for (const [command, args] of tries) {
+    const version = await probe(command, args, env);
+    if (version !== undefined && /^Python 3\./.test(version)) return version;
+  }
+  return undefined;
+}
+
 /** The file that `command` starts, looked up on PATH like the system does. */
 function locate(command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
   if (isAbsolute(command)) return command;
@@ -134,6 +183,39 @@ function needs(): { needs: Map<string, Need>; pairs: { source: string; target: s
 const oldNode = (platform: NodeJS.Platform): string | undefined =>
   Number(process.versions.node.split(".")[0]) >= 22 ? undefined : "Node.js " + process.version + " is too old; " + install("node", platform);
 
+/** `rewa.app.json`, `rewa.http.json`, `rewa.web.json` and suffixed variants such as `rewa.app.admin.json`. */
+const RUN_CONFIG = /^rewa\.(app|http|web)(?:\.[\w-]+)?\.json$/;
+
+function checkConfigs(cwd: string): ConfigCheck[] {
+  let names: string[];
+  try { names = readdirSync(cwd).filter((name) => RUN_CONFIG.test(name)).sort(); }
+  catch { return []; }
+  return names.map((name): ConfigCheck => {
+    const path = join(cwd, name);
+    try {
+      const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return { path, ok: false, problem: "not a JSON object" };
+      const schema = (value as Record<string, unknown>).schema;
+      if (typeof schema !== "string") return { path, ok: false, problem: "no schema string" };
+      return { path, ok: true, schema };
+    } catch {
+      return { path, ok: false, problem: "not valid JSON" };
+    }
+  });
+}
+
+/** Reads setup state, trusted hooks and run configurations without changing anything. */
+export function readDoctorState(home: string, cwd: string): DoctorState {
+  const setup = readSetupState(home);
+  const trust = readTrustState(home);
+  const trustedHooks: TrustedHooksState = {
+    path: trust.path,
+    projects: trust.state === "ok" ? trustedProjectStates(trust.trust) : [],
+    problems: trust.state === "invalid" ? [{ path: trust.path, problem: trust.problem }] : [],
+  };
+  return { setup, trustedHooks, configs: checkConfigs(cwd) };
+}
+
 /** Checks what `task` needs, or every toolchain of the registered language pairs. */
 export async function doctorReport(options: DoctorOptions): Promise<DoctorReport> {
   const env = withLocalPaths({ home: options.home, env: options.env, platform: options.platform });
@@ -142,6 +224,7 @@ export async function doctorReport(options: DoctorOptions): Promise<DoctorReport
     const path = locate(command, env, options.platform);
     return path === undefined ? {} : { path };
   };
+  const state = options.state === true ? readDoctorState(options.home, options.cwd ?? process.cwd()) : undefined;
   /** What to do about a rustc that does not link. */
   const linkFix = (reason: string): string => {
     const other = options.linkingToolchain === undefined ? linkingToolchain(env) : options.linkingToolchain();
@@ -173,7 +256,7 @@ export async function doctorReport(options: DoctorOptions): Promise<DoctorReport
     }
     checks.push(found === undefined ? { name: tool, ok: false, fix: install(tool, options.platform) } : { name: tool, ok: true, ...found });
   }
-  return { ok: checks.every((c) => c.ok), task: options.task, checks };
+  return { ok: checks.every((c) => c.ok), task: options.task, checks, ...(state ?? {}) };
 
   async function every(): Promise<DoctorReport> {
     const { needs: all, pairs } = needs();
@@ -196,7 +279,7 @@ export async function doctorReport(options: DoctorOptions): Promise<DoctorReport
     checks.sort((a, b) => rank(a) - rank(b));
     const usable = new Set(checks.filter((c) => c.ok).map((c) => c.name));
     const ready = [...new Set(pairs.filter((p) => p.tools.every((t) => usable.has(t))).flatMap((p) => [p.source, p.target]))].map(languageName).sort();
-    return { ok: ready.length > 0 && checks.every((c) => c.ok || c.problem === undefined), checks, ready };
+    return { ok: ready.length > 0 && checks.every((c) => c.ok || c.problem === undefined), checks, ready, ...(state ?? {}) };
   }
 }
 
@@ -206,8 +289,48 @@ const linkProblem = (reason: string): string =>
 
 const number = (version: string): string => /\d+(?:\.\d+)+\S*/.exec(version)?.[0] ?? version;
 
+export interface DoctorTextOptions {
+  /** Use ASCII signs only: +, x and ! instead of the check marks. */
+  ascii?: boolean;
+}
+
+const signsOf = (ascii: boolean) => ascii ? { ok: "+", bad: "x", warn: "!" } : { ok: "✓", bad: "✗", warn: "!" };
+
+/** The checks beyond toolchains, as short sections. Empty sections stay out of the report. */
+function stateLines(report: DoctorReport, paint: (style: Style, text: string) => string): string[] {
+  const out: string[] = [];
+  const setup = report.setup;
+  if (setup !== undefined && (setup.files.length > 0 || setup.problems.length > 0)) {
+    out.push("", "Setup files:");
+    for (const file of setup.files) {
+      const line = `  ${file.state.padEnd(7)}  ${file.kind.padEnd(6)}  ${file.path}  (${file.agent})`;
+      out.push(file.state === "ok" ? line : paint("warn", line) + (file.problem === undefined ? "" : `  ${file.problem}`));
+    }
+    for (const problem of setup.problems) out.push(`  !  ${problem.path}: ${problem.problem}`);
+  }
+  const trust = report.trustedHooks;
+  if (trust !== undefined && (trust.projects.length > 0 || trust.problems.length > 0)) {
+    out.push("", "Trusted hook projects:");
+    for (const project of trust.projects) {
+      const line = `  ${project.state.padEnd(7)}  ${project.path}`;
+      out.push(project.state === "ok" ? line : paint("warn", line));
+    }
+    for (const problem of trust.problems) out.push(`  !  ${problem.path}: ${problem.problem}`);
+  }
+  const configs = report.configs ?? [];
+  if (configs.length > 0) {
+    out.push("", "Run configurations:");
+    for (const config of configs) {
+      const line = config.ok ? `  ok       ${config.path}  ${config.schema ?? ""}`.trimEnd() : `  !        ${config.path}  ${config.problem ?? ""}`.trimEnd();
+      out.push(config.ok ? line : paint("warn", line));
+    }
+  }
+  return out;
+}
+
 /** The report as one line per tool, its problem below it, and the languages that are ready. */
-export function doctorText(report: DoctorReport, paint: (style: Style, text: string) => string): string {
+export function doctorText(report: DoctorReport, paint: (style: Style, text: string) => string, options: DoctorTextOptions = {}): string {
+  const signs = signsOf(options.ascii === true);
   // The bundled TypeScript compiler needs a line only when something is wrong with it.
   const shown = report.checks.filter((c) => !(c.ok && c.name === "tsc"));
   const wide = Math.max(...shown.map((c) => c.name.length));
@@ -216,11 +339,29 @@ export function doctorText(report: DoctorReport, paint: (style: Style, text: str
     const name = c.name.padEnd(wide);
     if (c.version === undefined) {
       const why = c.languages === undefined ? "" : `only needed for ${c.languages.join(" and ")}: `;
-      return [`${report.task === undefined ? "-" : paint("bad", "✗")} ${name}  ${c.problem ?? "not found"}   ${why}${c.fix ?? ""}`];
+      return [`${report.task === undefined ? "-" : paint("bad", signs.bad)} ${name}  ${c.problem ?? "not found"}   ${why}${c.fix ?? ""}`];
     }
-    const line = `${c.ok ? paint("good", "✓") : paint("warn", "!")} ${name}  ${number(c.version).padEnd(version)}${c.path === undefined ? "" : `   ${paint("dim", c.path)}`}`;
+    const line = `${c.ok ? paint("good", signs.ok) : paint("warn", signs.warn)} ${name}  ${number(c.version).padEnd(version)}${c.path === undefined ? "" : `   ${paint("dim", c.path)}`}`;
     return c.ok ? [line] : [line, ...[c.problem, c.fix].flatMap((t) => (t === undefined ? [] : [`    ${t}`]))];
   });
+  if (report.task === undefined) out.push(...stateLines(report, paint));
   if (report.ready !== undefined) out.push("", `Ready for: ${report.ready.length === 0 ? "nothing yet" : report.ready.join(", ")}`);
   return `${out.join("\n")}\n`;
+}
+
+/** One line per tool, then the languages that are ready. No fixes and no paths. */
+export function doctorSummary(report: DoctorReport, paint: (style: Style, text: string) => string, options: DoctorTextOptions = {}): string {
+  const signs = signsOf(options.ascii === true);
+  const shown = report.checks.filter((c) => !(c.ok && c.name === "tsc"));
+  const wide = Math.max(0, ...shown.map((c) => c.name.length));
+  const version = Math.max(0, ...shown.map((c) => (c.version === undefined ? 0 : number(c.version).length)));
+  const lines = shown.map((c) => {
+    const name = c.name.padEnd(wide);
+    if (c.version === undefined) return `${paint("bad", signs.bad)} ${name}  not found`.trimEnd();
+    const sign = c.ok ? paint("good", signs.ok) : paint("warn", signs.warn);
+    const extra = c.ok ? "" : `  ${c.problem ?? c.fix ?? ""}`.trimEnd();
+    return `${sign} ${name}  ${number(c.version).padEnd(version)}${extra}`.trimEnd();
+  });
+  if (report.ready !== undefined) lines.push("", `Ready for: ${report.ready.length === 0 ? "nothing yet" : report.ready.join(", ")}`);
+  return `${lines.join("\n")}\n`;
 }

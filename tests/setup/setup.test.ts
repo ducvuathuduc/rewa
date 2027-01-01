@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { afterEach, expect, test } from "vitest";
@@ -196,4 +197,87 @@ test("project setup leaves a configuration outside a linked project folder alone
   symlinkSync(external, join(ctx.cwd, ".zed"), process.platform === "win32" ? "junction" : "dir");
   run(ctx, ["setup", "--agent", "zed"], 1);
   expect(readFileSync(config, "utf8")).toBe(initial);
+});
+
+test("setup --list prints one clear line when nothing is set up and changes nothing", () => {
+  const ctx = sandbox();
+  const out = run(ctx, ["setup", "--list"]);
+  expect(out.trim().split(/\r?\n/)).toHaveLength(1);
+  expect(out).toContain("Nothing is set up");
+  expect(existsSync(join(ctx.home, ".rewa"))).toBe(false);
+  const listed = JSON.parse(run(ctx, ["setup", "--list", "--json"])) as {
+    agents: unknown[]; files: unknown[]; trustedProjects: unknown[]; runtime: { node: string; python: string | null };
+  };
+  expect(Object.keys(listed).sort()).toEqual(["agents", "files", "runtime", "trustedProjects"]);
+  expect(listed.files).toEqual([]);
+  expect(listed.trustedProjects).toEqual([]);
+  expect(listed.runtime.node).toBe(process.version);
+  expect(listed.runtime.python === null || /^Python 3\./.test(listed.runtime.python)).toBe(true);
+});
+
+test("setup --list shows detected agents and managed files as ok, edited or missing", () => {
+  const ctx = sandbox();
+  run(ctx, ["setup", "--agent", "codex"]);
+  const config = join(ctx.home, ".codex", "config.toml");
+  const listed = JSON.parse(run(ctx, ["setup", "--list", "--json"])) as {
+    agents: Array<{ id: string; name: string }>;
+    files: Array<{ path: string; kind: string; state: string; agent: string }>;
+    runtime: { node: string; python: string | null };
+  };
+  expect(listed.agents.map((a) => a.id)).toContain("codex");
+  expect(listed.files).toEqual(expect.arrayContaining([expect.objectContaining({ path: config, kind: "config", state: "ok", agent: "codex" })]));
+  expect(listed.runtime.node).toBe(process.version);
+  expect(listed.runtime.python === null || /^Python 3\./.test(listed.runtime.python)).toBe(true);
+  const text = run(ctx, ["setup", "--list"]);
+  expect(text).toContain("Codex CLI (codex)");
+  expect(text).toContain(config);
+  expect(text).toContain("ok");
+  expect(text).toContain("Node " + process.version);
+  // Listing changes nothing.
+  const before = readFileSync(config, "utf8");
+  run(ctx, ["setup", "--list"]);
+  expect(readFileSync(config, "utf8")).toBe(before);
+  writeFileSync(config, before + "\n# edit\n");
+  const edited = JSON.parse(run(ctx, ["setup", "--list", "--json"])) as typeof listed;
+  expect(edited.files.find((f) => f.path === config)!.state).toBe("edited");
+  unlinkSync(config);
+  const missing = JSON.parse(run(ctx, ["setup", "--list", "--json"])) as typeof listed;
+  expect(missing.files.find((f) => f.path === config)!.state).toBe("missing");
+});
+
+test("setup --list names allowed hook projects and their state", () => {
+  const ctx = sandbox();
+  const project = join(ctx.cwd, "hooked");
+  mkdirSync(join(project, ".rewa"), { recursive: true });
+  const hook = join(project, ".rewa", "hook.json");
+  writeFileSync(hook, JSON.stringify({ schema: "rewa.hook/1", suite: "escape" }));
+  const digest = createHash("sha256").update(readFileSync(hook)).digest("hex");
+  const gone = join(ctx.cwd, "gone");
+  mkdirSync(join(ctx.home, ".rewa"), { recursive: true });
+  writeFileSync(join(ctx.home, ".rewa", "trusted-hooks.json"), JSON.stringify({
+    schema: "rewa.trusted-hooks/1", projects: { [project]: digest, [gone]: "a".repeat(64) },
+  }));
+  let listed = JSON.parse(run(ctx, ["setup", "--list", "--json"])) as { trustedProjects: Array<{ path: string; state: string }> };
+  expect(listed.trustedProjects).toEqual(expect.arrayContaining([
+    { path: project, state: "ok" },
+    { path: gone, state: "missing" },
+  ]));
+  writeFileSync(hook, JSON.stringify({ schema: "rewa.hook/1", suite: "date" }));
+  listed = JSON.parse(run(ctx, ["setup", "--list", "--json"]));
+  expect(listed.trustedProjects).toEqual(expect.arrayContaining([{ path: project, state: "changed" }]));
+  const text = run(ctx, ["setup", "--list"]);
+  expect(text).toContain("Allowed hook projects:");
+  expect(text).toContain(project);
+});
+
+test("setup --list refuses flags that change files or setup", () => {
+  const ctx = sandbox();
+  for (const extra of [["--agent", "codex"], ["--dry-run"], ["--hooks"], ["--uninstall"]]) {
+    const r = spawnSync(process.execPath, [cli, "setup", "--list", ...extra], { ...ctx, encoding: "utf8", timeout: 30000 });
+    expect(r.status, r.stdout + r.stderr).toBe(2);
+    expect(r.stderr).toContain("--list cannot be combined");
+  }
+  const jsonAlone = spawnSync(process.execPath, [cli, "setup", "--json"], { ...ctx, encoding: "utf8", timeout: 30000 });
+  expect(jsonAlone.status).toBe(2);
+  expect(existsSync(join(ctx.home, ".rewa"))).toBe(false);
 });

@@ -7,7 +7,7 @@
 // plugin Stop hook runs a check only when the record matches the file it
 // finds, so a repository that ships a hook file cannot start one by itself.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -44,6 +44,63 @@ export function readTrust(home: string): Trust {
   } catch {
     return { schema: TRUST_SCHEMA, projects: {} };
   }
+}
+
+export type TrustFileRead =
+  | { state: "missing"; path: string }
+  | { state: "invalid"; path: string; problem: string }
+  | { state: "ok"; path: string; trust: Trust };
+
+/** Reads the trust file and tells a missing file from one that cannot be parsed. */
+export function readTrustState(home: string): TrustFileRead {
+  const path = trustFile(home);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing", path };
+    return { state: "invalid", path, problem: "cannot read the file" };
+  }
+  let value: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return { state: "invalid", path, problem: "expected a JSON object" };
+    value = parsed as Record<string, unknown>;
+  } catch {
+    return { state: "invalid", path, problem: "not valid JSON" };
+  }
+  if (value.schema !== TRUST_SCHEMA) return { state: "invalid", path, problem: "expected schema " + TRUST_SCHEMA };
+  const raw = value.projects;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return { state: "invalid", path, problem: "projects must be an object" };
+  const projects: Record<string, string> = {};
+  for (const [project, sha256] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof sha256 !== "string") return { state: "invalid", path, problem: "a project digest is not a string" };
+    projects[project] = sha256;
+  }
+  return { state: "ok", path, trust: { schema: TRUST_SCHEMA, projects } };
+}
+
+export type TrustedProjectState = "ok" | "changed" | "missing";
+
+export interface TrustedProject {
+  /** The project folder, as the record names it. */
+  path: string;
+  state: TrustedProjectState;
+}
+
+/** For each allowed project: is its hook file still the one that was allowed, or is the folder gone? */
+export function trustedProjectStates(trust: Trust): TrustedProject[] {
+  return Object.entries(trust.projects).map(([project, allowed]) => {
+    let folder = false;
+    try { folder = existsSync(project) && statSync(project).isDirectory(); } catch { folder = false; }
+    if (!folder) return { path: project, state: "missing" };
+    try {
+      const bytes = readFileSync(join(project, ".rewa", "hook.json"));
+      return { path: project, state: digest(bytes) === allowed ? "ok" : "changed" };
+    } catch {
+      return { path: project, state: "changed" };
+    }
+  });
 }
 
 function save(home: string, trust: Trust): void {

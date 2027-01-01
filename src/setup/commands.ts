@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { snapshot } from "../port-project/analyze.js";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { paint } from "../ui.js";
+import { paint, type Style } from "../ui.js";
 import type { CommandContext, CommandSpec } from "../toolkit-cli/command.js";
 import { fromHere } from "../toolkit-cli/gate-summary.js";
 import { CliStop } from "../toolkit-cli/shared.js";
@@ -14,7 +14,7 @@ import { installCommand, onPath, withLocalPaths } from "./launch.js";
 import { HOOK_CONFIG, hookTargets, packageSpec, parseHookMode, projectManifest, supportsHooks, type HookMode } from "./hooks.js";
 import { homeOf, projectKey, trustProject, untrustProject } from "./trust.js";
 import { chooseAgents, firstTask, terminalPrompt, type SetupPrompt } from "./guided.js";
-import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText, type DoctorTask } from "./doctor.js";
+import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorSummary, doctorText, probePython, readDoctorState, type DoctorTask } from "./doctor.js";
 
 function context(ctx: CommandContext): SetupContext {
   return { home: homeOf(ctx.env), env: ctx.env, cwd: ctx.cwd, platform: process.platform };
@@ -85,6 +85,49 @@ async function guidedSetup(ctx: CommandContext): Promise<number> {
   }
 }
 
+/** `rewa setup --list`: what is detected, managed and allowed here, without changing anything. */
+async function listSetup(ctx: CommandContext, json: boolean): Promise<number> {
+  const setupCtx = context(ctx);
+  const state = readDoctorState(setupCtx.home, setupCtx.cwd);
+  const detected = agents.filter((agent) => agent.available !== false).flatMap((agent) => {
+    try {
+      const there = (agent.scope === "user" && existsSync(agent.file(setupCtx))) || (agent.detection !== undefined && onPath(agent.detection, setupCtx));
+      return there ? [{ id: agent.id, name: agent.name }] : [];
+    } catch {
+      return [];
+    }
+  });
+  const files = state.setup.files;
+  const trustedProjects = state.trustedHooks.projects;
+  const python = await probePython(setupCtx.env);
+  const runtime = { node: process.version, python: python ?? null };
+  if (json) {
+    ctx.io.out(JSON.stringify({ agents: detected, files, trustedProjects, runtime }, null, 2) + "\n");
+    return 0;
+  }
+  const problems = [...state.setup.problems, ...state.trustedHooks.problems];
+  if (files.length === 0 && trustedProjects.length === 0 && problems.length === 0) {
+    ctx.io.out("Nothing is set up on this computer. Run rewa setup to connect an agent.\n");
+    return 0;
+  }
+  const lines: string[] = ["Detected agents:"];
+  if (detected.length === 0) lines.push("  none");
+  for (const agent of detected) lines.push(`  ${agent.name} (${agent.id})`);
+  lines.push("", "Managed files:");
+  if (files.length === 0) lines.push("  none");
+  for (const file of files) {
+    const line = `  ${file.state.padEnd(7)}  ${file.kind.padEnd(6)}  ${file.path}  (${file.agent})`;
+    lines.push(file.problem === undefined ? line : `${line}  ${file.problem}`);
+  }
+  lines.push("", "Allowed hook projects:");
+  if (trustedProjects.length === 0) lines.push("  none");
+  for (const project of trustedProjects) lines.push(`  ${project.state.padEnd(7)}  ${project.path}`);
+  lines.push("", "Runtime:", `  Node ${runtime.node}`, `  ${runtime.python ?? "Python not found"}`);
+  for (const problem of problems) lines.push("", `! ${problem.path}: ${problem.problem}`);
+  ctx.io.out(lines.join("\n") + "\n");
+  return 0;
+}
+
 export const setupCommand: CommandSpec = {
   name: "setup",
   summary: "connect your coding agent with REWA, or disconnect it",
@@ -97,9 +140,18 @@ export const setupCommand: CommandSpec = {
     { name: "hook-manifest", kind: "string", value: "<file>", description: "Owner-pinned rewa.project/1 manifest inside the project for the hooks to check." },
     { name: "hook-sha256", kind: "string", value: "<digest>", description: "Owner SHA-256 of the --hook-manifest bytes." },
     { name: "uninstall", kind: "boolean", description: "Remove only files and entries managed by REWA setup." },
+    { name: "list", kind: "boolean", description: "Print detected agents, managed files, allowed hook projects and runtime versions. Changes nothing." },
+    { name: "json", kind: "boolean", description: "With --list, print one JSON object {agents, files, trustedProjects, runtime}." },
   ],
-  examples: ["setup", "setup --agent all --dry-run", "setup --agent codex --hooks --hook-suite escape", "setup --agent claude-code --hooks --hook-manifest project.json --hook-sha256 <digest>", "setup --agent claude-code --hooks", "setup --uninstall"],
+  examples: ["setup", "setup --agent all --dry-run", "setup --agent codex --hooks --hook-suite escape", "setup --agent claude-code --hooks --hook-manifest project.json --hook-sha256 <digest>", "setup --agent claude-code --hooks", "setup --uninstall", "setup --list", "setup --list --json"],
   async run(flags, ctx) {
+    if (flags.list === true) {
+      if (Object.keys(flags).some((name) => name !== "list" && name !== "json")) {
+        throw new CliStop(2, "--list cannot be combined with --agent, --dry-run, --hooks or --uninstall.", true);
+      }
+      return listSetup(ctx, flags.json === true);
+    }
+    if (flags.json === true) throw new CliStop(2, "Use --json with --list.", true);
     if (Object.keys(flags).length === 0) return guidedSetup(ctx);
     const dryRun = flags["dry-run"] === true;
     const uninstall = flags.uninstall === true;
@@ -196,17 +248,29 @@ export const doctorCommand: CommandSpec = {
   usesLlm: false,
   flags: [
     { name: "task", kind: "string", value: "<" + DOCTOR_TASKS.join("|") + ">", description: "Check only what this task needs. Exit 0 ready, 3 a toolchain is missing. Default: every language pair." },
-    { name: "json", kind: "boolean", description: "Print one JSON document {ok, checks:[{name, ok, version?, path?, problem?, fix?}], ready?}." },
+    { name: "json", kind: "boolean", description: "Print one JSON document {ok, checks:[{name, ok, version?, path?, problem?, fix?}], ready?, setup, trustedHooks, configs}." },
+    { name: "summary", kind: "boolean", description: "Print one line per tool, then the languages that are ready. With --json, print the same JSON document." },
+    { name: "ascii", kind: "boolean", description: "Use ASCII signs only, for a log file or a simple terminal." },
+    { name: "no-color", kind: "boolean", description: "Print no ANSI colour codes. NO_COLOR works too." },
   ],
-  examples: ["doctor", "doctor --task review-go --json"],
+  examples: ["doctor", "doctor --task review-go --json", "doctor --summary", "doctor --ascii --no-color"],
   async run(flags, ctx) {
     const setupCtx = context(ctx);
     const task = flags.task;
     if (task !== undefined && !(DOCTOR_TASKS as readonly unknown[]).includes(task)) {
       throw new CliStop(2, "Choose --task from " + DOCTOR_TASKS.join(", ") + ".", true);
     }
-    const report = await doctorReport({ task: task as DoctorTask | undefined, home: setupCtx.home, env: setupCtx.env, platform: setupCtx.platform });
-    ctx.io.out(flags.json === true ? JSON.stringify(report, null, 2) + "\n" : doctorText(report, paint));
+    const report = await doctorReport({
+      task: task as DoctorTask | undefined, home: setupCtx.home, env: setupCtx.env, platform: setupCtx.platform,
+      cwd: ctx.cwd, state: true,
+    });
+    if (flags.json === true) {
+      ctx.io.out(JSON.stringify(report, null, 2) + "\n");
+    } else {
+      const draw = flags["no-color"] === true ? (_style: Style, text: string) => text : paint;
+      const options = { ascii: flags.ascii === true };
+      ctx.io.out(flags.summary === true ? doctorSummary(report, draw, options) : doctorText(report, draw, options));
+    }
     return report.ok ? 0 : DOCTOR_MISSING;
   },
 };

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isDeepStrictEqual } from "node:util";
@@ -312,4 +312,69 @@ function readdirIfPresent(path: string) {
     if (code(error) === "ENOENT") return false;
     throw error;
   }
+}
+
+/** The state of a file that setup manages. */
+export type ManagedState = "ok" | "edited" | "missing";
+
+export interface ManagedFile {
+  path: string;
+  kind: "config" | "text";
+  agent: string;
+  state: ManagedState;
+  problem?: string;
+}
+
+export interface StateProblem {
+  path: string;
+  problem: string;
+}
+
+export interface SetupStateInfo {
+  /** The folder that holds the records: ~/.rewa/setup-v1 */
+  dir: string;
+  files: ManagedFile[];
+  problems: StateProblem[];
+}
+
+/** Reads the setup state without changing it. A broken record or a missing home folder is named, not skipped. */
+export function readSetupState(home: string): SetupStateInfo {
+  const dir = join(home, ".rewa", "setup-v1");
+  const files: ManagedFile[] = [];
+  const problems: StateProblem[] = [];
+  if (!existsSync(home)) {
+    problems.push({ path: home, problem: "home folder does not exist" });
+    return { dir, files, problems };
+  }
+  let entries: string[];
+  try { entries = readdirSync(dir).sort(); }
+  catch (error) {
+    if (code(error) === "ENOENT") return { dir, files, problems };
+    problems.push({ path: dir, problem: "cannot read setup state" });
+    return { dir, files, problems };
+  }
+  for (const name of entries) {
+    if (name === ".lock") continue;
+    const recordPath = join(dir, name);
+    let record: RecordFile;
+    try {
+      record = parseRecord(readFileSync(recordPath, "utf8"));
+      if (record.target.kind !== "config" && record.target.kind !== "text") throw new Error("invalid setup state");
+    } catch {
+      problems.push({ path: recordPath, problem: "cannot parse setup state" });
+      continue;
+    }
+    const target = record.target;
+    let state: ManagedState;
+    let problem: string | undefined;
+    try {
+      const current = read(target.file);
+      state = current === undefined ? "missing" : digest(current) === record.after ? "ok" : "edited";
+    } catch {
+      state = "edited";
+      problem = "cannot read the managed file";
+    }
+    files.push({ path: target.file, kind: target.kind, agent: target.id, state, ...(problem === undefined ? {} : { problem }) });
+  }
+  return { dir, files, problems };
 }

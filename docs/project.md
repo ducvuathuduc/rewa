@@ -60,4 +60,4 @@ A pass covers the recorded calls of the required functions. It does not find oth
 
 ## History
 
-REWA grew out of an earlier tool named Twinport. The commands `twinport`, `twinport-mcp` and `migration-agent` remain in the package for old scripts.
+REWA grew out of an earlier tool named Twinport. The commands `twinport`, `twinport-mcp` and `migration-agent` stay in the repository for old scripts. The npm package no longer installs them.

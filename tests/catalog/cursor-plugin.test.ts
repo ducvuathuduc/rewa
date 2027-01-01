@@ -146,13 +146,14 @@ describe("Cursor_Plugin catalog matches the Claude_Code_Plugin (Req 16.4, 16.5)"
 });
 
 describe("Archived manual Cursor configuration snippets (Req 16.2, 16.5)", () => {
-  // The archived page documents the deprecated `twinport-mcp` alias bin, which
-  // package.json still ships; the plugin itself launches `npx rewa-agents mcp`.
+  // The archived page documents the deprecated `twinport-mcp` alias, which the
+  // package no longer ships; the plugin itself launches `npx rewa-agents mcp`.
   it("every mcpServers snippet parses as JSON and starts the deprecated twinport-mcp alias as stdio", () => {
     const md = readFileSync(INSTALL_PAGE, "utf8");
     const snippets = jsonSnippets(md);
     const bins = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { bin: Record<string, string> }).bin;
-    expect(bins["twinport-mcp"]).toBeTypeOf("string");
+    expect(bins["twinport-mcp"]).toBeUndefined();
+    expect(bins["rewa-mcp"]).toBeTypeOf("string");
     for (const s of snippets) {
       let parsed: unknown;
       expect(() => (parsed = JSON.parse(s)), `snippet parses:\n${s}`).not.toThrow();

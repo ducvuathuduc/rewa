@@ -136,7 +136,7 @@
     "evidence-check": "node dist-scripts/scripts/evidence-check.js",
     "evidence-add": "node dist-scripts/scripts/evidence-add.js",
     "test:json": "vitest run --reporter=json --outputFile=dist-scripts/vitest.json",
-    "checks": "npm run typecheck && npm run build:scripts && npm run test:json && npm run secret-scan && npm run readme-check && npm run evidence-check && npm run catalog-check && npm run bench-leak-check",
+    "checks": "npm run typecheck && npm run build:scripts && npm run test:json && npm run secret-scan && npm run readme-check && npm run evidence-check && npm run catalog-check && npm run bench-leak-check && npm run site-check",
     "ab-table": "node dist-scripts/scripts/ab-table.js",
     "site-build": "node dist-scripts/scripts/site-build.js",
     "site-check": "node dist-scripts/scripts/site-check.js",

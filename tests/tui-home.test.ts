@@ -1376,10 +1376,12 @@ describe("the slash menu, the palette and the footer", () => {
     const cwd = mkdtempSync(join(tmpdir(), "rewa-project-foot-"));
     try {
       const env = { ...MODERN, HOME: homeFolder, USERPROFILE: homeFolder };
-      // Wide enough for the whole footer: a temp folder has a longer path on some systems.
-      const h = home({ cwd, env, size: [160, 30] });
+      const h = home({ cwd, env });
       await settle();
       const footer = (): string => h.f.screen().filter((l) => l !== "").at(-1)!;
+      // The screen is 100 columns wide at most, and a temp folder has a longer path on some systems. The default list is checked with a short folder elsewhere, so the items are named here.
+      h.f.type("/config set footer.items version,rewrite,ready\r");
+      await settle();
       expect(footer()).toContain("REWA 1.2.3");
       expect(footer()).toContain("no rewrite");
       expect(footer()).toContain("ready: JavaScript, Rust");

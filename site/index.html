@@ -76,7 +76,7 @@
   █ ▀▄  █     █▄▀ ▀▄█ █   █    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱     ╱╱╱      ╱╱╱
   ▀   ▀ ▀▀▀▀▀ ▀     ▀ ▀   ▀   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱     ╱╱╱      ╱╱╱
 
-  Rewrite in another language. Check that it behaves the same.                       0.3.0-beta.7
+  Rewrite in another language. Check that it behaves the same.                       0.3.0-beta.8
 </span>
   <span class="t-b">This folder </span><span class="t-line">────────────────────────────────   </span><span class="t-b">Ready on this computer </span><span class="t-line">─────────────────────────</span>
   /home/you/json-server                          Go, Rust, JavaScript, TypeScript
@@ -125,7 +125,7 @@
       <div class="code-block"><div class="code-head"><span class="code-lang">prompt</span><button class="copy" type="button" data-copy="example-prompt" hidden>Copy</button></div><pre><code id="example-prompt">Use REWA to rewrite this project in Rust.</code></pre></div>
       <p>That is all. Your original stays untouched, and the new version grows in its own folder. <a href="docs/getting-started/">Get started</a> or <a href="docs/install/">see every supported agent</a>.</p>
       <h2 id="whats-new">What's new</h2>
-      <p>Version 0.3.0-beta.7 is on npm, with every change of 0.3.0-beta.3 to 0.3.0-beta.6. Run the setup command again to get it.</p>
+      <p>Version 0.3.0-beta.8 is the next release. It replaces the package that npm served as 0.3.0-beta.7, which was packed from an older tree. It carries every change of 0.3.0-beta.3 to 0.3.0-beta.7. Run the setup command again to get it.</p>
       <ul>
         <li>A port that copies the answers fails. The gate reads the source of the port and replays recorded calls with a changed answer. A stub or a table of expected results no longer passes.</li>
         <li>Side effects are guarded. A function that changes files or a database, starts programs or uses the network is never called with values that REWA made up.</li>
@@ -133,6 +133,7 @@
         <li>Programs are compared in their home and temp folders too. Files a program writes there must match the original.</li>
         <li>A Node or Go run has a memory limit. A function that needs more than the limit fails instead of slowing your computer down.</li>
         <li>The start is faster. <code>rewa --version</code> answers without starting the whole engine.</li>
+        <li>The package installs three commands: <code>rewa</code>, <code>rewa-agents</code> and <code>rewa-mcp</code>. A hook runs only in a project that you allowed, and setup says what it will run.</li>
       </ul>
       <p><a href="docs/upgrade/">How to upgrade</a> · <a href="https://github.com/ducvuathuduc/rewa/blob/main/CHANGELOG.md">All changes</a></p>
       <h2 id="features">Features</h2>

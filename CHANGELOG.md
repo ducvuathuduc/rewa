@@ -1,12 +1,31 @@
 # Changelog
 
+## 0.3.0-beta.8
+
+[How to upgrade](docs/upgrade.md)
+
+### Changed
+
+- **npm has the current version.** The package that npm served as 0.3.0-beta.7 was packed from an older tree. `npx -y rewa-agents setup` and `npm install rewa-agents` install 0.3.0-beta.8, which is built from this repository.
+- **The package installs three commands.** `rewa`, `rewa-agents` and `rewa-mcp` are the only ones. The older `twinport`, `twinport-mcp` and `migration-agent` commands stay in the repository.
+- **A hook says what it runs.** `rewa setup --hooks` without a mode prints what `.rewa/hook.json` asks for. It asks before it allows a manifest, because a manifest check builds and runs the code of the project, and it refuses a manifest outside the project.
+- **An allowed project has one name.** The list of allowed projects records a folder in the spelling of the disk, so a hook started from another shell is still allowed on Windows.
+- **The security page lists every command that runs code.** `rewa hook`, `rewa mutate`, `rewa drift`, `rewa guard accept` and `rewa upgrade` are in its table now. The limits page no longer says that nothing runs before `--approve`.
+
+### Fixed
+
+- **An empty cache variable stays unset.** `XDG_CACHE_HOME` or `LOCALAPPDATA` set to nothing no longer puts the cache into a `rewa` folder of the current directory.
+- **`REWA_PYTHON` set to nothing no longer hides `TWINPORT_PYTHON`.**
+- **A missing `rustc` is named as such.** `rewa review` no longer calls it a linker problem, and the advice names the tools of the system.
+- **The manual Cursor page starts a command that exists.** Its examples run `npx -y rewa-agents mcp`.
+
 ## 0.3.0-beta.7
 
 [How to upgrade](docs/upgrade.md)
 
 ### Changed
 
-- **npm has the current version.** `npx -y rewa-agents setup` and `npm install rewa-agents` installed 0.3.0-beta.2 until this release. Every change of 0.3.0-beta.3 to 0.3.0-beta.6 reaches npm for the first time here, among them the gate that refuses a port that copies the answers, the side-effect guard, the memory limit of a Node or Go run and the home and temp folder comparison of `rewa app`.
+- **The repository version.** `npx -y rewa-agents setup` and `npm install rewa-agents` installed 0.3.0-beta.2 until this version. Every change of 0.3.0-beta.3 to 0.3.0-beta.6 is in this repository version, among them the gate that refuses a port that copies the answers, the side-effect guard, the memory limit of a Node or Go run and the home and temp folder comparison of `rewa app`. The package that npm serves under this number was packed from an older tree and has none of them; 0.3.0-beta.8 is the first npm version that carries them.
 - **The package no longer ships a benchmark file that nothing used.** The code that ran it left the repository with the evidence it produced.
 - **The Vietnamese README reports the ten rewritten projects** and sends every older version to the upgrade page.
 - **The MCP page says that the server speaks over stdio only.** A client starts it as a command; it has no HTTP address.

@@ -86,7 +86,7 @@
     go-version: stable
 - run: npx -y rewa-agents gate --repo . --port-dir go-port --approve</code></pre></div>
 <p><code>--approve</code> runs the code of the pull request. Do not give this job any secrets.</p>
-<p>Pin a version, such as <code>rewa-agents@0.3.0-beta.7</code>, so that a new release cannot change the result of an old commit.</p>
+<p>Pin a version, such as <code>rewa-agents@0.3.0-beta.8</code>, so that a new release cannot change the result of an old commit.</p>
 <h2 id="accept-an-incomplete-result">Accept an incomplete result</h2>
 <p>Some packages have parts that REWA cannot call. Accept code <code>3</code> only when you test those parts another way.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]</code></pre></div>

@@ -48,6 +48,7 @@
 <details class="toc-mobile">
 <summary>On this page</summary>
 <ul class="toc-list">
+<li class="toc-h2"><a href="#from-030-beta7">From 0.3.0-beta.7</a></li>
 <li class="toc-h2"><a href="#from-030-beta5">From 0.3.0-beta.5</a></li>
 <li class="toc-h2"><a href="#from-030-beta4">From 0.3.0-beta.4</a></li>
 <li class="toc-h2"><a href="#from-030-beta3">From 0.3.0-beta.3</a></li>
@@ -65,6 +66,13 @@
     <h1>Upgrade</h1>
     <p class="lede">Move from version 0.2 or any 0.3.0-beta to the newest one. Run setup again and check your ports.</p>
     <div class="prose">
+<h2 id="from-030-beta7">From 0.3.0-beta.7</h2>
+<p>Update the command, run setup again and restart your agent. This version replaces the package that npm served as 0.3.0-beta.7, which was packed from an older tree.</p>
+<p>Nothing changed for ports. Two things changed for setup:</p>
+<ul>
+<li>The older <code>twinport</code>, <code>twinport-mcp</code> and <code>migration-agent</code> commands are no longer installed. Use <code>rewa</code>, <code>rewa-agents</code> and <code>rewa-mcp</code>.</li>
+<li><code>rewa setup --hooks</code> without a mode prints what <code>.rewa/hook.json</code> asks for. It asks before it allows a manifest, so a script has to pass <code>--hook-manifest &lt;file&gt; --hook-sha256 &lt;digest&gt;</code> for one.</li>
+</ul>
 <h2 id="from-030-beta5">From 0.3.0-beta.5</h2>
 <p>Update the command, run setup again and restart your agent.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npm install --global rewa-agents@latest
@@ -200,6 +208,7 @@ npx -y rewa-agents setup</code></pre></div>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/" aria-current="page">Upgrade</a>
               <ul class="nav-toc">
+                <li class="toc-h2"><a href="#from-030-beta7">From 0.3.0-beta.7</a></li>
                 <li class="toc-h2"><a href="#from-030-beta5">From 0.3.0-beta.5</a></li>
                 <li class="toc-h2"><a href="#from-030-beta4">From 0.3.0-beta.4</a></li>
                 <li class="toc-h2"><a href="#from-030-beta3">From 0.3.0-beta.3</a></li>
@@ -270,6 +279,7 @@ npx -y rewa-agents setup</code></pre></div>
             <li><a href="../exit-codes/">Exit codes and CI</a></li>
             <li><a href="../upgrade/" aria-current="page">Upgrade</a>
               <ul class="nav-toc">
+                <li class="toc-h2"><a href="#from-030-beta7">From 0.3.0-beta.7</a></li>
                 <li class="toc-h2"><a href="#from-030-beta5">From 0.3.0-beta.5</a></li>
                 <li class="toc-h2"><a href="#from-030-beta4">From 0.3.0-beta.4</a></li>
                 <li class="toc-h2"><a href="#from-030-beta3">From 0.3.0-beta.3</a></li>

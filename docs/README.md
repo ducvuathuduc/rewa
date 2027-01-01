@@ -9,7 +9,7 @@ New here? Read the [project README](../README.md) first.
 | [Command reference](usage.md) | Look up a command, a flag or an exit code |
 | [Agents](agents.md) | Connect Claude Code, Codex, Cursor or another agent |
 | [Rewrite a whole project](../site/docs-src/rewrite.md) | Rewrite a project part by part, with one sub-agent for each |
-| [Upgrade](upgrade.md) | Move from an older version to 0.3.0-beta.7 |
+| [Upgrade](upgrade.md) | Move from an older version to 0.3.0-beta.8 |
 | [TypeScript packages to Go](package-go.md) | Check a whole package, with its commands and HTTP service |
 | [Project checks](project.md) | Require several contracts before a merge |
 
@@ -37,4 +37,3 @@ New here? Read the [project README](../README.md) first.
 
 - [Bundled review suites](../review/README.md): `rewa review` and its example ports.
 - [Comparison with an upstream engine](parity-with-upstream.md) from an earlier version.
-- [Legacy manual](legacy/migration-agent.md) of the first research command line.

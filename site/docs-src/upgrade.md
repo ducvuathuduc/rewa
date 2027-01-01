@@ -5,6 +5,15 @@ summary: Move from version 0.2 or any 0.3.0-beta to the newest one. Run setup ag
 
 # Upgrade
 
+## From 0.3.0-beta.7
+
+Update the command, run setup again and restart your agent. This version replaces the package that npm served as 0.3.0-beta.7, which was packed from an older tree.
+
+Nothing changed for ports. Two things changed for setup:
+
+- The older `twinport`, `twinport-mcp` and `migration-agent` commands are no longer installed. Use `rewa`, `rewa-agents` and `rewa-mcp`.
+- `rewa setup --hooks` without a mode prints what `.rewa/hook.json` asks for. It asks before it allows a manifest, so a script has to pass `--hook-manifest <file> --hook-sha256 <digest>` for one.
+
 ## From 0.3.0-beta.5
 
 Update the command, run setup again and restart your agent.

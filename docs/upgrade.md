@@ -1,4 +1,10 @@
-# Upgrade to 0.3.0-beta.7
+# Upgrade to 0.3.0-beta.8
+
+## From 0.3.0-beta.7
+
+1. The package that npm served as 0.3.0-beta.7 was packed from an older tree. Install 0.3.0-beta.8 with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
+2. The older `twinport`, `twinport-mcp` and `migration-agent` commands are no longer installed. Use `rewa`, `rewa-agents` and `rewa-mcp`.
+3. `rewa setup --hooks` without a mode now prints what `.rewa/hook.json` asks for. It asks before it allows a manifest, so a script has to pass `--hook-manifest <file> --hook-sha256 <digest>` for one.
 
 ## From 0.3.0-beta.5
 

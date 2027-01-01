@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -35,4 +35,31 @@ export function cacheFolder(name: string): string {
   const root = cacheDir();
   mkdirSync(root, { recursive: true, mode: 0o700 });
   return join(root, name);
+}
+
+/** Bytes of all regular files below `dir`; links are not followed and a missing folder has size 0. */
+export function folderSize(dir: string): number {
+  let total = 0;
+  const pending = [dir];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    let entries;
+    try {
+      entries = readdirSync(current);
+    } catch {
+      continue;
+    }
+    for (const name of entries) {
+      const path = join(current, name);
+      try {
+        const st = lstatSync(path);
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) pending.push(path);
+        else if (st.isFile()) total += st.size;
+      } catch {
+        // Gone since the folder was listed.
+      }
+    }
+  }
+  return total;
 }

@@ -433,6 +433,13 @@ Each command prints the next one to run. `--json` prints data for a script, and 
 | `rewa demo` | Catches a bundled mistake, runs a native test and repeats a passing receipt. It needs Go. |
 | `rewa selftest` | Plants wrong ports and reports whether REWA caught them on this computer. |
 | `rewa init` | Writes `rewa.config.json` with the defaults. |
+| `rewa init --app` | Writes a starter `rewa.app.json` and `cases.jsonl` that `rewa app record` accepts. |
+| `rewa init --http` | Writes a starter `rewa.http.json`, `requests.jsonl` and the `data` folder that `rewa http record` accepts. |
+| `rewa init --web` | Writes a starter `rewa.web.json` and `flows.json` that `rewa web record` accepts. |
+| `rewa config validate [file...]` | Checks `rewa.config.json`, or the named files, and prints each problem with its key. |
+| `rewa skills list` | Lists the skills, sub-agents and plugin files of REWA, with their version and where setup installed them. |
+| `rewa cache show` | Shows the cache folder of your user, its size and its sub-folders. |
+| `rewa cache clear --yes` | Deletes the cache folder of your user. On a terminal it asks first. |
 | `rewa mcp` | Serves the checks to an agent over MCP. See [agents](agents.md). |
 
 ## One function, step by step

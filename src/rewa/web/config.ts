@@ -15,7 +15,7 @@ import { findWebPair } from "./pairs.js";
 
 export const WEB_SCHEMA = "rewa.web/1";
 export const FLOWS_SCHEMA = "rewa.web-flows/1";
-const EXAMPLE_FLOWS = `{"schema":"${FLOWS_SCHEMA}","flows":[{"name":"login","steps":[{"goto":"/"},{"click":{"role":"button","name":"Sign in"}},{"snapshot":"signed-in"}]}]}`;
+export const EXAMPLE_FLOWS = `{"schema":"${FLOWS_SCHEMA}","flows":[{"name":"login","steps":[{"goto":"/"},{"click":{"role":"button","name":"Sign in"}},{"snapshot":"signed-in"}]}]}`;
 export const EXAMPLE_WEB_CONFIG = `{"schema":"${WEB_SCHEMA}","source":{"serve":{"name":"original","run":["npm","start"],"ready":"http://localhost:3000/"}},"candidate":{"serve":{"name":"port","run":["npm","start","--prefix","port"],"ready":"http://localhost:3001/"}},"flows":"flows.json"}, with the steps in flows.json: ${EXAMPLE_FLOWS}`;
 /** The app normalizers that apply to page text; `crlf` has no meaning in a page. */
 export const WEB_NORMALIZERS = ["timestamps", "uuids"] as const;

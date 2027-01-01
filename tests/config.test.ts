@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { REWA } from "../src/product.js";
+import { SETTING_KEYS } from "../src/settings.js";
 import { configCommand } from "../src/toolkit-cli/commands/config.js";
 import { run } from "../src/toolkit-cli.js";
 
@@ -45,11 +46,11 @@ describe("rewa config list", () => {
     const r = await cli(["config", "list"], { cwd, env });
     expect(r.code).toBe(0);
     expect(r.err).toBe("");
-    expect(r.out).toContain("theme   light");
+    expect(r.out).toMatch(/theme\s+light/);
     expect(r.out).toContain("source: project");
     expect(r.out).toContain("default: auto");
-    expect(r.out).toContain("color   auto");
-    expect(r.out).toContain("editor  nano");
+    expect(r.out).toMatch(/color\s+auto/);
+    expect(r.out).toMatch(/editor\s+nano/);
     expect(r.out).toContain("source: default");
     expect(r.out).toContain("motion");
     expect(r.out).toContain("ascii");
@@ -63,7 +64,7 @@ describe("rewa config list", () => {
     const r = await cli(["config", "list", "--json"], { cwd, env });
     expect(r.code).toBe(0);
     const doc = JSON.parse(r.out) as { settings: { key: string; value: unknown; source: string; default: unknown }[]; problems: unknown[] };
-    expect(doc.settings.map((s) => s.key)).toEqual(["theme", "color", "motion", "ascii", "footer", "editor"]);
+    expect(doc.settings.map((s) => s.key)).toEqual([...SETTING_KEYS]);
     expect(doc.settings.find((s) => s.key === "ascii")).toEqual({ key: "ascii", value: true, source: "local", default: false });
     expect(doc.settings.find((s) => s.key === "editor")).toMatchObject({ value: null, default: null });
     expect(doc.problems).toEqual([]);
@@ -77,7 +78,7 @@ describe("rewa config list", () => {
     expect(r.code).toBe(0);
     expect(r.err).toContain(bad);
     expect(r.err).toContain("not valid JSON");
-    expect(r.out).toContain("theme   auto");
+    expect(r.out).toMatch(/theme\s+auto/);
     expect(r.out).toContain("source: default");
   });
 });
@@ -104,7 +105,7 @@ describe("rewa config get", () => {
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
     expect(r.err).toContain('unknown key "colour"');
-    expect(r.err).toContain("theme, color, motion, ascii, footer, editor");
+    expect(r.err).toContain(SETTING_KEYS.join(", "));
   });
 });
 
@@ -209,5 +210,144 @@ describe("rewa config path and help", () => {
     expect(r.code).toBe(2);
     expect(r.err).toContain('unknown action "dance"');
     expect(r.err).toContain("list, get, set, unset or path");
+  });
+});
+
+describe("rewa config validate", () => {
+  const appConfig = {
+    schema: "rewa.app/1",
+    source: { run: ["node", "cli.mjs"] },
+    candidate: { run: ["./port/cli"] },
+    fresh: [],
+    cases: "cases.jsonl",
+  };
+  const httpConfig = {
+    schema: "rewa.http/1",
+    source: { run: ["node", "server.js"], env: { PORT: "{port}" } },
+    candidate: { run: ["./port/server"], env: { PORT: "{port}" } },
+    fresh: [],
+    requests: "requests.jsonl",
+  };
+  const webConfig = {
+    schema: "rewa.web/1",
+    source: { serve: { name: "original", run: ["npm", "start"], ready: "http://localhost:3000/" } },
+    candidate: { serve: { name: "port", run: ["npm", "start", "--prefix", "port"], ready: "http://localhost:3001/" } },
+    flows: "flows.json",
+  };
+  const flowsConfig = { schema: "rewa.web-flows/1", flows: [{ name: "login", steps: [{ goto: "/" }, { snapshot: "signed-in" }] }] };
+
+  function writeStarters(cwd: string): void {
+    writeJson(join(cwd, "rewa.app.json"), appConfig);
+    writeJson(join(cwd, "cases.jsonl"), '{"name":"help","args":["--help"],"stdin":""}\n');
+    writeJson(join(cwd, "rewa.http.json"), httpConfig);
+    writeJson(join(cwd, "requests.jsonl"), '{"name":"list","path":"/posts"}\n');
+    writeJson(join(cwd, "rewa.web.json"), webConfig);
+    writeJson(join(cwd, "flows.json"), flowsConfig);
+  }
+
+  it("validates rewa.config.json in the current folder when no file is named", async () => {
+    const { cwd, env } = place();
+    writeJson(join(cwd, "rewa.config.json"), { caseBudget: 50 });
+    const r = await cli(["config", "validate"], { cwd, env });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toContain(join(cwd, "rewa.config.json"));
+    expect(r.out).toContain("ok");
+  });
+
+  it("validates each comparison kind by its schema or its name, with the real loaders", async () => {
+    const { cwd, env } = place();
+    writeStarters(cwd);
+    const r = await cli(["config", "validate", "rewa.app.json", "rewa.http.json", "rewa.web.json", "flows.json"], { cwd, env });
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toContain("rewa.app/1");
+    expect(r.out).toContain("rewa.http/1");
+    expect(r.out).toContain("rewa.web/1");
+    expect(r.out).toContain("rewa.web-flows/1");
+  });
+
+  it("recognises a file by its schema even when its name is different", async () => {
+    const { cwd, env } = place();
+    writeJson(join(cwd, "anything.json"), flowsConfig);
+    const r = await cli(["config", "validate", "anything.json"], { cwd, env });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("rewa.web-flows/1");
+  });
+
+  it("prints path, key and expected one line each for a bad run settings file and exits 1", async () => {
+    const { cwd, env } = place();
+    const path = join(cwd, "rewa.config.json");
+    writeJson(path, { caseBudget: "lots" });
+    const r = await cli(["config", "validate"], { cwd, env });
+    expect(r.code).toBe(1);
+    expect(r.err).toBe("");
+    expect(r.out).toContain(path);
+    expect(r.out).toContain("caseBudget");
+    expect(r.out).toContain("integer");
+  });
+
+  it("prints one line per problem for bad comparison files and exits 1", async () => {
+    const { cwd, env } = place();
+    writeJson(join(cwd, "rewa.app.json"), { ...appConfig, cases: "missing.jsonl" });
+    writeJson(join(cwd, "rewa.http.json"), { ...httpConfig, source: { run: ["node", "server.js"] } });
+    writeJson(join(cwd, "rewa.web.json"), { ...webConfig, source: { serve: { name: "original", run: ["npm", "start"], ready: "ftp://localhost/" } } });
+    writeJson(join(cwd, "flows.json"), { schema: "rewa.web-flows/1", flows: [] });
+    const r = await cli(["config", "validate", "rewa.app.json", "rewa.http.json", "rewa.web.json", "flows.json"], { cwd, env });
+    expect(r.code).toBe(1);
+    expect(r.err).toBe("");
+    expect(r.out).toContain(join(cwd, "rewa.app.json"));
+    expect(r.out).toContain("cases");
+    expect(r.out).toContain(join(cwd, "rewa.http.json"));
+    expect(r.out).toContain("source");
+    expect(r.out).toContain("port");
+    expect(r.out).toContain(join(cwd, "rewa.web.json"));
+    expect(r.out).toContain("source.serve.ready");
+    expect(r.out).toContain(join(cwd, "flows.json"));
+    expect(r.out).toContain("flows");
+  });
+
+  it("prints one JSON document with --json", async () => {
+    const { cwd, env } = place();
+    writeJson(join(cwd, "rewa.config.json"), { caseBudget: 50 });
+    writeJson(join(cwd, "rewa.app.json"), { ...appConfig, cases: "missing.jsonl" });
+    const r = await cli(["config", "validate", "rewa.config.json", "rewa.app.json", "--json"], { cwd, env });
+    expect(r.code).toBe(1);
+    const doc = JSON.parse(r.out) as { files: Array<{ path: string; kind: string; ok: boolean; problems: Array<{ key: string; expected: string }> }> };
+    expect(doc.files).toHaveLength(2);
+    expect(doc.files[0]).toMatchObject({ path: join(cwd, "rewa.config.json"), kind: "run", ok: true, problems: [] });
+    expect(doc.files[1]).toMatchObject({ path: join(cwd, "rewa.app.json"), kind: "rewa.app/1", ok: false });
+    expect(doc.files[1]!.problems[0]!.key).toBe("cases");
+    expect(doc.files[1]!.problems[0]!.expected).toContain("does not exist");
+  });
+
+  it("exits 2 for a missing file, an unknown file and an unknown flag", async () => {
+    const { cwd, env } = place();
+    const missing = await cli(["config", "validate", "nope.json"], { cwd, env });
+    expect(missing.code).toBe(2);
+    expect(missing.out).toBe("");
+    expect(missing.err).toContain("cannot read");
+    writeJson(join(cwd, "notes.json"), { hello: true });
+    const unknown = await cli(["config", "validate", "notes.json"], { cwd, env });
+    expect(unknown.code).toBe(2);
+    expect(unknown.err).toContain("cannot tell which kind");
+    const scope = await cli(["config", "validate", "--scope", "user"], { cwd, env });
+    expect(scope.code).toBe(2);
+    expect(scope.err).toContain("--scope works with set and unset");
+  });
+
+  it("treats a named file that is not JSON as invalid, not as a usage error", async () => {
+    const { cwd, env } = place();
+    writeJson(join(cwd, "rewa.app.json"), "{");
+    const r = await cli(["config", "validate", "rewa.app.json"], { cwd, env });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("valid JSON");
+  });
+
+  it("mentions validate in the config help", async () => {
+    const { cwd, env } = place();
+    const own = await cli(["config", "--help"], { cwd, env });
+    expect(own.out).toContain("config validate");
+    expect(own.out).toContain("validate");
   });
 });

@@ -59,6 +59,8 @@ import { coverageCommand } from "./toolkit-cli/commands/coverage.js";
 import { mutateCommand } from "./toolkit-cli/commands/mutate.js";
 import { driftCommand } from "./toolkit-cli/commands/drift.js";
 import { configCommand, runConfig } from "./toolkit-cli/commands/config.js";
+import { skillsListCommand } from "./toolkit-cli/commands/skills.js";
+import { cacheClearCommand, cacheShowCommand } from "./toolkit-cli/commands/cache.js";
 
 export { EXIT_USAGE, type CommandContext, type CommandSpec, type Io };
 
@@ -86,7 +88,7 @@ export const COMMANDS: readonly CommandSpec[] = [
  * command unchanged. The `twinport` bin keeps COMMANDS, so its output stays
  * byte-identical (task 1.1).
  */
-export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS, configCommand];
+export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS, configCommand, skillsListCommand, cacheShowCommand, cacheClearCommand];
 
 export function usageLine(product: Product = PRODUCT): string {
   return renderUsageLine(product);

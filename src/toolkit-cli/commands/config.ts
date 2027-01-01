@@ -3,6 +3,14 @@
 // positional; `src/toolkit-cli.ts` hands the words after `config` to `runConfig`.
 // Everything that is not --json goes to stdout, errors and warnings to stderr.
 
+import { readFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { createSecretTest } from "../../engine/pinned-env.js";
+import { resolveRunConfig } from "../../engine/run-config.js";
+import { envSupport } from "../../mcp/env.js";
+import { APP_SCHEMA, AppUsageError, loadAppConfig, loadCases } from "../../rewa/app/config.js";
+import { HTTP_SCHEMA, HttpUsageError, loadHttpConfig, loadRequests } from "../../rewa/http/config.js";
+import { FLOWS_SCHEMA, WEB_SCHEMA, WebUsageError, loadFlows, loadWebConfig } from "../../rewa/web/config.js";
 import {
   type LayerName,
   type LoadedSettings,
@@ -21,7 +29,7 @@ import type { CommandContext, CommandSpec } from "../command.js";
 
 const scopeReason = (value: string): string => `scope must be one of ${LAYERS.join(", ")}; got ${JSON.stringify(value)}.`;
 const unknownKeyReason = (key: string): string => `unknown key ${JSON.stringify(key)}. Allowed keys: ${SETTING_KEYS.join(", ")}.`;
-const jsonValue = (value: SettingValue): string | boolean | null => (value === "" ? null : value);
+const jsonValue = (value: SettingValue): string | boolean | string[] | null => (value === "" ? null : value);
 
 interface Args {
   json: boolean;
@@ -66,6 +74,146 @@ function listLines(loaded: LoadedSettings): string {
   const keyWidth = Math.max(...rows.map((r) => r.key.length));
   const valueWidth = Math.max(...rows.map((r) => r.value.length));
   return rows.map((r) => `${r.key.padEnd(keyWidth)}  ${r.value.padEnd(valueWidth)}  source: ${r.source.padEnd(7)}  default: ${r.def}`).join("\n");
+}
+
+export type ConfigKind = "run" | typeof APP_SCHEMA | typeof HTTP_SCHEMA | typeof WEB_SCHEMA | typeof FLOWS_SCHEMA;
+
+export interface ConfigProblem {
+  key: string;
+  expected: string;
+}
+
+export interface ConfigFileResult {
+  path: string;
+  kind: ConfigKind;
+  ok: boolean;
+  problems: ConfigProblem[];
+}
+
+/** The kind of a configuration file, from its schema when it has one, else from its name. */
+function kindOf(path: string, raw: unknown): ConfigKind | undefined {
+  const schema = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>).schema : undefined;
+  if (schema === APP_SCHEMA || schema === HTTP_SCHEMA || schema === WEB_SCHEMA || schema === FLOWS_SCHEMA) return schema;
+  const name = basename(path).toLowerCase();
+  if (/^rewa\.app(?:\.[\w-]+)?\.json$/.test(name)) return APP_SCHEMA;
+  if (/^rewa\.http(?:\.[\w-]+)?\.json$/.test(name)) return HTTP_SCHEMA;
+  if (/^rewa\.web-flows(?:\.[\w-]+)?\.json$/.test(name) || name === "flows.json") return FLOWS_SCHEMA;
+  if (/^rewa\.web(?:\.[\w-]+)?\.json$/.test(name)) return WEB_SCHEMA;
+  if (/\.config\.json$/.test(name)) return "run";
+  return undefined;
+}
+
+/** Units a run configuration names itself: without a run, these are the units the tolerance and message rules can check. */
+function declaredUnits(raw: unknown): string[] {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return [];
+  const r = raw as Record<string, unknown>;
+  const units = new Set<string>();
+  if (r.floatTolerance !== null && typeof r.floatTolerance === "object" && !Array.isArray(r.floatTolerance)) {
+    for (const key of Object.keys(r.floatTolerance as Record<string, unknown>)) if (key !== "") units.add(key);
+  }
+  if (Array.isArray(r.messageMatching)) for (const u of r.messageMatching) if (typeof u === "string" && u !== "") units.add(u);
+  return [...units];
+}
+
+function issuesOfSchema(body: string): ConfigProblem[] {
+  return body.split("; ").map((part) => {
+    const i = part.indexOf(": ");
+    return i < 0 ? { key: "(file)", expected: part } : { key: part.slice(0, i), expected: part.slice(i + 2) };
+  });
+}
+
+function zodProblems(file: string, schema: string, message: string): ConfigProblem[] | undefined {
+  const prefix = `${file} is not a ${schema} configuration: `;
+  if (!message.startsWith(prefix)) return undefined;
+  let body = message.slice(prefix.length);
+  const cut = body.indexOf(". A complete one: ");
+  if (cut >= 0) body = body.slice(0, cut);
+  return issuesOfSchema(body);
+}
+
+function flowsProblems(file: string, message: string): ConfigProblem[] {
+  const prefix = `flows: ${file} is not a ${FLOWS_SCHEMA} file: `;
+  if (message.startsWith(prefix)) return issuesOfSchema(message.slice(prefix.length));
+  if (message === `flows: ${file} is not JSON`) return [{ key: "(file)", expected: "valid JSON" }];
+  const body = message.startsWith("flows: ") ? message.slice("flows: ".length) : message;
+  return [{ key: "flows", expected: body }];
+}
+
+function lineProblems(message: string): ConfigProblem[] {
+  const out: ConfigProblem[] = [];
+  for (const raw of message.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "" || line.startsWith("A complete line: ")) continue;
+    const numbered = /^((?:cases|requests) line \d+)(?:: | )([\s\S]*)$/.exec(line);
+    if (numbered !== null) {
+      out.push({ key: numbered[1]!, expected: numbered[2]! });
+      continue;
+    }
+    const i = line.indexOf(": ");
+    if (i > 0) out.push({ key: line.slice(0, i), expected: line.slice(i + 2) });
+    else out.push({ key: "(file)", expected: line });
+  }
+  return out.length === 0 ? [{ key: "(file)", expected: message }] : out;
+}
+
+function loaderProblems(kind: ConfigKind, file: string, message: string): ConfigProblem[] {
+  if (kind === WEB_SCHEMA && message.startsWith("flows: ")) return flowsProblems(file, message);
+  const schema = kind === APP_SCHEMA ? APP_SCHEMA : kind === HTTP_SCHEMA ? HTTP_SCHEMA : WEB_SCHEMA;
+  const zod = zodProblems(file, schema, message);
+  if (zod !== undefined) return zod;
+  if (message === `${file} is not JSON` || message.startsWith(`${file} is not JSON:`)) return [{ key: "(file)", expected: "valid JSON" }];
+  return lineProblems(message);
+}
+
+function validateRunConfig(raw: unknown): ConfigProblem[] {
+  const r = resolveRunConfig(raw, { support: envSupport(raw), secret: createSecretTest([]), units: declaredUnits(raw) });
+  if (r.ok) return [];
+  return r.issues.map((i) => ({
+    key: i.field,
+    expected: `${i.rule}${i.hidden ? " (value not printed: flagged as a secret)" : i.value !== undefined ? `; got ${i.value}` : ""}`,
+  }));
+}
+
+function validateConfigFile(path: string, raw: unknown, kind: ConfigKind): ConfigProblem[] {
+  switch (kind) {
+    case "run":
+      return validateRunConfig(raw);
+    case APP_SCHEMA:
+      try {
+        const config = loadAppConfig(path);
+        loadCases(config);
+        return [];
+      } catch (e) {
+        if (e instanceof AppUsageError) return loaderProblems(kind, path, e.message);
+        throw e;
+      }
+    case HTTP_SCHEMA:
+      try {
+        const config = loadHttpConfig(path);
+        loadRequests(config);
+        return [];
+      } catch (e) {
+        if (e instanceof HttpUsageError) return loaderProblems(kind, path, e.message);
+        throw e;
+      }
+    case WEB_SCHEMA:
+      try {
+        const config = loadWebConfig(path);
+        loadFlows(config);
+        return [];
+      } catch (e) {
+        if (e instanceof WebUsageError) return loaderProblems(kind, path, e.message);
+        throw e;
+      }
+    case FLOWS_SCHEMA:
+      try {
+        loadFlows({ flowsFile: path });
+        return [];
+      } catch (e) {
+        if (e instanceof WebUsageError) return flowsProblems(path, e.message);
+        throw e;
+      }
+  }
 }
 
 /** Runs `rewa config ...` with the words after `config`. */
@@ -151,18 +299,59 @@ export async function runConfig(argv: readonly string[], ctx: CommandContext): P
     return 0;
   }
 
-  return fail(`unknown action ${JSON.stringify(sub)}. Use list, get, set, unset or path.`);
+  if (sub === "validate") {
+    if (scope !== undefined) return fail("--scope works with set and unset.");
+    const paths = args.length === 0 ? [join(ctx.cwd, "rewa.config.json")] : args.map((a) => resolve(ctx.cwd, a));
+    const entries: { path: string; raw: unknown; kind: ConfigKind; parsed: boolean }[] = [];
+    for (const path of paths) {
+      let text: string;
+      try {
+        text = readFileSync(path, "utf8");
+      } catch {
+        return fail(`cannot read ${path}`);
+      }
+      let raw: unknown;
+      let parsed = true;
+      try {
+        raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+      } catch {
+        parsed = false;
+      }
+      const kind = kindOf(path, parsed ? raw : undefined);
+      if (kind === undefined) {
+        return fail(`cannot tell which kind of configuration ${path} is. Use a schema, or name a file such as rewa.config.json, rewa.app.json, rewa.http.json or rewa.web.json.`);
+      }
+      entries.push({ path, raw, kind, parsed });
+    }
+    const files: ConfigFileResult[] = entries.map((e) => {
+      const problems = e.parsed ? validateConfigFile(e.path, e.raw, e.kind) : [{ key: "(file)", expected: "valid JSON" }];
+      return { path: e.path, kind: e.kind, ok: problems.length === 0, problems };
+    });
+    if (json) {
+      io.out(`${JSON.stringify({ files }, null, 2)}\n`);
+    } else {
+      const lines: string[] = [];
+      for (const f of files) {
+        if (f.ok) lines.push(`${f.path}: ok (${f.kind === "run" ? "run settings" : f.kind})`);
+        else for (const p of f.problems) lines.push(`${f.path}: ${p.key}: ${p.expected}`);
+      }
+      io.out(`${lines.join("\n")}\n`);
+    }
+    return files.every((f) => f.ok) ? 0 : 1;
+  }
+
+  return fail(`unknown action ${JSON.stringify(sub)}. Use list, get, set, unset or path, or validate.`);
 }
 
 export const configCommand: CommandSpec = {
   name: "config",
-  summary: "read and write settings: list, get, set, unset, path",
+  summary: "read and write settings, and validate configuration files: list, get, set, unset, path, validate",
   usesLlm: false,
   flags: [
-    { name: "json", kind: "boolean", description: "Print one JSON document (list and get).", example: "--json" },
+    { name: "json", kind: "boolean", description: "Print one JSON document (list, get and validate).", example: "--json" },
     { name: "scope", kind: "string", value: "<user|project|local>", description: "The settings file that set and unset change. Default: project.", example: "--scope user" },
   ],
-  examples: ["config list", "config list --json", "config get theme", "config set theme light --scope project", "config unset theme", "config path"],
+  examples: ["config list", "config list --json", "config get theme", "config set theme light --scope project", "config unset theme", "config path", "config validate", "config validate rewa.app.json --json"],
   async run(_flags, ctx) {
     return runConfig([], ctx);
   },

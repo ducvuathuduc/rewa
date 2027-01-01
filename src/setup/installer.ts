@@ -322,6 +322,8 @@ export interface ManagedFile {
   kind: "config" | "text";
   agent: string;
   state: ManagedState;
+  /** What the entry is, such as "skill rewa-port" or "sub-agent rewa-scout". */
+  label?: string;
   problem?: string;
 }
 
@@ -374,7 +376,14 @@ export function readSetupState(home: string): SetupStateInfo {
       state = "edited";
       problem = "cannot read the managed file";
     }
-    files.push({ path: target.file, kind: target.kind, agent: target.id, state, ...(problem === undefined ? {} : { problem }) });
+    files.push({
+      path: target.file,
+      kind: target.kind,
+      agent: target.id,
+      state,
+      ...(target.kind === "text" && target.label !== undefined ? { label: target.label } : {}),
+      ...(problem === undefined ? {} : { problem }),
+    });
   }
   return { dir, files, problems };
 }

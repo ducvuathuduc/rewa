@@ -1,6 +1,6 @@
 # Where REWA stands
 
-This page says what is released, what blocks the next release and where the working copies live. It was checked on 1 Jan 2027, so check it again before you rely on it.
+This page says what is released, how it was published and where the working copies live. It was checked on 1 Jan 2027, so check it again before you rely on it.
 
 ```bash
 git log --oneline -5
@@ -11,22 +11,17 @@ gh run list -R ducvuathuduc/rewa -L 3
 | Item | State |
 | --- | --- |
 | Version in the repository | `0.3.0-beta.7` |
-| Version on npm | `0.3.0-beta.2` |
+| Version on npm | `0.3.0-beta.7`, published 1 Jan 2027 from the maintainer's machine |
 | Branch | `main` |
 | Checks for the last commit of `main` | see the run list above |
 
-## What blocks the next release
+## How the release was published
 
-`0.3.0-beta.7` is in the repository and not on npm. Until it is there, `npx -y rewa-agents setup` installs `0.3.0-beta.2`.
+`0.3.0-beta.7` is on npm as `latest`, so `npx -y rewa-agents setup` installs it.
 
-The npm account that owns `rewa-agents` asks for a one-time code from an authenticator for every publish from a maintainer's machine. The package has no trusted publisher for the repository `ducvuathuduc/rewa`, so GitHub Actions cannot publish it either.
+The maintainer published it from his machine. The npm account asks for two-factor authentication for every publish. npm opens a page, and the maintainer signs in with his security key. GitHub Actions did not publish this version, so npm shows no provenance attestation for it.
 
-The maintainer does one of these:
-
-- Publish from his machine with the code: `npm publish rewa-agents-0.3.0-beta.7.tgz --access public --tag latest --otp <code>`.
-- Add a trusted publisher on npmjs.com. Open `rewa-agents`, then Settings, then Trusted publishing. Name the workflow `release.yml` and the environment `release`. A pushed `v*` tag then publishes through GitHub Actions with provenance.
-
-A pushed tag cannot publish until npm trusts the repository.
+The package has no trusted publisher for the repository `ducvuathuduc/rewa`, so a pushed tag cannot publish it. Until npm trusts the repository, every release is published from a machine as this one was. To change that, add a trusted publisher on npmjs.com. Open `rewa-agents`, then Settings, then Trusted publishing. Name the workflow `release.yml` and the environment `release`. A pushed `v*` tag then publishes through GitHub Actions with provenance.
 
 ## What is in the repository
 

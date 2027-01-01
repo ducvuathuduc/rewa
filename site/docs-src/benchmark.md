@@ -24,7 +24,7 @@ A coding agent rewrote ten open-source programs in JavaScript and Python with RE
 | httpbin | 2 of 2 | passed | 24x faster | 12x less |
 | sqlparse | 2 of 2 | differs | 4.0x faster | 2.2x less |
 
-A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. 45<!--@rewa.projects.setups-that-match--> of the 45<!--@rewa.projects.setups--> set-ups match in every compared case, and 5<!--@rewa.projects.whole-checks-passed--> of the 10<!--@rewa.projects.count--> whole checks pass. Two more are incomplete: nothing differs, but a part could not be compared. Three fail: where the port has another result, where a part could not be compared, or where the calls that compare the functions of a library do not build.
+A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. 45<!--@rewa.projects.setups-that-match--> of the 45<!--@rewa.projects.setups--> set-ups match in every compared case, and 5<!--@rewa.projects.whole-checks-passed--> of the 10<!--@rewa.projects.count--> whole checks pass. Two more are incomplete: nothing differs, but a part could not be compared. Three fail: where the port has another result, where a part could not be compared, or where the calls do not build. Those calls are the ones that compare the functions of a library.
 
 After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and the check now tries many of them by itself.
 

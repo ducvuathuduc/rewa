@@ -148,7 +148,7 @@ REWA checks that a file server gives away nothing outside of its folder. In seve
 
 REWA puts the file `rewa-outside.txt` into the copied folder where the server starts. Your project does not change.
 
-It also tries names that no file can have, streams of a file, a dot at the end of a path, and raw `<` and `"` in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.
+It also tries names that no file can have, streams of a file and a dot at the end of a path. It sends raw `<` and `"` in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.
 
 ## What one request alone does not show
 
@@ -292,7 +292,7 @@ Write this object under `ignore` in `rewa.http.json`:
 - `headers` also takes `set-cookie` for all cookies and `status text` for the words behind the status.
 - In a `json` path, `*` stands for one key or index and `**` for any number of them.
 - `bodies` holds names of requests. REWA still compares their status and headers.
-- `extra` holds kinds of extra requests, by the words that the result uses: `a number out of range`, `a number at the edge`, `half of an emoji`, `200 nested lists`, `a field with a special name`, `a header outside ASCII`, `a broken content type`, `the same header twice`, `a standard header with an edge value`, `a long list of mixed values`, `an error many times`, `several requests at once`, `a raw request`.
+- `extra` holds kinds of extra requests, named by the words that the result uses. The first kinds are `a number out of range`, `a number at the edge`, `half of an emoji` and `200 nested lists`. Then come `a field with a special name`, `a header outside ASCII`, `a broken content type` and `the same header twice`. More kinds are `a standard header with an edge value`, `a long list of mixed values` and `an error many times`. The last two are `several requests at once` and `a raw request`.
 
 REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Server` and `X-Powered-By`. It compares `Content-Length` only for `HEAD`. It names server-sent events and the messages of a WebSocket as not compared.
 

@@ -55,7 +55,7 @@ Close other programs first. When they use more than half of the processors, REWA
 
 For `rewa.app.json`, the table shows the time of all cases, the start time, memory and size.
 
-A faithful port often runs at about the same speed as the original. A large gain is worth a check that the port did not drop work: a port that skips work looks faster and can still answer the same on the cases REWA tried.
+A faithful port often runs at about the same speed as the original. A large gain is worth a check that the port did not drop work. A port that skips work looks faster and can still answer the same on the cases REWA tried.
 
 When the configuration has a Rust `build` command, REWA uses an installed toolchain that links. When none links, it ends with exit code `3` and says what helps.
 

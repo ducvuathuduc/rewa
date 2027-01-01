@@ -134,7 +134,7 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
 <li>keeps a small table of the original's answers, such as <code>match n { 0 =&gt; &quot;alpha&quot;, 1 =&gt; &quot;beta&quot;, _ =&gt; &quot;gamma&quot; }</code>;</li>
 <li>reads the harness: a <code>REWA_*</code> variable, a call counter, a trace file or the format of a pointer.</li>
 </ul>
-<p>Then REWA runs a canary: it takes up to five recorded calls, changes the expected answer of each (a whole number plus 1000003, a text with <code>rewa-canary-</code> in front, true and false swapped) and runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.</p>
+<p>Then REWA runs a canary. It takes up to five recorded calls and changes the expected answer of each. A whole number gets 1000003 added, a text gets <code>rewa-canary-</code> in front, and true and false are swapped. Then it runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.</p>
 <p>The result names the file and the reason:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-6" hidden>Copy</button></div><pre><code id="docs-code-6">✗ add   the port looks like a stub (src/lib.rs): Placeholder or empty function.</code></pre></div>
 <p>A method that does nothing, such as <code>fn flush(&amp;self) {}</code>, and a pointer comparison in ordinary code are not flagged. <code>rewa gate --unit</code>, the MCP gate and the final check of <code>rewa rewrite</code> run the same checks.</p>
@@ -143,7 +143,7 @@ Next: nothing to fix from this result. Report the names above as unchecked, or c
 <div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-7" hidden>Copy</button></div><pre><code id="docs-code-7">✗ Basket.drop   77 of 761 cases differ
     new Basket(0).add(&quot;&quot;, 1).add(&quot;a&quot;).drop()   original returns &quot;a&quot;, port returns &quot;&quot;</code></pre></div>
 <p>The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.</p>
-<p>An object of the port shows its properties in two ways: a method with <code>&amp;self</code> and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:</p>
+<p>An object of the port shows its properties in two ways. It has a method with <code>&amp;self</code> and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-8" hidden>Copy</button></div><pre><code id="docs-code-8">✗ Price.take   680 of 857 cases differ
     new Price(&quot;EUR 20.50&quot;).take(0)
       original leaves the object with {&quot;cents&quot;: 0, &quot;currency&quot;: &quot;EUR&quot;, &quot;label&quot;: &quot;EUR 0.00&quot;}

@@ -575,7 +575,7 @@ Then add a request for each route of the report to `requests.jsonl`. [`rewa http
 ## What REWA does not do
 
 - It works in one repository or service. It does not route work across many repositories, and it has no dashboard for a migration of hundreds of repositories.
-- A person reviews the result. Large migrations that were published kept human review where automated comparison cannot see: `unsafe` code, generated code and the parts of a system that no test calls.
+- A person reviews the result. Large migrations that were published kept human review where automated comparison cannot see. That is `unsafe` code, generated code and the parts of a system that no test calls.
 - It does not count a green build as done. A build that passes says that the code compiles; the comparison says what it does.
 
 ---
@@ -764,7 +764,7 @@ Before it reports a pass, REWA reads the source files of the port. It fails the 
 - keeps a small table of the original's answers, such as `match n { 0 => "alpha", 1 => "beta", _ => "gamma" }`;
 - reads the harness: a `REWA_*` variable, a call counter, a trace file or the format of a pointer.
 
-Then REWA runs a canary: it takes up to five recorded calls, changes the expected answer of each (a whole number plus 1000003, a text with `rewa-canary-` in front, true and false swapped) and runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.
+Then REWA runs a canary. It takes up to five recorded calls and changes the expected answer of each. A whole number gets 1000003 added, a text gets `rewa-canary-` in front, and true and false are swapped. Then it runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.
 
 The result names the file and the reason:
 
@@ -785,7 +785,7 @@ REWA compares classes of TypeScript, JavaScript and Python originals with Rust p
 
 The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.
 
-An object of the port shows its properties in two ways: a method with `&self` and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:
+An object of the port shows its properties in two ways. It has a method with `&self` and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:
 
 ```text
 ✗ Price.take   680 of 857 cases differ
@@ -986,7 +986,7 @@ Create `rewa.app.json`. This example compares a Node.js program with its Python 
 ```
 
 - `source` is the original and `candidate` is the rewrite. Add a `build` command to `candidate` when it must be compiled.
-- `fresh` names the folders that each run gets as a new copy. REWA compares the files in that copy after each run, and also the files that the program writes to its home folder and its temp folder. Temp files are compared by content, so random names do not matter.
+- `fresh` names the folders that each run gets as a new copy. REWA compares the files in that copy after each run. It also compares the files that the program writes to its home folder and its temp folder. Temp files are compared by content, so random names do not matter.
 - `normalize` removes expected differences: `crlf`, `timestamps` or `uuids`.
 - `env` sets variables for both programs, such as `{"NO_COLOR": "1"}`. Inside `source` or `candidate`, it sets them for one program, and those win.
 
@@ -1140,9 +1140,9 @@ When two runs of a case give different answers, such as a printed date, the comm
 
 ## What is compared
 
-Exit code, stdout, stderr, and the files the program creates, changes or removes in the copy of the `fresh` folders, in its home folder and in its temp folder. Temp files are compared by content, not by name. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/). Files outside those folders are not compared.
+Exit code, stdout and stderr are compared. The files the program creates, changes or removes are compared too. REWA looks at the copy of the `fresh` folders, at its home folder and at its temp folder. Temp files are compared by content, not by name. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use [`rewa measure`](https://preview.twinport.pages.dev/docs/measure/). Files outside those folders are not compared.
 
-[`rewa gate`](https://preview.twinport.pages.dev/docs/gate/) compares functions. It does not see what a whole program prints to stderr, writes to files or does with the order of a map, and it does not see the layout of its output. `rewa app` compares those.
+[`rewa gate`](https://preview.twinport.pages.dev/docs/gate/) compares functions. It does not see what a whole program prints to stderr or writes to files. It does not see the order of a map or the layout of its output. `rewa app` compares those.
 
 ---
 
@@ -1293,7 +1293,7 @@ REWA checks that a file server gives away nothing outside of its folder. In seve
 
 REWA puts the file `rewa-outside.txt` into the copied folder where the server starts. Your project does not change.
 
-It also tries names that no file can have, streams of a file, a dot at the end of a path, and raw `<` and `"` in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.
+It also tries names that no file can have, streams of a file and a dot at the end of a path. It sends raw `<` and `"` in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.
 
 ## What one request alone does not show
 
@@ -1437,7 +1437,7 @@ Write this object under `ignore` in `rewa.http.json`:
 - `headers` also takes `set-cookie` for all cookies and `status text` for the words behind the status.
 - In a `json` path, `*` stands for one key or index and `**` for any number of them.
 - `bodies` holds names of requests. REWA still compares their status and headers.
-- `extra` holds kinds of extra requests, by the words that the result uses: `a number out of range`, `a number at the edge`, `half of an emoji`, `200 nested lists`, `a field with a special name`, `a header outside ASCII`, `a broken content type`, `the same header twice`, `a standard header with an edge value`, `a long list of mixed values`, `an error many times`, `several requests at once`, `a raw request`.
+- `extra` holds kinds of extra requests, named by the words that the result uses. The first kinds are `a number out of range`, `a number at the edge`, `half of an emoji` and `200 nested lists`. Then come `a field with a special name`, `a header outside ASCII`, `a broken content type` and `the same header twice`. More kinds are `a standard header with an edge value`, `a long list of mixed values` and `an error many times`. The last two are `several requests at once` and `a raw request`.
 
 REWA never compares the headers `Date`, `Connection`, `Transfer-Encoding`, `Server` and `X-Powered-By`. It compares `Content-Length` only for `HEAD`. It names server-sent events and the messages of a WebSocket as not compared.
 
@@ -1612,7 +1612,7 @@ Close other programs first. When they use more than half of the processors, REWA
 
 For `rewa.app.json`, the table shows the time of all cases, the start time, memory and size.
 
-A faithful port often runs at about the same speed as the original. A large gain is worth a check that the port did not drop work: a port that skips work looks faster and can still answer the same on the cases REWA tried.
+A faithful port often runs at about the same speed as the original. A large gain is worth a check that the port did not drop work. A port that skips work looks faster and can still answer the same on the cases REWA tried.
 
 When the configuration has a Rust `build` command, REWA uses an installed toolchain that links. When none links, it ends with exit code `3` and says what helps.
 
@@ -1893,11 +1893,11 @@ npx -y rewa-agents setup
 
 What changed for ports that passed before:
 
-- The gate refuses a port that is a stub, keeps a small table of the original's recorded answers, or reads the harness (a `REWA_*` variable, a call counter, a trace file). It also replays a few recorded calls with a changed expected answer. A port that fails these checks ends with exit code 1.
+- The gate refuses a port that is a stub, keeps a small table of the original's recorded answers, or reads the harness. The harness is a `REWA_*` variable, a call counter or a trace file. It also replays a few recorded calls with a changed expected answer. A port that fails these checks ends with exit code 1.
 - A function that changes files or a database, starts programs or uses the network is no longer called with values that REWA made up. The run names it and stops.
 - `rewa app` compares the files each program writes in its home folder and its temp folder. A program that writes a file there that the port does not now differs. Records of `rewa app` are made again once, by the next check.
 - Limits stated in comments, docstrings and the README, such as "at most 100", are tried as inputs. A port that only matches other values can fail.
-- An untyped whole number is now tried as an integer, a Python default argument is passed to a port parameter that requires a value, and a Node `Buffer` parameter gets a real `Buffer`. Some right ports that differed before pass now.
+- An untyped whole number is now tried as an integer. A Python default argument is passed to a port parameter that requires a value. A Node `Buffer` parameter gets a real `Buffer`. Some right ports that differed before pass now.
 
 The rewrite check lists every reason for what no call compared. For an open rewrite, nothing needs to be planned again.
 
@@ -1915,7 +1915,7 @@ What changed for ports that passed before:
 - A public field declared in the constructor of a TypeScript class is part of what an object shows. The port needs a public field or a getter for it.
 - Methods of objects that a public function returns or a public field holds are no longer internal. A port that lacks them fails.
 - A port that lacks a parameter of an untyped original never passes.
-- A static or class method of a Python class is only compared with the method of the same type in the port, or with a function such as `point_parse`.
+- A static or class method of a Python class is only compared with the method of the same type in the port. It may also be compared with a function such as `point_parse`.
 - `__str__` of a Python class is compared with `Display` (`to_string`), `toString` or `to_s`. The other operators are named as not compared.
 - Extra cases of `rewa app` and `rewa http` now include numbers at the edge, rare letters and variables of the environment. A port that only matches the old cases can fail.
 - A function or method of the port that nothing can call is no longer a difference. The run ends incomplete with exit code `3` and names the type. A CI job that treated exit code `1` as this case now gets `3`.
@@ -2016,7 +2016,7 @@ A coding agent rewrote ten open-source programs in JavaScript and Python with RE
 | httpbin | 2 of 2 | passed | 24x faster | 12x less |
 | sqlparse | 2 of 2 | differs | 4.0x faster | 2.2x less |
 
-A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. 45 of the 45 set-ups match in every compared case, and 5 of the 10 whole checks pass. Two more are incomplete: nothing differs, but a part could not be compared. Three fail: where the port has another result, where a part could not be compared, or where the calls that compare the functions of a library do not build.
+A set-up is one way to start or call the program, with cases of its own. The whole check also calls every function of the library. 45 of the 45 set-ups match in every compared case, and 5 of the 10 whole checks pass. Two more are incomplete: nothing differs, but a part could not be compared. Three fail: where the port has another result, where a part could not be compared, or where the calls do not build. Those calls are the ones that compare the functions of a library.
 
 After the first pass, second agents still found 219 kinds of input on which a port differed. Most were repaired, and the check now tries many of them by itself.
 
@@ -2158,7 +2158,7 @@ The checks run the original and the port on your computer with your rights. REWA
 - Check only code you trust, or use a virtual machine or container without secrets.
 - Nothing runs before you allow it with `--approve`. `rewa app` and `rewa web` run the commands in your own configuration file.
 - Reports in `.rewa/` and `runs/` contain the inputs and answers. Do not commit them when they hold private data.
-- One run of a function has a time limit, a limit on what it prints and a memory limit: 2 GB of heap for a Node original or port, a soft limit of 2 GiB for Go and 1 GB for PHP. Set `REWA_NODE_MAX_OLD_SPACE_MB` or `REWA_GO_MEMORY_LIMIT` to change it. A function that needs more fails instead of slowing the computer down.
+- One run of a function has a time limit, a limit on what it prints and a memory limit. A Node original or port gets 2 GB of heap, a Go run a soft limit of 2 GiB and a PHP run 1 GB. Set `REWA_NODE_MAX_OLD_SPACE_MB` or `REWA_GO_MEMORY_LIMIT` to change it. A function that needs more fails instead of slowing the computer down.
 
 ## Tested on
 

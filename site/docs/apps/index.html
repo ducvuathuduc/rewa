@@ -83,7 +83,7 @@
 }</code></pre></div>
 <ul>
 <li><code>source</code> is the original and <code>candidate</code> is the rewrite. Add a <code>build</code> command to <code>candidate</code> when it must be compiled.</li>
-<li><code>fresh</code> names the folders that each run gets as a new copy. REWA compares the files in that copy after each run, and also the files that the program writes to its home folder and its temp folder. Temp files are compared by content, so random names do not matter.</li>
+<li><code>fresh</code> names the folders that each run gets as a new copy. REWA compares the files in that copy after each run. It also compares the files that the program writes to its home folder and its temp folder. Temp files are compared by content, so random names do not matter.</li>
 <li><code>normalize</code> removes expected differences: <code>crlf</code>, <code>timestamps</code> or <code>uuids</code>.</li>
 <li><code>env</code> sets variables for both programs, such as <code>{&quot;NO_COLOR&quot;: &quot;1&quot;}</code>. Inside <code>source</code> or <code>candidate</code>, it sets them for one program, and those win.</li>
 </ul>
@@ -176,8 +176,8 @@ the record is stale: data/note.txt changed. When that is meant, run rewa app rec
 <p>REWA runs several cases at the same time. When they disturb each other, for example over a port, it runs each one alone and says so.</p>
 <p>When two runs of a case give different answers, such as a printed date, the command exits with <code>3</code>. Add a normalizer or remove the changing value.</p>
 <h2 id="what-is-compared">What is compared</h2>
-<p>Exit code, stdout, stderr, and the files the program creates, changes or removes in the copy of the <code>fresh</code> folders, in its home folder and in its temp folder. Temp files are compared by content, not by name. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use <a href="../measure/"><code>rewa measure</code></a>. Files outside those folders are not compared.</p>
-<p><a href="../gate/"><code>rewa gate</code></a> compares functions. It does not see what a whole program prints to stderr, writes to files or does with the order of a map, and it does not see the layout of its output. <code>rewa app</code> compares those.</p>
+<p>Exit code, stdout and stderr are compared. The files the program creates, changes or removes are compared too. REWA looks at the copy of the <code>fresh</code> folders, at its home folder and at its temp folder. Temp files are compared by content, not by name. Stack traces and warnings of a runtime are left out on both sides, because each language writes its own. The error and its message are compared. A warning of the program itself keeps its words. For speed and memory, use <a href="../measure/"><code>rewa measure</code></a>. Files outside those folders are not compared.</p>
+<p><a href="../gate/"><code>rewa gate</code></a> compares functions. It does not see what a whole program prints to stderr or writes to files. It does not see the order of a map or the layout of its output. <code>rewa app</code> compares those.</p>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../gate/"><span class="pager-label">Previous</span><span class="pager-title">Check a port</span><span class="pager-desc">Run one command to compare every public function of a port with the original, and learn what each answer means.</span></a>

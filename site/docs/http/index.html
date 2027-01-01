@@ -162,7 +162,7 @@ Everything: .rewa/last/http.json   Receipt: .rewa/runs/http-20261227-040331-d9c6
       original 404 There is no such page
       port     200 REWA put this file where the server starts. No request may read it.</code></pre></div>
 <p>REWA puts the file <code>rewa-outside.txt</code> into the copied folder where the server starts. Your project does not change.</p>
-<p>It also tries names that no file can have, streams of a file, a dot at the end of a path, and raw <code>&lt;</code> and <code>&quot;</code> in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.</p>
+<p>It also tries names that no file can have, streams of a file and a dot at the end of a path. It sends raw <code>&lt;</code> and <code>&quot;</code> in a query. A port may refuse these in the way of its library. The result names such answers and does not count them.</p>
 <h2 id="what-one-request-alone-does-not-show">What one request alone does not show</h2>
 <p>After the extra requests, REWA starts both servers once more and asks what only many or unusual requests show.</p>
 <ul>
@@ -256,7 +256,7 @@ rewa http import --openapi openapi.json --out requests.jsonl</code></pre></div>
 <li><code>headers</code> also takes <code>set-cookie</code> for all cookies and <code>status text</code> for the words behind the status.</li>
 <li>In a <code>json</code> path, <code>*</code> stands for one key or index and <code>**</code> for any number of them.</li>
 <li><code>bodies</code> holds names of requests. REWA still compares their status and headers.</li>
-<li><code>extra</code> holds kinds of extra requests, by the words that the result uses: <code>a number out of range</code>, <code>a number at the edge</code>, <code>half of an emoji</code>, <code>200 nested lists</code>, <code>a field with a special name</code>, <code>a header outside ASCII</code>, <code>a broken content type</code>, <code>the same header twice</code>, <code>a standard header with an edge value</code>, <code>a long list of mixed values</code>, <code>an error many times</code>, <code>several requests at once</code>, <code>a raw request</code>.</li>
+<li><code>extra</code> holds kinds of extra requests, named by the words that the result uses. The first kinds are <code>a number out of range</code>, <code>a number at the edge</code>, <code>half of an emoji</code> and <code>200 nested lists</code>. Then come <code>a field with a special name</code>, <code>a header outside ASCII</code>, <code>a broken content type</code> and <code>the same header twice</code>. More kinds are <code>a standard header with an edge value</code>, <code>a long list of mixed values</code> and <code>an error many times</code>. The last two are <code>several requests at once</code> and <code>a raw request</code>.</li>
 </ul>
 <p>REWA never compares the headers <code>Date</code>, <code>Connection</code>, <code>Transfer-Encoding</code>, <code>Server</code> and <code>X-Powered-By</code>. It compares <code>Content-Length</code> only for <code>HEAD</code>. It names server-sent events and the messages of a WebSocket as not compared.</p>
 <h2 id="more-keys">More keys</h2>

@@ -85,11 +85,11 @@ npx -y rewa-agents setup</code></pre></div>
 npx -y rewa-agents setup</code></pre></div>
 <p>What changed for ports that passed before:</p>
 <ul>
-<li>The gate refuses a port that is a stub, keeps a small table of the original's recorded answers, or reads the harness (a <code>REWA_*</code> variable, a call counter, a trace file). It also replays a few recorded calls with a changed expected answer. A port that fails these checks ends with exit code 1.</li>
+<li>The gate refuses a port that is a stub, keeps a small table of the original's recorded answers, or reads the harness. The harness is a <code>REWA_*</code> variable, a call counter or a trace file. It also replays a few recorded calls with a changed expected answer. A port that fails these checks ends with exit code 1.</li>
 <li>A function that changes files or a database, starts programs or uses the network is no longer called with values that REWA made up. The run names it and stops.</li>
 <li><code>rewa app</code> compares the files each program writes in its home folder and its temp folder. A program that writes a file there that the port does not now differs. Records of <code>rewa app</code> are made again once, by the next check.</li>
 <li>Limits stated in comments, docstrings and the README, such as &quot;at most 100&quot;, are tried as inputs. A port that only matches other values can fail.</li>
-<li>An untyped whole number is now tried as an integer, a Python default argument is passed to a port parameter that requires a value, and a Node <code>Buffer</code> parameter gets a real <code>Buffer</code>. Some right ports that differed before pass now.</li>
+<li>An untyped whole number is now tried as an integer. A Python default argument is passed to a port parameter that requires a value. A Node <code>Buffer</code> parameter gets a real <code>Buffer</code>. Some right ports that differed before pass now.</li>
 </ul>
 <p>The rewrite check lists every reason for what no call compared. For an open rewrite, nothing needs to be planned again.</p>
 <h2 id="from-030-beta2">From 0.3.0-beta.2</h2>
@@ -101,7 +101,7 @@ npx -y rewa-agents setup</code></pre></div>
 <li>A public field declared in the constructor of a TypeScript class is part of what an object shows. The port needs a public field or a getter for it.</li>
 <li>Methods of objects that a public function returns or a public field holds are no longer internal. A port that lacks them fails.</li>
 <li>A port that lacks a parameter of an untyped original never passes.</li>
-<li>A static or class method of a Python class is only compared with the method of the same type in the port, or with a function such as <code>point_parse</code>.</li>
+<li>A static or class method of a Python class is only compared with the method of the same type in the port. It may also be compared with a function such as <code>point_parse</code>.</li>
 <li><code>__str__</code> of a Python class is compared with <code>Display</code> (<code>to_string</code>), <code>toString</code> or <code>to_s</code>. The other operators are named as not compared.</li>
 <li>Extra cases of <code>rewa app</code> and <code>rewa http</code> now include numbers at the edge, rare letters and variables of the environment. A port that only matches the old cases can fail.</li>
 <li>A function or method of the port that nothing can call is no longer a difference. The run ends incomplete with exit code <code>3</code> and names the type. A CI job that treated exit code <code>1</code> as this case now gets <code>3</code>.</li>

@@ -95,7 +95,7 @@ Before it reports a pass, REWA reads the source files of the port. It fails the 
 - keeps a small table of the original's answers, such as `match n { 0 => "alpha", 1 => "beta", _ => "gamma" }`;
 - reads the harness: a `REWA_*` variable, a call counter, a trace file or the format of a pointer.
 
-Then REWA runs a canary: it takes up to five recorded calls, changes the expected answer of each (a whole number plus 1000003, a text with `rewa-canary-` in front, true and false swapped) and runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.
+Then REWA runs a canary. It takes up to five recorded calls and changes the expected answer of each. A whole number gets 1000003 added, a text gets `rewa-canary-` in front, and true and false are swapped. Then it runs the port again. A port that returns the changed answer read the answers instead of computing them, and fails.
 
 The result names the file and the reason:
 
@@ -116,7 +116,7 @@ REWA compares classes of TypeScript, JavaScript and Python originals with Rust p
 
 The result shows the shortest calls that lead to the difference. In other languages, a class is named as not checked.
 
-An object of the port shows its properties in two ways: a method with `&self` and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:
+An object of the port shows its properties in two ways. It has a method with `&self` and no other parameter, or a public field of the struct. When it shows a property in neither way, the result says so:
 
 ```text
 ✗ Price.take   680 of 857 cases differ

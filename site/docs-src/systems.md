@@ -1,6 +1,6 @@
 ---
 title: Large and mixed systems
-summary: Rewrite a system that is too large for one go, or that has several languages and services: one part at a time, while the rest keeps running.
+summary: Rewrite a system that is too large for one go, or that has several languages and services. Take one part at a time, while the rest keeps running.
 ---
 
 # Large and mixed systems
@@ -123,5 +123,5 @@ Then add a request for each route of the report to `requests.jsonl`. [`rewa http
 ## What REWA does not do
 
 - It works in one repository or service. It does not route work across many repositories, and it has no dashboard for a migration of hundreds of repositories.
-- A person reviews the result. Large migrations that were published kept human review where automated comparison cannot see: `unsafe` code, generated code and the parts of a system that no test calls.
+- A person reviews the result. Large migrations that were published kept human review where automated comparison cannot see. That is `unsafe` code, generated code and the parts of a system that no test calls.
 - It does not count a green build as done. A build that passes says that the code compiles; the comparison says what it does.

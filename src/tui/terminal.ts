@@ -70,6 +70,20 @@ function signsOf(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, language: ()
   return term === "linux" ? PLAIN : MODERN;
 }
 
+/** Effects that a terminal can show, each checked from what the terminal says about itself. */
+export interface Capabilities {
+  /** Synchronized output (DEC 2026): a whole frame arrives at once. */
+  sync: boolean;
+  /** Window title (OSC 0). */
+  title: boolean;
+  /** Progress in the tab or taskbar (OSC 9;4). */
+  tabProgress: boolean;
+  /** Clickable links (OSC 8). */
+  links: boolean;
+  /** The clipboard (OSC 52). */
+  clipboard: boolean;
+}
+
 export interface Terminal {
   /** A person looks at it, so lines may change in place. Never in a pipe, a file, CI or a dumb terminal. */
   live: boolean;
@@ -81,12 +95,47 @@ export interface Terminal {
   palette: Palette;
   /** It breaks its lines anew when it gets narrower. */
   reflows: boolean;
+  /** What this terminal can show besides text and colour. */
+  caps: Capabilities;
   columns: number;
   rows: number;
 }
 
 /** A variable such as REWA_NO_ANIMATION: set, and not "0" or "false". */
 const on = (value: string | undefined): boolean => value !== undefined && value !== "" && !/^(0|false)$/i.test(value);
+
+const NONE_CAPS: Capabilities = { sync: false, title: false, tabProgress: false, links: false, clipboard: false };
+
+/** What the variables say this terminal can show. Nothing is assumed of an unknown terminal. */
+function capabilitiesOf(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, live: boolean, depth: Depth): Capabilities {
+  if (!live) return NONE_CAPS;
+  const term = (env.TERM ?? "").toLowerCase();
+  const program = (env.TERM_PROGRAM ?? "").toLowerCase();
+  const version = env.TERM_PROGRAM_VERSION ?? "";
+  const vte = Number.parseInt(env.VTE_VERSION ?? "", 10) || 0;
+  const wt = on(env.WT_SESSION);
+  const iterm = program === "iterm.app";
+  const wezterm = program === "wezterm" || term.includes("wezterm");
+  const kitty = term.includes("kitty") || program === "kitty";
+  const ghostty = term.includes("ghostty") || program === "ghostty";
+  const foot = term.startsWith("foot") || term.includes("foot");
+  const vscode = program === "vscode" || env.TERM_PROGRAM === "vscode";
+  const alacritty = term.includes("alacritty") || program === "alacritty";
+  const apple = program === "apple_terminal";
+  const linux = term === "linux";
+  const xterm = term.startsWith("xterm") || (env.XTERM_VERSION ?? "") !== "";
+  const mux = (env.TMUX ?? "") !== "" || (env.STY ?? "") !== "";
+  const modern = wt || iterm || wezterm || kitty || ghostty || foot || vscode;
+  const sync = !on(env.REWA_NO_SYNC) && !mux && (modern || (vte >= 6800) || alacritty);
+  // OSC sequences never go to a terminal without colour, a pipe or a file; REWA_NO_OSC turns all of them off.
+  if (depth === 0 || on(env.REWA_NO_OSC)) return { ...NONE_CAPS, sync };
+  const known = modern || apple || vte > 0 || xterm || mux;
+  const title = known && !linux;
+  const tabProgress = wt || wezterm || ghostty || kitty || (iterm && Number.parseFloat(version) >= 3.5) || vte >= 7600;
+  const links = modern || vte >= 5000 || apple || xterm;
+  const clipboard = modern || vte >= 4200 || xterm || mux;
+  return { sync, title, tabProgress, links, clipboard };
+}
 
 /** Colours with the settings and the variables of the terminal: `never` like NO_COLOR, `always` in a pipe too, `ansi` at most 16 colours. */
 function depthOf(env: NodeJS.ProcessEnv, output: { isTTY?: boolean }, platform: NodeJS.Platform, version: string | undefined, settings: PartialSettings): Depth {
@@ -118,15 +167,17 @@ export function terminalOf(
 ): Terminal {
   const live = output.isTTY === true && env.TERM !== "dumb" && !inCi(env);
   const theme = settings.theme ?? "auto";
+  const depth = depthOf(env, output, platform, version, settings);
   return {
     live,
     // A terminal that nobody looks at has no movement; nor has a person who asks for less of it.
     moves: live && !on(env.REWA_NO_ANIMATION) && !on(env.REWA_REDUCED_MOTION) && settings.motion !== "reduced",
-    depth: depthOf(env, output, platform, version, settings),
+    depth,
     signs: settings.ascii === true ? ASCII : signsOf(env, platform, language),
     palette: paletteOf(theme === "light" ? "light" : "dark"),
     // xterm, GNU screen and the Linux console cut their lines instead.
     reflows: !(env.XTERM_VERSION || (env.STY && !env.TMUX) || env.TERM === "linux"),
+    caps: capabilitiesOf(env, platform, live, depth),
     ...sizeOf(output, env),
   };
 }

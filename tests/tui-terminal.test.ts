@@ -106,3 +106,28 @@ describe("colour", () => {
     expect(paint("bad", "", 24)).toBe("");
   });
 });
+
+describe("effects a terminal can show", () => {
+  const caps = (env: NodeJS.ProcessEnv, [platform, version]: Os = WIN11, tty = true) =>
+    terminalOf({ isTTY: tty, columns: 100, rows: 30 }, env, platform, version).caps;
+
+  it("checks each effect from what the terminal says about itself", () => {
+    expect(caps({ WT_SESSION: "1" })).toEqual({ sync: true, title: true, tabProgress: true, links: true, clipboard: true });
+    expect(caps({ TERM: "xterm-256color", COLORTERM: "truecolor", VTE_VERSION: "7600", LANG: "en_US.UTF-8" }, LINUX)).toMatchObject({
+      sync: true, title: true, tabProgress: true, links: true, clipboard: true,
+    });
+    expect(caps({ TERM: "xterm", XTERM_VERSION: "XTerm(390)", LANG: "en_US.UTF-8" }, LINUX)).toMatchObject({ sync: false, tabProgress: false, links: true });
+    expect(caps({ TERM: "linux", LANG: "en_US.UTF-8" }, LINUX)).toEqual({ sync: false, title: false, tabProgress: false, links: false, clipboard: false });
+    // An old Windows console has none of them.
+    expect(caps({}, WIN10)).toEqual({ sync: false, title: false, tabProgress: false, links: false, clipboard: false });
+  });
+
+  it("turns effects off with the environment and with no terminal", () => {
+    expect(caps({ WT_SESSION: "1", REWA_NO_OSC: "1" })).toEqual({ sync: true, title: false, tabProgress: false, links: false, clipboard: false });
+    expect(caps({ WT_SESSION: "1", REWA_NO_SYNC: "1" })).toMatchObject({ sync: false, title: true });
+    expect(caps({ WT_SESSION: "1", NO_COLOR: "1" })).toEqual({ sync: true, title: false, tabProgress: false, links: false, clipboard: false });
+    expect(caps({ WT_SESSION: "1", CI: "true" })).toEqual({ sync: false, title: false, tabProgress: false, links: false, clipboard: false });
+    expect(caps({ WT_SESSION: "1" }, WIN11, false)).toEqual({ sync: false, title: false, tabProgress: false, links: false, clipboard: false });
+    expect(caps({ WT_SESSION: "1", TERM: "dumb" })).toEqual({ sync: false, title: false, tabProgress: false, links: false, clipboard: false });
+  });
+});

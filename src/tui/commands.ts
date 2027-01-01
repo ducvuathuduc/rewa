@@ -29,6 +29,8 @@ export interface Facts {
   ready?: readonly string[];
   /** Name of the language of a rewrite that is open here. */
   open?: string;
+  /** The report of the last gate run, when one is here: ".rewa/last/report.json". */
+  report?: string;
   /** Nothing more will become known. */
   over?: boolean;
 }
@@ -59,6 +61,26 @@ export interface Ask {
 /** What a person reads below the output of a command, by its exit code. */
 export type Ends = Readonly<Record<number, readonly [Style, string]>>;
 
+/** The groups of the slash menu, in the order in which they are shown. */
+export const COMMAND_GROUPS = ["Rewrite", "Verify", "Programs and servers", "Setup", "Settings"] as const;
+export type CommandGroup = (typeof COMMAND_GROUPS)[number];
+
+/** A flag of a command, as the menu after the name shows it. */
+export interface FlagHint {
+  /** With dashes: "--port-dir". */
+  name: string;
+  /** The value after the flag: "folder". Missing for a flag that takes no value. */
+  value?: string;
+  help?: string;
+}
+
+/** A word that comes after a command name: `/rewrite next`. */
+export interface SubHint {
+  name: string;
+  help: string;
+  flags?: readonly FlagHint[];
+}
+
 export interface HomeCommand {
   /** Without the slash. */
   name: string;
@@ -68,6 +90,14 @@ export interface HomeCommand {
   argv?: readonly string[];
   /** Exit codes that say something else than those of a check. */
   ends?: Ends;
+  /** The group of the slash menu. */
+  group?: CommandGroup;
+  /** Other names that mean this command. */
+  aliases?: readonly string[];
+  /** Words that come after the name. */
+  subcommands?: readonly SubHint[];
+  /** Flags that come after the name. */
+  flags?: readonly FlagHint[];
 }
 
 /** Words of a line as a shell reads them. A backslash is part of a path, as on Windows. */

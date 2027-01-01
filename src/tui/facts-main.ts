@@ -7,7 +7,7 @@
 //
 //   node facts-main.js <folder> [--folder-only]
 
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, parse, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -132,12 +132,14 @@ export function folderFacts(root: string, home = homedir()): Facts {
   const ports = elsewhere.filter(isNamed).sort((a, b) => Number(b.name === rewrite?.out) - Number(a.name === rewrite?.out));
   const maybe = elsewhere.filter((f) => !isNamed(f) && f.manifests.size > 0);
   const rest = sum([own, ...folders].filter((f) => !ports.includes(f)));
+  const report = ".rewa/last/report.json";
   return {
     holds: described(dir, rest, language, more),
     languages: [language, ...byCount(rest).filter((id) => id !== language)].map((id): Language => ({ id, name: languageName(id) })),
     ports: [...ports, ...maybe].map((f) => ({ folder: f.name, language: languageName(languageOf(f)!), ...(maybe.includes(f) ? { maybe: true as const } : {}) })),
     configs,
     ...(rewrite === undefined ? {} : { open: languageName(rewrite.to) }),
+    ...(existsSync(join(dir, report)) ? { report } : {}),
   };
 }
 

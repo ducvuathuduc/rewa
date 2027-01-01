@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const SETTING_KEYS = ["theme", "color", "motion", "ascii", "footer", "editor"] as const;
+export const SETTING_KEYS = ["theme", "color", "motion", "ascii", "footer", "footer.items", "editor"] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
 export const THEMES = ["auto", "dark", "light", "ansi", "plain"] as const;
@@ -19,7 +19,11 @@ export type ColorMode = (typeof COLORS)[number];
 export const MOTIONS = ["auto", "reduced"] as const;
 export type MotionMode = (typeof MOTIONS)[number];
 
-export type SettingValue = string | boolean;
+export const FOOTER_ITEMS = ["cwd", "version", "rewrite", "ready", "elapsed"] as const;
+export type FooterItem = (typeof FOOTER_ITEMS)[number];
+export const DEFAULT_FOOTER_ITEMS: readonly FooterItem[] = ["cwd", "version", "rewrite", "ready"];
+
+export type SettingValue = string | boolean | string[];
 
 export interface Settings {
   theme: ThemeName;
@@ -27,6 +31,8 @@ export interface Settings {
   motion: MotionMode;
   ascii: boolean;
   footer: boolean;
+  /** What the status line at the bottom shows, in this order. */
+  "footer.items": FooterItem[];
   /** A command that Ctrl+G runs to edit the current line. Empty: no editor. */
   editor: string;
 }
@@ -87,6 +93,15 @@ export function validateSetting(key: string, value: unknown): { ok: true; value:
     case "footer":
       if (typeof value !== "boolean") return { ok: false, reason: `${key} must be true or false; got ${show(value)}.` };
       return { ok: true, value };
+    case "footer.items": {
+      if (!Array.isArray(value)) return { ok: false, reason: `footer.items must be a list of ${list(FOOTER_ITEMS)}; got ${show(value)}.` };
+      for (const item of value) {
+        if (typeof item !== "string" || !(FOOTER_ITEMS as readonly string[]).includes(item))
+          return { ok: false, reason: `footer.items must list only ${list(FOOTER_ITEMS)}; got ${show(item)}.` };
+      }
+      if (new Set(value).size !== value.length) return { ok: false, reason: `footer.items must not repeat an item; got ${show(value)}.` };
+      return { ok: true, value: [...(value as FooterItem[])] };
+    }
     case "editor": {
       if (typeof value !== "string") return { ok: false, reason: `editor must be a command, a string; got ${show(value)}.` };
       const text = value.trim();
@@ -106,6 +121,20 @@ export function valueFromText(key: string, text: string): { ok: true; value: Set
     if (text === "false") return { ok: true, value: false };
     return { ok: false, reason: `${key} must be true or false; got ${JSON.stringify(text)}.` };
   }
+  if (key === "footer.items") {
+    const trimmed = text.trim();
+    if (trimmed === "" || trimmed === "[]" || trimmed === "none") return { ok: true, value: [] };
+    if (trimmed.startsWith("[")) {
+      try {
+        return validateSetting("footer.items", JSON.parse(trimmed));
+      } catch {
+        // Not JSON: read it as words below.
+      }
+    }
+    const body = trimmed.replace(/^\[/, "").replace(/\]$/, "");
+    const items = body.split(/[\s,]+/).filter((item) => item !== "").map((item) => item.replace(/^["']|["']$/g, ""));
+    return validateSetting("footer.items", items);
+  }
   return validateSetting(key, text);
 }
 
@@ -124,7 +153,15 @@ export function defaultEditor(env: NodeJS.ProcessEnv): string {
 }
 
 export function defaultsOf(env: NodeJS.ProcessEnv): Settings {
-  return { theme: "auto", color: "auto", motion: "auto", ascii: false, footer: true, editor: defaultEditor(env) };
+  return {
+    theme: "auto",
+    color: "auto",
+    motion: "auto",
+    ascii: false,
+    footer: true,
+    "footer.items": [...DEFAULT_FOOTER_ITEMS],
+    editor: defaultEditor(env),
+  };
 }
 
 /** The file of one layer; undefined for the user layer when `env` names no home folder. */
@@ -271,5 +308,6 @@ export function unsetSetting(key: string, o: { scope?: LayerName; cwd: string; e
   return { ok: true, file, scope, key, changed: true };
 }
 
-/** How a value reads in a line of text: an empty editor is "(none)". */
-export const shownValue = (value: SettingValue): string => (value === "" ? "(none)" : String(value));
+/** How a value reads in a line of text: an empty editor or list is "(none)". */
+export const shownValue = (value: SettingValue): string =>
+  Array.isArray(value) ? (value.length === 0 ? "(none)" : value.join(", ")) : value === "" ? "(none)" : String(value);

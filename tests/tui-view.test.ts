@@ -1,10 +1,11 @@
 // The home screen as lines, for every size of a terminal: a line that is too
 // wide or a frame that is too high would scroll and leave old text behind.
 import { describe, expect, it } from "vitest";
+import { offerOf } from "../src/tui/offer.js";
 import { type Terminal, terminalOf } from "../src/tui/terminal.js";
 import { widthOf, withoutColour } from "../src/tui/text.js";
 import { HOME_COMMANDS } from "../src/tui/table.js";
-import { type HomeState, helpLines, homeFrame, planOf, topOf } from "../src/tui/view.js";
+import { type HomeState, breakpointOf, helpLines, homeFrame, planOf, topOf } from "../src/tui/view.js";
 import { FakeTerminal } from "./tui-fake-terminal.js";
 
 const terminal = (columns: number, rows: number, env: NodeJS.ProcessEnv = { WT_SESSION: "1" }, language = "en"): Terminal =>
@@ -68,14 +69,14 @@ describe("every size", () => {
 describe("the space", () => {
   it("goes to the picture only when the list has room", () => {
     const first = { first: true, opened: false };
-    expect(planOf(bare(100, 30), first)).toMatchObject({ logo: "large", facts: true, list: 8, gap: true, framed: true });
-    expect(planOf(bare(80, 24), first)).toMatchObject({ logo: "small", facts: true, list: 5, gap: true });
-    expect(planOf(bare(110, 14), first)).toMatchObject({ logo: "line", facts: false, list: 6, gap: true });
-    expect(planOf(bare(40, 24), first)).toMatchObject({ logo: "small", facts: true });
+    expect(planOf(bare(100, 30), first)).toMatchObject({ breakpoint: "wide", logo: "large", facts: true, list: 7, gap: true, framed: true, footer: true });
+    expect(planOf(bare(80, 24), first)).toMatchObject({ breakpoint: "medium", logo: "small", facts: true, list: 5, gap: false, footer: true });
+    expect(planOf(bare(110, 14), first)).toMatchObject({ logo: "line", facts: true, list: 3, gap: false });
+    expect(planOf(bare(40, 24), first)).toMatchObject({ breakpoint: "narrow", logo: "line", facts: true });
     expect(planOf(ascii(80, 24), first)).toMatchObject({ logo: "line" });
     expect(planOf(bare(100, 30), { first: false, opened: false })).toMatchObject({ list: 0, margin: 0, framed: true });
     // A tall screen shows every command, also the commands of the screen itself, and no empty row below them.
-    expect(planOf(bare(100, 40), first).list).toBe(HOME_COMMANDS.length + 6);
+    expect(planOf(bare(100, 40), first).list).toBe(HOME_COMMANDS.length + 5);
   });
 
   it("goes to the list and not to a frame on a low screen", () => {
@@ -93,9 +94,12 @@ describe("the space", () => {
     const input = lines.find((l) => l.includes("│ ❯ /r"))!;
     const chosen = lines.find((l) => l.includes("❯ /rewrite"))!;
     expect(chosen.indexOf("❯")).toBe(input.indexOf("❯"));
-    expect(lines.at(-1)!.search(/\S/)).toBe(input.indexOf("❯"));
+    // The key line sits above the status footer.
+    const keys = lines.at(-2)!;
+    expect(keys.search(/\S/)).toBe(input.indexOf("❯"));
     // The count ends below the end of the text in the frame.
-    expect(widthOf(lines.at(-1)!)).toBe(widthOf(input) - 2);
+    expect(widthOf(keys)).toBe(widthOf(input) - 2);
+    expect(lines.at(-1)!).toContain("~");
   });
 
   it("is two columns when there is room, else one", () => {
@@ -217,20 +221,20 @@ describe("what it says", () => {
     }
     const unknown = topOf({ ...STATE, facts: { holds: "x" } }, bare(columns, 30), true);
     expect(unknown.join("\n")).not.toContain("Ready");
-    expect(unknown.at(-2)!.trim()).toBe("x");
+    expect(unknown.at(-2)!.trim()).toMatch(/x$/);
     // While the screen is open its height stays, whatever becomes known.
     expect(topOf({ ...STATE, facts: { over: true } }, bare(columns, 30))).toHaveLength(topOf(STATE, bare(columns, 30)).length);
     expect(topOf({ ...STATE, facts: { over: true } }, bare(columns, 30)).join("\n")).not.toContain("Ready");
   });
 
   it("names only keys that do something now", () => {
-    const keys = (change: Partial<HomeState>): string => homeFrame({ ...STATE, ...change }, bare(100, 30)).lines.at(-1)!.trim();
-    expect(keys({})).toMatch(/^\/ commands {3}ctrl\+d leave +4 more ↓$/);
-    expect(keys({ first: false })).toBe("/ commands   ↑ last command   ctrl+d leave");
+    const keys = (change: Partial<HomeState>): string => homeFrame({ ...STATE, ...change }, bare(100, 30)).lines.at(-2)!.trim();
+    expect(keys({})).toMatch(/^\/ commands {3}ctrl\+p palette {3}ctrl\+d leave +5 more ↓$/);
+    expect(keys({ first: false })).toBe("/ commands   ctrl+p palette   ↑ last command   ctrl+d leave");
     expect(keys({ chosen: 0 })).toMatch(/^↑↓ choose {3}enter run {3}tab complete {3}esc close +1 of 12$/);
     expect(keys({ question: "Q", chosen: 0 })).toContain("enter take it   esc go back");
     expect(keys({ field: { text: "/gaet", at: 5 }, rows: [], instead: `/gate --port-dir ${"long/".repeat(20)}` })).toBe("enter take /gate   esc clear");
-    expect(homeFrame({ ...STATE, chosen: 0 }, ascii(80, 24)).lines.at(-1)!.trim()).toMatch(/^up\/down choose/);
+    expect(homeFrame({ ...STATE, chosen: 0 }, ascii(80, 24)).lines.at(-2)!.trim()).toMatch(/^up\/down choose/);
   });
 
   it("names the command that asks and what it has so far", () => {
@@ -242,7 +246,13 @@ describe("what it says", () => {
 
   it("says in every width what REWA does, never half of it", () => {
     for (let columns = 26; columns < 120; columns++) {
-      const says = topOf(STATE, bare(columns, 30)).find((l) => l.includes("Rewrite"))!.replace(STATE.version, "").trim();
+      const t = bare(columns, 30);
+      const lines = topOf(STATE, t);
+      if (planOf(t, { first: true, opened: false }).logo === "line") {
+        expect(lines[0]).toContain("REWA");
+        continue;
+      }
+      const says = lines.find((l) => l.includes("Rewrite"))!.replace(STATE.version, "").trim();
       expect(["Rewrite in another language. Check that it behaves the same.", "Rewrite in another language and compare.", "Rewrite and compare."]).toContain(says);
     }
   });
@@ -259,6 +269,190 @@ describe("what it says", () => {
     for (const [, change] of STATES.filter(([name]) => name !== "long text")) {
       expect([...homeFrame({ ...STATE, ...change }, t).lines, ...helpLines(HOME_COMMANDS, t)].join("\n")).toMatch(/^[\n -~]*$/);
     }
+  });
+});
+
+describe("the layouts", () => {
+  const rows = offerOf("/", HOME_COMMANDS, STATE.facts).items;
+  const state: HomeState = { ...STATE, rows, chosen: 0, opened: true, field: { text: "/", at: 1 } };
+  const frame = (columns: number, height: number): string => homeFrame(state, bare(columns, height)).lines.join("\n");
+
+  it("fits the four snapshot sizes without overflow", () => {
+    for (const [columns, height] of [[80, 24], [100, 30], [60, 20], [40, 20]] as const) {
+      const lines = homeFrame(state, bare(columns, height)).lines;
+      expect(Math.max(...lines.map(widthOf))).toBeLessThanOrEqual(columns - 1);
+      expect(lines.length).toBeLessThanOrEqual(height - 1);
+    }
+  });
+
+  it("keeps the snapshot at 80x24", () => {
+    expect(frame(80, 24)).toMatchInlineSnapshot(`
+      "
+        █▀▀▀▄ █▀▀▀▀ █     █ ▄▀▀▀▄      ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+        █▄▄▄▀ █▄▄▄  █  ▄  █ █▄▄▄█     ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+        █ ▀▄  █     █▄▀ ▀▄█ █   █    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+        ▀   ▀ ▀▀▀▀▀ ▀     ▀ ▀   ▀   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+
+        Rewrite in another language. Check that it behaves the same.     0.3.0-beta.6
+
+        This folder ───────────────────────   Ready on this computer ────────────────
+        …ork/projects/customers/online-shop   TypeScript, Go, Rust
+        TypeScript package, 1,240 files, a…
+        Port: go-port (Go)
+
+        ╭───────────────────────────────────────────────────────────────────────────╮
+        │ ❯ /                                                                       │
+        ╰───────────────────────────────────────────────────────────────────────────╯
+          Rewrite ───────────────────────────────────────────────────────────────────
+          ❯ /rewrite  (/rw)  --to <language>  rewrite this project in another langua…
+            /plan     (/pl)  --pair <pair>  list what the port needs, before you wri…
+            /status   (/st)  how far the rewrite is
+          Verify ────────────────────────────────────────────────────────────────────
+          ↑↓ choose   enter run   tab complete   esc close                  1 of 18
+        ~/work/projects/customers/online-shop · REWA 0.3.0-beta.6 · no rewrite · rea…"
+    `);
+  });
+
+  it("keeps the snapshot at 100x30", () => {
+    expect(frame(100, 30)).toMatchInlineSnapshot(`
+      "
+        ████████    ██████████  ██          ██    ██████           ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██      ██  ██          ██          ██  ██      ██        ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██      ██  ██          ██          ██  ██      ██       ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ████████    ████████    ██    ██    ██  ██████████      ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██  ██      ██          ██  ██  ██  ██  ██      ██     ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██    ██    ██          ████      ████  ██      ██    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██      ██  ██████████  ██          ██  ██      ██   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+
+        Rewrite in another language. Check that it behaves the same.                         0.3.0-beta.6
+
+        This folder ─────────────────────────────────   Ready on this computer ──────────────────────────
+        ~/work/projects/customers/online-shop           TypeScript, Go, Rust
+        TypeScript package, 1,240 files, and 312 in …
+        Port: go-port (Go)
+
+        ╭───────────────────────────────────────────────────────────────────────────────────────────────╮
+        │ ❯ /                                                                                           │
+        ╰───────────────────────────────────────────────────────────────────────────────────────────────╯
+          Rewrite ───────────────────────────────────────────────────────────────────────────────────────
+          ❯ /rewrite  (/rw)  --to <language>  rewrite this project in another language, package by packa…
+            /plan     (/pl)  --pair <pair>  list what the port needs, before you write it
+            /status   (/st)  how far the rewrite is
+          Verify ────────────────────────────────────────────────────────────────────────────────────────
+            /gate     (/g)  --port-dir <folder>  compare every public function of a port with the origin…
+            /measure  (/m)  --config <file>  time, memory and size of the port next to the original
+
+          ↑↓ choose   enter run   tab complete   esc close                                      1 of 18
+        ~/work/projects/customers/online-shop · REWA 0.3.0-beta.6 · no rewrite · ready: TypeScript, Go, …"
+    `);
+  });
+
+  it("keeps the snapshot at 60x20", () => {
+    expect(frame(60, 20)).toMatchInlineSnapshot(`
+      " REWA ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ 0.3.0-beta.6
+
+       …tomers/online-shop · TypeScript package, 1,240 files, an…
+       Ready: TypeScript, Go, Rust
+
+       ╭────────────────────────────────────────────────────────╮
+       │ ❯ /                                                    │
+       ╰────────────────────────────────────────────────────────╯
+         Rewrite ────────────────────────────────────────────────
+         ❯ /rewrite  (/rw)  --to <language>  rewrite this projec…
+           /plan     (/pl)  --pair <pair>  list what the port ne…
+           /status   (/st)  how far the rewrite is
+         Verify ─────────────────────────────────────────────────
+           /gate     (/g)  --port-dir <folder>  compare every pu…
+           /measure  (/m)  --config <file>  time, memory and siz…
+           /doctor   (/doc)  which compilers are ready here, and…
+
+         ↑↓ choose   enter run   tab complete   esc close
+       ~/work/projects/customers/online-shop · REWA 0.3.0-beta.6"
+    `);
+  });
+
+  it("keeps the snapshot at 40x20", () => {
+    expect(frame(40, 20)).toMatchInlineSnapshot(`
+      " REWA ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ 0.3.0-beta.6
+
+       …online-shop · TypeScript package, 1,…
+       Ready: TypeScript, Go, Rust
+
+       ╭────────────────────────────────────╮
+       │ ❯ /                                │
+       ╰────────────────────────────────────╯
+         Rewrite
+         ❯ /rewrite
+           /plan   
+           /status 
+         Verify
+           /gate   
+           /measure
+           /doctor 
+
+         ↑↓ choose   enter run      1 of 18
+       ~/work/projects/customers/online-shop"
+    `);
+  });
+
+  it("uses explicit breakpoints", () => {
+    expect(breakpointOf(bare(100, 30))).toBe("wide");
+    expect(breakpointOf(bare(80, 24))).toBe("medium");
+    expect(breakpointOf(bare(60, 20))).toBe("compact");
+    expect(breakpointOf(bare(40, 20))).toBe("narrow");
+  });
+
+  it("hides the logo art below 80x24 and collapses the facts to one line each", () => {
+    expect(topOf(state, bare(100, 30)).join("\n")).toContain("█");
+    expect(topOf(state, bare(80, 24)).join("\n")).toContain("█▀▀▀▄");
+    for (const [columns, height] of [[60, 20], [40, 20]] as const) {
+      const top = topOf(state, bare(columns, height));
+      expect(top.join("\n")).not.toContain("█");
+      expect(top[0]).toContain("REWA");
+      const facts = top.filter((l) => l.includes("TypeScript package") || l.includes("Ready: TypeScript"));
+      expect(facts).toHaveLength(2);
+      expect(facts[0]).toContain("online-shop");
+      expect(facts[0]).toContain("TypeScript package");
+      expect(facts[1]).toContain("Ready: TypeScript, Go, Rust");
+    }
+  });
+
+  it("shows the command list in one column below 60 columns", () => {
+    expect(frame(60, 20)).toContain("rewrite this projec");
+    const narrow = frame(40, 20);
+    expect(narrow).not.toContain("rewrite this project");
+    expect(narrow).toContain("/rewrite");
+    expect(narrow).toContain("/gate");
+  });
+
+  it("shows the status footer and drops items from the right under 80 columns", () => {
+    const items = ["cwd", "version", "rewrite", "ready"];
+    const wide = homeFrame({ ...state, footerItems: items }, bare(100, 30)).lines.at(-1)!;
+    expect(wide).toContain("~/work/projects/customers/online-shop");
+    expect(wide).toContain("REWA 0.3.0-beta.6");
+    expect(wide).toContain("no rewrite");
+    expect(wide).toContain("ready: TypeScript, Go");
+    const narrow = homeFrame({ ...state, footerItems: items }, bare(60, 20)).lines.at(-1)!;
+    expect(narrow).toContain("~/work/projects/customers/online-shop");
+    expect(narrow).toContain("REWA 0.3.0-beta.6");
+    expect(narrow).not.toContain("ready:");
+    expect(widthOf(narrow)).toBeLessThan(60);
+    const tiny = homeFrame({ ...state, footerItems: items }, bare(40, 20)).lines.at(-1)!;
+    expect(tiny).toContain("~/work/projects/customers/online-shop");
+    expect(tiny).not.toContain("REWA");
+  });
+
+  it("shows chosen footer items, elapsed, and hides with an empty list or footer false", () => {
+    const s: HomeState = { ...state, facts: { ...STATE.facts, open: "Go" }, footerItems: ["cwd", "rewrite", "ready", "elapsed"], elapsedMs: 1_200 };
+    const line = homeFrame(s, bare(100, 30)).lines.at(-1)!;
+    expect(line).toContain("rewrite: Go");
+    expect(line).toContain("ready: TypeScript, Go, Rust");
+    expect(line).toContain("elapsed 1.2 s");
+    expect(planOf(bare(100, 30), { ...state, footerItems: [] }).footer).toBe(false);
+    expect(planOf(bare(100, 30), { ...state, footer: false }).footer).toBe(false);
+    const hidden = homeFrame({ ...state, footerItems: [] }, bare(100, 30)).lines;
+    expect(hidden.at(-1)!.trim()).not.toContain("REWA 0.3.0-beta.6");
+    expect(hidden.join("\n")).not.toContain("ready: TypeScript");
   });
 });
 

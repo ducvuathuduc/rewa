@@ -31,18 +31,33 @@ function beamed(text: string, start: number, width: number, light: number, depth
   return last === "" ? out : `${out}\u001b[39m`;
 }
 
-/** A frame around lines, with a title in its upper edge and at the end of it the first of `notes` that has room. `light` moves a beam across the upper edge. */
-export function box(t: Look, lines: readonly string[], width: number, o: { title?: string; notes?: readonly string[]; style?: Style; light?: number } = {}): string[] {
+/** The colours of the result styles, for a border that flashes. */
+const RESULT_COLOUR: Readonly<Record<string, Colour>> = {
+  good: [0x3f, 0xc9, 0x6a],
+  bad: [0xe5, 0x5a, 0x5a],
+  warn: [0xe0, 0xb0, 0x40],
+};
+
+/** A frame around lines, with a title in its upper edge and at the end of it the first of `notes` that has room. `light` moves a beam across the upper edge; `breath` blends the border between its style and the other brand colour; `flash` lifts the border towards white once. */
+export function box(t: Look, lines: readonly string[], width: number, o: { title?: string; notes?: readonly string[]; style?: Style; light?: number; breath?: number; flash?: number } = {}): string[] {
   if (width < 8) return lines.map((l) => clip(l, width, t.signs.more));
   const { corners, across, down, more } = t.signs;
-  const edge = (text: string): string => paint(o.style ?? "frame", text, t.depth);
+  const base = fixed(o.style, t.palette);
+  const other = o.style === "accent" ? t.palette.brand : t.palette.accent;
+  const breathe = o.breath !== undefined && t.depth >= 8 && base !== undefined ? colourCode(mix(base, other, o.breath), t.depth) : undefined;
+  const flashBase = base ?? (o.style === undefined ? undefined : RESULT_COLOUR[o.style]);
+  const flash = o.flash !== undefined && o.flash > 0 && t.depth >= 8 && flashBase !== undefined
+    ? colourCode(mix(flashBase, t.palette.white, Math.min(1, o.flash)), t.depth)
+    : undefined;
+  const edgeCode = flash ?? breathe;
+  const edge = (text: string): string =>
+    edgeCode !== undefined ? `\u001b[${edgeCode}m${text}\u001b[39m` : paint(o.style ?? "frame", text, t.depth);
   const inner = width - 4;
   const title = o.title === undefined ? "" : clip(o.title, inner - 2, more);
   const note = o.notes?.find((n) => widthOf(title) + widthOf(n) + 4 <= inner) ?? "";
   const left = title === "" ? "" : `${edge(across)} ${title} `;
   const right = note === "" ? "" : ` ${note} ${edge(across)}`;
   const fill = across.repeat(width - 2 - widthOf(left) - widthOf(right));
-  const base = fixed(o.style, t.palette);
   const beam = o.light !== undefined && t.depth >= 8 && base !== undefined ? beamed(fill, 1 + widthOf(left), width, o.light, t.depth, base, t.palette.white) : edge(fill);
   const top = edge(corners[0]) + left + beam + right + edge(corners[1]);
   return [top, ...lines.map((l) => `${edge(down)} ${fit(l, inner, more)} ${edge(down)}`), edge(corners[2] + across.repeat(width - 2) + corners[3])];
@@ -107,6 +122,14 @@ export interface Row {
   help?: string;
   /** Places of the signs in `name` that the typed text found. */
   hits?: readonly number[];
+  /** The group of the slash menu. */
+  group?: string;
+  /** Other names of the command: "aliases: /g". */
+  alias?: string;
+  /** The argument hint of the command: "--port-dir <folder>". */
+  hint?: string;
+  /** A heading of a group, not a row that can be chosen. */
+  heading?: boolean;
 }
 
 export interface ListOptions {
@@ -117,6 +140,8 @@ export interface ListOptions {
   width: number;
   /** Columns of the names; the widest name when not given. */
   names?: number;
+  /** One column only: the names without help, hint or aliases. */
+  compact?: boolean;
 }
 
 /** The first row to show, so that the chosen one is in sight and near the middle of a long list. */
@@ -127,13 +152,24 @@ export function list(t: Look, rows: readonly Row[], o: ListOptions): string[] {
   const from = o.chosen === undefined ? 0 : firstRow(o.chosen, o.height, rows.length);
   const names = Math.min(o.names ?? Math.max(0, ...rows.map((r) => widthOf(r.name))), o.width - 2);
   return rows.slice(from, from + o.height).map((r, i) => {
+    if (r.heading === true) {
+      const title = paint("bold", paint("brand", r.name, t.depth), t.depth);
+      const rest = o.width - widthOf(r.name) - 1;
+      return clip(rest > 0 && o.compact !== true ? `${title} ${paint("frame", t.signs.across.repeat(rest), t.depth)}` : title, o.width, t.signs.more);
+    }
     const on = from + i === o.chosen;
     const hits = new Set(r.hits);
     const name = signs(r.name).map((s, at) => (hits.has(at) ? paint("bold", s, t.depth) : s)).join("");
     const label = paint(on ? "accent" : "brand", fit(name, names, t.signs.more), t.depth);
     const selected = on ? paint("mark", label, t.depth) : label;
     const pointer = on ? paint("bold", paint("accent", t.signs.pointer, t.depth), t.depth) : " ";
-    const help = r.help === undefined || o.width < names + 12 ? "" : `  ${on ? r.help : paint("dim", r.help, t.depth)}`;
-    return clip(`${pointer} ${selected}${help}`, o.width, t.signs.more);
+    const extras: string[] = [];
+    if (o.compact !== true) {
+      if (r.alias !== undefined && o.width >= names + 12) extras.push(paint("dim", r.alias, t.depth));
+      if (r.hint !== undefined && o.width >= names + 12) extras.push(paint("accent", r.hint, t.depth));
+      if (r.help !== undefined && o.width >= names + 12) extras.push(on ? r.help : paint("dim", r.help, t.depth));
+    }
+    const rest = extras.length === 0 ? "" : `  ${extras.join("  ")}`;
+    return clip(`${pointer} ${selected}${rest}`, o.width, t.signs.more);
   });
 }

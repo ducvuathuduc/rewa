@@ -177,13 +177,17 @@ export function change(shown: Shown | undefined, frame: Frame, size: Size, anew 
 export class Screen {
   private shown: Shown | undefined;
 
-  constructor(private readonly write: (text: string) => void) {}
+  /** `wrap` may put each whole write in codes of its own, as synchronized output does. */
+  constructor(
+    private readonly write: (text: string) => void,
+    private readonly wrap: (text: string) => string = (text) => text,
+  ) {}
 
   /** `size`: the one that `frame` was made for. */
   draw(frame: Frame, size: Size, anew = false): void {
     const { text, shown } = change(this.shown, frame, size, anew);
     this.shown = shown;
-    if (text !== "") this.write(text);
+    if (text !== "") this.write(this.wrap(text));
   }
 
   /** Leaves `lines` for good in the place of the frame; the cursor goes to the line below them. */

@@ -6,7 +6,7 @@ import { progressLine } from "../src/toolkit-cli/gate-progress.js";
 import { differing, gateCard, resultCard } from "../src/tui/card.js";
 import { liveProgress, stepLines } from "../src/tui/progress.js";
 import { type Terminal, terminalOf } from "../src/tui/terminal.js";
-import { widthOf } from "../src/tui/text.js";
+import { widthOf, withoutColour } from "../src/tui/text.js";
 import { FakeTerminal } from "./tui-fake-terminal.js";
 
 const LIVE = { WT_SESSION: "1" };
@@ -33,7 +33,8 @@ describe("progress on a terminal", () => {
     p.step("Comparing", { done: 0, total: 60 });
     vi.advanceTimersByTime(12_000);
     p.step("Comparing", { done: 24, note: "2 differ so far" });
-    vi.advanceTimersByTime(80);
+    // The bar eases into place: a few pictures later it stands at the count.
+    vi.advanceTimersByTime(400);
     expect(f.text().slice(1)).toEqual([
       "✓ Running the original  0.8 s",
       "✓ Building the port     2.1 s",
@@ -57,7 +58,7 @@ describe("progress on a terminal", () => {
     const before = f.writes.length;
     vi.advanceTimersByTime(800);
     expect(f.writes.length - before).toBe(10);
-    expect(Math.max(...f.writes.slice(before).map((w) => w.length))).toBeLessThan(80);
+    expect(Math.max(...f.writes.slice(before).map((w) => w.length))).toBeLessThan(160);
     p.end();
   });
 
@@ -204,7 +205,7 @@ describe("the progress of a gate", () => {
     t.built(true, 2_140);
     t.compared(same);
     t.compared(differs);
-    vi.advanceTimersByTime(80);
+    vi.advanceTimersByTime(400);
     expect(f.text()).toEqual([
       "✓ Running the original  0.9 s",
       "✓ Building the port     2.1 s",
@@ -479,5 +480,85 @@ describe("the result as a card", () => {
     const lines = bare(resultCard(terminal(60), { style: "bad", title: "3 of 40 answers differ", passed: 37, differs: 3, unchecked: 0, calls: [{ name: "GET /posts/9", call: "status", original: "404", port: "500" }] }));
     expect(lines[0]).toMatch(/^╭─ ✗ 3 of 40 answers differ ─+╮$/);
     expect(lines.join("\n")).toContain("GET /posts/9");
+  });
+});
+
+describe("the effects of progress and cards", () => {
+  it("shows the step in the title and the tab, and clears both when it ends", () => {
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, LIVE);
+    p.step("Building the port");
+    expect(f.osc).toContain("\u001b]0;rewa - Building the port\u0007");
+    expect(f.osc.some((s) => s.startsWith("\u001b]9;4;3;"))).toBe(true);
+    p.step("Comparing", { done: 24, total: 60 });
+    expect(f.osc).toContain("\u001b]0;rewa - Comparing\u0007");
+    expect(f.osc.some((s) => s.startsWith("\u001b]9;4;1;40"))).toBe(true);
+    p.end();
+    expect(f.osc.some((s) => s.startsWith("\u001b]9;4;0;"))).toBe(true);
+    expect(f.osc.at(-1)).toBe("\u001b]0;rewa\u0007");
+  });
+
+  it("writes no OSC sequence with REWA_NO_OSC or in a pipe", () => {
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, { ...LIVE, REWA_NO_OSC: "1" });
+    p.step("Comparing", { done: 1, total: 2 });
+    p.end();
+    expect(f.osc).toEqual([]);
+    const out: string[] = [];
+    const pipe = liveProgress({ write: (t) => (out.push(t), true), isTTY: false }, LIVE);
+    pipe.step("Comparing", { done: 1, total: 2 });
+    pipe.end();
+    expect(out.join("")).not.toContain("\u001b]");
+  });
+
+  it("eases the bar into place while the count already shows the target", () => {
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, LIVE);
+    p.step("Comparing", { done: 0, total: 60 });
+    vi.advanceTimersByTime(150);
+    p.step("Comparing", { done: 24 });
+    vi.advanceTimersByTime(10);
+    const middle = f.text().at(-1)!;
+    expect(middle).toContain("24 of 60");
+    expect(middle).not.toContain("█".repeat(9));
+    vi.advanceTimersByTime(320);
+    expect(f.text().at(-1)).toMatch(/█{9}▌·{14}/);
+    p.end();
+  });
+
+  it("pulses the running step between the accent and the brand colour", () => {
+    const t = terminal(100, LIVE);
+    const a = stepLines([{ name: "Comparing" }], t, 0)[0]!;
+    const b = stepLines([{ name: "Comparing" }], t, 75)[0]!;
+    const colour = (line: string): string => [...line.matchAll(/\u001b\[38;2;(\d+;\d+;\d+)m/g)][0]?.[1] ?? "";
+    expect(colour(a)).not.toBe("");
+    expect(colour(b)).not.toBe("");
+    expect(colour(a)).not.toBe(colour(b));
+    expect(withoutColour(a).slice(2)).toBe(withoutColour(b).slice(2));
+    expect(a).toContain("\u001b[1mComparing");
+    expect(b).toContain("\u001b[1mComparing");
+  });
+
+  it("links report and evidence paths in result cards and flashes once", () => {
+    const t = terminal(100, LIVE);
+    const card = {
+      style: "good" as const, title: "Passed", passed: 3, differs: 0, unchecked: 0,
+      report: ".rewa/last/report.json", evidence: [".rewa/evidence/run.jsonl"],
+      more: ["See .rewa/last/report.json"],
+    };
+    const lines = resultCard(t, card);
+    const text = lines.join("\n");
+    expect(text).toContain("\u001b]8;;file://");
+    expect(text).toContain("report.json");
+    expect(text).toContain("\u001b]8;;\u001b\\");
+    for (const line of lines) expect(widthOf(line)).toBeLessThan(100);
+    const plain = resultCard(terminal(100, BARE), card).join("\n");
+    expect(plain).not.toContain("\u001b]8;;");
+    expect(plain).toContain(".rewa/last/report.json");
+    const base = resultCard(t, card);
+    const flashed = resultCard(t, card, { flash: 0.5 });
+    expect(flashed.map(withoutColour)).toEqual(base.map(withoutColour));
+    expect(flashed[0]).not.toBe(base[0]);
+    expect(resultCard(t, card, 0.5)[0]).toBe(flashed[0]);
   });
 });

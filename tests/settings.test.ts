@@ -41,10 +41,18 @@ describe("defaults", () => {
     const { cwd, env } = place();
     const loaded = loadSettings({ cwd, env });
     expect(loaded.problems).toEqual([]);
-    expect(loaded.settings).toEqual({ theme: "auto", color: "auto", motion: "auto", ascii: false, footer: true, editor: "" });
+    expect(loaded.settings).toEqual({
+      theme: "auto",
+      color: "auto",
+      motion: "auto",
+      ascii: false,
+      footer: true,
+      "footer.items": ["cwd", "version", "rewrite", "ready"],
+      editor: "",
+    });
     expect(loaded.entries.theme).toEqual({ key: "theme", value: "auto", source: "default", default: "auto" });
     expect(loaded.entries.footer).toEqual({ key: "footer", value: true, source: "default", default: true });
-    expect(SETTING_KEYS).toEqual(["theme", "color", "motion", "ascii", "footer", "editor"]);
+    expect(SETTING_KEYS).toEqual(["theme", "color", "motion", "ascii", "footer", "footer.items", "editor"]);
   });
 
   it("take the editor from $VISUAL, then $EDITOR", () => {
@@ -80,7 +88,15 @@ describe("the layers", () => {
     write(join(cwd, ".rewa", "settings.local.json"), { theme: "ansi" });
     const loaded = loadSettings({ cwd, env });
     expect(loaded.problems).toEqual([]);
-    expect(loaded.settings).toEqual({ theme: "ansi", color: "never", motion: "auto", ascii: false, footer: false, editor: "vim" });
+    expect(loaded.settings).toEqual({
+      theme: "ansi",
+      color: "never",
+      motion: "auto",
+      ascii: false,
+      footer: false,
+      "footer.items": ["cwd", "version", "rewrite", "ready"],
+      editor: "vim",
+    });
     expect(loaded.entries.theme.source).toBe("local");
     expect(loaded.entries.color.source).toBe("user");
     expect(loaded.entries.footer.source).toBe("project");
@@ -121,7 +137,7 @@ describe("the layers", () => {
     expect(loaded.settings.footer).toBe(false);
     expect(loaded.problems).toHaveLength(1);
     expect(loaded.problems[0]!.reason).toContain('unknown key "colour"');
-    expect(loaded.problems[0]!.reason).toContain("theme, color, motion, ascii, footer, editor");
+    expect(loaded.problems[0]!.reason).toContain("theme, color, motion, ascii, footer, footer.items, editor");
   });
 
   it("say when the file is not an object", () => {
@@ -144,7 +160,10 @@ describe("validation", () => {
     ["editor", "", "editor must not be empty"],
     ["editor", "code\nvim", "one command on one line"],
     ["editor", 7, "editor must be a command"],
-    ["nope", "x", 'unknown key "nope". Allowed keys: theme, color, motion, ascii, footer, editor.'],
+    ["footer.items", "cwd", "footer.items must be a list of cwd, version, rewrite, ready, elapsed"],
+    ["footer.items", ["cwd", "time"], "footer.items must list only cwd, version, rewrite, ready, elapsed"],
+    ["footer.items", ["cwd", "cwd"], "footer.items must not repeat an item"],
+    ["nope", "x", 'unknown key "nope". Allowed keys: theme, color, motion, ascii, footer, footer.items, editor.'],
   ])("%j = %j is refused with the reason", (key, value, reason) => {
     const r = validateSetting(key, value);
     expect(r.ok).toBe(false);
@@ -158,6 +177,10 @@ describe("validation", () => {
     ["ascii", "true", true],
     ["ascii", "false", false],
     ["footer", "false", false],
+    ["footer.items", "cwd, version, rewrite, ready", ["cwd", "version", "rewrite", "ready"]],
+    ["footer.items", "cwd version elapsed", ["cwd", "version", "elapsed"]],
+    ["footer.items", "[]", []],
+    ["footer.items", "none", []],
     ["editor", "  code --wait  ", "code --wait"],
   ])("reads %s = %j from text", (key, text, value) => {
     expect(valueFromText(key, text)).toEqual({ ok: true, value });
@@ -165,6 +188,20 @@ describe("validation", () => {
 
   it("refuses a boolean that is neither true nor false", () => {
     expect(valueFromText("ascii", "yes")).toEqual({ ok: false, reason: 'ascii must be true or false; got "yes".' });
+  });
+
+  it("validates footer.items in a file, keeps a list per layer and shows it as a list", () => {
+    const { cwd, env } = place();
+    write(join(cwd, ".rewa", "settings.json"), { "footer.items": ["cwd", "elapsed"] });
+    const loaded = loadSettings({ cwd, env });
+    expect(loaded.problems).toEqual([]);
+    expect(loaded.settings["footer.items"]).toEqual(["cwd", "elapsed"]);
+    expect(loaded.entries["footer.items"].source).toBe("project");
+    expect(loaded.entries["footer.items"].default).toEqual(["cwd", "version", "rewrite", "ready"]);
+    write(join(cwd, ".rewa", "settings.json"), { "footer.items": [] });
+    expect(loadSettings({ cwd, env }).settings["footer.items"]).toEqual([]);
+    expect(setSetting("footer.items", ["version", "ready"], { cwd, env })).toMatchObject({ ok: true, value: ["version", "ready"] });
+    expect(JSON.parse(readFileSync(join(cwd, ".rewa", "settings.json"), "utf8"))).toEqual({ "footer.items": ["version", "ready"] });
   });
 });
 

@@ -323,3 +323,15 @@ describe("the input line", () => {
     }
   });
 });
+
+describe("OSC sequences", () => {
+  it("take no columns and are kept out of the plain text", () => {
+    const linked = "\u001b]8;;file:///tmp/report.json\u001b\\report.json\u001b]8;;\u001b\\";
+    expect(widthOf(linked)).toBe("report.json".length);
+    expect(withoutColour(linked)).toBe("report.json");
+    expect(clip(linked, 11)).toBe(linked);
+    expect(widthOf(clip(linked, 6, "…"))).toBe(6);
+    expect(withoutColour(clip(linked, 6, "…"))).toBe("repor…");
+    expect(clean(linked)).toBe("report.json");
+  });
+});

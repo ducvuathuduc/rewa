@@ -5,6 +5,8 @@
 import type { PackageGateResult } from "../port-project/package-gate.js";
 import { languageName } from "../toolkit-cli/languages.js";
 import { type Style, paint } from "../ui.js";
+import { link } from "./effects.js";
+import { type Colour, colourCode, mix } from "./palette.js";
 import { type Look, box, duration } from "./parts.js";
 import type { Terminal } from "./terminal.js";
 import { clean, clip, signWidth, signs, widthOf, wrap } from "./text.js";
@@ -31,6 +33,47 @@ export interface Card {
   calls?: readonly CardCall[];
   /** What the calls do not show: other names, reasons, the output of a compiler. */
   more?: readonly string[];
+  /** The report of the run, shown as a clickable path. */
+  report?: string;
+  /** The same report path under another name. */
+  reportPath?: string;
+  /** Other paths, such as evidence files, shown as clickable paths. */
+  paths?: readonly string[];
+  /** Evidence files of the run, shown as clickable paths. */
+  evidence?: readonly string[];
+  /** The same evidence paths under another name. */
+  evidencePaths?: readonly string[];
+  /** How bright the card flashes once, from 0 to 1. */
+  flash?: number;
+}
+
+export interface CardOptions {
+  /** How bright the card flashes once, from 0 to 1. */
+  flash?: number;
+}
+
+const flashOf = (options?: number | CardOptions): number => (typeof options === "number" ? options : options?.flash ?? 0);
+
+const RESULT_COLOUR: Readonly<Record<Card["style"], Colour>> = {
+  good: [0x3f, 0xc9, 0x6a],
+  bad: [0xe5, 0x5a, 0x5a],
+  warn: [0xe0, 0xb0, 0x40],
+};
+
+/** Paths in a line that a terminal can open: report and evidence files. */
+const PATH_TOKEN = /(?:[A-Za-z]:)?(?:\.rewa[\\/]|[\\/]|\.{1,2}[\\/]|[\w.-]+[\\/])[^\s│"'`\u001b]*\.(?:json|jsonl|md|txt|log)\b|\.rewa[\\/][^\s│"'`\u001b]+/g;
+
+/** Turns path tokens into clickable links when the terminal has them. */
+function linked(t: Terminal, line: string): string {
+  if (!t.caps.links) return line;
+  return line.replace(PATH_TOKEN, (path) => link(t, path, path));
+}
+
+function cardTitle(t: Terminal, card: Card, sign: string, flash: number): string {
+  const text = `${sign} ${card.title}`;
+  if (flash <= 0 || t.depth < 8) return paint(card.style, paint("bold", text, t.depth), t.depth);
+  const code = colourCode(mix(RESULT_COLOUR[card.style], t.palette.white, Math.min(1, flash)), t.depth);
+  return `\u001b[${code}m\u001b[1m${text}\u001b[22m\u001b[39m`;
 }
 
 const WIDEST = 100;
@@ -84,7 +127,8 @@ function flowed(parts: readonly string[], width: number): string[] {
 }
 
 /** The card as lines. It is as wide as the terminal allows, at most 100 columns. */
-export function resultCard(t: Terminal, card: Card): string[] {
+export function resultCard(t: Terminal, card: Card, options?: number | CardOptions): string[] {
+  const flash = Math.max(flashOf(options), card.flash ?? 0);
   const width = Math.min(t.columns - 1, WIDEST);
   const inner = Math.max(1, width - 4);
   const { good, bad, warn } = t.signs;
@@ -110,8 +154,24 @@ export function resultCard(t: Terminal, card: Card): string[] {
     );
   }
   if (card.more !== undefined && card.more.length > 0) lines.push("", ...card.more);
+  const shown = lines.map((line) => linked(t, line));
+  const extra: string[] = [];
+  const pathLine = (label: string, path: string): string => {
+    const text = clip(clean(path), Math.max(1, inner - label.length - 2), t.signs.more);
+    return `${label}: ${link(t, text, clean(path))}`;
+  };
+  const report = card.report ?? card.reportPath;
+  if (report !== undefined) extra.push(pathLine("Report", report));
+  for (const path of card.paths ?? []) extra.push(pathLine("Path", path));
+  for (const path of card.evidence ?? card.evidencePaths ?? []) extra.push(pathLine("Evidence", path));
+  if (extra.length > 0) shown.push("", ...extra);
   const notes = (card.about ?? []).map((_, i, all) => paint("dim", all.slice(i).join(", "), t.depth));
-  return box(t, lines, width, { title: paint(card.style, paint("bold", `${sign} ${card.title}`, t.depth), t.depth), notes, style: card.style });
+  return box(t, shown, width, {
+    title: cardTitle(t, card, sign, flash),
+    notes,
+    style: card.style,
+    ...(flash > 0 ? { flash } : {}),
+  });
 }
 
 const ended = (s: string): string => `${s}${/[.!?]$/.test(s) ? "" : "."}`;
@@ -157,7 +217,7 @@ function below(t: Terminal, r: PackageGateResult, others: PackageGateResult["uni
 }
 
 /** The card of a function gate. */
-export function gateCard(t: Terminal, r: PackageGateResult, f: { pair: string; ms: number }): string[] {
+export function gateCard(t: Terminal, r: PackageGateResult, f: { pair: string; ms: number }, options?: number | CardOptions): string[] {
   const matching = r.units.filter((u) => u.verdict === "parity");
   const failing = r.units.filter((u) => u.verdict !== "parity");
   const calls = [...r.units, ...r.notChecked].reduce((n, u) => n + (u.cases ?? 0), 0);
@@ -178,5 +238,5 @@ export function gateCard(t: Terminal, r: PackageGateResult, f: { pair: string; m
     unchecked: r.notChecked.length,
     calls: shown.map((u) => ({ name: u.api, ...(u.differences === undefined ? {} : { said: `${u.differences.toLocaleString("en-US")} of ${count(u.cases, "call", "calls")} ${u.differences === 1 ? "differs" : "differ"}` }), ...u.examples![0]! })),
     more: blocks.flatMap((lines, i) => (i === 0 ? lines : ["", ...lines])),
-  });
+  }, options);
 }

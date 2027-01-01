@@ -200,3 +200,10 @@ else {
     expect([await new Promise((done) => child.once("close", done)), err]).toEqual([0, ""]);
   });
 });
+
+describe("the report of the last run", () => {
+  it("is named when .rewa/last/report.json is here", () => {
+    expect(folderFacts(folder("a.js", ".rewa/last/report.json"))).toMatchObject({ report: ".rewa/last/report.json" });
+    expect(folderFacts(folder("a.js")).report).toBeUndefined();
+  });
+});

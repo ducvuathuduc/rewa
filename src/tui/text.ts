@@ -6,6 +6,8 @@ export const MORE = "…";
 
 const COLOUR = /\u001b\[[\d;]*m/;
 const COLOURS = new RegExp(COLOUR, "g");
+/** OSC sequences: a title, tab progress, a link or the clipboard. They take no columns. */
+const OSC = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
 /**
  * Signs of one code and one column that never join their neighbours: Latin
  * letters with their accents, dashes, arrows, lines, blocks and dots. Most text
@@ -52,7 +54,7 @@ export function signWidth(sign: string): number {
 /** Every terminal gives this sign the same columns. About emoji and signs of several codes they disagree. */
 export const isSure = (sign: string): boolean => sign.length === 1 && signWidth(sign) > 0 && !EMOJI.test(sign);
 
-export const withoutColour = (text: string): string => text.replace(COLOURS, "");
+export const withoutColour = (text: string): string => text.replace(COLOURS, "").replace(OSC, "");
 
 /** Columns a text needs. */
 export function widthOf(text: string): number {
@@ -68,8 +70,8 @@ export function clip(text: string, width: number, more = MORE): string {
   let used = 0;
   let cut = false;
   let out = "";
-  for (const part of text.split(/(\u001b\[[\d;]*m)/)) {
-    if (COLOUR.test(part)) {
+  for (const part of text.split(/(\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[\d;]*m)/)) {
+    if (COLOUR.test(part) || part.startsWith("\u001b]")) {
       out += part;
       continue;
     }

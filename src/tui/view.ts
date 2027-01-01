@@ -1,16 +1,17 @@
 // The home screen as lines: the picture, this folder, the input line, a list
 // and the keys. All of it follows from the state and the size of the terminal.
 
-import { SETTING_KEYS, THEMES, type LoadedSettings, shownValue } from "../settings.js";
+import { COMMAND_GROUPS } from "./commands.js";
+import { DEFAULT_FOOTER_ITEMS, SETTING_KEYS, THEMES, type LoadedSettings, shownValue } from "../settings.js";
 import { type Style, paint } from "../ui.js";
 import type { Facts, HomeCommand } from "./commands.js";
 import { type Field, shownPart } from "./field.js";
 import type { Frame } from "./frame.js";
 import { LOGO, type LogoSize, logo } from "./logo.js";
 import { OWN } from "./offer.js";
-import { type Row, beside, box, list, table } from "./parts.js";
+import { type Row, beside, box, duration, list, table } from "./parts.js";
 import { type Terminal, hasBlocks } from "./terminal.js";
-import { clip, clipStart, fit, widthOf, wrap } from "./text.js";
+import { clean, clip, clipStart, fit, widthOf, wrap } from "./text.js";
 
 export interface HomeState {
   version: string;
@@ -41,6 +42,16 @@ export interface HomeState {
   light?: number;
   /** The key line below the input; false hides it. Default: true. */
   footer?: boolean;
+  /** What the status footer shows. Default: the default items of the settings. */
+  footerItems?: readonly string[];
+  /** Milliseconds that the last command took, for the status footer. */
+  elapsedMs?: number;
+  /** How far the input frame border breathes between brand and accent, 0 to 1. */
+  breath?: number;
+  /** The command palette is open: the input line filters its rows. */
+  palette?: boolean;
+  /** The path that the `c` key copies to the clipboard. */
+  copyPath?: string;
 }
 
 /** Lines longer than this are hard to read, however wide the terminal is. */
@@ -55,6 +66,10 @@ const LIST_LEAST = 3;
 export interface Plan {
   width: number;
   margin: number;
+  /** The explicit breakpoint of the terminal size. */
+  breakpoint: Breakpoint;
+  /** The status footer has a row of its own. */
+  footer: boolean;
   logo?: LogoSize | "line";
   facts: boolean;
   /** Rows of the list. It keeps its height while a person types, so nothing jumps. */
@@ -65,34 +80,57 @@ export interface Plan {
   framed: boolean;
 }
 
+/** The four sizes that the layout knows: wide, medium, compact and narrow. */
+export type Breakpoint = "wide" | "medium" | "compact" | "narrow";
+
+export function breakpointOf(t: Pick<Terminal, "columns" | "rows">): Breakpoint {
+  if (t.columns >= 100 && t.rows >= 30) return "wide";
+  if (t.columns >= 80 && t.rows >= 24) return "medium";
+  if (t.columns >= 60 && t.rows >= 20) return "compact";
+  return "narrow";
+}
+
 const FACT_ROWS = 4;
-const topRows = (logo: Plan["logo"], facts: boolean): number =>
-  (logo === undefined ? 0 : logo === "line" ? 2 : LOGO[logo].rows + 4) + (facts ? FACT_ROWS + 1 : 0);
+/** Facts on a compact or narrow screen take one line each: this folder, and the tools. */
+const SHORT_FACT_ROWS = 2;
+const topRows = (logo: Plan["logo"], facts: boolean, breakpoint: Breakpoint): number =>
+  (logo === undefined ? 0 : logo === "line" ? 2 : LOGO[logo].rows + 4) + (facts ? (breakpoint === "wide" || breakpoint === "medium" ? FACT_ROWS : SHORT_FACT_ROWS) + 1 : 0);
 
 /** One empty line stays between what a command printed and the input line. */
 const rowsAbove = (t: Terminal, first: boolean): number => (first || t.rows <= 6 ? 0 : 1);
 const hasKeys = (t: Terminal): boolean => t.rows > 4;
 
+const footerItemsOf = (s: Pick<HomeState, "footerItems">): readonly string[] => s.footerItems ?? DEFAULT_FOOTER_ITEMS;
+const hasFooter = (t: Terminal, s: Pick<HomeState, "footer" | "footerItems">): boolean => t.rows >= 12 && s.footer !== false && footerItemsOf(s).length > 0;
+
 /** Shares rows between the list, which comes first, and the empty line below it. */
 const shared = (room: number, least: number, most: number): Pick<Plan, "list" | "gap"> => ({ list: Math.max(0, Math.min(room > least ? room - 1 : room, most)), gap: room > least });
 
 /** The largest picture that leaves room for the list. The last column and the last row stay free. */
-export function planOf(t: Terminal, { first, opened }: Pick<HomeState, "first" | "opened">): Plan {
+export function planOf(t: Terminal, s: Pick<HomeState, "first" | "opened"> & Partial<Pick<HomeState, "footer" | "footerItems">>): Plan {
+  const { first, opened } = s;
+  const breakpoint = breakpointOf(t);
+  const footer = hasFooter(t, s);
   const width = Math.min(t.columns - 1, WIDEST);
   // Later the input line stands below the output of a command, which starts in the first column.
   const margin = !first || width < 30 ? 0 : width < 60 ? 1 : 2;
   const height = t.rows - 1;
-  const tries: [Plan["logo"], boolean, number][] = first ? [["large", true, 7], ["small", true, 5], ["line", true, 3], ["line", false, 3]] : [];
+  // Input frame, key line and the status footer.
+  const chrome = 4 + (footer ? 1 : 0);
+  const tries: [Plan["logo"], boolean, number][] = !first ? []
+    : breakpoint === "wide" ? [["large", true, 7], ["small", true, 5], ["line", true, 3], ["line", false, 3]]
+    : breakpoint === "medium" ? [["small", true, 5], ["line", true, 3], ["line", false, 3]]
+    : [["line", true, 3], ["line", false, 3]];
   for (const [picture, facts, least] of tries) {
-    const room = height - topRows(picture, facts) - 4;
+    const room = height - topRows(picture, facts, breakpoint) - chrome;
     const fits = picture === "line" || (picture !== undefined && LOGO[picture].columns + margin <= width && (picture === "large" || hasBlocks(t.signs)));
-    if (room >= least && fits) return { width, margin, logo: picture, facts, ...shared(room, least, LIST_FIRST), framed: true };
+    if (room >= least && fits) return { width, margin, breakpoint, footer, logo: picture, facts, ...shared(room, least, LIST_FIRST), framed: true };
   }
-  const room = height - rowsAbove(t, first) - 1 - (hasKeys(t) ? 1 : 0);
+  const room = height - rowsAbove(t, first) - 1 - (hasKeys(t) ? 1 : 0) - (footer ? 1 : 0);
   // On a low screen two rows of the list are worth more than a frame.
   const framed = width >= 12 && room - 2 >= LIST_LEAST;
   const below = framed ? shared(room - 2, LIST_LEAST, LIST_LATER) : { list: Math.max(0, Math.min(room, LIST_LATER)), gap: false };
-  return { width, margin, facts: false, ...(first || opened ? below : { list: 0, gap: false }), framed };
+  return { width, margin, breakpoint, footer, facts: false, ...(first || opened ? below : { list: 0, gap: false }), framed };
 }
 
 const quiet = (t: Terminal, text: string): string => paint("dim", text, t.depth);
@@ -105,7 +143,7 @@ const heading = (t: Terminal, text: string, width: number): string => {
 };
 
 /** What this folder holds and what is ready here. `done`: what is not known yet is left out, it will never come. */
-function factLines(s: HomeState, t: Terminal, width: number, done: boolean): string[] {
+function factLines(s: HomeState, t: Terminal, width: number, done: boolean, breakpoint: Breakpoint): string[] {
   const { holds, ports, ready, known, open, over } = s.facts;
   const wait = (text: string): string => (done || over ? "" : quiet(t, `${text} ${t.signs.more}`));
   const short = (text: string, columns: number): string => clip(text, columns, t.signs.more);
@@ -113,6 +151,18 @@ function factLines(s: HomeState, t: Terminal, width: number, done: boolean): str
   const extra = open !== undefined ? `A rewrite in ${open} is open: /status` : sure.length > 0 ? `Port: ${sure.map((p) => `${p.folder} (${p.language})`).join(", ")}` : "";
   const names = ready?.map((id) => known?.find((l) => l.id === id)?.name ?? id);
   const nobody = "No compiler found. /doctor tells how to get one.";
+  if (breakpoint === "compact" || breakpoint === "narrow") {
+    const parts: string[] = [paint("bold", clipStart(s.folder, Math.max(1, Math.floor(width / 3)), t.signs.more), t.depth)];
+    if (holds === undefined) {
+      const waiting = wait("Looking at the files");
+      if (waiting !== "") parts.push(waiting);
+    } else parts.push(short(holds, width));
+    if (extra !== "") parts.push(quiet(t, short(extra, width)));
+    const sep = ` ${paint("frame", t.signs.dot, t.depth)} `;
+    const folderLine = clip(parts.join(sep), width, t.signs.more);
+    const tools = names === undefined ? wait("Looking for compilers") : short(names.length === 0 ? nobody : `Ready: ${names.join(", ")}`, width);
+    return [folderLine, tools];
+  }
   const folder = (columns: number): string[] => [paint("bold", clipStart(s.folder, columns, t.signs.more), t.depth), holds === undefined ? wait("Looking at the files") : short(holds, columns), quiet(t, short(extra, columns))];
   if (width < 70) {
     const tools = names === undefined ? wait("Looking for compilers") : short(names.length === 0 ? nobody : `Ready: ${names.join(", ")}`, width);
@@ -153,7 +203,7 @@ export function topOf(s: HomeState, t: Terminal, done = false): string[] {
     lines.push(says === undefined ? SAYS.at(-1)! : fit(paint("brand", says, t.depth), room + 2) + quiet(t, version), "");
   }
   if (plan.facts) {
-    const facts = factLines(s, t, width, done);
+    const facts = factLines(s, t, width, done, plan.breakpoint);
     // What stays for good keeps no place free for a line that may still come.
     while (done && facts.at(-1) === "") facts.pop();
     lines.push(...facts, "");
@@ -172,9 +222,16 @@ function keyLine(s: HomeState, t: Terminal, plan: Plan, width: number): string {
   const { up, down } = t.signs.keys;
   const choose: Hint = [`${up}${t.signs.keys.up.length > 1 ? "/" : ""}${down}`, "choose"];
   const keys: Hint[] =
-    s.question !== undefined ? [choose, ["enter", "take it"], ["esc", "go back"]]
+    s.palette === true ? [choose, ["enter", "take it"], ["esc", "close"]]
+    : s.question !== undefined ? [choose, ["enter", "take it"], ["esc", "go back"]]
     : s.chosen !== undefined ? [choose, ["enter", "run"], ["tab", "complete"], ["esc", "close"]]
-    : s.field.text === "" ? [["/", "commands"], ...(s.first ? [] : [[up, "last command"] as const]), ["ctrl+d", "leave"]]
+    : s.field.text === "" ? [
+        ["/", "commands"],
+        ["ctrl+p", "palette"],
+        ...(s.copyPath === undefined ? [] : [["c", "copy path"] as const]),
+        ...(s.first ? [] : [[up, "last command"] as const]),
+        ["ctrl+d", "leave"],
+      ]
     : [...(s.instead === undefined ? [["enter", "run"] as const] : [["enter", `take ${s.instead.split(" ")[0]}`] as const]), ["esc", "clear"]];
   let line = "";
   for (const [key, does] of keys) {
@@ -185,6 +242,44 @@ function keyLine(s: HomeState, t: Terminal, plan: Plan, width: number): string {
   const hidden = plan.list === 0 ? 0 : s.rows.length - plan.list;
   const count = hidden <= 0 ? "" : s.chosen !== undefined ? `${s.chosen + 1} of ${s.rows.length}` : `${hidden} more${down.length > 1 ? "" : ` ${down}`}`;
   return count === "" || widthOf(line) + count.length + 3 > width ? line : fit(line, width - count.length) + quiet(t, count);
+}
+
+/** The status line at the bottom: what the settings choose, dropping items from the right when there is no room. */
+export function footerLine(s: Pick<HomeState, "folder" | "version" | "facts" | "footerItems" | "elapsedMs">, t: Terminal, width: number): string {
+  const { ready, known, open, over } = s.facts;
+  const names = ready?.map((id) => known?.find((l) => l.id === id)?.name ?? id);
+  const textOf = (item: string): string | undefined => {
+    switch (item) {
+      case "cwd": return s.folder;
+      case "version": return `REWA ${s.version}`;
+      case "rewrite": return open === undefined ? "no rewrite" : `rewrite: ${open}`;
+      case "ready": return names === undefined ? (over ? "ready: none" : `ready: ${t.signs.more}`) : names.length === 0 ? "ready: none" : `ready: ${names.join(", ")}`;
+      case "elapsed": return `elapsed ${duration(s.elapsedMs ?? 0)}`;
+      default: return undefined;
+    }
+  };
+  const sep = ` ${paint("frame", t.signs.dot, t.depth)} `;
+  const render = (some: readonly string[]): string => some.map((part) => paint("dim", clean(part), t.depth)).join(sep);
+  let parts = footerItemsOf(s).map(textOf).filter((part): part is string => part !== undefined);
+  // Under 80 columns items drop from the right.
+  if (t.columns < 80) while (parts.length > 1 && widthOf(render(parts)) > width) parts = parts.slice(0, -1);
+  return clip(render(parts), width, t.signs.more);
+}
+
+/** Rows as the list shows them: a heading before each group. `chosen` moves with the row it names. */
+function displayRows(s: HomeState): { rows: Row[]; chosen?: number } {
+  const rows: Row[] = [];
+  let chosen: number | undefined;
+  let last: string | undefined;
+  s.rows.forEach((row, i) => {
+    if (row.group !== undefined && row.group !== last) {
+      rows.push({ name: row.group, heading: true, group: row.group });
+      last = row.group;
+    }
+    if (i === s.chosen) chosen = rows.length;
+    rows.push(row);
+  });
+  return { rows, ...(chosen === undefined ? {} : { chosen }) };
 }
 
 /** The home screen for one terminal. */
@@ -202,20 +297,23 @@ export function homeFrame(s: HomeState, t: Terminal): Frame {
         ...(s.question === undefined ? { style: "brand" as const } : { title: paint("bold", paint("accent", s.question, t.depth), t.depth), style: "accent" as const }),
         ...(s.asker === undefined ? {} : { notes: [quiet(t, s.asker)] }),
         ...(s.light === undefined ? {} : { light: s.light }),
+        ...(s.breath === undefined ? {} : { breath: s.breath }),
       })
     : [clip(s.question !== undefined && s.field.text === "" ? `${pointer} ${s.question}` : typed, width, "")];
   // What stands below the frame starts where the text in it starts.
   const pad = plan.framed ? "  " : "";
   const room = width - pad.length;
-  const names = Math.max(0, ...s.rows.map((r) => widthOf(r.name)));
+  const shown = displayRows(s);
+  const names = Math.max(0, ...shown.rows.filter((r) => r.heading !== true).map((r) => widthOf(r.name)));
   const rows = s.rows.length === 0 && s.empty !== undefined ? [`  ${quiet(t, clip(s.empty, room - 2, t.signs.more))}`]
-    : list(t, s.rows, { ...(s.chosen === undefined ? {} : { chosen: s.chosen }), height: plan.list, width: room, names });
+    : list(t, shown.rows, { ...(shown.chosen === undefined ? {} : { chosen: shown.chosen }), height: plan.list, width: room, names, ...(t.columns < 60 ? { compact: true } : {}) });
   const below = Array.from({ length: plan.list + (plan.gap ? 1 : 0) }, (_, i) => rows[i] ?? "");
   // A note is a message, not a footer: it shows also when the footer is off.
   const keys = hasKeys(t) && (s.footer !== false || s.note !== undefined) ? [keyLine(s, t, plan, room - pad.length)] : [];
+  const foot = plan.footer ? [footerLine(s, t, width)] : [];
   const row = top.length + (plan.framed ? 1 : 0);
   return {
-    lines: [...top, ...placed([...input, ...[...below, ...keys].map((l) => (l === "" ? l : pad + l))], plan)],
+    lines: [...top, ...placed([...input, ...[...below, ...keys].map((l) => (l === "" ? l : pad + l)), ...foot], plan)],
     cursor: { row, column: Math.min(plan.width, plan.margin + (plan.framed ? 4 : 2) + part.column) },
   };
 }
@@ -244,6 +342,7 @@ export function helpLines(commands: readonly HomeCommand[], t: Terminal): string
       ["Tab", "complete the command"],
       [`${up} ${down}`, "choose in the list, or go back to an earlier command"],
       ["Esc", "close the list, or go back one question"],
+      ["Ctrl+P, Ctrl+K", "open the command palette"],
       ["Ctrl+C", "clear the line; while a command runs: stop the command"],
       ["Ctrl+L", "clean the screen"],
       ["Ctrl+D", "leave"],
@@ -305,7 +404,8 @@ export function configHelpLines(t: Terminal): string[] {
       ["color", "auto, always or never"],
       ["motion", "auto or reduced"],
       ["ascii", "true or false: plain signs"],
-      ["footer", "true or false: the key line below the input"],
+      ["footer", "true or false: the key line and status footer"],
+      ["footer.items", "the status footer: cwd, version, rewrite, ready, elapsed"],
       ["editor", "the command Ctrl+G runs; default $VISUAL, then $EDITOR"],
     ], width, t),
     "",
@@ -317,6 +417,8 @@ export function configHelpLines(t: Terminal): string[] {
       ["CI=true", "plain text, no screen"],
       ["REWA_NO_ANIMATION=1", "no movement"],
       ["REWA_REDUCED_MOTION=1", "no movement"],
+      ["REWA_NO_OSC=1", "no title, tab progress, links or clipboard"],
+      ["REWA_NO_SYNC=1", "no synchronized output"],
       ["VISUAL, EDITOR", "the default editor for Ctrl+G"],
       ["COLUMNS, LINES", "the size when the terminal does not say"],
     ], width, t),

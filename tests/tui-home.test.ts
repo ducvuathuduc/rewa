@@ -81,9 +81,22 @@ function home(o: Partial<HomeOptions> & { size?: [number, number]; f?: FakeTermi
 
 /** Lines of the screen with the input line of the last frame first. */
 const inputLine = (f: FakeTerminal): string => f.screen()[f.cursor.y]!.replace(/[│|]/g, "").trim();
-/** Rows of the list from the column in which the text of the input line starts. */
-const rows = (f: FakeTerminal): string[] => f.screen().slice(f.cursor.y + 2).filter((l) => l !== "").slice(0, -1).map((l) => l.slice(f.screen()[f.cursor.y]!.indexOf("❯")));
-const keyLine = (f: FakeTerminal): string => f.screen().filter((l) => l !== "").at(-1)!;
+/** The status footer is the line at the bottom that holds the folder, version or readiness. */
+const isFooter = (line: string): boolean => /\bREWA \d/.test(line) || line.includes(" · ") || line.includes("no rewrite") || line.includes("rewrite:") || line.includes("ready:") || line.includes("elapsed ");
+/** A heading of the slash menu or of the command palette. */
+const isHeading = (line: string): boolean => /^(Rewrite|Verify|Programs and servers|Setup|Settings|Commands|Themes)(\s+─+)?$/.test(line.trim());
+/** Rows of the list from the column in which the text of the input line starts, without headings and the lines below the list. */
+const rows = (f: FakeTerminal): string[] => {
+  const lines = f.screen().slice(f.cursor.y + 2).filter((l) => l !== "");
+  const footer = lines.length > 0 && isFooter(lines.at(-1)!) ? 1 : 0;
+  const content = lines.slice(0, Math.max(0, lines.length - footer - 1));
+  const at = f.screen()[f.cursor.y]!.indexOf("❯");
+  return content.filter((l) => !isHeading(l)).map((l) => l.slice(at));
+};
+const keyLine = (f: FakeTerminal): string => {
+  const lines = f.screen().filter((l) => l !== "");
+  return lines.length > 1 && isFooter(lines.at(-1)!) ? lines.at(-2)! : lines.at(-1)!;
+};
 
 /** The terminal is as it was before: keys, colours, cursor, and nobody listens any more. */
 function expectRestored({ f, host }: Opened): void {
@@ -144,9 +157,13 @@ describe("commands", () => {
     h.f.type("/");
     expect(rows(h.f)[0]).toMatch(/^❯ \/rewrite/);
     h.f.type("g", "a");
-    expect(rows(h.f)).toEqual(["❯ /gate  compare every public function of a port with the original"]);
-    expect(h.f.codesOf("gate  compare")).toMatch(BOLD);
-    expect(h.f.codesOf("te  compare")).not.toMatch(BOLD);
+    expect(rows(h.f)).toHaveLength(1);
+    expect(rows(h.f)[0]).toMatch(/^❯ \/gate/);
+    expect(rows(h.f)[0]).toContain("(/g)");
+    expect(rows(h.f)[0]).toContain("--port-dir <folder>");
+    expect(rows(h.f)[0]).toContain("compare every public function of a port with the original");
+    expect(h.f.codesOf("gate")).toMatch(BOLD);
+    expect(h.f.codesOf("compare")).not.toMatch(BOLD);
     h.f.type("\t");
     expect(inputLine(h.f)).toBe("❯ /gate");
     expect(h.f.cursor.x).toBe("  │ ❯ /gate ".length);
@@ -220,7 +237,9 @@ describe("commands", () => {
     const h = home();
     await settle();
     h.f.type("rewrite this in rust");
-    expect(rows(h.f)).toEqual(["❯ /rewrite --to rust  rewrite this project in Rust"]);
+    expect(rows(h.f)).toHaveLength(1);
+    expect(rows(h.f)[0]).toContain("❯ /rewrite --to rust");
+    expect(rows(h.f)[0]).toContain("rewrite this project in Rust");
     h.f.type("\r");
     await settle();
     h.f.type("viết lại dự án này bằng Go\r");
@@ -258,7 +277,7 @@ describe("commands", () => {
     h.f.type(ESC);
     await pause();
     expect(inputLine(h.f)).toContain("/ for a command");
-    expect(rows(h.f)).toHaveLength(8);
+    expect(rows(h.f)[0]).toMatch(/^\s*\/rewrite/);
   });
 
   it("takes the pointer away with Esc or Ctrl+C, and the list stays", async () => {
@@ -279,7 +298,9 @@ describe("commands", () => {
     await settle();
     h.f.type("/rewrite\r", "/doc");
     expect(h.f.text().join("\n")).not.toContain("Which language");
-    expect(rows(h.f)).toEqual(["❯ /doctor  which compilers are ready here, and how to get the others"]);
+    expect(rows(h.f)).toHaveLength(1);
+    expect(rows(h.f)[0]).toContain("❯ /doctor");
+    expect(rows(h.f)[0]).toContain("which compilers are ready here, and how to get the others");
     h.f.type(CTRL_U);
     expect(h.f.text().join("\n")).toMatch(/╭─ Which language should it become\? ─+ \/rewrite ─╮/);
     h.f.type("/doctor\r");
@@ -486,20 +507,26 @@ describe("the light over the logo", () => {
     }
     expect(seen.size).toBeGreaterThan(3);
     expect(f.codesOf("██████")).toBe(codes);
-    const writes = f.writes.length;
-    vi.advanceTimersByTime(5_000);
-    expect(f.writes.length).toBe(writes);
+    // After the light the border keeps breathing while the input line has the focus.
+    const edge = border(f);
+    vi.advanceTimersByTime(1_200);
+    expect(border(f)).not.toBe(edge);
+    expect(f.codesOf("██████")).toBe(codes);
   });
 
-  it("stops at once on a key press", () => {
+  it("stops the light at once on a key press, and the border keeps breathing", () => {
     const f = open(COLOURS);
     const codes = f.codesOf("██████");
     vi.advanceTimersByTime(200);
-    f.type("/");
-    expect(f.codesOf("██████")).toBe(codes);
+    expect(f.codesOf("██████")).not.toBe(codes);
     const writes = f.writes.length;
-    vi.advanceTimersByTime(5_000);
-    expect(f.writes.length).toBe(writes);
+    f.type("/");
+    expect(f.writes.length - writes).toBe(1);
+    expect(f.codesOf("██████")).toBe(codes);
+    const edge = border(f);
+    vi.advanceTimersByTime(1_200);
+    expect(border(f)).not.toBe(edge);
+    expect(f.codesOf("██████")).toBe(codes);
   });
 
   it.each<[NodeJS.ProcessEnv]>([[MODERN], [{ ...COLOURS, NO_COLOR: "1" }], [{ ...COLOURS, FORCE_COLOR: "1" }], [{ ...COLOURS, REWA_REDUCED_MOTION: "1" }]])("does not run with %o", (env) => {
@@ -512,7 +539,7 @@ describe("the light over the logo", () => {
   /** The top edge of the input frame with the codes of every cell. */
   const border = (f: FakeTerminal): string => f.picture()[f.rowOf("╭")]!.map((c) => `${c.sign}${c.codes}`).join("");
 
-  it("moves a beam over the input frame too, one write per picture, and restores it", () => {
+  it("breathes the input frame border between brand and accent, one write per picture", () => {
     const f = open(COLOURS);
     const still = f.screen();
     const edge = border(f);
@@ -524,14 +551,13 @@ describe("the light over the logo", () => {
       seen.add(border(f));
       expect(f.screen()).toEqual(still);
     }
-    // 0.9 s of 30 ms pictures: one write per picture, never more.
-    expect(f.writes.length - writes).toBe(30);
+    // One write per picture, and the border visited many colours.
+    expect(f.writes.length - writes).toBeGreaterThanOrEqual(30);
+    expect(f.writes.length - writes).toBeLessThanOrEqual(41);
     expect(seen.size).toBeGreaterThan(3);
-    expect(border(f)).toBe(edge);
+    expect(border(f)).not.toBe(edge);
+    // The pointer and the text do not move or change colour.
     expect(f.codesOf("❯")).toBe(pointer);
-    const after = f.writes.length;
-    vi.advanceTimersByTime(5_000);
-    expect(f.writes.length).toBe(after);
   });
 
   it("stops the beam at once on a key press, in one write", () => {
@@ -542,7 +568,6 @@ describe("the light over the logo", () => {
     const writes = f.writes.length;
     f.type("/");
     expect(f.writes.length - writes).toBe(1);
-    expect(border(f)).toBe(edge);
   });
 
   it("sweeps the small logo on a narrow screen without moving a sign or overflowing", () => {
@@ -562,12 +587,25 @@ describe("the light over the logo", () => {
     expect(f.codesOf("█▀▀▀▄")).toBe(codes);
   });
 
-  it("does not sweep where the logo has no picture", () => {
+  it("does not sweep where the logo has no picture, while the border still breathes", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
     const f = home({ env: COLOURS, size: [110, 14], facts: undefined }).f;
+    const still = f.screen();
     const writes = f.writes.length;
     vi.advanceTimersByTime(5_000);
-    expect(f.writes.length).toBe(writes);
+    expect(f.writes.length).toBeGreaterThan(writes);
+    expect(f.screen()).toEqual(still);
+  });
+
+  it("stops every animation with motion reduced, REWA_REDUCED_MOTION and REWA_NO_ANIMATION", () => {
+    for (const env of [{ ...COLOURS, REWA_REDUCED_MOTION: "1" }, { ...COLOURS, REWA_NO_ANIMATION: "1" }]) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+      const f = home({ env, facts: undefined }).f;
+      const writes = f.writes.length;
+      vi.advanceTimersByTime(5_000);
+      expect(f.writes.length).toBe(writes);
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -593,7 +631,7 @@ describe("the look", () => {
     h.f.type("/");
     expect(h.f.writes.join("")).not.toMatch(/\u001b\[[\d;]*m/);
     expect(inputLine(h.f)).toBe("❯ /");
-    expect(rows(h.f)[0]).toBe("❯ /rewrite  rewrite this project in another language, package by package");
+    expect(rows(h.f)[0]).toMatch(/^❯ \/rewrite {2}\(\/rw\) {2}--to <language> {2}rewrite this project/);
     h.f.type(CTRL_C, CTRL_C, CTRL_D);
     await h.left;
   });
@@ -1254,5 +1292,231 @@ describe("settings, themes and the commands around them", () => {
     expect(inputLine(g.f)).toBe("❯ hello edited");
     g.f.type(CTRL_U, CTRL_D);
     expect(await g.left).toBe(0);
+  });
+});
+
+describe("the slash menu, the palette and the footer", () => {
+  const CTRL_P = "\u0010";
+  const CTRL_K = "\u000b";
+
+  it("lists the commands in groups with help, aliases and the argument hint, then subcommands and flags", async () => {
+    const h = home();
+    await settle();
+    h.f.type("/");
+    const screen = h.f.screen().join("\n");
+    expect(screen).toMatch(/Rewrite ─+/);
+    expect(screen).toMatch(/Verify ─+/);
+    expect(screen).toContain("(/rw)");
+    expect(screen).toContain("--to <language>");
+    expect(screen).toContain("rewrite this project in another language");
+    h.f.type("g", "a");
+    expect(rows(h.f)).toHaveLength(1);
+    expect(rows(h.f)[0]).toContain("/gate");
+    expect(rows(h.f)[0]).toContain("(/g)");
+    expect(rows(h.f)[0]).toContain("--port-dir <folder>");
+    h.f.type(CTRL_U, "/rewrite ");
+    const rewrite = h.f.screen().join("\n");
+    for (const word of ["next", "brief", "check", "note", "block", "--to"]) expect(rewrite).toContain(word);
+    h.f.type("\r");
+    expect(h.f.text().join("\n")).toContain("Which language should it become?");
+    h.f.type(CTRL_C, "/gate ");
+    const gate = h.f.screen().join("\n");
+    for (const flag of ["--port-dir", "--approve", "--help"]) expect(gate).toContain(flag);
+    h.f.type("\r");
+    expect(h.f.text().join("\n")).toContain("Where is the port?");
+    h.f.type(CTRL_C, "/review --json\r");
+    await settle();
+    expect(h.runs).toEqual([["review", "--json"]]);
+    h.f.type("/verfy\r");
+    expect(keyLine(h.f)).toContain("Did you mean rewa verify?");
+    expect(keyLine(h.f)).toContain("rewa --help lists every command.");
+    h.f.type(CTRL_C, CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("opens the command palette with Ctrl+P and Ctrl+K, filters, fills settings and runs commands", async () => {
+    const h = home();
+    await settle();
+    h.f.type(CTRL_P);
+    expect(h.f.screen().join("\n")).toContain("Commands");
+    expect(inputLine(h.f)).toContain("Type to filter");
+    h.f.type("dark");
+    expect(rows(h.f)[0]).toContain("theme: dark");
+    expect(rows(h.f)[0]).toContain("colours for a dark background");
+    h.f.type("\r");
+    expect(inputLine(h.f)).toBe("❯ /theme dark");
+    // The focus is back on the input line.
+    h.f.type("!");
+    expect(inputLine(h.f)).toBe("❯ /theme dark!");
+    h.f.type(CTRL_U, CTRL_K, "footer.items");
+    expect(rows(h.f)[0]).toContain("footer.items");
+    expect(rows(h.f)[0]).toContain("what the status footer shows");
+    h.f.type("\r");
+    expect(inputLine(h.f)).toBe("❯ /config set footer.items");
+    h.f.type(CTRL_U, CTRL_P, "doctor");
+    expect(rows(h.f)[0]).toContain("/doctor");
+    h.f.type("\r");
+    await settle();
+    expect(h.runs).toEqual([["doctor"]]);
+    // Esc closes the palette and gives the input line back as it was.
+    h.f.type("/ga", CTRL_P);
+    expect(rows(h.f)[0]).toContain("/rewrite");
+    h.f.type("zzz");
+    expect(rows(h.f)).toEqual([]);
+    h.f.type(ESC);
+    await pause();
+    expect(inputLine(h.f)).toBe("❯ /ga");
+    expect(rows(h.f)[0]).toContain("/gate");
+    h.f.type(CTRL_C, CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("shows the footer from the settings and hides it with an empty list", async () => {
+    const homeFolder = mkdtempSync(join(tmpdir(), "rewa-home-foot-"));
+    const cwd = mkdtempSync(join(tmpdir(), "rewa-project-foot-"));
+    try {
+      const env = { ...MODERN, HOME: homeFolder, USERPROFILE: homeFolder };
+      const h = home({ cwd, env });
+      await settle();
+      const footer = (): string => h.f.screen().filter((l) => l !== "").at(-1)!;
+      expect(footer()).toContain("REWA 1.2.3");
+      expect(footer()).toContain("no rewrite");
+      expect(footer()).toContain("ready: JavaScript, Rust");
+      h.f.type("/config set footer.items cwd,elapsed\r");
+      await settle();
+      expect(h.f.text().join("\n")).toContain("footer.items = cwd, elapsed  (project)");
+      expect(footer()).toContain("elapsed 0.0 s");
+      expect(footer()).not.toContain("REWA 1.2.3");
+      h.f.type("/config set footer.items none\r");
+      await settle();
+      expect(footer()).not.toContain("elapsed");
+      expect(footer()).toContain("commands");
+      h.f.type(CTRL_D);
+      expect(await h.left).toBe(0);
+    } finally {
+      rmSync(homeFolder, { recursive: true, force: true });
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("large pastes", () => {
+  it("shows a large paste as a chip and still sends the whole text", async () => {
+    const h = home();
+    await settle();
+    const long = "a".repeat(900);
+    h.f.type(`\u001b[200~${long}\u001b[201~`);
+    expect(inputLine(h.f)).toBe("❯ [Pasted #1 +1 lines]");
+    h.f.type(CTRL_C);
+    h.f.type("\u001b[200~one\ntwo\nthree\nfour\u001b[201~");
+    expect(inputLine(h.f)).toBe("❯ [Pasted #1 +4 lines]");
+    h.f.type(CTRL_C);
+    h.f.type("\u001b[200~one\ntwo\nthree\u001b[201~");
+    expect(inputLine(h.f)).toBe("❯ one two three");
+    h.f.type(CTRL_C);
+    h.f.type("/gate\r");
+    h.f.type(`\u001b[200~${long}\u001b[201~`);
+    expect(inputLine(h.f)).toBe("❯ [Pasted #1 +1 lines]");
+    h.f.type("\r", "\r");
+    await settle();
+    expect(h.runs).toEqual([["gate", "--port-dir", long, "--approve"]]);
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("numbers two pastes and removes a chip whole with Backspace", async () => {
+    const h = home();
+    await settle();
+    h.f.type("\u001b[200~" + "a".repeat(801) + "\u001b[201~");
+    expect(inputLine(h.f)).toBe("❯ [Pasted #1 +1 lines]");
+    h.f.type("\u001b[200~" + "b".repeat(801) + "\u001b[201~");
+    expect(inputLine(h.f)).toBe("❯ [Pasted #1 +1 lines][Pasted #2 +1 lines]");
+    h.f.type("\u007f");
+    expect(inputLine(h.f)).toBe("❯ [Pasted #1 +1 lines]");
+    h.f.type(CTRL_C, CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+});
+
+describe("terminal effects on the home screen", () => {
+  it("wraps every frame in synchronized output when the terminal has it", async () => {
+    const h = home();
+    await settle();
+    h.f.type("/");
+    const framed = h.f.writes.filter((w) => w.includes("\u001b[?2026h"));
+    expect(framed.length).toBeGreaterThan(0);
+    for (const w of framed) {
+      expect(w.startsWith("\u001b[?2026h")).toBe(true);
+      expect(w.endsWith("\u001b[?2026l")).toBe(true);
+    }
+    expect(h.f.sync).toBe(false);
+    h.f.type(CTRL_C, CTRL_D);
+    await h.left;
+    const off = home({ env: { ...MODERN, REWA_NO_SYNC: "1" } });
+    await settle();
+    expect(off.f.writes.join("")).not.toContain("\u001b[?2026h");
+    off.f.type(CTRL_D);
+    await off.left;
+    const old = home({ env: { TERM: "xterm-256color", LANG: "en_US.UTF-8", NO_COLOR: "1" } });
+    await settle();
+    expect(old.f.writes.join("")).not.toContain("\u001b[?2026h");
+    old.f.type(CTRL_D);
+    await old.left;
+  });
+
+  it("shows tab progress and the title while a command runs, and clears them when it ends or on Ctrl+C", async () => {
+    let end: (code: number) => void = () => {};
+    const h = home({ run: () => new Promise((done) => (end = done)) });
+    await settle();
+    h.f.type("/doctor\r");
+    await settle();
+    expect(h.f.osc.some((s) => s.startsWith("\u001b]0;rewa - doctor"))).toBe(true);
+    expect(h.f.osc.some((s) => s.startsWith("\u001b]9;4;3;"))).toBe(true);
+    end(0);
+    await settle();
+    expect(h.f.osc.some((s) => s.startsWith("\u001b]9;4;0;"))).toBe(true);
+    expect(h.f.osc.at(-1)).toBe("\u001b]0;rewa\u0007");
+    h.f.type(CTRL_D);
+    await h.left;
+
+    const g = home({ run: () => new Promise(() => {}) });
+    await settle();
+    g.f.type("/doctor\r");
+    await settle();
+    const seen = g.f.osc.length;
+    g.host.emit("SIGINT");
+    expect(g.f.osc.slice(seen).some((s) => s.startsWith("\u001b]9;4;0;"))).toBe(true);
+    g.host.emit("SIGINT");
+    g.host.emit("SIGINT");
+    expect(g.host.codes).toEqual([130]);
+  });
+
+  it("writes no OSC sequence with REWA_NO_OSC", async () => {
+    const h = home({ env: { ...MODERN, REWA_NO_OSC: "1" } });
+    await settle();
+    h.f.type("/doctor\r");
+    await settle();
+    expect(h.f.osc).toEqual([]);
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("copies the report path with c when the terminal has a clipboard", async () => {
+    const facts: Facts = { ...FACTS, report: ".rewa/last/report.json" };
+    const h = home({ facts: (tell) => (tell(facts), () => {}) });
+    await settle();
+    expect(keyLine(h.f)).toContain("c copy path");
+    h.f.type("c");
+    expect(h.f.osc).toContain(`\u001b]52;c;${Buffer.from(".rewa/last/report.json").toString("base64")}\u0007`);
+    expect(keyLine(h.f)).toContain("Copied .rewa/last/report.json.");
+    h.f.type(CTRL_D);
+    await h.left;
+    const off = home({ env: { ...MODERN, REWA_NO_OSC: "1" }, facts: (tell) => (tell(facts), () => {}) });
+    await settle();
+    expect(keyLine(off.f)).not.toContain("copy path");
+    off.f.type("c");
+    expect(off.f.osc).toEqual([]);
+    off.f.type(CTRL_C, CTRL_D);
+    await off.left;
   });
 });

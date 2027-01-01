@@ -14,7 +14,7 @@ import { REWRITE_COMMANDS } from "../src/toolkit-cli/commands/rewrite.js";
 import { repoCommand } from "../src/toolkit-cli/repo.js";
 import { CLI_NAMES } from "../src/tui/cli-names.js";
 import { type Facts, type HomeCommand, answered, argvOf, lineOf, matchOf, matching, meant, nextAsk, wishOf, wordsOf } from "../src/tui/commands.js";
-import { type Offer, answersOf, hintsOf, offerOf } from "../src/tui/offer.js";
+import { type Offer, answersOf, filterPalette, hintsOf, offerOf, paletteItems } from "../src/tui/offer.js";
 import { HOME_COMMANDS } from "../src/tui/table.js";
 
 const known = [["typescript", "TypeScript"], ["javascript", "JavaScript"], ["go", "Go"], ["rust", "Rust"], ["python", "Python"], ["csharp", "C#"], ["cpp", "C++"], ["c", "C"], ["kotlin", "Kotlin"]].map(([id, name]) => ({ id: id!, name: name! }));
@@ -221,7 +221,7 @@ describe("what the input line offers", () => {
   });
 
   it.each<[string, string[], string | undefined]>([
-    ["/", [...HOME_COMMANDS.map((c) => `/${c.name}`), "/help", "/config", "/theme", "/version", "/clear", "/exit"], undefined],
+    ["/", ["/rewrite", "/plan", "/status", "/gate", "/measure", "/doctor", "/pairs", "/demo", "/app", "/http", "/web", "/setup", "/help", "/config", "/theme", "/version", "/clear", "/exit"], undefined],
     ["/ga", ["/gate"], undefined],
     ["/GATE", ["/gate"], undefined],
     ["/ gate", ["/gate"], undefined],
@@ -261,7 +261,7 @@ describe("what the input line offers", () => {
     ["rewa rewrite next", ["/rewrite next"], undefined],
     ["rewa guard --base main", ["rewa guard --base main"], undefined],
     ["npx rewa doctor", ["/doctor"], undefined],
-    ["rewa", [...HOME_COMMANDS.map((c) => `/${c.name}`), "/help", "/config", "/theme", "/version", "/clear", "/exit"], undefined],
+    ["rewa", ["/rewrite", "/plan", "/status", "/gate", "/measure", "/doctor", "/pairs", "/demo", "/app", "/http", "/web", "/setup", "/help", "/config", "/theme", "/version", "/clear", "/exit"], undefined],
     ["rewrite this in rust", ["/rewrite --to rust"], undefined],
     ["check the port", ["/gate"], undefined],
     ["how are you", [], undefined],
@@ -339,6 +339,74 @@ describe("what the input line offers", () => {
     expect(answersOf(nextAsk(command(name), [])!, typed, some, []).items[0]!.take).toEqual({ does: "answer", value });
   });
 
+  it("groups the slash menu, shows aliases and the argument hint of the first ask", () => {
+    const all = offer("/");
+    expect(all.items.every((i) => i.group !== undefined)).toBe(true);
+    expect([...new Set(all.items.map((i) => i.group))]).toEqual(["Rewrite", "Verify", "Programs and servers", "Setup", "Settings"]);
+    const gate = all.items.find((i) => i.name === "/gate")!;
+    expect(gate.alias).toBe("(/g)");
+    expect(gate.hint).toBe("--port-dir <folder>");
+    expect(all.items.find((i) => i.name === "/rewrite")!.hint).toBe("--to <language>");
+    expect(all.items.find((i) => i.name === "/app")!.hint).toBe("<record|replay>");
+    // A unique prefix resolves to the one command.
+    expect(names(offer("/ga"))).toEqual(["/gate"]);
+    expect(offer("/ga").items[0]!.take).toEqual({ does: "command", command: command("gate"), words: [] });
+    // An alias resolves too.
+    expect(names(offer("/rw"))).toEqual(["/rewrite"]);
+  });
+
+  it("offers the subcommands and then the flags after a command name", () => {
+    const rewrite = offer("/rewrite ");
+    expect(names(rewrite)).toEqual([
+      "/rewrite next", "/rewrite brief", "/rewrite check", "/rewrite note", "/rewrite block",
+      "/rewrite --to", "/rewrite --help",
+    ]);
+    expect(rewrite.ready).toBe(false);
+    expect(rewrite.run).toBeDefined();
+    expect(rewrite.items.find((i) => i.name === "/rewrite --to")!.take).toEqual({ does: "fill", text: "/rewrite --to " });
+    expect(rewrite.items.find((i) => i.name === "/rewrite next")!.take).toEqual({ does: "command", command: command("rewrite"), words: ["next"] });
+    const gate = offer("/gate ");
+    expect(names(gate)).toEqual(["/gate --port-dir", "/gate --approve", "/gate --help"]);
+    expect(gate.items.find((i) => i.name === "/gate --port-dir")!.hint).toBe("<folder>");
+    expect(gate.items.find((i) => i.name === "/gate --approve")!.take).toEqual({ does: "command", command: command("gate"), words: ["--approve"] });
+    // After a subcommand come its flags.
+    expect(names(offer("/rewrite next "))).toEqual(["/rewrite next --to", "/rewrite next --help"]);
+    // A flag that waits for its value offers nothing more yet.
+    expect(names(offer("/gate --port-dir "))).toEqual(["/gate"]);
+    // Own commands have subcommands too.
+    expect(names(offer("/config "))).toEqual(["/config list", "/config get", "/config set", "/config unset", "/config path", "/config --scope", "/config --help"]);
+  });
+
+  it("runs every CLI-only command from a slash and refuses unknown ones with the nearest name", () => {
+    for (const name of ["review", "verify", "init"]) {
+      expect(offer(`/${name}`).items[0]!.take).toEqual({ does: "words", words: [name] });
+      expect(offer(`/${name} --json`).items[0]!.take).toEqual({ does: "words", words: [name, "--json"] });
+    }
+    expect(offer("/verfy").empty).toBe("There is no /verfy. Did you mean rewa verify? rewa --help lists every command.");
+    expect(offer("/zzzzzz").empty).toBe("There is no /zzzzzz. rewa --help lists every command.");
+  });
+
+  it("lists every command, setting key and theme in the palette, each with what it does", () => {
+    const items = paletteItems(HOME_COMMANDS);
+    for (const c of HOME_COMMANDS) expect(items.some((i) => i.name === `/${c.name}` && i.kind === "command" && (i.help ?? "") !== "")).toBe(true);
+    for (const key of ["theme", "color", "motion", "ascii", "footer", "footer.items", "editor"]) {
+      const item = items.find((i) => i.name === key)!;
+      expect(item.kind).toBe("setting");
+      expect(item.fill).toBe(`/config set ${key} `);
+      expect(item.help).toBeTruthy();
+    }
+    for (const theme of ["auto", "dark", "light", "ansi", "plain"]) {
+      const item = items.find((i) => i.name === `theme: ${theme}`)!;
+      expect(item.kind).toBe("theme");
+      expect(item.fill).toBe(`/theme ${theme}`);
+      expect(item.help).toBeTruthy();
+    }
+    expect(filterPalette("dark", items).map((i) => i.name)).toContain("theme: dark");
+    expect(filterPalette("footer.items", items)[0]!.name).toBe("footer.items");
+    expect(filterPalette("doctor", items)[0]!.name).toBe("/doctor");
+    expect(filterPalette("zzzzzz", items)).toEqual([]);
+  });
+
   it("says why a question has no choices", () => {
     const folder = nextAsk(command("gate"), [])!;
     expect(answersOf(folder, "", {}, []).empty).toBe("Looking at this folder");
@@ -346,5 +414,16 @@ describe("what the input line offers", () => {
     expect(answersOf(nextAsk(command("rewrite"), [])!, "go", {}, []).empty).toBe("Looking at this folder");
     expect(answersOf(folder, "", { ...facts, ports: [] }, []).empty).toBe("No folder here looks like a port. Type a folder.");
     expect(answersOf(nextAsk(command("app"), ["record"])!, "", { ...facts, configs: [] }, []).empty).toBe("There is no rewa.app.json here yet. Type a file.");
+  });
+});
+
+describe("a prefix with arguments", () => {
+  it("resolves a unique prefix before its flags too", () => {
+    expect(offerOf("/ga --port-dir go-port", HOME_COMMANDS, facts).items.map((i) => i.name)).toEqual(["/gate"]);
+    expect(offerOf("/ga --port-dir go-port", HOME_COMMANDS, facts).items[0]!.take).toEqual({
+      does: "command",
+      command: command("gate"),
+      words: ["--port-dir", "go-port"],
+    });
   });
 });

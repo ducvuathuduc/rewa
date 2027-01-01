@@ -10,6 +10,8 @@ export interface Key {
   name: string;
   /** What was typed or pasted: one line without codes. */
   text?: string;
+  /** Lines of a paste, before its line ends became spaces. */
+  lines?: number;
   ctrl?: boolean;
   alt?: boolean;
   shift?: boolean;
@@ -17,6 +19,8 @@ export interface Key {
 
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
+/** How many lines a pasted text has: a text without a line end has one line. */
+const linesOf = (text: string): number => text.split(/\r\n|\r|\n/).length;
 /** Pasted text that is kept; the field takes less. */
 const PASTE_MAX = 100_000;
 /** How long the rest of a key may take on a slow line, and the rest of a paste. */
@@ -61,7 +65,7 @@ export class Keys {
   push(chunk: Buffer | string): Key[] {
     const text = typeof chunk === "string" ? chunk : this.decoder.write(chunk);
     // An old console pastes without markers. A line end with text behind it was not typed.
-    if (this.wait === 0 && LINES.test(text)) return [{ name: "paste", text: clean(text.trimEnd()) }];
+    if (this.wait === 0 && LINES.test(text)) return [{ name: "paste", text: clean(text.trimEnd()), lines: linesOf(text.trimEnd()) }];
     // Ctrl+C works also when the end of a paste never comes.
     if (this.pasting && text === "\u0003") [this.pasting, this.rest] = [false, ""];
     this.rest += text;
@@ -103,7 +107,7 @@ export class Keys {
     const text = this.rest.slice(0, end < 0 ? undefined : end);
     this.take(end < 0 ? this.rest.length : end + PASTE_END.length);
     this.pasting = false;
-    return { name: "paste", text: clean(text.trimEnd()) };
+    return { name: "paste", text: clean(text.trimEnd()), lines: linesOf(text.trimEnd()) };
   }
 
   /** The first key of `rest`, with an empty name for a code that is not used; undefined when it is incomplete. */

@@ -45,11 +45,30 @@ export const HOME_COMMANDS: readonly HomeCommand[] = [
     help: "rewrite this project in another language, package by package",
     argv: ["rewrite", "start"],
     asks: [{ flag: "to", question: "Which language should it become?", choices: languages, after: ["start"] }],
+    group: "Rewrite",
+    aliases: ["rw"],
+    subcommands: [
+      { name: "next", help: "rewrite the next package" },
+      { name: "brief", help: "show the plan in short" },
+      { name: "check", help: "check the port against the original" },
+      { name: "note", help: "add a note to the plan" },
+      { name: "block", help: "leave a package out of the rewrite" },
+    ],
+    flags: [
+      { name: "--to", value: "language", help: "the language to rewrite in" },
+      { name: "--help", help: "everything this command can do" },
+    ],
   },
   {
     name: "plan",
     help: "list what the port needs, before you write it",
     asks: [{ flag: "pair", question: "Which language is the port in?", choices: pairs }],
+    group: "Rewrite",
+    aliases: ["pl"],
+    flags: [
+      { name: "--pair", value: "pair", help: "the language pair of the port" },
+      { name: "--help", help: "everything this command can do" },
+    ],
   },
   {
     name: "gate",
@@ -64,6 +83,13 @@ export const HOME_COMMANDS: readonly HomeCommand[] = [
         choices: () => [{ value: "yes", label: "Yes", help: "the original and the port run on this computer" }, { value: "no", label: "No", help: "nothing runs" }],
       },
     ],
+    group: "Verify",
+    aliases: ["g"],
+    flags: [
+      { name: "--port-dir", value: "folder", help: "the folder of the port" },
+      { name: "--approve", help: "allow the run on this computer" },
+      { name: "--help", help: "everything this command can do" },
+    ],
   },
   {
     name: "app",
@@ -71,6 +97,18 @@ export const HOME_COMMANDS: readonly HomeCommand[] = [
     asks: [
       { question: "What now?", choices: () => [{ value: "record", label: "record", help: "run the original and keep what it does" }, { value: "replay", label: "replay", help: "run the port and compare" }] },
       { ...configs("app"), after: ["record", "replay", "drift"] },
+    ],
+    group: "Programs and servers",
+    aliases: ["ap"],
+    subcommands: [
+      { name: "record", help: "run the original and keep what it does" },
+      { name: "replay", help: "run the port and compare" },
+      { name: "verify", help: "check a receipt of a run" },
+      { name: "drift", help: "compare the recorded answers over time" },
+    ],
+    flags: [
+      { name: "--config", value: "file", help: "the configuration of the program" },
+      { name: "--help", help: "everything this command can do" },
     ],
   },
   {
@@ -80,6 +118,16 @@ export const HOME_COMMANDS: readonly HomeCommand[] = [
       { question: "What now?", choices: () => [{ value: "record", label: "record", help: "run the original and keep its answers" }, { value: "check", label: "check", help: "run the port and compare" }] },
       { ...configs("http"), after: ["record", "check"] },
     ],
+    group: "Programs and servers",
+    aliases: ["ht"],
+    subcommands: [
+      { name: "record", help: "run the original and keep its answers" },
+      { name: "check", help: "run the port and compare" },
+    ],
+    flags: [
+      { name: "--config", value: "file", help: "the configuration of the server" },
+      { name: "--help", help: "everything this command can do" },
+    ],
   },
   {
     name: "web",
@@ -88,12 +136,72 @@ export const HOME_COMMANDS: readonly HomeCommand[] = [
       { question: "What now?", choices: () => [{ value: "record", label: "record", help: "use the original in a browser and keep each page" }, { value: "check", label: "check", help: "use the port and compare" }] },
       { ...configs("web"), after: ["record", "check"] },
     ],
+    group: "Programs and servers",
+    aliases: ["wb"],
+    subcommands: [
+      { name: "record", help: "use the original in a browser and keep each page" },
+      { name: "check", help: "use the port and compare" },
+    ],
+    flags: [
+      { name: "--config", value: "file", help: "the configuration of the web app" },
+      { name: "--help", help: "everything this command can do" },
+    ],
   },
-  { name: "measure", help: "time, memory and size of the port next to the original", asks: [configs("app|http")] },
-  { name: "status", help: "how far the rewrite is", argv: ["rewrite", "status"] },
+  {
+    name: "measure",
+    help: "time, memory and size of the port next to the original",
+    asks: [configs("app|http")],
+    group: "Verify",
+    aliases: ["m"],
+    flags: [
+      { name: "--config", value: "file", help: "the configuration to measure" },
+      { name: "--help", help: "everything this command can do" },
+    ],
+  },
+  {
+    name: "status",
+    help: "how far the rewrite is",
+    argv: ["rewrite", "status"],
+    group: "Rewrite",
+    aliases: ["st"],
+    flags: [
+      { name: "--json", help: "print one JSON document" },
+      { name: "--help", help: "everything this command can do" },
+    ],
+  },
   // It names what is missing on nearly every computer. That is its answer, not a failure.
-  { name: "doctor", help: "which compilers are ready here, and how to get the others", ends: { 3: ["good", "Done"] } },
-  { name: "pairs", help: "the languages REWA compares function by function" },
-  { name: "setup", help: "connect your coding agent", ends: { 1: ["bad", "It did not work, see above"] } },
-  { name: "demo", help: "see REWA catch a mistake" },
+  {
+    name: "doctor",
+    help: "which compilers are ready here, and how to get the others",
+    ends: { 3: ["good", "Done"] },
+    group: "Verify",
+    aliases: ["doc"],
+    flags: [
+      { name: "--for", value: "hooks", help: "check one part of the setup" },
+      { name: "--json", help: "print one JSON document" },
+      { name: "--help", help: "everything this command can do" },
+    ],
+  },
+  {
+    name: "pairs",
+    help: "the languages REWA compares function by function",
+    group: "Verify",
+    aliases: ["pr"],
+    flags: [{ name: "--help", help: "everything this command can do" }],
+  },
+  {
+    name: "setup",
+    help: "connect your coding agent",
+    ends: { 1: ["bad", "It did not work, see above"] },
+    group: "Setup",
+    aliases: ["su"],
+    flags: [{ name: "--help", help: "everything this command can do" }],
+  },
+  {
+    name: "demo",
+    help: "see REWA catch a mistake",
+    group: "Verify",
+    aliases: ["dm"],
+    flags: [{ name: "--help", help: "everything this command can do" }],
+  },
 ];

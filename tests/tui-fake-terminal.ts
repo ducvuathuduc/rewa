@@ -70,6 +70,10 @@ export class FakeTerminal {
   /** Everything that was written, one entry per write. */
   readonly writes: string[] = [];
   readonly unknown: string[] = [];
+  /** The OSC sequences that were written, in order: titles, progress, links and the clipboard. */
+  readonly osc: string[] = [];
+  /** Synchronized output (DEC 2026) is on between a begin and an end. */
+  sync = false;
   cursor = { x: 0, y: 0, shown: true };
   /** Pasted text arrives between markers. */
   paste = false;
@@ -214,7 +218,7 @@ export class FakeTerminal {
   }
 
   private read(text: string): void {
-    for (const part of text.split(/(\u001b\[[0-?]*[ -/]*[@-~]|\u001b[^[]|[\u0000-\u001f])/)) {
+    for (const part of text.split(/(\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|\u001b[^[]|[\u0000-\u001f])/)) {
       if (part === "") continue;
       if (part.startsWith("\u001b")) this.code(part);
       else if (part === "\r") [this.cursor.x, this.full] = [0, false];
@@ -230,6 +234,10 @@ export class FakeTerminal {
   }
 
   private code(code: string): void {
+    if (code.startsWith("\u001b]")) {
+      this.osc.push(code);
+      return;
+    }
     const m = /^\u001b\[(\??)([\d;]*)([A-Za-z])$/.exec(code);
     if (m === null) return void this.unknown.push(code);
     const [, own, numbers, letter] = m as unknown as [string, string, string, string];
@@ -239,6 +247,7 @@ export class FakeTerminal {
       if (numbers === "25") this.cursor.shown = on;
       else if (numbers === "2004") this.paste = on;
       else if (numbers === "7") [this.wraps, this.full] = [on, on && this.full];
+      else if (numbers === "2026") this.sync = on;
       else this.unknown.push(code);
       return;
     }

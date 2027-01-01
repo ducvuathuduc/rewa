@@ -26,10 +26,11 @@ import { closest } from "../toolkit-cli/suggest.js";
 import { type Style, paint } from "../ui.js";
 import { type Ask, type Ends, type Facts, type HomeCommand, answered, argvOf, lineOf, nextAsk } from "./commands.js";
 import { CLI_NAMES } from "./cli-names.js";
+import { copyCode, stepTitle, synced, tabProgress, titleCode } from "./effects.js";
 import { type Field, edit, fieldOf } from "./field.js";
 import { Screen } from "./frame.js";
 import { type Key, Keys } from "./keys.js";
-import { type Item, type Offer, OWN, type OwnName, answersOf, hintsOf, offerOf } from "./offer.js";
+import { type Item, type Offer, OWN, type OwnName, type PaletteItem, type Take, answersOf, filterPalette, hintsOf, offerOf, paletteItems } from "./offer.js";
 import { duration } from "./parts.js";
 import { HOME_COMMANDS } from "./table.js";
 import { type Output, type Terminal, sizeOf, terminalOf } from "./terminal.js";
@@ -102,6 +103,8 @@ export async function openHome(options: HomeOptions): Promise<number> {
 
 /** The light needs 0.9 s to cross the logo, 30 pictures per second. The clock of Windows ticks each 15.6 ms: 33 ms would become 47 there. */
 const LIGHT_MS = 900;
+/** One breath of the input frame border: brand to accent and back. */
+const BREATH_MS = 2_400;
 const FRAME_MS = 30;
 /** How long the second Ctrl+C may take. */
 const AGAIN_MS = 2_000;
@@ -189,6 +192,7 @@ const shownFacts = (part: Facts): Facts => ({
   ...part,
   ...(part.holds === undefined ? {} : { holds: clean(part.holds) }),
   ...(part.open === undefined ? {} : { open: clean(part.open) }),
+  ...(part.report === undefined ? {} : { report: clean(part.report) }),
   ...(part.ports === undefined ? {} : { ports: part.ports.filter((p) => plain(p.folder)) }),
   ...(part.configs === undefined ? {} : { configs: part.configs.filter(plain) }),
 });
@@ -218,10 +222,17 @@ class Home {
   private draft = "";
 
   private light: number | undefined;
-  private lightTimer: NodeJS.Timeout | undefined;
+  private breath: number | undefined;
+  private motionTimer: NodeJS.Timeout | undefined;
   private keyTimer: NodeJS.Timeout | undefined;
   /** Runs after the first Ctrl+C: a second one leaves. */
   private againTimer: NodeJS.Timeout | undefined;
+  /** Milliseconds that the last command took, for the status footer. */
+  private elapsedMs = 0;
+  /** The command palette, when it is open. */
+  private palette: { savedField: Field; savedPlace: Place; chosen?: number; items: readonly PaletteItem[] } | undefined;
+  /** The title and tab progress of a running command are on the terminal. */
+  private effectsOn = false;
 
   /** The command that has the terminal now. */
   private running: { stop: AbortController; presses: number; end: (result: number | Error) => void; argv: readonly string[] } | undefined;
@@ -241,7 +252,7 @@ class Home {
     this.commands = o.commands ?? HOME_COMMANDS;
     this.host = o.host ?? process;
     this.folder = shortFolder(o.cwd, homedir());
-    this.screen = new Screen((text) => this.put(text));
+    this.screen = new Screen((text) => this.put(text), (text) => synced(this.t, text));
     this.loaded = loaded;
     this.settings = loaded.settings;
     // A settings file that is wrong is said once, on the first frame; the bad layer fell back to its defaults.
@@ -259,6 +270,7 @@ class Home {
     this.settings = this.loaded.settings;
     this.t = terminalOf(this.o.output, this.o.env, undefined, undefined, undefined, this.settings);
     this.still();
+    this.startMotion();
   }
 
   open(): Promise<number> {
@@ -270,7 +282,7 @@ class Home {
       this.draw();
       this.o.input.on("data", this.data);
       this.o.input.resume();
-      this.shine();
+      this.startMotion();
       setImmediate(() => this.look(false));
     });
   }
@@ -290,7 +302,12 @@ class Home {
   }
 
   private plan(): Plan {
-    return planOf(this.terminal(), { first: this.first, opened: this.opened });
+    return planOf(this.terminal(), {
+      first: this.first,
+      opened: this.opened,
+      footer: this.settings.footer,
+      footerItems: this.settings["footer.items"],
+    });
   }
 
   private listen(): void {
@@ -347,6 +364,7 @@ class Home {
     if (this.closed) return;
     this.closed = true;
     this.still();
+    this.clearCommandEffects();
     clearTimeout(this.keyTimer);
     clearTimeout(this.againTimer);
     this.stopLooking?.();
@@ -395,7 +413,8 @@ class Home {
     const offer = this.offer();
     const chosen = this.row(offer);
     const q = this.asked();
-    if (chosen !== undefined || this.question !== undefined || this.field.text !== "") this.opened = true;
+    if (chosen !== undefined || this.question !== undefined || this.field.text !== "" || this.palette !== undefined) this.opened = true;
+    const rows = this.palette !== undefined || !this.place.closed ? offer.items : [];
     return {
       version: this.o.version,
       folder: this.folder,
@@ -403,15 +422,21 @@ class Home {
       first: this.first,
       opened: this.opened,
       field: this.field,
-      rows: this.place.closed ? [] : offer.items,
+      rows,
       ...(chosen === undefined ? {} : { chosen }),
       ...(offer.empty === undefined ? {} : { empty: offer.empty }),
       ...(offer.instead === undefined ? {} : { instead: offer.instead }),
       ...(q === undefined ? {} : { question: q.ask.question, asker: typedLine(q.command, q.words) }),
-      hints: q === undefined ? hintsOf(this.facts) : ["type, or choose with the arrow keys", "type or choose"],
+      hints: this.palette !== undefined ? ["Type to filter commands, settings and themes", "Type to filter", "Filter"]
+        : q === undefined ? hintsOf(this.facts) : ["type, or choose with the arrow keys", "type or choose"],
       ...(this.note === undefined ? {} : { note: this.note }),
       ...(this.light === undefined ? {} : { light: this.light }),
+      ...(this.breath === undefined ? {} : { breath: this.breath }),
       footer: this.settings.footer,
+      footerItems: this.settings["footer.items"],
+      elapsedMs: this.elapsedMs,
+      ...(this.palette === undefined ? {} : { palette: true }),
+      ...(this.facts.report === undefined || !this.t.caps.clipboard ? {} : { copyPath: this.facts.report }),
     };
   }
 
@@ -421,22 +446,32 @@ class Home {
     this.screen.draw(homeFrame(this.state(), t), t);
   }
 
-  /** Lets the light run over the logo. */
-  private shine(): void {
-    const { logo } = this.plan();
-    if (!this.t.moves || this.t.depth < 8 || logo === undefined || logo === "line") return;
+  /** The light over the logo, and the border of the input frame that breathes while it has the focus. */
+  private startMotion(): void {
+    clearInterval(this.motionTimer);
+    this.motionTimer = undefined;
+    if (!this.t.moves || this.t.depth < 8) {
+      this.light = undefined;
+      this.breath = undefined;
+      return;
+    }
     const started = performance.now();
-    this.lightTimer = setInterval(() => {
-      const share = (performance.now() - started) / LIGHT_MS;
-      if (share < 1) this.light = share;
-      else this.still();
+    this.motionTimer = setInterval(() => {
+      if (this.closed || this.running !== undefined) return;
+      const now = performance.now();
+      const share = (now - started) / LIGHT_MS;
+      this.light = share < 1 ? share : undefined;
+      this.breath = (Math.sin(((now - started) / BREATH_MS) * Math.PI * 2 - Math.PI / 2) + 1) / 2;
       this.draw();
     }, FRAME_MS);
   }
 
+  /** Stops every animation and takes the moving colours off the frame. */
   private still(): void {
-    clearInterval(this.lightTimer);
+    clearInterval(this.motionTimer);
+    this.motionTimer = undefined;
     this.light = undefined;
+    this.breath = undefined;
   }
 
   // --- what is known --------------------------------------------------------
@@ -454,27 +489,112 @@ class Home {
 
   /** The question that the text answers. A slash begins a command also there, unless a path may be typed. */
   private asked(): Question | undefined {
+    if (this.palette !== undefined) return undefined;
     const q = this.question;
     return q !== undefined && q.ask.other === undefined && this.field.text.startsWith("/") ? undefined : q;
   }
 
+  private paletteOffer(): Offer {
+    const p = this.palette!;
+    const items: Item[] = filterPalette(this.field.text, p.items).map((row) => {
+      const take: Take = row.take ?? { does: "fill", text: row.fill ?? "" };
+      return {
+        name: row.name,
+        ...(row.help === undefined ? {} : { help: row.help }),
+        ...(row.group === undefined ? {} : { group: row.group }),
+        ...(row.hits === undefined ? {} : { hits: row.hits }),
+        fills: row.fill ?? `/${row.name}`,
+        take,
+      };
+    });
+    return { items, ready: true };
+  }
+
   private offer(): Offer {
+    if (this.palette !== undefined) return this.paletteOffer();
     const q = this.asked();
     return q === undefined ? offerOf(this.field.text, this.commands, this.facts) : answersOf(q.ask, this.field.text, this.facts, q.order);
   }
 
   /** The row with the pointer. */
   private row(offer: Offer): number | undefined {
+    if (this.palette !== undefined) {
+      if (offer.items.length === 0) return undefined;
+      return Math.min(this.palette.chosen ?? 0, offer.items.length - 1);
+    }
     const { row, closed, past } = this.place;
     if (offer.items.length === 0 || closed) return undefined;
     const at = row ?? (offer.ready && past === undefined ? 0 : undefined);
     return at === undefined ? undefined : Math.min(at, offer.items.length - 1);
   }
 
+  private openPalette(): void {
+    if (this.palette !== undefined) return;
+    this.palette = { savedField: this.field, savedPlace: this.place, chosen: 0, items: paletteItems(this.commands) };
+    this.field = fieldOf("");
+    this.place = {};
+    this.note = undefined;
+    this.opened = true;
+  }
+
+  private closePalette(restore = true): void {
+    const p = this.palette;
+    if (p === undefined) return;
+    this.palette = undefined;
+    if (restore) {
+      this.field = p.savedField;
+      this.place = p.savedPlace;
+    } else {
+      this.field = fieldOf("");
+      this.place = {};
+    }
+  }
+
+  private paletteMove(by: number): void {
+    const p = this.palette;
+    if (p === undefined) return;
+    const items = filterPalette(this.field.text, p.items);
+    if (items.length === 0) return;
+    const current = p.chosen ?? 0;
+    p.chosen = Math.abs(by) === 1
+      ? (current + by + items.length) % items.length
+      : Math.max(0, Math.min(items.length - 1, current + by));
+  }
+
+  private paletteEnter(): void {
+    const p = this.palette;
+    if (p === undefined) return;
+    const items = filterPalette(this.field.text, p.items);
+    if (items.length === 0) {
+      this.say("warn", "Nothing matches.");
+      return;
+    }
+    const item = items[Math.min(p.chosen ?? 0, items.length - 1)]!;
+    if (item.fill !== undefined) {
+      this.question = undefined;
+      this.closePalette(false);
+      return this.fill(item.fill);
+    }
+    if (item.take !== undefined) {
+      this.closePalette(false);
+      return this.take({ name: item.name, fills: item.name, take: item.take });
+    }
+  }
+
+  private copyReport(): void {
+    const path = this.facts.report;
+    if (path === undefined) return;
+    const code = copyCode(this.t, path);
+    if (code === "") return this.say("warn", "This terminal cannot copy to the clipboard.");
+    this.put(code);
+    this.say("dim", `Copied ${path}.`);
+  }
+
   // --- keys -----------------------------------------------------------------
 
   private readonly data = (chunk: Buffer | string): void => {
-    this.still();
+    // The light over the logo stops at the first key; the frame border goes on breathing.
+    this.light = undefined;
     this.press(this.keys.push(chunk));
     clearTimeout(this.keyTimer);
     if (this.keys.wait > 0 && !this.closed) this.keyTimer = setTimeout(() => this.press(this.keys.flush()), this.keys.wait);
@@ -491,21 +611,42 @@ class Home {
   }
 
   private act(key: Key): void {
-    if (key.ctrl && key.name === "c") return this.interrupt();
+    if (key.ctrl && key.name === "c") {
+      if (this.palette !== undefined) return this.closePalette();
+      return this.interrupt();
+    }
     clearTimeout(this.againTimer);
     this.againTimer = undefined;
     if (key.ctrl && key.name === "d" && this.field.text === "") return this.leave(0);
+    if (key.ctrl && (key.name === "p" || key.name === "k")) return this.openPalette();
+    if (this.palette !== undefined) return this.paletteKey(key);
     if (key.ctrl && key.name === "l") return this.wipe();
     if (key.ctrl && key.name === "g") return this.editLine();
     if (key.name === "enter") return this.enter();
     if (key.name === "escape") return this.back();
     if (key.name === "tab") return key.shift ? this.move(-1) : this.complete();
-    if (key.name === "up" || (key.ctrl && key.name === "p")) return this.move(-1);
+    if (key.name === "up") return this.move(-1);
     if (key.name === "down" || (key.ctrl && key.name === "n")) return this.move(1);
     if (key.name === "pageup" || key.name === "pagedown") return this.page(key.name === "pageup" ? -1 : 1);
+    if (this.asked() === undefined && this.field.text === "" && key.name === "text" && key.text === "c" && this.facts.report !== undefined && this.t.caps.clipboard) {
+      return this.copyReport();
+    }
     const next = edit(this.field, key);
     if (next === undefined) return;
     if (next.text !== this.field.text) this.place = {};
+    this.field = next;
+  }
+
+  private paletteKey(key: Key): void {
+    if (key.name === "escape") return this.closePalette();
+    if (key.name === "enter") return this.paletteEnter();
+    if (key.name === "up") return this.paletteMove(-1);
+    if (key.name === "down") return this.paletteMove(1);
+    if (key.name === "pageup" || key.name === "pagedown") return this.paletteMove(key.name === "pageup" ? -Math.max(1, this.plan().list - 1) : Math.max(1, this.plan().list - 1));
+    if (key.name === "tab") return this.paletteMove(key.shift ? -1 : 1);
+    const next = edit(this.field, key);
+    if (next === undefined) return;
+    if (next.text !== this.field.text && this.palette !== undefined) this.palette.chosen = 0;
     this.field = next;
   }
 
@@ -588,6 +729,7 @@ class Home {
     // Without a pointer only what is written in full runs, the rest is a suggestion.
     const item = row !== undefined ? offer.items[row] : offer.items.find((i) => i.fills.trim() === text);
     if (item !== undefined) return this.take(item);
+    if (row === undefined && offer.run !== undefined) return this.take(offer.run);
     const instead = offer.instead ?? offer.items[0]?.fills.trim();
     if (instead !== undefined) this.fill(instead);
     this.say("warn", this.asked() !== undefined ? "Esc shows the list again." : instead !== undefined ? (offer.empty ?? `Press Enter to run ${instead}.`) : "There is no command in this text.");
@@ -596,6 +738,7 @@ class Home {
   private take({ take }: Item): void {
     const asked = this.question;
     this.question = undefined;
+    if (take.does === "fill") return this.fill(take.text);
     if (take.does === "own") return this.own(take.name, take.words);
     if (take.does === "words") return this.launch(take.words, lineOf(["rewa", ...take.words]));
     if (take.does === "command") return this.begin(take.command, take.words);
@@ -779,8 +922,16 @@ class Home {
     if (this.history.at(-1) !== line) this.history.push(line);
     if (this.history.length > HISTORY_MAX) this.history.shift();
     this.fill("");
+    this.still();
     const { signs, depth } = this.t;
     this.above([clip(`${paint("accent", signs.pointer, depth)} ${paint("bold", clean(lineOf(["rewa", ...argv])), depth)}`, this.terminal().columns - 1, signs.more)]);
+    // The tab shows work without a share, and the window names the step.
+    const step = clean(line).replace(/^\/+/, "").replace(/^rewa\s+/, "").trim() || argv.join(" ");
+    const codes = titleCode(this.t, stepTitle(step)) + tabProgress(this.t, 3);
+    if (codes !== "") {
+      this.effectsOn = true;
+      this.put(codes);
+    }
     this.rest();
     const started = performance.now();
     void new Promise<number | Error>((end) => {
@@ -794,9 +945,20 @@ class Home {
     }).then((result) => this.ended(result, performance.now() - started, { ...ENDS, ...ends }));
   }
 
+  /** Takes the title and the tab progress away when a command ends, or on Ctrl+C. */
+  private clearCommandEffects(): void {
+    if (!this.effectsOn) return;
+    this.effectsOn = false;
+    const codes = tabProgress(this.t, 0) + titleCode(this.t, "rewa");
+    if (codes !== "") this.put(codes);
+  }
+
   private stopCommand(running: NonNullable<Home["running"]>): void {
     running.presses++;
-    if (running.presses === 1) return running.stop.abort();
+    if (running.presses === 1) {
+      this.clearCommandEffects();
+      return running.stop.abort();
+    }
     if (running.presses === 2) return this.put("\nThe command is still stopping. Ctrl+C once more leaves REWA.\n");
     this.close();
     this.host.exit(SIGNALS.SIGINT);
@@ -806,8 +968,11 @@ class Home {
     const argv = this.running!.argv;
     const stopped = this.running!.presses > 0 || (typeof result === "number" && STOPPED.has(result));
     if (this.closed) return;
+    this.clearCommandEffects();
     this.regain();
     this.running = undefined;
+    this.elapsedMs = ms;
+    this.startMotion();
     const [style, text]: readonly [Style, string] =
       stopped ? ["warn", "Stopped"]
       : result instanceof Error ? ["bad", `The command crashed: ${clean(result.message)}`]

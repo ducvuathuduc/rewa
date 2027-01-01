@@ -9,6 +9,8 @@ updates:
     groups:
       dependencies:
         patterns: ["*"]
+        # A major update can break the build on its own. Group the small ones; each major update gets a pull request of its own.
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: "/"

@@ -46,3 +46,9 @@ bench/paired/** text eol=lf
 # An image is bytes: a CR LF pair inside it is data, not a line end. -text switches the conversion
 # off, and !eol cancels the eol=lf of the rules above.
 *.png -text -diff -merge !eol
+
+# The catalog generator writes these at the repository root and compares them byte for byte.
+.agents/** text eol=lf
+.mcp.json text eol=lf
+.vscode/mcp.json text eol=lf
+commands/** text eol=lf

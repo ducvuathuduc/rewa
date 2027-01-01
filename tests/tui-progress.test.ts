@@ -9,7 +9,7 @@ import { type Terminal, terminalOf } from "../src/tui/terminal.js";
 import { widthOf, withoutColour } from "../src/tui/text.js";
 import { FakeTerminal } from "./tui-fake-terminal.js";
 
-const LIVE = { WT_SESSION: "1" };
+const LIVE = { WT_SESSION: "1", COLORTERM: "truecolor" };
 const BARE = { WT_SESSION: "1", NO_COLOR: "1" };
 const terminal = (columns = 100, env: NodeJS.ProcessEnv = BARE): Terminal => terminalOf({ isTTY: true, columns, rows: 30 }, env, "win32", "10.0.26100", () => "en");
 const bare = (lines: readonly string[]): string[] => lines.map((l) => l.replace(/\u001b\[[\d;]*m/g, ""));

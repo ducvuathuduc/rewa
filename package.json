@@ -11,20 +11,20 @@
   "dependencies": {
     "@lezer/cpp": "1.1.6",
     "@lezer/rust": "1.0.3",
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "jsonc-parser": "3.3.1",
     "parse5": "8.1.1",
     "smol-toml": "1.9.1",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "yaml": "2.9.1",
-    "zod": "3.25.76"
+    "zod": "4.6.7"
   },
   "description": "Rewrite any project in another language with your coding agent, and check that it still works the same. CLI, MCP server, skills, sub-agents and plugins.",
   "devDependencies": {
-    "@types/node": "^20.12.0",
-    "fast-check": "^4.11.0",
+    "@types/node": "^26.6.12",
+    "fast-check": "^5.0.1",
     "tsx": "^4.23.15",
-    "vitest": "^2.1.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
     "node": ">=22"

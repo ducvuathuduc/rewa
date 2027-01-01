@@ -1,0 +1,8 @@
+{
+  "id": "cmd-npx-setup-dryrun",
+  "command": "npx -y rewa-agents setup --agent claude-code --dry-run",
+  "ranAt": "2027-01-01T14:04:03Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "An empty temp project folder with HOME, USERPROFILE, npm_config_prefix and npm_config_cache pointed at temp folders so the real profile was untouched. Published rewa-agents@0.3.0-beta.8."
+}

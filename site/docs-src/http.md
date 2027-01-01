@@ -233,6 +233,8 @@ rewa http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl
 rewa http import --openapi openapi.json --out requests.jsonl
 ```
 
+The capture command runs until Ctrl+C and was not run here.
+
 `rewa http capture` stands between your app and the original. Use your app or run its tests with `http://127.0.0.1:4000`, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.
 
 `rewa http import` writes one valid request for each operation of an OpenAPI or Swagger file.

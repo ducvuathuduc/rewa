@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-rewrite-start-rust-approve",
+  "command": "rewa rewrite start --to rust --approve",
+  "ranAt": "2027-01-01T14:03:28Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Temp copy of the five-language system from tests/rewrite/five.ts (gateway, pricing, stock, native, batch, db), run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

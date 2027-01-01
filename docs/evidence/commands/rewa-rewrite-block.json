@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-rewrite-block",
+  "command": "rewa rewrite block round --why \"needs the exchange rates of the bank\"",
+  "ranAt": "2027-01-01T14:01:31Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Same temp copy of tests/fixtures/rewrite/shop with an open Go rewrite; round was open. Run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

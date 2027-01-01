@@ -1,0 +1,8 @@
+{
+  "id": "cmd-npx-setup",
+  "command": "npx -y rewa-agents setup",
+  "ranAt": "2027-01-01T14:11:57Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Interactive run in a pseudo-terminal, in an empty temp project folder, with HOME, USERPROFILE, npm prefix and npm cache pointed at temp folders so the real profile was untouched. Answers: claude-code, y, n. Published rewa-agents@0.3.0-beta.8 added the MCP server, two skills, three sub-agents and one workflow for Claude Code."
+}

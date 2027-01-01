@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-mcp-help",
+  "command": "rewa mcp --help",
+  "ranAt": "2027-01-01T13:58:27Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Ran from the repository root through a temporary rewa wrapper for node dist/rewa-cli.js, because rewa is not on PATH."
+}

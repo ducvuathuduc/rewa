@@ -64,3 +64,54 @@ rewa gate --repo . --port-dir go-port --approve --json
 ```
 
 `rewa app replay` can also write a report file with `--junit` or `--sarif`.
+
+## Recorded runs
+
+These commands were run on Windows for this site. The table gives each exit code.
+
+| Command | Exit |
+| --- | ---: |
+| `rewa app record` | 0<!--@cmd-rewa-app-record.exit--> |
+| `rewa app replay --case note+12` | 0<!--@cmd-rewa-app-replay-case.exit--> |
+| `rewa app replay --extra 1000` | 0<!--@cmd-rewa-app-replay-extra.exit--> |
+| `rewa app replay` | 0<!--@cmd-rewa-app-replay.exit--> |
+| `rewa gate --repo . --port-dir go-port --approve --json` | 0<!--@cmd-rewa-gate-go-port-json.exit--> |
+| `rewa gate --repo . --port-dir go-port --approve \|\| [ $? -eq 3 ]` | 0<!--@cmd-rewa-gate-go-port-or.exit--> |
+| `rewa gate --pair "typescript->rust" --port-dir rust-port --approve` | 0<!--@cmd-rewa-gate-pair-ts-rust.exit--> |
+| `rewa gate --repo . --port-dir rust-port --approve` | 0<!--@cmd-rewa-gate-rust-port.exit--> |
+| `rewa http import --openapi openapi.json --out requests.jsonl` | 0<!--@cmd-rewa-http-import.exit--> |
+| `rewa http record` | 0<!--@cmd-rewa-http-record.exit--> |
+| `rewa mcp --help` | 0<!--@cmd-rewa-mcp-help.exit--> |
+| `rewa pairs --pair "typescript->rust"` | 0<!--@cmd-rewa-pairs-ts-rust.exit--> |
+| `rewa pairs` | 0<!--@cmd-rewa-pairs.exit--> |
+| `rewa plan --pair "javascript->rust" --repo . --approve` | 0<!--@cmd-rewa-plan-js-rust.exit--> |
+| `rewa plan --pair "typescript->rust" --repo .` | 0<!--@cmd-rewa-plan-ts-rust.exit--> |
+| `rewa rewrite block round --why "needs the exchange rates of the bank"` | 0<!--@cmd-rewa-rewrite-block.exit--> |
+| `rewa rewrite brief round --again` | 0<!--@cmd-rewa-rewrite-brief-again.exit--> |
+| `rewa rewrite check --all --fresh --approve` | 0<!--@cmd-rewa-rewrite-check-all-fresh.exit--> |
+| `rewa rewrite check --all --approve` | 0<!--@cmd-rewa-rewrite-check-all.exit--> |
+| `rewa rewrite check round --approve` | 0<!--@cmd-rewa-rewrite-check-round.exit--> |
+| `rewa rewrite map` | 0<!--@cmd-rewa-rewrite-map.exit--> |
+| `rewa rewrite note --for round "Cents rounds halves up, also for negative amounts"` | 0<!--@cmd-rewa-rewrite-note-for.exit--> |
+| `rewa rewrite note --known "prices above 9e15" --why "no shop has them"` | 0<!--@cmd-rewa-rewrite-note-known.exit--> |
+| `rewa rewrite note --skip "cart/sum.js" --why "the database adds them up"` | 0<!--@cmd-rewa-rewrite-note-skip-file.exit--> |
+| `rewa rewrite note --skip "padLeft" --why "the formatting of the standard library does it"` | 0<!--@cmd-rewa-rewrite-note-skip-fn.exit--> |
+| `rewa rewrite note --skip "POST /orders" --why "the shop takes no orders any more"` | 0<!--@cmd-rewa-rewrite-note-skip-route.exit--> |
+| `rewa rewrite start --to go` | 0<!--@cmd-rewa-rewrite-start-go.exit--> |
+| `rewa rewrite start --to go --only api` | 0<!--@cmd-rewa-rewrite-start-only-api.exit--> |
+| `rewa rewrite start --to go --only core` | 0<!--@cmd-rewa-rewrite-start-only-core.exit--> |
+| `rewa rewrite start --to go --only server` | 0<!--@cmd-rewa-rewrite-start-only-server.exit--> |
+| `rewa rewrite start --to rust --approve` | 0<!--@cmd-rewa-rewrite-start-rust-approve.exit--> |
+| `rewa rewrite status` | 0<!--@cmd-rewa-rewrite-status.exit--> |
+| `rewa web check --config rewa.web.json` | 0<!--@cmd-rewa-web-check.exit--> |
+| `rewa web record --config rewa.web.json` | 0<!--@cmd-rewa-web-record.exit--> |
+| `npx -y rewa-agents setup --agent claude-code --dry-run` | 0<!--@cmd-npx-setup-dryrun.exit--> |
+| `npx -y rewa-agents setup` | 0<!--@cmd-npx-setup.exit--> |
+| `npx -y rewa-agents doctor` | 0<!--@cmd-npx-doctor.exit--> |
+| `npx -y rewa-agents setup --uninstall` | 0<!--@cmd-npx-setup-uninstall.exit--> |
+| `npx -y rewa-agents demo` | 0<!--@cmd-npx-demo.exit--> |
+| `npm install --global rewa-agents` | 0<!--@cmd-npm-install-global.exit--> |
+| `npm install --global rewa-agents@latest` | 0<!--@cmd-npm-install-global-latest.exit--> |
+| `rewa http check` | 1<!--@cmd-rewa-http-check.exit--> |
+| `rewa measure --config rewa.http.json` | 1<!--@cmd-rewa-measure-http.exit--> |
+| `rewa doctor` | 3<!--@cmd-rewa-doctor.exit--> |

@@ -87,6 +87,8 @@ Each brief names the links of its files, so a writer keeps the path, the names a
 rewa http shadow --to http://127.0.0.1:3000 --copy-to http://127.0.0.1:3001 --listen 4000
 ```
 
+The shadow command runs until Ctrl+C and was not run here.
+
 Send your users or your app to `http://localhost:4000`. Press Ctrl+C to end and read the report:
 
 ```text

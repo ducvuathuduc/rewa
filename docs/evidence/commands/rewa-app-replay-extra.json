@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-app-replay-extra",
+  "command": "rewa app replay --extra 1000",
+  "ranAt": "2027-01-01T13:59:06Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Same small Node/Python wc project in a temp folder; 29 extra cases were possible, so --extra 1000 ran all 29. Run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

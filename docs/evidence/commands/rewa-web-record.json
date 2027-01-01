@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-web-record",
+  "command": "rewa web record --config rewa.web.json",
+  "ranAt": "2027-01-01T14:03:42Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Temp copy of tests/fixtures/web/todo with a rewa.web.json for source/ and good/ like tests/helpers/web-fixture.ts (ports 5311, 5312 and 5313), run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

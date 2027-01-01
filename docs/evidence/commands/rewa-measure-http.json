@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-measure-http",
+  "command": "rewa measure --config rewa.http.json",
+  "ranAt": "2027-01-01T13:59:51Z",
+  "exitCode": 1,
+  "platform": "win32",
+  "note": "Same temp copy of tests/fixtures/http/posts with its Go port and the rewa.http.json from the http page, run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH. Exit 1: the port differs on 2 of 303 extra requests (a broken percent sign in a query), so REWA measured only the 13 recorded requests."
+}

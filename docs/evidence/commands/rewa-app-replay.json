@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-app-replay",
+  "command": "rewa app replay",
+  "ranAt": "2027-01-01T13:59:04Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "A small Node/Python wc project in a temp folder made from the apps page snippets (rewa.app.json, cases.jsonl with note and no-file, data/note.txt), run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH. A record already existed from an earlier replay."
+}

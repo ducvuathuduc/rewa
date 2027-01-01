@@ -1,0 +1,8 @@
+{
+  "id": "cmd-npm-install-global-latest",
+  "command": "npm install --global rewa-agents@latest",
+  "ranAt": "2027-01-01T14:04:58Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "npm install ran with HOME, USERPROFILE, npm_config_prefix and npm_config_cache pointed at temp folders, so the real profile and global install were untouched. Installed rewa-agents@latest from npm."
+}

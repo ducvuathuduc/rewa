@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-http-import",
+  "command": "rewa http import --openapi openapi.json --out requests.jsonl",
+  "ranAt": "2027-01-01T13:59:47Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "A temp folder with a small openapi.json that has one GET /posts operation, run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-http-record",
+  "command": "rewa http record",
+  "ranAt": "2027-01-01T13:59:15Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Temp copy of tests/fixtures/http/posts with the rewa.http.json from the http page (Node original, Go port in goport), run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

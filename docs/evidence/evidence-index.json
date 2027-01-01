@@ -3531,6 +3531,314 @@
       "runId": "rewa-0.3.0",
       "file": "rewa/measurements-0.3.0.json",
       "field": "rewrittenProjects.smallerTo"
+    },
+    {
+      "id": "cmd-rewa-pairs.exit",
+      "number": "0",
+      "runId": "cmd-rewa-pairs",
+      "file": "commands/rewa-pairs.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-doctor.exit",
+      "number": "3",
+      "runId": "cmd-rewa-doctor",
+      "file": "commands/rewa-doctor.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-mcp-help.exit",
+      "number": "0",
+      "runId": "cmd-rewa-mcp-help",
+      "file": "commands/rewa-mcp-help.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-pairs-ts-rust.exit",
+      "number": "0",
+      "runId": "cmd-rewa-pairs-ts-rust",
+      "file": "commands/rewa-pairs-ts-rust.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-plan-ts-rust.exit",
+      "number": "0",
+      "runId": "cmd-rewa-plan-ts-rust",
+      "file": "commands/rewa-plan-ts-rust.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-gate-rust-port.exit",
+      "number": "0",
+      "runId": "cmd-rewa-gate-rust-port",
+      "file": "commands/rewa-gate-rust-port.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-gate-go-port-or.exit",
+      "number": "0",
+      "runId": "cmd-rewa-gate-go-port-or",
+      "file": "commands/rewa-gate-go-port-or.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-gate-go-port-json.exit",
+      "number": "0",
+      "runId": "cmd-rewa-gate-go-port-json",
+      "file": "commands/rewa-gate-go-port-json.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-gate-pair-ts-rust.exit",
+      "number": "0",
+      "runId": "cmd-rewa-gate-pair-ts-rust",
+      "file": "commands/rewa-gate-pair-ts-rust.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-plan-js-rust.exit",
+      "number": "0",
+      "runId": "cmd-rewa-plan-js-rust",
+      "file": "commands/rewa-plan-js-rust.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-app-replay.exit",
+      "number": "0",
+      "runId": "cmd-rewa-app-replay",
+      "file": "commands/rewa-app-replay.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-app-replay-extra.exit",
+      "number": "0",
+      "runId": "cmd-rewa-app-replay-extra",
+      "file": "commands/rewa-app-replay-extra.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-app-replay-case.exit",
+      "number": "0",
+      "runId": "cmd-rewa-app-replay-case",
+      "file": "commands/rewa-app-replay-case.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-app-record.exit",
+      "number": "0",
+      "runId": "cmd-rewa-app-record",
+      "file": "commands/rewa-app-record.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-http-record.exit",
+      "number": "0",
+      "runId": "cmd-rewa-http-record",
+      "file": "commands/rewa-http-record.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-http-check.exit",
+      "number": "1",
+      "runId": "cmd-rewa-http-check",
+      "file": "commands/rewa-http-check.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-http-import.exit",
+      "number": "0",
+      "runId": "cmd-rewa-http-import",
+      "file": "commands/rewa-http-import.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-measure-http.exit",
+      "number": "1",
+      "runId": "cmd-rewa-measure-http",
+      "file": "commands/rewa-measure-http.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-start-go.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-start-go",
+      "file": "commands/rewa-rewrite-start-go.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-status.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-status",
+      "file": "commands/rewa-rewrite-status.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-block.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-block",
+      "file": "commands/rewa-rewrite-block.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-brief-again.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-brief-again",
+      "file": "commands/rewa-rewrite-brief-again.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-check-round.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-check-round",
+      "file": "commands/rewa-rewrite-check-round.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-check-all.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-check-all",
+      "file": "commands/rewa-rewrite-check-all.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-check-all-fresh.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-check-all-fresh",
+      "file": "commands/rewa-rewrite-check-all-fresh.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-note-known.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-note-known",
+      "file": "commands/rewa-rewrite-note-known.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-note-for.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-note-for",
+      "file": "commands/rewa-rewrite-note-for.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-note-skip-route.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-note-skip-route",
+      "file": "commands/rewa-rewrite-note-skip-route.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-note-skip-fn.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-note-skip-fn",
+      "file": "commands/rewa-rewrite-note-skip-fn.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-note-skip-file.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-note-skip-file",
+      "file": "commands/rewa-rewrite-note-skip-file.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-start-only-core.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-start-only-core",
+      "file": "commands/rewa-rewrite-start-only-core.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-start-only-api.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-start-only-api",
+      "file": "commands/rewa-rewrite-start-only-api.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-start-only-server.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-start-only-server",
+      "file": "commands/rewa-rewrite-start-only-server.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-start-rust-approve.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-start-rust-approve",
+      "file": "commands/rewa-rewrite-start-rust-approve.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-rewrite-map.exit",
+      "number": "0",
+      "runId": "cmd-rewa-rewrite-map",
+      "file": "commands/rewa-rewrite-map.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-web-record.exit",
+      "number": "0",
+      "runId": "cmd-rewa-web-record",
+      "file": "commands/rewa-web-record.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-rewa-web-check.exit",
+      "number": "0",
+      "runId": "cmd-rewa-web-check",
+      "file": "commands/rewa-web-check.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-npx-setup-dryrun.exit",
+      "number": "0",
+      "runId": "cmd-npx-setup-dryrun",
+      "file": "commands/npx-setup-dryrun.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-npx-doctor.exit",
+      "number": "0",
+      "runId": "cmd-npx-doctor",
+      "file": "commands/npx-doctor.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-npx-setup-uninstall.exit",
+      "number": "0",
+      "runId": "cmd-npx-setup-uninstall",
+      "file": "commands/npx-setup-uninstall.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-npx-demo.exit",
+      "number": "0",
+      "runId": "cmd-npx-demo",
+      "file": "commands/npx-demo.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-npm-install-global.exit",
+      "number": "0",
+      "runId": "cmd-npm-install-global",
+      "file": "commands/npm-install-global.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-npm-install-global-latest.exit",
+      "number": "0",
+      "runId": "cmd-npm-install-global-latest",
+      "file": "commands/npm-install-global-latest.json",
+      "field": "exitCode"
+    },
+    {
+      "id": "cmd-npx-setup.exit",
+      "number": "0",
+      "runId": "cmd-npx-setup",
+      "file": "commands/npx-setup.json",
+      "field": "exitCode"
     }
   ]
 }

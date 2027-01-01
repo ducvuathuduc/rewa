@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-app-replay-case",
+  "command": "rewa app replay --case note+12",
+  "ranAt": "2027-01-01T13:59:08Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Same small Node/Python wc project in a temp folder; in this project note+12 is the case with a 1001-letter argument and it matched. Run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

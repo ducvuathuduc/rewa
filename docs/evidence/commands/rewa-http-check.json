@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-http-check",
+  "command": "rewa http check",
+  "ranAt": "2027-01-01T13:59:21Z",
+  "exitCode": 1,
+  "platform": "win32",
+  "note": "Same temp copy of tests/fixtures/http/posts with its Go port; the check exited 1 because 2 extra requests with a broken percent sign in the query differed. Run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

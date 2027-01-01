@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-gate-go-port-or",
+  "command": "rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]",
+  "ranAt": "2027-01-01T13:58:45Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Temp copy of tests/fixtures/pairs/ts-go/source with tests/fixtures/pairs/ts-go/correct in go-port/, run in bash through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH. The gate exited 0, so the fallback test also held."
+}

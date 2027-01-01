@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-rewrite-note-skip-route",
+  "command": "rewa rewrite note --skip \"POST /orders\" --why \"the shop takes no orders any more\"",
+  "ranAt": "2027-01-01T14:02:55Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "A small Node server project in a temp folder with GET /price, GET /tax and POST /orders in server.js, a rewa.http.json and an open Go rewrite, run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

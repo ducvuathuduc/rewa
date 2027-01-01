@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-app-record",
+  "command": "rewa app record",
+  "ranAt": "2027-01-01T13:59:09Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Same small Node/Python wc project in a temp folder; the original answered both recorded cases as before. Run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

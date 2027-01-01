@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-rewrite-start-only-core",
+  "command": "rewa rewrite start --to go --only core",
+  "ranAt": "2027-01-01T14:03:20Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "A small TypeScript project in a temp folder with core/, api/ and jobs/ folders like the rewrite start tests use, run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

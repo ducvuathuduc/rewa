@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-rewrite-note-skip-file",
+  "command": "rewa rewrite note --skip \"cart/sum.js\" --why \"the database adds them up\"",
+  "ranAt": "2027-01-01T14:02:56Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Temp copy of tests/fixtures/rewrite/tiny with an open Go rewrite, run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

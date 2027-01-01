@@ -51,6 +51,7 @@
 <li class="toc-h2"><a href="#in-a-ci-job">In a CI job</a></li>
 <li class="toc-h2"><a href="#accept-an-incomplete-result">Accept an incomplete result</a></li>
 <li class="toc-h2"><a href="#read-the-result-in-a-script">Read the result in a script</a></li>
+<li class="toc-h2"><a href="#recorded-runs">Recorded runs</a></li>
 </ul>
 </details>
 <div class="page">
@@ -95,6 +96,59 @@
 <p><code>--json</code> prints one JSON document on stdout. Progress goes to stderr.</p>
 <div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">rewa gate --repo . --port-dir go-port --approve --json</code></pre></div>
 <p><code>rewa app replay</code> can also write a report file with <code>--junit</code> or <code>--sarif</code>.</p>
+<h2 id="recorded-runs">Recorded runs</h2>
+<p>These commands were run on Windows for this site. The table gives each exit code.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Command</th><th scope="col" class="num">Exit</th></tr></thead>
+<tbody>
+<tr><td><code>rewa app record</code></td><td class="num">0<!--@cmd-rewa-app-record.exit--></td></tr>
+<tr><td><code>rewa app replay --case note+12</code></td><td class="num">0<!--@cmd-rewa-app-replay-case.exit--></td></tr>
+<tr><td><code>rewa app replay --extra 1000</code></td><td class="num">0<!--@cmd-rewa-app-replay-extra.exit--></td></tr>
+<tr><td><code>rewa app replay</code></td><td class="num">0<!--@cmd-rewa-app-replay.exit--></td></tr>
+<tr><td><code>rewa gate --repo . --port-dir go-port --approve --json</code></td><td class="num">0<!--@cmd-rewa-gate-go-port-json.exit--></td></tr>
+<tr><td><code>rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]</code></td><td class="num">0<!--@cmd-rewa-gate-go-port-or.exit--></td></tr>
+<tr><td><code>rewa gate --pair &quot;typescript-&gt;rust&quot; --port-dir rust-port --approve</code></td><td class="num">0<!--@cmd-rewa-gate-pair-ts-rust.exit--></td></tr>
+<tr><td><code>rewa gate --repo . --port-dir rust-port --approve</code></td><td class="num">0<!--@cmd-rewa-gate-rust-port.exit--></td></tr>
+<tr><td><code>rewa http import --openapi openapi.json --out requests.jsonl</code></td><td class="num">0<!--@cmd-rewa-http-import.exit--></td></tr>
+<tr><td><code>rewa http record</code></td><td class="num">0<!--@cmd-rewa-http-record.exit--></td></tr>
+<tr><td><code>rewa mcp --help</code></td><td class="num">0<!--@cmd-rewa-mcp-help.exit--></td></tr>
+<tr><td><code>rewa pairs --pair &quot;typescript-&gt;rust&quot;</code></td><td class="num">0<!--@cmd-rewa-pairs-ts-rust.exit--></td></tr>
+<tr><td><code>rewa pairs</code></td><td class="num">0<!--@cmd-rewa-pairs.exit--></td></tr>
+<tr><td><code>rewa plan --pair &quot;javascript-&gt;rust&quot; --repo . --approve</code></td><td class="num">0<!--@cmd-rewa-plan-js-rust.exit--></td></tr>
+<tr><td><code>rewa plan --pair &quot;typescript-&gt;rust&quot; --repo .</code></td><td class="num">0<!--@cmd-rewa-plan-ts-rust.exit--></td></tr>
+<tr><td><code>rewa rewrite block round --why &quot;needs the exchange rates of the bank&quot;</code></td><td class="num">0<!--@cmd-rewa-rewrite-block.exit--></td></tr>
+<tr><td><code>rewa rewrite brief round --again</code></td><td class="num">0<!--@cmd-rewa-rewrite-brief-again.exit--></td></tr>
+<tr><td><code>rewa rewrite check --all --fresh --approve</code></td><td class="num">0<!--@cmd-rewa-rewrite-check-all-fresh.exit--></td></tr>
+<tr><td><code>rewa rewrite check --all --approve</code></td><td class="num">0<!--@cmd-rewa-rewrite-check-all.exit--></td></tr>
+<tr><td><code>rewa rewrite check round --approve</code></td><td class="num">0<!--@cmd-rewa-rewrite-check-round.exit--></td></tr>
+<tr><td><code>rewa rewrite map</code></td><td class="num">0<!--@cmd-rewa-rewrite-map.exit--></td></tr>
+<tr><td><code>rewa rewrite note --for round &quot;Cents rounds halves up, also for negative amounts&quot;</code></td><td class="num">0<!--@cmd-rewa-rewrite-note-for.exit--></td></tr>
+<tr><td><code>rewa rewrite note --known &quot;prices above 9e15&quot; --why &quot;no shop has them&quot;</code></td><td class="num">0<!--@cmd-rewa-rewrite-note-known.exit--></td></tr>
+<tr><td><code>rewa rewrite note --skip &quot;cart/sum.js&quot; --why &quot;the database adds them up&quot;</code></td><td class="num">0<!--@cmd-rewa-rewrite-note-skip-file.exit--></td></tr>
+<tr><td><code>rewa rewrite note --skip &quot;padLeft&quot; --why &quot;the formatting of the standard library does it&quot;</code></td><td class="num">0<!--@cmd-rewa-rewrite-note-skip-fn.exit--></td></tr>
+<tr><td><code>rewa rewrite note --skip &quot;POST /orders&quot; --why &quot;the shop takes no orders any more&quot;</code></td><td class="num">0<!--@cmd-rewa-rewrite-note-skip-route.exit--></td></tr>
+<tr><td><code>rewa rewrite start --to go</code></td><td class="num">0<!--@cmd-rewa-rewrite-start-go.exit--></td></tr>
+<tr><td><code>rewa rewrite start --to go --only api</code></td><td class="num">0<!--@cmd-rewa-rewrite-start-only-api.exit--></td></tr>
+<tr><td><code>rewa rewrite start --to go --only core</code></td><td class="num">0<!--@cmd-rewa-rewrite-start-only-core.exit--></td></tr>
+<tr><td><code>rewa rewrite start --to go --only server</code></td><td class="num">0<!--@cmd-rewa-rewrite-start-only-server.exit--></td></tr>
+<tr><td><code>rewa rewrite start --to rust --approve</code></td><td class="num">0<!--@cmd-rewa-rewrite-start-rust-approve.exit--></td></tr>
+<tr><td><code>rewa rewrite status</code></td><td class="num">0<!--@cmd-rewa-rewrite-status.exit--></td></tr>
+<tr><td><code>rewa web check --config rewa.web.json</code></td><td class="num">0<!--@cmd-rewa-web-check.exit--></td></tr>
+<tr><td><code>rewa web record --config rewa.web.json</code></td><td class="num">0<!--@cmd-rewa-web-record.exit--></td></tr>
+<tr><td><code>npx -y rewa-agents setup --agent claude-code --dry-run</code></td><td class="num">0<!--@cmd-npx-setup-dryrun.exit--></td></tr>
+<tr><td><code>npx -y rewa-agents setup</code></td><td class="num">0<!--@cmd-npx-setup.exit--></td></tr>
+<tr><td><code>npx -y rewa-agents doctor</code></td><td class="num">0<!--@cmd-npx-doctor.exit--></td></tr>
+<tr><td><code>npx -y rewa-agents setup --uninstall</code></td><td class="num">0<!--@cmd-npx-setup-uninstall.exit--></td></tr>
+<tr><td><code>npx -y rewa-agents demo</code></td><td class="num">0<!--@cmd-npx-demo.exit--></td></tr>
+<tr><td><code>npm install --global rewa-agents</code></td><td class="num">0<!--@cmd-npm-install-global.exit--></td></tr>
+<tr><td><code>npm install --global rewa-agents@latest</code></td><td class="num">0<!--@cmd-npm-install-global-latest.exit--></td></tr>
+<tr><td><code>rewa http check</code></td><td class="num">1<!--@cmd-rewa-http-check.exit--></td></tr>
+<tr><td><code>rewa measure --config rewa.http.json</code></td><td class="num">1<!--@cmd-rewa-measure-http.exit--></td></tr>
+<tr><td><code>rewa doctor</code></td><td class="num">3<!--@cmd-rewa-doctor.exit--></td></tr>
+</tbody>
+</table>
+</div>
     </div>
     <nav class="pager" aria-label="Previous and next page">
 <a href="../language-pairs/"><span class="pager-label">Previous</span><span class="pager-title">Languages and pairs</span><span class="pager-desc">Twelve languages to port from, eleven to port to, and what each one needs on your computer.</span></a>
@@ -143,6 +197,7 @@
                 <li class="toc-h2"><a href="#in-a-ci-job">In a CI job</a></li>
                 <li class="toc-h2"><a href="#accept-an-incomplete-result">Accept an incomplete result</a></li>
                 <li class="toc-h2"><a href="#read-the-result-in-a-script">Read the result in a script</a></li>
+                <li class="toc-h2"><a href="#recorded-runs">Recorded runs</a></li>
               </ul>
             </li>
             <li><a href="../upgrade/">Upgrade</a></li>
@@ -206,6 +261,7 @@
                 <li class="toc-h2"><a href="#in-a-ci-job">In a CI job</a></li>
                 <li class="toc-h2"><a href="#accept-an-incomplete-result">Accept an incomplete result</a></li>
                 <li class="toc-h2"><a href="#read-the-result-in-a-script">Read the result in a script</a></li>
+                <li class="toc-h2"><a href="#recorded-runs">Recorded runs</a></li>
               </ul>
             </li>
             <li><a href="../upgrade/">Upgrade</a></li>

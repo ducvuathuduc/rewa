@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-plan-ts-rust",
+  "command": "rewa plan --pair \"typescript->rust\" --repo .",
+  "ranAt": "2027-01-01T13:58:39Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "A small TypeScript project in a temp folder (package.json and src/index.ts with cardTitle and joinTags), run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

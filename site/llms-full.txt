@@ -545,6 +545,8 @@ Each brief names the links of its files, so a writer keeps the path, the names a
 rewa http shadow --to http://127.0.0.1:3000 --copy-to http://127.0.0.1:3001 --listen 4000
 ```
 
+The shadow command runs until Ctrl+C and was not run here.
+
 Send your users or your app to `http://localhost:4000`. Press Ctrl+C to end and read the report:
 
 ```text
@@ -1384,6 +1386,8 @@ rewa http capture --to http://127.0.0.1:3000 --listen 4000 --out requests.jsonl
 rewa http import --openapi openapi.json --out requests.jsonl
 ```
 
+The capture command runs until Ctrl+C and was not run here.
+
 `rewa http capture` stands between your app and the original. Use your app or run its tests with `http://127.0.0.1:4000`, then press Ctrl+C. The file holds what was typed, passwords included, so use test accounts.
 
 `rewa http import` writes one valid request for each operation of an OpenAPI or Swagger file.
@@ -1857,6 +1861,57 @@ rewa gate --repo . --port-dir go-port --approve --json
 ```
 
 `rewa app replay` can also write a report file with `--junit` or `--sarif`.
+
+## Recorded runs
+
+These commands were run on Windows for this site. The table gives each exit code.
+
+| Command | Exit |
+| --- | ---: |
+| `rewa app record` | 0 |
+| `rewa app replay --case note+12` | 0 |
+| `rewa app replay --extra 1000` | 0 |
+| `rewa app replay` | 0 |
+| `rewa gate --repo . --port-dir go-port --approve --json` | 0 |
+| `rewa gate --repo . --port-dir go-port --approve \|\| [ $? -eq 3 ]` | 0 |
+| `rewa gate --pair "typescript->rust" --port-dir rust-port --approve` | 0 |
+| `rewa gate --repo . --port-dir rust-port --approve` | 0 |
+| `rewa http import --openapi openapi.json --out requests.jsonl` | 0 |
+| `rewa http record` | 0 |
+| `rewa mcp --help` | 0 |
+| `rewa pairs --pair "typescript->rust"` | 0 |
+| `rewa pairs` | 0 |
+| `rewa plan --pair "javascript->rust" --repo . --approve` | 0 |
+| `rewa plan --pair "typescript->rust" --repo .` | 0 |
+| `rewa rewrite block round --why "needs the exchange rates of the bank"` | 0 |
+| `rewa rewrite brief round --again` | 0 |
+| `rewa rewrite check --all --fresh --approve` | 0 |
+| `rewa rewrite check --all --approve` | 0 |
+| `rewa rewrite check round --approve` | 0 |
+| `rewa rewrite map` | 0 |
+| `rewa rewrite note --for round "Cents rounds halves up, also for negative amounts"` | 0 |
+| `rewa rewrite note --known "prices above 9e15" --why "no shop has them"` | 0 |
+| `rewa rewrite note --skip "cart/sum.js" --why "the database adds them up"` | 0 |
+| `rewa rewrite note --skip "padLeft" --why "the formatting of the standard library does it"` | 0 |
+| `rewa rewrite note --skip "POST /orders" --why "the shop takes no orders any more"` | 0 |
+| `rewa rewrite start --to go` | 0 |
+| `rewa rewrite start --to go --only api` | 0 |
+| `rewa rewrite start --to go --only core` | 0 |
+| `rewa rewrite start --to go --only server` | 0 |
+| `rewa rewrite start --to rust --approve` | 0 |
+| `rewa rewrite status` | 0 |
+| `rewa web check --config rewa.web.json` | 0 |
+| `rewa web record --config rewa.web.json` | 0 |
+| `npx -y rewa-agents setup --agent claude-code --dry-run` | 0 |
+| `npx -y rewa-agents setup` | 0 |
+| `npx -y rewa-agents doctor` | 0 |
+| `npx -y rewa-agents setup --uninstall` | 0 |
+| `npx -y rewa-agents demo` | 0 |
+| `npm install --global rewa-agents` | 0 |
+| `npm install --global rewa-agents@latest` | 0 |
+| `rewa http check` | 1 |
+| `rewa measure --config rewa.http.json` | 1 |
+| `rewa doctor` | 3 |
 
 ---
 

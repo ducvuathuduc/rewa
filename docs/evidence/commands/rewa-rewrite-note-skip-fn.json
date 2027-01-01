@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-rewrite-note-skip-fn",
+  "command": "rewa rewrite note --skip \"padLeft\" --why \"the formatting of the standard library does it\"",
+  "ranAt": "2027-01-01T14:02:56Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "A small TypeScript project in a temp folder with src/index.ts exporting padLeft and an open Go rewrite, run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-gate-rust-port",
+  "command": "rewa gate --repo . --port-dir rust-port --approve",
+  "ranAt": "2027-01-01T13:58:40Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Temp copy of tests/fixtures/pairs/ts-go/source with tests/fixtures/pairs/ts-rust/correct/port.rs in rust-port/, run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

@@ -1,0 +1,8 @@
+{
+  "id": "cmd-rewa-plan-js-rust",
+  "command": "rewa plan --pair \"javascript->rust\" --repo . --approve",
+  "ranAt": "2027-01-01T13:58:59Z",
+  "exitCode": 0,
+  "platform": "win32",
+  "note": "Temp copy of tests/fixtures/rewrite/tiny (JavaScript), run through a temporary rewa wrapper for node dist/rewa-cli.js because rewa is not on PATH."
+}

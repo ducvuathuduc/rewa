@@ -284,15 +284,6 @@ export const agents: readonly AgentAdapter[] = [
     skills: sharedSkills, skillSource: SKILL_FOLDERS,
   },
   {
-    id: "codebuddy", name: "CodeBuddy CLI", tier: 2, detection: "codebuddy",
-    source: "https://codebuddy.cn/docs/cli/mcp",
-    scope: "user", file: ({ home }) => existingOrDefault(
-      join(home, ".codebuddy", ".mcp.json"), join(home, ".codebuddy", "mcp.json"), join(home, ".codebuddy.json"),
-    ),
-    format: "jsonc", key: "mcpServers",
-    skills: userFile(".codebuddy", "skills"), skillSource: SKILL_FOLDERS,
-  },
-  {
     id: "pi", name: "Pi", tier: 2, detection: "pi",
     source: "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/mcp.md",
     scope: "user", file: context => join(piAgentDirectory(context), "mcp.json"), format: "json",

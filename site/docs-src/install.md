@@ -56,7 +56,6 @@ User settings follow you to every project. Project settings belong to the curren
 | Grok Build | `grok-build` | User |
 | Qoder CLI | `qoder` | User |
 | Qoder CN CLI (Lingma) | `qoder-cn` | User |
-| CodeBuddy CLI | `codebuddy` | User |
 | Pi | `pi` | User |
 | Tabnine IDE plugin | `tabnine` | User |
 | Kimi Code CLI | `kimi-code` | User |
@@ -67,7 +66,7 @@ Your agent is not in the list? Any client that supports MCP can start [the REWA 
 
 ## What setup adds
 
-- Two [Skills](../skills-and-agents/), for the 30 agents that read them. They tell the agent how to rewrite a project, and how to write and check a port.
+- Two [Skills](../skills-and-agents/), for the 29 agents that read them. They tell the agent how to rewrite a project, and how to write and check a port.
 - Three sub-agents, for Claude Code, Codex, Cursor, Gemini CLI, OpenCode and Grok Build. One records the original, one writes a part, and one reviews the result.
 - The [MCP server](../mcp/) with five tools.
 

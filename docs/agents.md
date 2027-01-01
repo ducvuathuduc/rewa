@@ -33,7 +33,7 @@ Uninstall removes only the entries that setup recorded. It leaves an entry that 
 ## What setup installs
 
 - An MCP server entry named `rewa` in the settings of the agent. It names the exact version of REWA that you installed.
-- Two skills, for the 30 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, and `rewa-port` writes one function or library. The plugins add a third one, `rewa-gate`, which keeps receipts for a port that other people must trust.
+- Two skills, for the 29 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, and `rewa-port` writes one function or library. The plugins add a third one, `rewa-gate`, which keeps receipts for a port that other people must trust.
 - Three sub-agents, for Claude Code, Codex CLI, Cursor, Gemini CLI, OpenCode and Grok Build. `rewa-scout` records the original, `rewa-porter` writes one part, and `rewa-reviewer` checks the result.
 - For Aider, the same instructions in `AGENTS.md`. Start it with `aider --read AGENTS.md`.
 
@@ -101,7 +101,6 @@ The list of these five tools stays under 8,000 characters, about 2,000 tokens, i
 | [Grok Build Terminal UI](https://docs.grok.com/build/features/mcp-servers) | `grok-build` | User | file only |
 | [Qoder CLI](https://docs.qoder.com/cli/mcp-reference) | `qoder` | User | file only |
 | [Qoder CN CLI (Lingma)](https://docs.qoder.cn/cli/mcp-reference) | `qoder-cn` | User | file only |
-| [CodeBuddy CLI](https://codebuddy.cn/docs/cli/mcp) | `codebuddy` | User | file only |
 | [Pi](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/mcp.md) | `pi` | User | file only |
 | [Tabnine IDE plugin](https://docs.tabnine.com/main/getting-started/tabnine-agent/mcp-intro-and-setup) | `tabnine` | User | file only |
 | [Kimi Code CLI](https://kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html) | `kimi-code` | User | file only |

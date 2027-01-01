@@ -40,7 +40,7 @@ describe("rewa --help", () => {
   it("lists every command once, by task", async () => {
     const { code, out } = await rewa("--help");
     expect(code).toBe(0);
-    const at = ["Rewrite a project", "Functions and libraries", "Programs, servers and web pages", "Receipts and contracts", "Setup", "Other"].map((t) => out.indexOf(`\n${t}\n`));
+    const at = ["Rewrite a project", "Functions and libraries", "Programs, servers and web pages", "Receipts and contracts", "Setup", "Older commands", "Other"].map((t) => out.indexOf(`\n${t}\n`));
     expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
     for (const name of [...REWA_COMMANDS.map((c) => c.name), "mcp"]) expect(out.split("\n").filter((l) => l.startsWith(`  ${name} `)), name).toHaveLength(1);
   });

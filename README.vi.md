@@ -60,7 +60,7 @@ Trong Rust, `len()` đếm byte. Trong TypeScript, `length` đếm đơn vị UT
 
 ## Cài đặt
 
-Máy cần có [Node.js](https://nodejs.org/en/download) 22 trở lên và trình biên dịch hoặc môi trường chạy của cả hai ngôn ngữ. Chạy lệnh này trong thư mục dự án.
+Máy cần có [Node.js](https://nodejs.org/en/download) 22 trở lên và trình biên dịch hoặc môi trường chạy của cả hai ngôn ngữ. Linux và Windows được kiểm tra ở mọi thay đổi. macOS được kiểm tra theo lịch và chưa phải là cổng phát hành. Chạy lệnh này trong thư mục dự án. Các bản beta được đăng với nhãn `latest`, nên lệnh này luôn cài bản mới nhất.
 
 ```bash
 npx -y rewa-agents setup

@@ -3,10 +3,7 @@
   "bin": {
     "rewa": "dist/rewa-cli.js",
     "rewa-agents": "dist/rewa-cli.js",
-    "rewa-mcp": "dist/mcp/rewa-mcp.js",
-    "migration-agent": "dist/cli.js",
-    "twinport": "dist/toolkit-cli.js",
-    "twinport-mcp": "dist/mcp/main.js"
+    "rewa-mcp": "dist/mcp/rewa-mcp.js"
   },
   "bugs": {
     "url": "https://github.com/ducvuathuduc/rewa/issues"
@@ -36,6 +33,7 @@
     "dist/**",
     "!dist/**/*.test.js",
     "!dist/**/*.map",
+    "!dist/cli.js",
     "harness/**",
     "templates/**",
     "plugins/**",
@@ -45,7 +43,6 @@
     "LICENSE",
     "review/**",
     "examples/review-history.md",
-    "try.mjs",
     "skills/**",
     "agents/**",
     "examples/recovered/**",
@@ -75,7 +72,6 @@
     "CONTRIBUTING.md",
     "SECURITY.md",
     "bench/fixed-candidates/README.md",
-    "docs/legacy/migration-agent.md",
     "CODE_OF_CONDUCT.md",
     "examples/date-fns-isvalid/README.md",
     "docs/README.md",

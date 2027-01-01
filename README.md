@@ -65,7 +65,7 @@ In Rust, `len()` counts bytes. In TypeScript, `length` counts UTF-16 units. Afte
 
 ## Install
 
-You need [Node.js](https://nodejs.org/en/download) 22 or later, and the compiler or runtime of both languages. Linux and Windows are tested on every change; macOS is tested on a schedule and is not yet a release gate. Run this in your project.
+You need [Node.js](https://nodejs.org/en/download) 22 or later, and the compiler or runtime of both languages. Linux and Windows are tested on every change. macOS is tested on a schedule and is not yet a release gate. Run this in your project. Betas are published under the `latest` tag, so the command always installs the newest version.
 
 ```bash
 npx -y rewa-agents setup

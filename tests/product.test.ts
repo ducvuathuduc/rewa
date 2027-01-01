@@ -45,14 +45,9 @@ describe("package.json bin", () => {
     version: string;
   };
 
-  it("maps the CLI name to the Toolkit_CLI and keeps migration-agent (Req 18.5, 23.8)", () => {
-    expect(pkg.bin[PRODUCT.cliName]).toBe("dist/toolkit-cli.js");
+  it("installs the current commands only", () => {
     expect(pkg.name).toBe("rewa-agents");
-    expect(pkg.bin["rewa-agents"]).toBe("dist/rewa-cli.js");
-    expect(pkg.bin.rewa).toBe("dist/rewa-cli.js");
-    expect(pkg.bin["twinport-mcp"]).toBe("dist/mcp/main.js");
-    expect(pkg.bin["rewa-mcp"]).toBe("dist/mcp/rewa-mcp.js");
-    expect(pkg.bin["migration-agent"]).toBe("dist/cli.js");
+    expect(pkg.bin).toEqual({ rewa: "dist/rewa-cli.js", "rewa-agents": "dist/rewa-cli.js", "rewa-mcp": "dist/mcp/rewa-mcp.js" });
   });
 
   it("--version prints the package.json version", () => {

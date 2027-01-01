@@ -63,13 +63,11 @@ describe("npm package contents", () => {
       "docs/package-go.md",
       "dist/rewa/project.js",
       "dist/toolkit-cli/commands/project.js",
-      "dist/cli.js",
       "harness/node/runner.mjs",
       "harness/python/twinport_scan.py",
       "harness/go/go.mod",
       "harness/rust/runner.rs.tmpl",
       "dist/adapters/lang/rust.js",
-      "try.mjs",
       "skills/rewa-port/SKILL.md",
       "dist/rewa/review.js",
       "dist/rewa/sequence.js",
@@ -102,10 +100,12 @@ describe("npm package contents", () => {
     expect(files.filter(f => /\.(?:html?|log|zip|exe|pyc)$/i.test(f))).toEqual([]);
     const forbidden = /^(tests|docs|site|\.kiro|bench|src|scripts|demo|vendor|dist-scripts|node_modules)\/|^\.env|\.test\.js$|\.map$/;
     // The README links to a few top-level documents; they ship, the rest of docs/ and bench/ does not.
-    const linked = new Set([...comparison, "docs/agents.md", "docs/upgrade.md", "docs/parity-with-upstream.md", "bench/upstream-compare/README.md", "bench/upstream-compare/results.json", "docs/README.md", "docs/project.md", "docs/architecture.md", "docs/roadmap.md", "docs/benchmark-plan.md", "docs/legacy/migration-agent.md", "bench/fixed-candidates/README.md"]);
+    const linked = new Set([...comparison, "docs/agents.md", "docs/upgrade.md", "docs/parity-with-upstream.md", "bench/upstream-compare/README.md", "bench/upstream-compare/results.json", "docs/README.md", "docs/project.md", "docs/architecture.md", "docs/roadmap.md", "docs/benchmark-plan.md", "bench/fixed-candidates/README.md"]);
     for (const file of ["docs/package-go.md", "docs/usage.md", "bench/agent-ab/README.md", "bench/gate-accuracy/README.md", "bench/language-matrix/README.md", "bench/realistic-mistakes/README.md", "bench/rewritten-projects/README.md", "bench/rust-mutants/README.md"]) linked.add(file);
     expect(files.filter((f) => forbidden.test(f) && !linked.has(f))).toEqual([]);
     expect(files.filter((f) => f.startsWith("bench/paired/") || f.includes("/target/") || f.includes("/.cache/") || f.startsWith("runs/"))).toEqual([]);
+    // The older entry points stay in the repository and are not installed.
+    for (const older of ["dist/cli.js", "try.mjs", "docs/legacy/migration-agent.md"]) expect(files, older).not.toContain(older);
   });
 });
 
@@ -120,6 +120,11 @@ describe("release provenance (bug 8)", () => {
   });
 });
 describe("package budget and pins", () => {
+  it("installs the current commands only", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { bin: Record<string, string> };
+    expect(pkg.bin).toEqual({ rewa: "dist/rewa-cli.js", "rewa-agents": "dist/rewa-cli.js", "rewa-mcp": "dist/mcp/rewa-mcp.js" });
+  });
+
   it("pins every runtime dependency to an exact version", () => {
     const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { dependencies: Record<string, string> };
     expect(Object.entries(pkg.dependencies).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v))).toEqual([]);

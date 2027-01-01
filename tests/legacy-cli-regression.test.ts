@@ -72,14 +72,14 @@ describe("current build against the Legacy_CLI baseline", () => {
   });
 });
 
-// Task 20.3 (Requirement 18.5): the package.json `bin` targets, run from the
-// same sandbox layout (dist/ next to a package.json, no .env, no key).
-describe("package bin entry points", () => {
-  const pkg = JSON.parse(readFileSync(join(REPO, "package.json"), "utf-8")) as { bin: Record<string, string> };
+// The older entry points stay in the repository and are not package bins.
+// They are run from the same sandbox layout (dist/ next to a package.json, no .env, no key).
+describe("older entry points kept in the repository", () => {
+  const ENTRY: Record<string, string> = { twinport: "dist/toolkit-cli.js", "migration-agent": "dist/cli.js" };
 
   function runBin(name: string, args: string[]) {
-    const target = pkg.bin[name];
-    expect(target, `package.json bin "${name}"`).toBeTypeOf("string");
+    const target = ENTRY[name];
+    expect(target, `entry point "${name}"`).toBeTypeOf("string");
     const root = makeSandbox(src);
     try {
       const entry = join(root, ...target.split("/"));
@@ -99,7 +99,7 @@ describe("package bin entry points", () => {
   });
 
   it("migration-agent --help still exits 1, as at commit 9860492", () => {
-    expect(pkg.bin["migration-agent"]).toBe("dist/cli.js");
+    expect(ENTRY["migration-agent"]).toBe("dist/cli.js");
     const r = runBin("migration-agent", ["--help"]);
     expect(r.code, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`).toBe(1);
     expect(r.code).toBe(baseline.cases.find((c) => c.id === "help-flag")!.exitCode);

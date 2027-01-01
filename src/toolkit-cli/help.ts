@@ -146,18 +146,20 @@ export function startScreen(p: Paint = paint): string {
 /** `rewa --help`: the commands by task. A command that no group names is under Other. */
 const GROUPS: readonly [string, readonly string[]][] = [
   ["Rewrite a project", ["rewrite start", "rewrite next", "rewrite brief", "rewrite check", "rewrite status", "rewrite note", "rewrite block"]],
-  ["Functions and libraries", ["plan", "gate", "pairs", "record", "replay", "fuzz", "port", "review", "repo", "project"]],
+  ["Functions and libraries", ["plan", "gate", "pairs", "review", "project"]],
   ["Programs, servers and web pages", ["app record", "app replay", "app verify", "app drift", "http record", "http check", "http shadow", "http capture", "http import", "http verify", "web pairs", "web record", "web check", "web verify", "measure"]],
-  ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify", "coverage", "mutate", "drift", "graph build", "graph next"]],
+  ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify"]],
   ["Setup", ["setup", "doctor", "demo", "mcp", "init", "hook"]],
 ];
+/** Kept for existing scripts; a new user does not need them. */
+const OLDER: readonly string[] = ["record", "replay", "fuzz", "port", "repo", "bench", "coverage", "mutate", "drift", "graph build", "graph next", "handoff", "selftest"];
 /** Handled before the dispatch table (src/rewa-cli.ts). */
 export const MCP_ROW = { name: "mcp", summary: "serve these checks to a coding agent over MCP" };
 
 export function groupedHelp(product: Product, commands: readonly CommandSpec[], p: Paint = paint): string {
   const all = new Map([...commands, MCP_ROW].map((c) => [c.name, c.summary.split("; exit ")[0]!]));
-  const named = new Set(GROUPS.flatMap(([, names]) => names));
-  const groups = [...GROUPS, ["Other", [...all.keys()].filter((n) => !named.has(n))] as const];
+  const named = new Set([...GROUPS.flatMap(([, names]) => names), ...OLDER]);
+  const groups = [...GROUPS, ["Older commands", OLDER.filter((n) => all.has(n))] as const, ["Other", [...all.keys()].filter((n) => !named.has(n))] as const];
   const width = Math.max(...[...all.keys()].map((n) => n.length));
   return [
     `${p("bold", product.displayName)} rewrites software in another language and checks that it still works the same.`,

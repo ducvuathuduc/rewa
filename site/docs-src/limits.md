@@ -48,7 +48,8 @@ Keep the tests of the original and port them too.
 The checks run the original and the port on your computer with your rights. REWA is not a sandbox. The process can read files and use the network.
 
 - Check only code you trust, or use a virtual machine or container without secrets.
-- Nothing runs before you allow it with `--approve`. `rewa app` and `rewa web` run the commands in your own configuration file.
+- The MCP server runs nothing of your code until you start it with `--approve`. Some commands, such as `rewa check` and `rewa review`, run your code as soon as you call them. See [which commands run code](https://github.com/ducvuathuduc/rewa/blob/main/SECURITY.md).
+- `rewa app` and `rewa web` run the commands in your own configuration file.
 - Reports in `.rewa/` and `runs/` contain the inputs and answers. Do not commit them when they hold private data.
 - One run of a function has a time limit, a limit on what it prints and a memory limit. A Node original or port gets 2 GB of heap, a Go run a soft limit of 2 GiB and a PHP run 1 GB. Set `REWA_NODE_MAX_OLD_SPACE_MB` or `REWA_GO_MEMORY_LIMIT` to change it. A function that needs more fails instead of slowing the computer down.
 

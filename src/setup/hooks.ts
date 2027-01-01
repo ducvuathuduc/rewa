@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,7 @@ import { removeTemp } from "../temp.js";
 import type { CommandSpec } from "../toolkit-cli/command.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { withLocalPaths } from "./launch.js";
-import { homeOf, isTrusted } from "./trust.js";
+import { homeOf, isTrusted, projectKey } from "./trust.js";
 import type { SetupContext, Target } from "./installer.js";
 
 const CLIENTS = ["claude-code", "codex", "cursor", "gemini-cli", "kiro"] as const;
@@ -220,11 +220,14 @@ async function stdinPayload(): Promise<unknown> {
 
 /** The project root: `--project`, else an absolute `cwd` from the client payload, else the working directory. */
 function projectRoot(flag: unknown, payload: unknown, cwd: string): string {
-  if (typeof flag === "string") return realpathSync(flag);
+  if (typeof flag === "string") return projectKey(flag);
   const input = object(payload);
-  if (typeof input.cwd === "string" && isAbsolute(input.cwd) && existsSync(input.cwd)) return realpathSync(input.cwd);
-  return realpathSync(cwd);
+  if (typeof input.cwd === "string" && isAbsolute(input.cwd) && existsSync(input.cwd)) return projectKey(input.cwd);
+  return projectKey(cwd);
 }
+
+/** A manifest path that stays inside the project: relative, with no `..`, no drive letter and no backslash. */
+const insideProject = (file: string): boolean => SAFE_TOKEN.test(file) && !isAbsolute(file) && !file.includes(":") && !file.split("/").includes("..");
 
 /** The mode a `.rewa/hook.json` holds. */
 export function parseHookMode(bytes: Uint8Array): HookMode {
@@ -235,10 +238,10 @@ export function parseHookMode(bytes: Uint8Array): HookMode {
     throw new CliStop(2, HOOK_CONFIG + " is not a JSON object");
   }
   if (value.suite === "date" || value.suite === "escape") return { suite: value.suite };
-  if (typeof value.manifest === "string" && SAFE_TOKEN.test(value.manifest) && typeof value.sha256 === "string" && SHA256.test(value.sha256)) {
+  if (typeof value.manifest === "string" && insideProject(value.manifest) && typeof value.sha256 === "string" && SHA256.test(value.sha256)) {
     return { manifest: value.manifest, sha256: value.sha256 };
   }
-  throw new CliStop(2, HOOK_CONFIG + " must hold a suite, or a manifest and its sha256");
+  throw new CliStop(2, HOOK_CONFIG + " must hold a suite, or a manifest inside the project and its sha256");
 }
 
 /**
@@ -301,7 +304,7 @@ export const hookCommand: CommandSpec = {
       mode = optIn.mode;
     } else if (flags.suite === "date" || flags.suite === "escape") {
       mode = { suite: flags.suite };
-    } else if (typeof flags.manifest === "string" && typeof flags.sha256 === "string" && SHA256.test(flags.sha256) && SAFE_TOKEN.test(flags.manifest)) {
+    } else if (typeof flags.manifest === "string" && typeof flags.sha256 === "string" && SHA256.test(flags.sha256) && insideProject(flags.manifest)) {
       mode = { manifest: flags.manifest, sha256: flags.sha256 };
     } else {
       throw new CliStop(2, "pass --suite date|escape, or --manifest <file> with --sha256 <64 hex>, or --opt-in");

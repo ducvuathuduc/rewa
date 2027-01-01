@@ -142,7 +142,7 @@ function renderDocsPage(catalog: Catalog, product: Product): string {
     "",
     "## Hooks",
     "",
-    `The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project. A hook that checks a port runs only in a project that you allowed with \`${cli} setup --hooks\`.`,
+    `The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project. A hook that checks a port runs only in a project that you allowed with \`${cli} setup --hooks\`. A check builds and runs the code of that project.`,
     "",
     "| Hook | What it does |",
     "| --- | --- |",

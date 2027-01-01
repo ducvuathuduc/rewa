@@ -23,9 +23,11 @@ export function removeTemp(path: string): void {
  * `REWA_CACHE_DIR` moves the folder.
  */
 export function cacheDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
-  if (env.REWA_CACHE_DIR !== undefined && env.REWA_CACHE_DIR !== "") return env.REWA_CACHE_DIR;
-  if (platform === "win32") return join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "rewa", "cache");
-  return join(env.XDG_CACHE_HOME ?? join(home, ".cache"), "rewa");
+  // A variable that is set to nothing counts as unset, as the XDG specification says; otherwise the cache lands in a folder named `rewa` of whatever directory REWA runs in.
+  const set = (value: string | undefined): value is string => value !== undefined && value.trim() !== "";
+  if (set(env.REWA_CACHE_DIR)) return env.REWA_CACHE_DIR;
+  if (platform === "win32") return join(set(env.LOCALAPPDATA) ? env.LOCALAPPDATA : join(home, "AppData", "Local"), "rewa", "cache");
+  return join(set(env.XDG_CACHE_HOME) ? env.XDG_CACHE_HOME : join(home, ".cache"), "rewa");
 }
 
 /** The folder `name` under the cache folder, created with access for the user only. */

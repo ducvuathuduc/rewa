@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { snapshot } from "../port-project/analyze.js";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { paint } from "../ui.js";
 import type { CommandContext, CommandSpec } from "../toolkit-cli/command.js";
@@ -12,13 +12,16 @@ import { changesOf, type GoProject, targetsFor } from "./files.js";
 import { setup, type SetupContext } from "./installer.js";
 import { installCommand, onPath, withLocalPaths } from "./launch.js";
 import { HOOK_CONFIG, hookTargets, packageSpec, parseHookMode, projectManifest, supportsHooks, type HookMode } from "./hooks.js";
-import { homeOf, trustProject, untrustProject } from "./trust.js";
+import { homeOf, projectKey, trustProject, untrustProject } from "./trust.js";
 import { chooseAgents, firstTask, terminalPrompt, type SetupPrompt } from "./guided.js";
 import { DOCTOR_MISSING, DOCTOR_TASKS, doctorReport, doctorText, type DoctorTask } from "./doctor.js";
 
 function context(ctx: CommandContext): SetupContext {
   return { home: homeOf(ctx.env), env: ctx.env, cwd: ctx.cwd, platform: process.platform };
 }
+
+/** `.rewa/hook.json`, written the same way on every system. */
+const hookName = HOOK_CONFIG.split(sep).join("/");
 
 async function guidedSetup(ctx: CommandContext): Promise<number> {
   const prompt = (ctx.services.setupPrompt as SetupPrompt | undefined) ?? terminalPrompt();
@@ -137,6 +140,22 @@ export const setupCommand: CommandSpec = {
         throw new CliStop(2, "Choose --hook-suite date or escape, or --hook-manifest <file> with --hook-sha256 <digest>.", true);
       }
     }
+    if (adopt && hookMode && "manifest" in hookMode && !dryRun) {
+      ctx.io.err(`The ${hookName} of this project asks REWA to check it with its manifest ${hookMode.manifest} (sha256 ${hookMode.sha256}). Such a check builds and runs the code of this project on your computer.\n`);
+      const prompt = (ctx.services.setupPrompt as SetupPrompt | undefined) ?? terminalPrompt();
+      if (!prompt) {
+        throw new CliStop(2, "This is not a terminal, so REWA cannot ask. Run the command in a terminal to answer, or pass --hook-manifest <file> --hook-sha256 <digest> to allow it without a question.", true);
+      }
+      try {
+        const answer = await prompt.question("Allow it? [y/N] ");
+        if (!answer || !/^(y|yes)$/i.test(answer.trim())) {
+          ctx.io.out("Setup cancelled. Nothing was changed.\n");
+          return 0;
+        }
+      } finally {
+        prompt.close();
+      }
+    }
     const targets = supported.flatMap(agent => targetsFor(agent, setupCtx));
     if (hookMode && supportsHooks(id)) {
       const hooks = hookTargets(setupCtx, id, hookMode).map(target => ({ ...target, projectRoot: setupCtx.cwd }));
@@ -147,10 +166,14 @@ export const setupCommand: CommandSpec = {
     for (const agent of candidates.filter(agent => agent.available === false)) ctx.io.out("  " + agent.id + " unavailable\n");
     if (!result.lines.length && uninstall) ctx.io.out("No managed entries to remove.\n");
     if (hookMode && !dryRun && !uninstall && !result.failed) {
-      trustProject(setupCtx.home, realpathSync(setupCtx.cwd), readFileSync(join(setupCtx.cwd, HOOK_CONFIG)));
+      trustProject(setupCtx.home, projectKey(setupCtx.cwd), readFileSync(join(setupCtx.cwd, HOOK_CONFIG)));
       ctx.io.out("The hooks may run REWA in this project.\n");
+      if (adopt) {
+        const runs = "suite" in hookMode ? `suite ${hookMode.suite}. A check builds and runs the Go code in port/ of this project.` : `manifest ${hookMode.manifest} (sha256 ${hookMode.sha256}). A check builds and runs the code of this project.`;
+        ctx.io.out(`Allowed ${hookName} of this project as it is: ${runs}\n`);
+      }
     } else if (uninstall) {
-      untrustProject(setupCtx.home, realpathSync(setupCtx.cwd));
+      untrustProject(setupCtx.home, projectKey(setupCtx.cwd));
     } else if (ownMode && result.lines.some(line => line.startsWith("!") && line.includes(hookFile))) {
       ctx.io.out("REWA did not write .rewa/hook.json and left it as it is. To allow it as it is, run `rewa setup --hooks` without a mode.\n");
     }

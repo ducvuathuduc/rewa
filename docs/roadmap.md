@@ -16,7 +16,6 @@ These are about the code, the package and the checks around them. Several are de
 
 | Item | Problem it solves | Done when |
 | --- | --- | --- |
-| One product in the npm package | The package still installs the older `migration-agent`, `twinport` and `twinport-mcp` commands and the research trees | The package installs one set of commands, and an older name no longer starts a different tool |
 | Layers that hold | Product modules import the command layer, and shared helpers sit in a command folder | `src/rewrite`, `src/adapters` and `src/mcp` import no command presentation code, and the shared helpers live in `src/core` |
 | Tests that are typechecked and linted | Tests are transpiled without type checking, and no linter runs | A typecheck of `tests/` and a linter run in CI on every pull request |
 | The site check in CI | `npm run site-check` fails on `main`, and CI does not run it | The check passes on `main` and runs in CI |

@@ -403,16 +403,23 @@ function toolEnvironment(dir: string): NodeJS.ProcessEnv {
 export function chooseLinkingToolchain(): void {
   if (process.env.RUSTUP_TOOLCHAIN !== undefined) return;
   const dir = mkdtempSync(join(tmpdir(), "rewa-rust-probe-"));
+  let missing = false;
   try {
     const exe = join(dir, process.platform === "win32" ? "probe.exe" : "probe");
     writeFileSync(join(dir, "probe.rs"), "fn main() {}\n");
     const probe = spawnSync("rustc", ["--edition=2021", "probe.rs", "-o", exe], { cwd: dir, env: toolEnvironment(dir), encoding: "utf8", timeout: 60000, windowsHide: true });
+    missing = (probe.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
     if (probe.status === 0 && existsSync(exe)) return;
   } finally {
     removeTemp(dir);
   }
+  // No compiler is not a linker problem, so the answer names the right thing.
+  if (missing) throw new CargoError("toolchain-unavailable", "rustc is not available on PATH.");
   const other = linkingToolchain(process.env);
-  if (other === undefined) throw new CargoError("toolchain-unavailable", "rustc cannot link a program here; install the MSVC C++ build tools or a GNU toolchain.");
+  const advice = process.platform === "win32" ? "install the MSVC C++ build tools or a GNU toolchain."
+    : process.platform === "darwin" ? "install the Xcode command line tools."
+      : "install the linker of your distribution, such as build-essential.";
+  if (other === undefined) throw new CargoError("toolchain-unavailable", "rustc cannot link a program here; " + advice);
   process.env.RUSTUP_TOOLCHAIN = other;
 }
 

@@ -21,9 +21,13 @@ REWA compares two programs by running them. It is not a sandbox.
 | Command | Runs code of your project | What allows it |
 | --- | --- | --- |
 | `rewa gate`, `rewa plan`, `rewa rewrite` | yes | `--approve` |
+| `rewa record`, `rewa replay`, `rewa fuzz`, `rewa port` (older commands) | yes | `--approve` |
 | `rewa app`, `rewa http`, `rewa web`, `rewa measure` | the commands named in your configuration file | the file itself; read it before you use it |
 | `rewa check`, `rewa verify`, `rewa project`, `rewa review` | yes | nothing; they run as soon as you call them |
-| `rewa doctor`, `rewa pairs` | no | |
+| `rewa hook` | yes | nothing; it runs when a hook of your coding agent calls it |
+| `rewa mutate`, `rewa drift`, `rewa guard accept`, `rewa upgrade` (older commands) | yes | nothing; they run as soon as you call them |
+| `rewa demo`, `rewa selftest`, `rewa bench` | only the examples bundled with REWA | |
+| `rewa doctor`, `rewa pairs`, `rewa graph`, `rewa coverage`, `rewa handoff`, `rewa setup` | no | |
 
 - The MCP server runs no code unless you start it with `--approve`. An agent cannot give this approval itself. `rewa setup` may ask whether REWA may check a Go version of the TypeScript package you are in. If you say yes, it records that folder and the digest of its files, and the MCP `gate` tool runs that package while its files stay the same.
 - REWA has no account and sends nothing about you or your code to anybody.

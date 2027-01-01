@@ -244,6 +244,9 @@ describe("Python toolchain entry", () => {
 
   it("picks REWA_PYTHON, then TWINPORT_PYTHON, else the platform default", () => {
     expect(pythonCommand({ REWA_PYTHON: " C:\\Py\\python.exe " }, "win32")).toBe("C:\\Py\\python.exe");
+    expect(pythonCommand({ REWA_PYTHON: "py3" , TWINPORT_PYTHON: "py" }, "win32")).toBe("py3");
+    expect(pythonCommand({ REWA_PYTHON: "", TWINPORT_PYTHON: "py" }, "win32")).toBe("py");
+    expect(pythonCommand({ REWA_PYTHON: "  ", TWINPORT_PYTHON: "py" }, "win32")).toBe("py");
     expect(pythonCommand({}, "win32")).toBe("python");
     expect(pythonCommand({}, "linux")).toBe("python3");
   });

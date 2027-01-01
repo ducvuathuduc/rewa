@@ -1,9 +1,10 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, test, vi } from "vitest";
-import { HOOK_MARKER, checkHook, hookArgv, hookOutput, hookTargets, packageSpec, stopAlreadyActive } from "../../src/setup/hooks.js";
+import { HOOK_MARKER, checkHook, hookArgv, hookOutput, hookTargets, packageSpec, parseHookMode, stopAlreadyActive } from "../../src/setup/hooks.js";
+import { projectKey } from "../../src/setup/trust.js";
 import { removeTemp } from "../../src/temp.js";
 
 const cli = resolve("dist/rewa-cli.js");
@@ -113,13 +114,23 @@ test("the plugin Stop hook runs only in a project that the user allowed on this 
   const allowed = spawnSync(process.execPath, [cli, "setup", "--agent", "codex", "--hooks"], { cwd: project, env, encoding: "utf8", timeout: 60000 });
   expect(allowed.status, allowed.stdout + allowed.stderr).toBe(0);
   expect(allowed.stdout).toContain("The hooks may run REWA in this project.");
+  expect(allowed.stdout).toContain("Allowed .rewa/hook.json of this project as it is: suite escape.");
   expect(readFileSync(file, "utf8")).toBe(JSON.stringify({ schema: "rewa.hook/1", suite: "escape" }));
-  const trust = JSON.parse(readFileSync(join(home, ".rewa", "trusted-hooks.json"), "utf8"));
+  const trustFile = join(home, ".rewa", "trusted-hooks.json");
+  const trust = JSON.parse(readFileSync(trustFile, "utf8"));
   expect(trust.schema).toBe("rewa.trusted-hooks/1");
-  expect(Object.keys(trust.projects)).toEqual([realpathSync(project)]);
-  expect(trust.projects[realpathSync(project)]).toMatch(/^[0-9a-f]{64}$/);
+  expect(Object.keys(trust.projects)).toEqual([projectKey(project)]);
+  expect(trust.projects[projectKey(project)]).toMatch(/^[0-9a-f]{64}$/);
   const checked = stop();
   expect(JSON.parse(checked.stdout)).toEqual({ decision: "block", reason: expect.stringContaining("port/") });
+
+  // A record whose folder is spelled with other letters is the same project on Windows.
+  if (process.platform === "win32") {
+    const spelled = Object.fromEntries(Object.entries(trust.projects).map(([p, d]) => [p.toUpperCase(), d]));
+    writeFileSync(trustFile, JSON.stringify({ ...trust, projects: spelled }));
+    expect(JSON.parse(stop().stdout)).toEqual({ decision: "block", reason: expect.stringContaining("port/") });
+    writeFileSync(trustFile, JSON.stringify(trust));
+  }
 
   // A file that changed after the allowance is not the file that was allowed.
   writeFileSync(file, JSON.stringify({ schema: "rewa.hook/1", suite: "date" }));
@@ -161,7 +172,7 @@ test("setup merges into an existing hooks array, keeps the user's handler and un
   expect(config.hooks.Stop[0].hooks[0].command).toContain(HOOK_MARKER);
   expect(JSON.parse(readFileSync(join(cwd, ".rewa", "hook.json"), "utf8"))).toEqual({ schema: "rewa.hook/1", suite: "escape" });
   const trustFile = join(home, ".rewa", "trusted-hooks.json");
-  expect(JSON.parse(readFileSync(trustFile, "utf8")).projects).toEqual({ [realpathSync(cwd)]: expect.stringMatching(/^[0-9a-f]{64}$/) });
+  expect(JSON.parse(readFileSync(trustFile, "utf8")).projects).toEqual({ [projectKey(cwd)]: expect.stringMatching(/^[0-9a-f]{64}$/) });
   expect(invoke(install, 0)).toContain("unchanged " + file);
   invoke(["setup", "--uninstall"], 0);
   expect(readFileSync(file, "utf8")).toBe(existing);
@@ -191,9 +202,18 @@ test("setup --hook-manifest pins the owner manifest and digest in the hook comma
   );
   expect(run(["--hooks", "--hook-manifest", "../outside.json", "--hook-sha256", digest]).status).toBe(2);
   expect(run(["--hooks", "--hook-manifest", "rewa/project.json", "--hook-sha256", "xyz"]).status).toBe(2);
-  // With the hook file in place, `--hooks` alone allows it as it is.
-  expect(run(["--hooks"]).status).toBe(0);
-  expect(JSON.parse(readFileSync(join(cwd, ".rewa", "hook.json"), "utf8"))).toEqual({ schema: "rewa.hook/1", manifest: "rewa/project.json", sha256: digest });
+  // With the hook file in place, `--hooks` alone would allow it as it is. A manifest runs the code of the project, so setup asks first, and here it has no terminal to ask in.
+  const alone = run(["--hooks"]);
+  expect(alone.status).toBe(2);
+  expect(alone.stdout + alone.stderr).toContain("--hook-manifest <file> --hook-sha256 <digest>");
+  // The refused run changed nothing: the record still holds the one allowance of the explicit run.
+  const record = JSON.parse(readFileSync(join(home, ".rewa", "trusted-hooks.json"), "utf8"));
+  expect(Object.keys(record.projects)).toEqual([projectKey(cwd)]);
+  // A manifest outside of the project is never taken from the file.
+  writeFileSync(join(cwd, ".rewa", "hook.json"), JSON.stringify({ schema: "rewa.hook/1", manifest: "../outside.json", sha256: digest }));
+  const outside = run(["--hooks"]);
+  expect(outside.status).toBe(2);
+  expect(outside.stdout + outside.stderr).toContain("a manifest inside the project");
 }, 60000);
 
 test("generated project hook files hold no absolute path, machine path or Node path", () => {
@@ -215,6 +235,11 @@ test("generated project hook files hold no absolute path, machine path or Node p
     }
   }
   expect(hookArgv("codex", "stop", { suite: "date" }).slice(0, 3)).toEqual(["npx", "-y", packageSpec()]);
+  const mode = (manifest: string) => parseHookMode(Buffer.from(JSON.stringify({ schema: "rewa.hook/1", manifest, sha256: "d".repeat(64) })));
+  expect(mode("rewa/project.json")).toEqual({ manifest: "rewa/project.json", sha256: "d".repeat(64) });
+  for (const outside of ["../outside.json", "rewa/../../x.json", "/etc/passwd", "C:/Windows/win.ini", "C:win.ini"]) {
+    expect(() => mode(outside), outside).toThrow();
+  }
   expect(() => hookArgv("codex", "stop", { manifest: "a b.json", sha256: "c".repeat(64) })).toThrow("unsafe");
   expect(JSON.parse(hookOutput("claude-code", "stop", "repair"))).toEqual({ decision: "block", reason: "repair" });
   expect(JSON.parse(hookOutput("codex", "stop", "repair"))).toEqual({ decision: "block", reason: "repair" });

@@ -117,7 +117,7 @@ function pythonIn(dir: string, platform: NodeJS.Platform): string | undefined {
  * the active one, else `python` on Windows and `python3` elsewhere.
  */
 export function pythonCommand(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, root: string = process.cwd()): string {
-  const configured = (env.REWA_PYTHON ?? env.TWINPORT_PYTHON ?? "").trim();
+  const configured = (env.REWA_PYTHON ?? "").trim() || (env.TWINPORT_PYTHON ?? "").trim();
   if (configured !== "") return configured;
   const environments = [...projectFolders(root).flatMap((dir) => ENVIRONMENTS.map((name) => join(dir, name))), ...(env.VIRTUAL_ENV ? [env.VIRTUAL_ENV] : [])];
   for (const dir of environments) {

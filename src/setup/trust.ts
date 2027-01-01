@@ -7,7 +7,7 @@
 // plugin Stop hook runs a check only when the record matches the file it
 // finds, so a repository that ships a hook file cannot start one by itself.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -52,20 +52,46 @@ function save(home: string, trust: Trust): void {
   writeFileSync(file, JSON.stringify(trust, null, 2) + "\n");
 }
 
+/**
+ * The real path of a project in the spelling of the disk. A shell and a file
+ * manager name one folder with different letters on Windows and on a default
+ * Mac disk, and the record must hold one name for both.
+ */
+export function projectKey(project: string): string {
+  try {
+    return realpathSync.native(project);
+  } catch {
+    return realpathSync(project);
+  }
+}
+
+/** The key under which the project is stored; on Windows a record written with another spelling is the same project. */
+function keyOf(projects: Record<string, string>, key: string): string | undefined {
+  if (key in projects) return key;
+  if (process.platform !== "win32") return undefined;
+  const folded = key.toLowerCase();
+  return Object.keys(projects).find((stored) => stored.toLowerCase() === folded);
+}
+
 export function trustProject(home: string, project: string, hookJson: Uint8Array): void {
   const trust = readTrust(home);
+  const old = keyOf(trust.projects, project);
+  if (old !== undefined && old !== project) delete trust.projects[old];
   trust.projects[project] = digest(hookJson);
   save(home, trust);
 }
 
 export function untrustProject(home: string, project: string): void {
   const trust = readTrust(home);
-  if (!(project in trust.projects)) return;
-  delete trust.projects[project];
+  const old = keyOf(trust.projects, project);
+  if (old === undefined) return;
+  delete trust.projects[old];
   save(home, trust);
 }
 
 /** True when the user allowed this project's hooks and the file is the one that was allowed. */
 export function isTrusted(home: string, project: string, hookJson: Uint8Array): boolean {
-  return readTrust(home).projects[project] === digest(hookJson);
+  const projects = readTrust(home).projects;
+  const key = keyOf(projects, project);
+  return key !== undefined && projects[key] === digest(hookJson);
 }

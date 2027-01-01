@@ -145,21 +145,26 @@ describe("Cursor_Plugin catalog matches the Claude_Code_Plugin (Req 16.4, 16.5)"
   });
 });
 
-describe("Archived manual Cursor configuration snippets (Req 16.2, 16.5)", () => {
-  // The archived page documents the deprecated `twinport-mcp` alias, which the
-  // package no longer ships; the plugin itself launches `npx rewa-agents mcp`.
-  it("every mcpServers snippet parses as JSON and starts the deprecated twinport-mcp alias as stdio", () => {
+describe("Manual Cursor configuration snippets (Req 16.2, 16.5)", () => {
+  // The page shows the entry as a person writes it by hand; the plugin pins the
+  // version and launches the same server. No snippet names a command that the
+  // package no longer ships.
+  it("every mcpServers snippet parses as JSON and starts rewa-agents with npx as stdio", () => {
     const md = readFileSync(INSTALL_PAGE, "utf8");
     const snippets = jsonSnippets(md);
     const bins = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { bin: Record<string, string> }).bin;
+    expect(bins["rewa-agents"]).toBeTypeOf("string");
     expect(bins["twinport-mcp"]).toBeUndefined();
-    expect(bins["rewa-mcp"]).toBeTypeOf("string");
     for (const s of snippets) {
       let parsed: unknown;
       expect(() => (parsed = JSON.parse(s)), `snippet parses:\n${s}`).not.toThrow();
-      const entries = Object.values(mcpServers(parsed)).filter((e) => e.command === "twinport-mcp");
-      expect(entries.length, "snippet has a twinport-mcp entry").toBeGreaterThan(0);
-      for (const e of entries) expect(isStdio(e)).toBe(true);
+      const entries = Object.values(mcpServers(parsed));
+      expect(entries.length, "snippet has an entry").toBeGreaterThan(0);
+      for (const e of entries) {
+        expect(e.command).toBe("npx");
+        expect(e.args).toEqual(["-y", "rewa-agents", "mcp"]);
+        expect(isStdio(e)).toBe(true);
+      }
     }
     expect(md).toContain(".cursor/mcp.json");
     expect(md).toContain("~/.cursor/mcp.json");

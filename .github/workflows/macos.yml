@@ -54,6 +54,8 @@ jobs:
       - uses: ./.github/actions/prepare
       - name: Check catalog, claims, README, benchmark leaks and repo hygiene
         run: npm run catalog-check && npm run claim-check && npm run readme-check && npm run bench-leak-check && npm run hygiene-check
+      - name: Check secrets and evidence
+        run: npm run secret-scan && npm run evidence-check
       - name: Check all three escape targets
         run: npm run benchmark
       - name: Replay frozen Rust submissions

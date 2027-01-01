@@ -59,7 +59,7 @@ describe("workflows", () => {
   it("ci runs the repo checks on two systems and requires the toolchains in the test step", () => {
     const { test: tests, package: job } = load("ci.yml").jobs;
     for (const j of [tests, job]) expect(j.strategy?.matrix?.os).toEqual(["ubuntu-latest", "windows-latest"]);
-    for (const check of ["catalog-check", "claim-check", "readme-check", "bench-leak-check", "hygiene-check"]) {
+    for (const check of ["catalog-check", "claim-check", "readme-check", "bench-leak-check", "hygiene-check", "secret-scan", "evidence-check"]) {
       expect(runs(job), check).toContain(`npm run ${check}`);
     }
     const test = tests.steps.find((s) => s.run?.startsWith("npm test"));

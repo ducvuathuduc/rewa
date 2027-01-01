@@ -83,6 +83,26 @@ describe("progress on a terminal", () => {
     p.end();
   });
 
+  it("stands still with motion reduced and REWA_REDUCED_MOTION, and writes no colour with color never", () => {
+    for (const [env, settings] of [[{ ...LIVE, REWA_REDUCED_MOTION: "1" }, undefined], [LIVE, { motion: "reduced" as const }]] as const) {
+      const f = new FakeTerminal(100, 12);
+      const p = liveProgress(f.output, env, settings);
+      p.step("Building the port");
+      const writes = f.writes.length;
+      vi.advanceTimersByTime(10_000);
+      expect(f.writes.length).toBe(writes);
+      expect(f.text()).toEqual(["· Building the port"]);
+      p.end();
+    }
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, LIVE, { color: "never" });
+    p.step("Building the port");
+    vi.advanceTimersByTime(800);
+    expect(f.text()).toEqual([expect.stringMatching(/^. Building the port$/)]);
+    expect(f.writes.join("")).not.toMatch(/\u001b\[[\d;]*m/);
+    p.end();
+  });
+
   it("survives a new size, down to 20 columns", () => {
     const f = new FakeTerminal(100, 12);
     f.output.write("before\r\n");

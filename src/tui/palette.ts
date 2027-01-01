@@ -2,6 +2,9 @@
 // gradient runs from pink through purple to the quiet grey of the strokes, as
 // on the website. Only terminals with 256 colours or all colours get a colour
 // of their own; the others keep the named styles of ../ui.ts.
+//
+// Two palettes: `dark` for a dark background, `light` with deeper tones that
+// keep their contrast on a white one. The names stay the same.
 
 import type { Depth } from "../ui.js";
 
@@ -18,6 +21,33 @@ export const GREY: Colour = [0x7b, 0x77, 0x90];
 export const WHITE: Colour = [0xff, 0xff, 0xff];
 /** The shadow under a pixel of the logo. */
 export const DEEP: Colour = [0x6d, 0x4c, 0xd6];
+
+export interface Palette {
+  pink: Colour;
+  purple: Colour;
+  brand: Colour;
+  accent: Colour;
+  grey: Colour;
+  white: Colour;
+  deep: Colour;
+}
+
+export type PaletteTheme = "dark" | "light";
+
+export const DARK_PALETTE: Palette = { pink: PINK, purple: PURPLE, brand: BRAND, accent: ACCENT, grey: GREY, white: WHITE, deep: DEEP };
+
+/** Deeper tones for a light background; the same roles as DARK_PALETTE. */
+export const LIGHT_PALETTE: Palette = {
+  pink: [0xc4, 0x24, 0x8f],
+  purple: [0x5b, 0x3f, 0xc4],
+  brand: [0x5b, 0x3f, 0xc4],
+  accent: [0xa8, 0x2b, 0x86],
+  grey: [0x60, 0x5c, 0x76],
+  white: [0x1a, 0x16, 0x2e],
+  deep: [0x3d, 0x27, 0x8f],
+};
+
+export const paletteOf = (theme: PaletteTheme): Palette => (theme === "light" ? LIGHT_PALETTE : DARK_PALETTE);
 
 export const mix = (a: Colour, b: Colour, share: number): Colour => {
   const s = Math.min(1, Math.max(0, share));

@@ -1,13 +1,14 @@
 // The home screen as lines: the picture, this folder, the input line, a list
 // and the keys. All of it follows from the state and the size of the terminal.
 
+import { SETTING_KEYS, THEMES, type LoadedSettings, shownValue } from "../settings.js";
 import { type Style, paint } from "../ui.js";
 import type { Facts, HomeCommand } from "./commands.js";
 import { type Field, shownPart } from "./field.js";
 import type { Frame } from "./frame.js";
 import { LOGO, type LogoSize, logo } from "./logo.js";
 import { OWN } from "./offer.js";
-import { type Row, beside, box, list } from "./parts.js";
+import { type Row, beside, box, list, table } from "./parts.js";
 import { type Terminal, hasBlocks } from "./terminal.js";
 import { clip, clipStart, fit, widthOf, wrap } from "./text.js";
 
@@ -38,12 +39,14 @@ export interface HomeState {
   note?: { style: Style; text: string };
   /** How far the light over the logo has come, from 0 to 1. */
   light?: number;
+  /** The key line below the input; false hides it. Default: true. */
+  footer?: boolean;
 }
 
 /** Lines longer than this are hard to read, however wide the terminal is. */
 const WIDEST = 100;
 /** Most rows of the list: first every command, later not so many that they push the output of a command away. */
-const LIST_FIRST = 15;
+const LIST_FIRST = 18;
 const LIST_LATER = 6;
 /** Fewer rows are no list. */
 const LIST_LEAST = 3;
@@ -208,7 +211,8 @@ export function homeFrame(s: HomeState, t: Terminal): Frame {
   const rows = s.rows.length === 0 && s.empty !== undefined ? [`  ${quiet(t, clip(s.empty, room - 2, t.signs.more))}`]
     : list(t, s.rows, { ...(s.chosen === undefined ? {} : { chosen: s.chosen }), height: plan.list, width: room, names });
   const below = Array.from({ length: plan.list + (plan.gap ? 1 : 0) }, (_, i) => rows[i] ?? "");
-  const keys = hasKeys(t) ? [keyLine(s, t, plan, room - pad.length)] : [];
+  // A note is a message, not a footer: it shows also when the footer is off.
+  const keys = hasKeys(t) && (s.footer !== false || s.note !== undefined) ? [keyLine(s, t, plan, room - pad.length)] : [];
   const row = top.length + (plan.framed ? 1 : 0);
   return {
     lines: [...top, ...placed([...input, ...[...below, ...keys].map((l) => (l === "" ? l : pad + l))], plan)],
@@ -245,6 +249,13 @@ export function helpLines(commands: readonly HomeCommand[], t: Terminal): string
       ["Ctrl+D", "leave"],
     ], width, t),
     "",
+    title("More"),
+    ...explained([
+      ["/help <name>", "the flags of one command, as in /help gate"],
+      ["/help config", "the settings and the environment variables that change behaviour"],
+      ["rewa <command>", "everything else is a rewa command; rewa --help lists them all"],
+    ], width, t),
+    "",
     title("Examples"),
     ...explained([
       ["rewrite this in Rust", "plain words work too"],
@@ -252,4 +263,97 @@ export function helpLines(commands: readonly HomeCommand[], t: Terminal): string
       ["/gate --help", "everything a command can do"],
     ], width, t),
   ];
+}
+
+/** What `/config` leaves on the screen: every key with its value, source and default. */
+export function configLines(loaded: LoadedSettings, t: Terminal): string[] {
+  const width = Math.min(t.columns - 1, WIDEST);
+  const title = (text: string): string => paint("bold", paint("brand", text, t.depth), t.depth);
+  const rows = SETTING_KEYS.map((key) => {
+    const e = loaded.entries[key];
+    return [key, shownValue(e.value), e.source, shownValue(e.default)];
+  });
+  const body = table([["key", "value", "source", "default"], ...rows], width, t.signs.more).map((l, i) => (i === 0 ? paint("dim", l, t.depth) : l));
+  const out = [title("Settings"), ...body];
+  if (loaded.problems.length > 0) {
+    out.push("", title("Problems"));
+    for (const p of loaded.problems) out.push(...wrap(`${p.file}: ${p.reason}`, width).map((l) => paint("warn", l, t.depth)));
+  }
+  out.push("", paint("dim", clip("Change one: /config set <key> <value>   /help config", width, t.signs.more), t.depth));
+  return out;
+}
+
+/** What `/help config` leaves on the screen: the settings and the environment variables that change behaviour. */
+export function configHelpLines(t: Terminal): string[] {
+  const width = Math.min(t.columns - 1, WIDEST);
+  const title = (text: string): string => paint("bold", paint("brand", text, t.depth), t.depth);
+  const para = (text: string): string[] => wrap(text, width).map((l) => paint("dim", l, t.depth));
+  return [
+    title("/config"),
+    ...para("Settings for REWA live in three files. The nearest one wins:"),
+    ...para("~/.rewa/settings.json, .rewa/settings.json, .rewa/settings.local.json"),
+    "",
+    ...explained([
+      ["/config", "list the settings in force"],
+      ["/config set", "change one: /config set <key> <value> [--scope user|project|local]"],
+      ["/config unset", "remove one: /config unset <key> [--scope user|project|local]"],
+    ], width, t),
+    "",
+    title("Keys"),
+    ...explained([
+      ["theme", "auto, dark, light, ansi or plain"],
+      ["color", "auto, always or never"],
+      ["motion", "auto or reduced"],
+      ["ascii", "true or false: plain signs"],
+      ["footer", "true or false: the key line below the input"],
+      ["editor", "the command Ctrl+G runs; default $VISUAL, then $EDITOR"],
+    ], width, t),
+    "",
+    title("Environment"),
+    ...explained([
+      ["NO_COLOR=1", "no colour"],
+      ["FORCE_COLOR=1|2|3", "colour in a pipe: 16, 256 or all colours"],
+      ["TERM=dumb", "plain text, no screen"],
+      ["CI=true", "plain text, no screen"],
+      ["REWA_NO_ANIMATION=1", "no movement"],
+      ["REWA_REDUCED_MOTION=1", "no movement"],
+      ["VISUAL, EDITOR", "the default editor for Ctrl+G"],
+      ["COLUMNS, LINES", "the size when the terminal does not say"],
+    ], width, t),
+  ];
+}
+
+/** What `/theme` with no name leaves on the screen: every theme, the current one marked. */
+export function themeLines(current: string, t: Terminal): string[] {
+  const width = Math.min(t.columns - 1, WIDEST);
+  const title = paint("bold", paint("brand", `Themes (current: ${current})`, t.depth), t.depth);
+  const help: Readonly<Record<string, string>> = {
+    auto: "follow the terminal",
+    dark: "colours for a dark background",
+    light: "colours for a light background",
+    ansi: "named colours only",
+    plain: "no colour",
+  };
+  return [
+    title,
+    ...explained(THEMES.map((name) => [`${name === current ? "*" : " "} ${name}`, help[name]!] as const), width, t),
+    "",
+    paint("dim", clip("Use /theme <name> to change it in this project.", width, t.signs.more), t.depth),
+  ];
+}
+
+/** What `/version` leaves on the screen. */
+export function versionLines(version: string, t: Terminal): string[] {
+  const width = Math.min(t.columns - 1, WIDEST);
+  return [
+    clip(`${paint("bold", paint("brand", "REWA", t.depth), t.depth)} ${version}`, width, t.signs.more),
+    paint("dim", clip("Update: npm install -g rewa-agents@latest", width, t.signs.more), t.depth),
+  ];
+}
+
+/** One or more lines of a message for the home screen, in the style and inside the width. */
+export function messageLines(text: string, style: Style, t: Terminal): string[] {
+  const width = Math.min(t.columns - 1, WIDEST);
+  if (widthOf(text) <= width) return [paint(style, text, t.depth)];
+  return wrap(text, width).map((l) => paint(style, clip(l, width, t.signs.more), t.depth));
 }

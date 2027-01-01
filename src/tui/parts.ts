@@ -2,19 +2,19 @@
 // them writes anywhere, so other code can put them where it wants.
 
 import { type Depth, type Style, paint } from "../ui.js";
-import { ACCENT, BRAND, type Colour, GREY, WHITE, colourCode, mix } from "./palette.js";
+import { type Colour, type Palette, colourCode, mix } from "./palette.js";
 import type { Terminal } from "./terminal.js";
 import { clip, fit, signs, widthOf } from "./text.js";
 
 /** What a part needs to know of a terminal. */
-export type Look = Pick<Terminal, "depth" | "signs">;
+export type Look = Pick<Terminal, "depth" | "signs" | "palette">;
 
 /** The fixed colour of a style, for the ones that can carry a moving beam. */
-const fixed = (style: Style | undefined): Colour | undefined =>
-  style === undefined || style === "frame" ? GREY : style === "brand" ? BRAND : style === "accent" ? ACCENT : undefined;
+const fixed = (style: Style | undefined, p: Palette): Colour | undefined =>
+  style === undefined || style === "frame" ? p.grey : style === "brand" ? p.brand : style === "accent" ? p.accent : undefined;
 
 /** `text` along a line, with a soft beam of light at `light` (0 to 1) across `width` columns. */
-function beamed(text: string, start: number, width: number, light: number, depth: Depth, base: Colour): string {
+function beamed(text: string, start: number, width: number, light: number, depth: Depth, base: Colour, white: Colour): string {
   const reach = Math.max(5, Math.min(12, width * 0.12));
   const middle = light * width;
   let out = "";
@@ -22,7 +22,7 @@ function beamed(text: string, start: number, width: number, light: number, depth
   let at = start;
   for (const sign of signs(text)) {
     const k = Math.max(0, 1 - Math.abs(at + 0.5 - middle) / reach) ** 2;
-    const next = colourCode(mix(base, WHITE, k * 0.9), depth);
+    const next = colourCode(mix(base, white, k * 0.9), depth);
     if (next !== last) out += `\u001b[${next}m`;
     last = next;
     out += sign;
@@ -42,8 +42,8 @@ export function box(t: Look, lines: readonly string[], width: number, o: { title
   const left = title === "" ? "" : `${edge(across)} ${title} `;
   const right = note === "" ? "" : ` ${note} ${edge(across)}`;
   const fill = across.repeat(width - 2 - widthOf(left) - widthOf(right));
-  const base = fixed(o.style);
-  const beam = o.light !== undefined && t.depth >= 8 && base !== undefined ? beamed(fill, 1 + widthOf(left), width, o.light, t.depth, base) : edge(fill);
+  const base = fixed(o.style, t.palette);
+  const beam = o.light !== undefined && t.depth >= 8 && base !== undefined ? beamed(fill, 1 + widthOf(left), width, o.light, t.depth, base, t.palette.white) : edge(fill);
   const top = edge(corners[0]) + left + beam + right + edge(corners[1]);
   return [top, ...lines.map((l) => `${edge(down)} ${fit(l, inner, more)} ${edge(down)}`), edge(corners[2] + across.repeat(width - 2) + corners[3])];
 }
@@ -64,14 +64,14 @@ export function table(rows: readonly (readonly string[])[], width: number, more?
 }
 
 /** The filled part of a bar, coloured from pink to purple by its place, so a growing bar keeps the colours of the cells it has. */
-function filledBar(filled: string, width: number, depth: Depth): string {
+function filledBar(filled: string, width: number, depth: Depth, p: Palette): string {
   if (filled === "") return "";
   if (depth < 8) return paint("brand", filled, depth);
   let out = "";
   let last = "";
   let at = 0;
   for (const sign of filled) {
-    const next = colourCode(mix(ACCENT, BRAND, width <= 1 ? 0 : at / (width - 1)), depth);
+    const next = colourCode(mix(p.accent, p.brand, width <= 1 ? 0 : at / (width - 1)), depth);
     if (next !== last) out += `\u001b[${next}m`;
     last = next;
     out += sign;
@@ -87,7 +87,7 @@ export function bar(t: Look, done: number, total: number, width: number): string
   const steps = Math.floor(share * width * parts.length);
   const full = Math.floor(steps / parts.length);
   const filled = parts.at(-1)!.repeat(full) + (parts[(steps % parts.length) - 1] ?? "");
-  return filledBar(filled, width, t.depth) + paint("frame", rest.repeat(width - widthOf(filled)), t.depth);
+  return filledBar(filled, width, t.depth, t.palette) + paint("frame", rest.repeat(width - widthOf(filled)), t.depth);
 }
 
 /** Milliseconds for which one picture of the spinner stands. */

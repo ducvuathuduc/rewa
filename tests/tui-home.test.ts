@@ -1,6 +1,9 @@
 // The home screen in a fake terminal: what a person sees after each key, and
 // that the terminal is as before on every way out.
 import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Facts } from "../src/tui/commands.js";
 import { type HomeOptions, openHome, shortFolder } from "../src/tui/home.js";
@@ -204,7 +207,7 @@ describe("commands", () => {
     const h = home();
     await settle();
     h.f.type("/gaet");
-    expect(rows(h.f)).toEqual(["  There is no /gaet. Did you mean /gate?"]);
+    expect(rows(h.f)).toEqual(["  There is no /gaet. Did you mean /gate? rewa --help lists every command."]);
     h.f.type("\r");
     expect(inputLine(h.f)).toBe("❯ /gate");
     expect(keyLine(h.f)).toContain("Did you mean /gate?");
@@ -499,7 +502,7 @@ describe("the light over the logo", () => {
     expect(f.writes.length).toBe(writes);
   });
 
-  it.each<[NodeJS.ProcessEnv]>([[MODERN], [{ ...COLOURS, NO_COLOR: "1" }], [{ ...COLOURS, FORCE_COLOR: "1" }]])("does not run with %o", (env) => {
+  it.each<[NodeJS.ProcessEnv]>([[MODERN], [{ ...COLOURS, NO_COLOR: "1" }], [{ ...COLOURS, FORCE_COLOR: "1" }], [{ ...COLOURS, REWA_REDUCED_MOTION: "1" }]])("does not run with %o", (env) => {
     const f = open(env);
     const writes = f.writes.length;
     vi.advanceTimersByTime(5_000);
@@ -708,7 +711,8 @@ describe("a command", () => {
   });
 
   it.each([
-    [0, "✓ Done"], [1, "✗ Not passed"], [2, "! The command was not right, see above"], [3, "! Not finished, see above"],
+    [0, "✓ Done"], [1, "✗ Not passed"], [2, "! The command was not right, see above"], [3, "! Not finished, see above. /doctor shows what is missing."],
+    [4, "✗ Invalid receipt, see above"],
     [4294967295, "! The command broke off with code 4294967295"], [130, "! Stopped"], [0xc000013a, "! Stopped"],
   ])("that ends with %i says what that means", async (code, says) => {
     const h = home({ run: async () => code });
@@ -769,7 +773,7 @@ describe("a command", () => {
     await settle();
     h.f.type("/pairs\r");
     await settle();
-    expect(h.f.text().join("\n")).toContain("no line end\n\n! Not finished, see above");
+    expect(h.f.text().join("\n")).toContain("no line end\n\n! Not finished, see above. /doctor shows what is missing.");
   });
 
   it("stops on Ctrl+C, and the home screen stays", async () => {
@@ -924,5 +928,331 @@ describe("the folder", () => {
     expect(shortFolder("/home/lana/shop", "/home/lan")).toBe("/home/lana/shop");
     expect(shortFolder("D:\\people\\lan\\shop", "D:\\people\\lan")).toBe("~\\shop");
     expect(shortFolder("/tmp/a\u001b[31m\nb", "/home/lan")).toBe("/tmp/a b");
+  });
+});
+
+describe("settings, themes and the commands around them", () => {
+  const made: string[] = [];
+  afterEach(() => {
+    while (made.length > 0) rmSync(made.pop()!, { recursive: true, force: true });
+  });
+  /** A project and a home of their own, so no test touches the real folders. */
+  function folder(extra: NodeJS.ProcessEnv = {}): { cwd: string; env: NodeJS.ProcessEnv } {
+    const home = mkdtempSync(join(tmpdir(), "rewa-home-test-"));
+    const cwd = mkdtempSync(join(tmpdir(), "rewa-project-test-"));
+    made.push(home, cwd);
+    return { cwd, env: { ...COLOURS, HOME: home, USERPROFILE: home, REWA_NO_ANIMATION: "1", ...extra } };
+  }
+  const settingsFile = (cwd: string, name = "settings.json"): string => join(cwd, ".rewa", name);
+  const put = (file: string, value: unknown): void => {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+  };
+  const textOf = (h: Opened): string => h.f.text().join("\n");
+
+  it("lists the settings in force with /config", async () => {
+    const { cwd, env } = folder({ EDITOR: "nano" });
+    put(settingsFile(cwd), { theme: "light" });
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/config\r");
+    await settle();
+    const text = textOf(h);
+    expect(text).toContain("Settings");
+    expect(text).toContain("key");
+    expect(text).toContain("source");
+    expect(text).toContain("default");
+    expect(text).toContain("light");
+    expect(text).toContain("project");
+    expect(text).toContain("nano");
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("sets and unsets one setting with /config, writes the project file and says what changed", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/config set theme light\r");
+    await settle();
+    expect(JSON.parse(readFileSync(settingsFile(cwd), "utf8"))).toEqual({ theme: "light" });
+    expect(textOf(h)).toContain("theme = light  (project)");
+    h.f.type("/config set editor \"code --wait\"\r");
+    await settle();
+    expect(JSON.parse(readFileSync(settingsFile(cwd), "utf8"))).toEqual({ theme: "light", editor: "code --wait" });
+    h.f.type("/config unset theme\r");
+    await settle();
+    expect(JSON.parse(readFileSync(settingsFile(cwd), "utf8"))).toEqual({ editor: "code --wait" });
+    expect(textOf(h)).toContain("theme unset  (project)");
+    h.f.type("/config set ascii true --scope local\r");
+    await settle();
+    expect(JSON.parse(readFileSync(settingsFile(cwd, "settings.local.json"), "utf8"))).toEqual({ ascii: true });
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("refuses a bad value where it is typed and changes nothing", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/config set theme neon\r");
+    expect(keyLine(h.f)).toContain("theme must be one of auto, dark, light, ansi, plain");
+    expect(existsSync(settingsFile(cwd))).toBe(false);
+    h.f.type("/config set ascii maybe\r");
+    expect(keyLine(h.f)).toContain("ascii must be true or false");
+    expect(existsSync(settingsFile(cwd))).toBe(false);
+    h.f.type("/config set colour never\r");
+    expect(keyLine(h.f)).toContain('unknown key "colour"');
+    expect(existsSync(settingsFile(cwd))).toBe(false);
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("lists the themes with the current one marked, and sets one in the project", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/theme\r");
+    await settle();
+    const list = textOf(h);
+    expect(list).toContain("Themes (current: auto)");
+    expect(list).toMatch(/\* auto/);
+    expect(list).toContain("dark");
+    expect(list).toContain("plain");
+    h.f.type("/theme dark\r");
+    await settle();
+    expect(JSON.parse(readFileSync(settingsFile(cwd), "utf8"))).toEqual({ theme: "dark" });
+    h.f.type("/theme\r");
+    await settle();
+    expect(textOf(h)).toContain("Themes (current: dark)");
+    h.f.type("/theme neon\r");
+    expect(keyLine(h.f)).toContain("theme must be one of");
+    expect(JSON.parse(readFileSync(settingsFile(cwd), "utf8"))).toEqual({ theme: "dark" });
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("takes the next frame without colour after /theme plain", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/theme plain");
+    const before = h.f.writes.length;
+    h.f.type("\r");
+    await settle();
+    expect(JSON.parse(readFileSync(settingsFile(cwd), "utf8"))).toEqual({ theme: "plain" });
+    const written = h.f.writes.slice(before).join("");
+    expect(written.replace(/\u001b\[0m/g, "")).not.toMatch(/\u001b\[[\d;]*m/);
+    expect(h.f.text().join("\n")).toContain("theme = plain  (project)");
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("prints the version and how to update with /version", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/version\r");
+    await settle();
+    const text = textOf(h);
+    expect(text).toContain("REWA 1.2.3");
+    expect(text).toContain("npm install -g rewa-agents@latest");
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("says in /help what /help <name>, /help config and rewa --help do", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/help\r");
+    const text = textOf(h);
+    expect(text).toContain("/help <name>");
+    expect(text).toContain("/help config");
+    expect(text).toContain("environment variables that change behaviour");
+    expect(text).toContain("rewa --help lists them all");
+    expect(text).toContain("/config");
+    expect(text).toContain("/theme");
+    expect(text).toContain("/version");
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("runs a home command or a rewa command with --help, and names the nearest for a wrong name", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/help gate\r");
+    await settle();
+    h.f.type("/help review\r");
+    await settle();
+    h.f.type("/help rewrite\r");
+    await settle();
+    expect(h.runs).toEqual([["gate", "--help"], ["review", "--help"], ["rewrite", "start", "--help"]]);
+    h.f.type("/help gaet\r");
+    expect(textOf(h)).toContain('There is no command "gaet". Did you mean /gate?');
+    h.f.type("/help config\r");
+    await settle();
+    const text = textOf(h);
+    expect(text).toContain("/config");
+    expect(text).toContain("NO_COLOR=1");
+    expect(text).toContain("REWA_REDUCED_MOTION=1");
+    expect(h.runs).toHaveLength(3);
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("runs a command that only the command line has, from a slash", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/review --json\r");
+    await settle();
+    expect(h.runs).toEqual([["review", "--json"]]);
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("suggests a command for a mistyped plain word too", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("gaet");
+    expect(rows(h.f)[0]).toContain("There is no gaet. Did you mean /gate?");
+    expect(rows(h.f)[0]).toContain("rewa --help lists every command.");
+    h.f.type("\r");
+    expect(inputLine(h.f)).toBe("❯ /gate");
+    h.f.type(CTRL_C, "/exit\r");
+    expect(await h.left).toBe(0);
+  });
+
+  it("shows which toolchains are ready and which are missing after /doctor", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/doctor\r");
+    await settle();
+    const text = textOf(h);
+    expect(text).toContain("Ready: JavaScript, Rust.");
+    expect(text).toContain("Missing: TypeScript, Go, Python.");
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("says once why a settings file is bad and falls back to its defaults", async () => {
+    const { cwd, env } = folder();
+    put(settingsFile(cwd), "{ broken");
+    const h = home({ cwd, env });
+    await settle();
+    expect(keyLine(h.f)).toContain("settings.json");
+    expect(keyLine(h.f)).toContain("not valid JSON");
+    h.f.type("/");
+    expect(keyLine(h.f)).not.toContain("settings.json");
+    h.f.type(CTRL_C, "/config\r");
+    await settle();
+    expect(textOf(h)).toContain("Problems");
+    expect(textOf(h)).toContain("not valid JSON");
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("uses ASCII signs with ascii true", async () => {
+    const { cwd, env } = folder();
+    put(settingsFile(cwd), { ascii: true });
+    const h = home({ cwd, env });
+    await settle();
+    const text = textOf(h);
+    expect(text).not.toContain("╭");
+    expect(text).toContain("+");
+    expect(text).toContain(">");
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("writes no colour with color never, like NO_COLOR", async () => {
+    const { cwd, env } = folder();
+    put(settingsFile(cwd), { color: "never" });
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("/");
+    expect(h.f.writes.join("").replace(/\u001b\[0m/g, "")).not.toMatch(/\u001b\[[\d;]*m/);
+    expect(inputLine(h.f)).toBe("❯ /");
+    h.f.type(CTRL_C, CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("hides the key line with footer false, but keeps a message", async () => {
+    const { cwd, env } = folder();
+    put(settingsFile(cwd), { footer: false });
+    const h = home({ cwd, env });
+    await settle();
+    const text = textOf(h);
+    expect(text).not.toContain("ctrl+d leave");
+    expect(inputLine(h.f)).toContain("/ for a command");
+    h.f.type("/zzzzzz\r");
+    expect(keyLine(h.f)).toContain("There is no command in this text.");
+    h.f.type(CTRL_C, CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("does not sweep the logo with motion reduced", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const { cwd, env } = folder();
+    put(settingsFile(cwd), { motion: "reduced" });
+    const h = home({ cwd, env, facts: undefined });
+    const writes = h.f.writes.length;
+    vi.advanceTimersByTime(5_000);
+    expect(h.f.writes.length).toBe(writes);
+    vi.useRealTimers();
+  });
+
+  it("keeps /config, /theme, /version and /help inside 40 columns", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env, size: [40, 24] });
+    await settle();
+    for (const line of ["/config\r", "/theme\r", "/version\r", "/help\r", "/config set theme neon\r", "/help config\r"]) {
+      h.f.type(line);
+      await settle();
+      expect(h.f.unknown).toEqual([]);
+      expect(h.f.screen().every((l) => l.length <= 39)).toBe(true);
+    }
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+  });
+
+  it("prints plain start text in a pipe when color is never", async () => {
+    const { cwd, env } = folder();
+    put(settingsFile(cwd), { color: "never" });
+    const f = new FakeTerminal();
+    f.output.isTTY = false;
+    const run = vi.fn();
+    expect(await openHome({ input: f.input, output: f.output, env, cwd, version: "1", run, facts: run })).toBe(0);
+    expect(f.writes).toHaveLength(1);
+    expect(f.writes[0]).not.toMatch(/\u001b/);
+    expect(f.writes[0]).toContain("rewa --help");
+  });
+
+  it("asks for an editor on Ctrl+G and edits the line in it", async () => {
+    const { cwd, env } = folder();
+    const h = home({ cwd, env });
+    await settle();
+    h.f.type("hello", "\u0007");
+    await settle();
+    expect(keyLine(h.f)).toContain("No editor is set");
+    h.f.type(CTRL_U);
+    h.f.type(CTRL_D);
+    expect(await h.left).toBe(0);
+
+    // An editor that writes a new text into the file it is given.
+    const script = join(cwd, "ed.js");
+    writeFileSync(script, "require('fs').writeFileSync(process.argv[2], 'hello edited\\n');\n");
+    const editorEnv = { ...env, EDITOR: `"${process.execPath}" "${script}"` };
+    const g = home({ cwd, env: editorEnv });
+    await settle();
+    g.f.type("hello", "\u0007");
+    for (let i = 0; i < 60 && !inputLine(g.f).includes("hello edited"); i++) await new Promise((done) => setTimeout(done, 50));
+    expect(inputLine(g.f)).toBe("❯ hello edited");
+    g.f.type(CTRL_U, CTRL_D);
+    expect(await g.left).toBe(0);
   });
 });

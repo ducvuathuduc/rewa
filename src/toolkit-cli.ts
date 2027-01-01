@@ -58,6 +58,7 @@ import { selftestCommand } from "./toolkit-cli/commands/selftest.js";
 import { coverageCommand } from "./toolkit-cli/commands/coverage.js";
 import { mutateCommand } from "./toolkit-cli/commands/mutate.js";
 import { driftCommand } from "./toolkit-cli/commands/drift.js";
+import { configCommand, runConfig } from "./toolkit-cli/commands/config.js";
 
 export { EXIT_USAGE, type CommandContext, type CommandSpec, type Io };
 
@@ -85,7 +86,7 @@ export const COMMANDS: readonly CommandSpec[] = [
  * command unchanged. The `twinport` bin keeps COMMANDS, so its output stays
  * byte-identical (task 1.1).
  */
-export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS];
+export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS, configCommand];
 
 export function usageLine(product: Product = PRODUCT): string {
   return renderUsageLine(product);
@@ -197,6 +198,20 @@ export function run(
     return 0;
   }
   const cwd = deps.context?.cwd ?? process.cwd();
+  // `config set` takes two words; the command parses its own subcommands.
+  if (spec.name === configCommand.name) {
+    const configCtx: CommandContext = {
+      io,
+      product,
+      cwd,
+      env: deps.context?.env ?? process.env,
+      registry: deps.context?.registry ?? (() => createDefaultRegistry()),
+      runsDir: deps.context?.runsDir ?? defaultRunsDir(product),
+      newRunId: deps.context?.newRunId ?? (() => newRunId()),
+      services: deps.context?.services ?? { checkHttp },
+    };
+    return runConfig(rest, configCtx);
+  }
   const parsed = parseFlags(spec, rest, cwd);
   if (!parsed.ok) {
     io.err(friendly(product) ? wrongFlags(product, spec, parsed) : `${product.cliName} ${spec.name}: ${parsed.reason}\n${commandUsage(product, spec)}\n`);

@@ -3,7 +3,7 @@
 // width, so nothing around the logo moves.
 
 import { type Depth, paint } from "../ui.js";
-import { ACCENT, type Colour, DEEP, GREY, PINK, PURPLE, WHITE, colourCode, mix } from "./palette.js";
+import { type Colour, type Palette, colourCode, mix } from "./palette.js";
 import type { Look } from "./parts.js";
 import { hasBlocks } from "./terminal.js";
 
@@ -70,6 +70,7 @@ function glow(x: number, y: number, width: number, light: number | undefined): n
 
 /** The logo, `width` columns wide with its strokes. `light`: how far the light has come, from 0 to 1. */
 export function logo(t: Look, size: LogoSize, width: number, light?: number): string[] {
+  const p: Palette = t.palette;
   const { columns, rows } = LOGO[size];
   const full = size === "large";
   const [block, upper, lower] = hasBlocks(t.signs) ? ["█", "▀", "▄"] : ["#", "\"", "_"];
@@ -82,22 +83,22 @@ export function logo(t: Look, size: LogoSize, width: number, light?: number): st
   return Array.from({ length: rows }, (_, y) => {
     const word = Array.from({ length: Math.min(columns, width) }, (_, x): Spot => {
       const share = (x / columns) * 0.72 + (y / rows) * 0.28;
-      let colour = mix(PINK, PURPLE, share);
+      let colour = mix(p.pink, p.purple, share);
       // The light from above: the top edge of a letter is lighter, the bottom
       // edge falls into a deeper violet. The small logo covers two rows at once.
       const [px, top, bottom] = full ? [x >> 1, y - 1, y + 1] : [x, y * 2 - 1, y * 2 + 2];
       if (sign(x, y) !== " ") {
-        if (!at(px, top)) colour = mix(colour, WHITE, 0.34);
-        else if (!at(px, bottom)) colour = mix(colour, DEEP, 0.38);
+        if (!at(px, top)) colour = mix(colour, p.white, 0.34);
+        else if (!at(px, bottom)) colour = mix(colour, p.deep, 0.38);
       }
-      return { sign: sign(x, y), colour: mix(colour, WHITE, glow(x, y, width, light) * 0.9) };
+      return { sign: sign(x, y), colour: mix(colour, p.white, glow(x, y, width, light) * 0.9) };
     });
     const start = columns + 2 + rows - y;
     const strokes = Array.from({ length: Math.max(0, width - columns) }, (_, i): Spot => {
       const n = columns + i - start;
       const share = n / Math.max(1, width - start);
-      const colour = mix(mix(PINK, ACCENT, 0.25), GREY, share);
-      return { sign: n >= 0 && isStroke(n, width - columns - 2 - rows) ? t.signs.stroke : " ", colour: mix(colour, WHITE, glow(columns + i, y, width, light) * 0.7) };
+      const colour = mix(mix(p.pink, p.accent, 0.25), p.grey, share);
+      return { sign: n >= 0 && isStroke(n, width - columns - 2 - rows) ? t.signs.stroke : " ", colour: mix(colour, p.white, glow(columns + i, y, width, light) * 0.7) };
     });
     const line = coloured(word, t.depth, (text) => paint("brand", text, t.depth));
     const beside = coloured(strokes, t.depth, (text) => paint("frame", text, t.depth));

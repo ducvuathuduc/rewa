@@ -5,11 +5,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { demoCommand, doctorCommand, setupCommand } from "../src/setup/commands.js";
+import { hookCommand } from "../src/setup/hooks.js";
 import { REWA_COMMANDS } from "../src/toolkit-cli.js";
 import { findCommand, parseFlags } from "../src/toolkit-cli/command.js";
 import { HTTP_COMMANDS } from "../src/toolkit-cli/commands/http.js";
 import { measureCommand } from "../src/toolkit-cli/commands/measure.js";
 import { REWRITE_COMMANDS } from "../src/toolkit-cli/commands/rewrite.js";
+import { repoCommand } from "../src/toolkit-cli/repo.js";
+import { CLI_NAMES } from "../src/tui/cli-names.js";
 import { type Facts, type HomeCommand, answered, argvOf, lineOf, matchOf, matching, meant, nextAsk, wishOf, wordsOf } from "../src/tui/commands.js";
 import { type Offer, answersOf, hintsOf, offerOf } from "../src/tui/offer.js";
 import { HOME_COMMANDS } from "../src/tui/table.js";
@@ -131,6 +134,11 @@ describe("the commands of REWA itself", () => {
       expect(parseFlags(found!.spec, found!.rest, folder), argv.join(" ")).toMatchObject({ ok: true });
     }
   });
+
+  it("knows every command of the CLI by its first word", () => {
+    const names = [...REWA_COMMANDS, demoCommand, doctorCommand, setupCommand, hookCommand, repoCommand].map((c) => c.name.split(" ")[0]!);
+    expect([...new Set(CLI_NAMES)].sort()).toEqual([...new Set([...names, "mcp"])].sort());
+  });
 });
 
 describe("a name", () => {
@@ -207,13 +215,13 @@ describe("what the input line offers", () => {
   const names = (o: Offer): string[] => o.items.map((i) => i.name);
 
   it("shows all commands before anything is typed, and none is chosen", () => {
-    expect(names(offer(""))).toHaveLength(HOME_COMMANDS.length + 3);
+    expect(names(offer(""))).toHaveLength(HOME_COMMANDS.length + 6);
     expect(offer("").ready).toBe(false);
     expect(names(offer("  ")).at(-1)).toBe("/exit");
   });
 
   it.each<[string, string[], string | undefined]>([
-    ["/", [...HOME_COMMANDS.map((c) => `/${c.name}`), "/help", "/clear", "/exit"], undefined],
+    ["/", [...HOME_COMMANDS.map((c) => `/${c.name}`), "/help", "/config", "/theme", "/version", "/clear", "/exit"], undefined],
     ["/ga", ["/gate"], undefined],
     ["/GATE", ["/gate"], undefined],
     ["/ gate", ["/gate"], undefined],
@@ -227,7 +235,19 @@ describe("what the input line offers", () => {
     ["cls", ["/clear"], undefined],
     ["/help gate", ["/gate --help"], undefined],
     ["/help me", ["/help"], undefined],
+    ["/help config", ["/config --help"], undefined],
+    ["/help review", ["rewa review --help"], undefined],
+    ["/help gaet", ["/help"], undefined],
+    ["/config", ["/config"], undefined],
+    ["/config set theme light", ["/config set"], undefined],
+    ["/theme", ["/theme"], undefined],
+    ["/theme light", ["/theme light"], undefined],
+    ["/version", ["/version"], undefined],
+    ["/review", ["rewa review"], undefined],
+    ["/review --json", ["rewa review --json"], undefined],
     ["/gaet --port-dir x", [], "/gate --port-dir x"],
+    ["gaet", [], "/gate"],
+    ["revie", [], "rewa review"],
     ["/qqqqqq", [], undefined],
     ["gate --port-dir x", ["/gate"], undefined],
     ["doctor", ["/doctor"], undefined],
@@ -241,7 +261,7 @@ describe("what the input line offers", () => {
     ["rewa rewrite next", ["/rewrite next"], undefined],
     ["rewa guard --base main", ["rewa guard --base main"], undefined],
     ["npx rewa doctor", ["/doctor"], undefined],
-    ["rewa", [...HOME_COMMANDS.map((c) => `/${c.name}`), "/help", "/clear", "/exit"], undefined],
+    ["rewa", [...HOME_COMMANDS.map((c) => `/${c.name}`), "/help", "/config", "/theme", "/version", "/clear", "/exit"], undefined],
     ["rewrite this in rust", ["/rewrite --to rust"], undefined],
     ["check the port", ["/gate"], undefined],
     ["how are you", [], undefined],
@@ -274,6 +294,18 @@ describe("what the input line offers", () => {
     expect(offer('/gate --port-dir "my port" --json').items[0]!.take).toEqual({ does: "command", command: command("gate"), words: ["--port-dir", "my port", "--json"] });
     expect(offer("rewa guard --base main").items[0]!.take).toEqual({ does: "words", words: ["guard", "--base", "main"] });
     expect(offer("rewa --version").items[0]!.take).toEqual({ does: "words", words: ["--version"] });
+    expect(offer("/config set theme light").items[0]!.take).toEqual({ does: "own", name: "config", words: ["set", "theme", "light"] });
+    expect(offer("/help config").items[0]!.take).toEqual({ does: "own", name: "config", words: ["--help"] });
+    expect(offer("/help review").items[0]!.take).toEqual({ does: "words", words: ["review", "--help"] });
+    expect(offer("/review").items[0]!.take).toEqual({ does: "words", words: ["review"] });
+    expect(offer("/theme light").items[0]!.take).toEqual({ does: "own", name: "theme", words: ["light"] });
+  });
+
+  it("says that rewa --help lists every command for a wrong slash command or word", () => {
+    expect(offer("/gaet").empty).toBe("There is no /gaet. Did you mean /gate? rewa --help lists every command.");
+    expect(offer("/zzzzzz").empty).toBe("There is no /zzzzzz. rewa --help lists every command.");
+    expect(offer("gaet").empty).toBe("There is no gaet. Did you mean /gate? rewa --help lists every command.");
+    expect(offer("revie").empty).toContain("Did you mean rewa review?");
   });
 
   it("does not know languages before the facts are here, and says nothing wrong", () => {

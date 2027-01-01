@@ -2,6 +2,7 @@
 // place and goes away for the result; in a pipe, a file or CI each step leaves
 // one plain line once it ended.
 
+import { type PartialSettings, loadSettings } from "../settings.js";
 import { paint } from "../ui.js";
 import { Screen } from "./frame.js";
 import { SPIN_MS, bar, duration, spinner } from "./parts.js";
@@ -141,8 +142,9 @@ function plain(output: Output): LiveProgress {
   };
 }
 
-/** Progress of a long check on `output`, in the way that `output` can show. */
-export function liveProgress(output: Output, env: NodeJS.ProcessEnv = process.env): LiveProgress {
-  const t = terminalOf(output, env);
+/** Progress of a long check on `output`, in the way that `output` can show. The settings of the folder and of the user decide colour and movement. */
+export function liveProgress(output: Output, env: NodeJS.ProcessEnv = process.env, settings?: PartialSettings): LiveProgress {
+  const chosen = settings ?? loadSettings({ cwd: process.cwd(), env }).settings;
+  const t = terminalOf(output, env, undefined, undefined, undefined, chosen);
   return t.live ? new Moving(output, env, t) : plain(output);
 }

@@ -149,7 +149,7 @@ const GROUPS: readonly [string, readonly string[]][] = [
   ["Functions and libraries", ["plan", "gate", "pairs", "review", "project"]],
   ["Programs, servers and web pages", ["app record", "app replay", "app verify", "app drift", "http record", "http check", "http shadow", "http capture", "http import", "http verify", "web pairs", "web record", "web check", "web verify", "measure"]],
   ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify"]],
-  ["Setup", ["setup", "doctor", "demo", "mcp", "init", "hook"]],
+  ["Setup", ["setup", "doctor", "demo", "mcp", "init", "hook", "config"]],
 ];
 /** Kept for existing scripts; a new user does not need them. */
 const OLDER: readonly string[] = ["record", "replay", "fuzz", "port", "repo", "bench", "coverage", "mutate", "drift", "graph build", "graph next", "handoff", "selftest"];

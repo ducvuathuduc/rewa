@@ -1,0 +1,43 @@
+// The first word of every command that `rewa` knows. The home screen needs the
+// names for `/help <name>`, for a mistyped word and for `/review`, and it reads
+// them without loading the dispatcher. A test keeps this list equal to the
+// tables in src/toolkit-cli.ts and src/setup/commands.ts.
+
+export const CLI_NAMES: readonly string[] = [
+  "app",
+  "audit",
+  "bench",
+  "check",
+  "config",
+  "coverage",
+  "demo",
+  "doctor",
+  "drift",
+  "evidence",
+  "fuzz",
+  "gate",
+  "graph",
+  "guard",
+  "handoff",
+  "hook",
+  "http",
+  "init",
+  "mcp",
+  "measure",
+  "mutate",
+  "pairs",
+  "plan",
+  "port",
+  "project",
+  "record",
+  "replay",
+  "repo",
+  "report",
+  "review",
+  "rewrite",
+  "selftest",
+  "setup",
+  "upgrade",
+  "verify",
+  "web",
+];

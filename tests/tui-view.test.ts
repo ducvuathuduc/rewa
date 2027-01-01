@@ -74,8 +74,8 @@ describe("the space", () => {
     expect(planOf(bare(40, 24), first)).toMatchObject({ logo: "small", facts: true });
     expect(planOf(ascii(80, 24), first)).toMatchObject({ logo: "line" });
     expect(planOf(bare(100, 30), { first: false, opened: false })).toMatchObject({ list: 0, margin: 0, framed: true });
-    // A tall screen shows every command, also /help, /clear and /exit, and no empty row below them.
-    expect(planOf(bare(100, 40), first).list).toBe(HOME_COMMANDS.length + 3);
+    // A tall screen shows every command, also the commands of the screen itself, and no empty row below them.
+    expect(planOf(bare(100, 40), first).list).toBe(HOME_COMMANDS.length + 6);
   });
 
   it("goes to the list and not to a frame on a low screen", () => {
@@ -150,7 +150,7 @@ describe("the look", () => {
   });
 
   it("colours the help headings and names too", () => {
-    const f = new FakeTerminal(100, 30);
+    const f = new FakeTerminal(100, 60);
     f.output.write(helpLines(HOME_COMMANDS, terminal(100, 30)).join("\r\n"));
     expect(f.codesOf("Commands")).toMatch(BOLD);
     expect(f.codesOf("Commands")).toContain(BRAND);

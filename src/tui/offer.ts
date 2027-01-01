@@ -1,12 +1,17 @@
 // What the text in the input line means: the rows below it, what Enter does with
 // each of them and what Tab writes. A person sees what will run before it runs.
 
+import { closest } from "../toolkit-cli/suggest.js";
+import { CLI_NAMES } from "./cli-names.js";
 import { type Ask, type Facts, type HomeCommand, languageId, lineOf, matching, meant, wishOf, wordsOf } from "./commands.js";
 import type { Row } from "./parts.js";
 
 /** Commands of the home screen itself. */
 export const OWN = [
   { name: "help", help: "all commands and keys" },
+  { name: "config", help: "the settings in force" },
+  { name: "theme", help: "list the themes or change one" },
+  { name: "version", help: "the version and how to update" },
   { name: "clear", help: "clean the screen" },
   { name: "exit", help: "leave" },
 ] as const;
@@ -16,7 +21,7 @@ export type Take =
   | { does: "command"; command: HomeCommand; words: readonly string[] }
   /** Words for `rewa` that are no command of this screen. */
   | { does: "words"; words: readonly string[] }
-  | { does: "own"; name: OwnName }
+  | { does: "own"; name: OwnName; words: readonly string[] }
   | { does: "answer"; value: string };
 
 export interface Item extends Row {
@@ -45,6 +50,18 @@ function byName(typed: string, all: readonly Named[]): Named | undefined {
   return all.find((c) => c.name === name) ?? all.find((c) => c.name === ALSO.get(name));
 }
 
+/** A command that exists only on the command line, not on this screen. */
+const isCliOnly = (name: string, all: readonly Named[]): boolean =>
+  (CLI_NAMES as readonly string[]).includes(name) && !all.some((c) => c.name === name);
+
+/** The command that a wrong name most likely means: one of this screen first, else one of `rewa`. */
+function nearestOf(typed: string, all: readonly Named[]): { name: string; cliOnly: boolean } | undefined {
+  const here = meant(typed, all);
+  if (here !== undefined) return { name: here.name, cliOnly: false };
+  const there = closest(typed, CLI_NAMES.filter((n) => !all.some((c) => c.name === n)));
+  return there === undefined ? undefined : { name: there, cliOnly: true };
+}
+
 /** A language for examples: not the one of this project. */
 const exampleOf = (facts: Facts): string => (facts.languages?.[0]?.id === "rust" ? "Go" : "Rust");
 
@@ -61,29 +78,48 @@ export function hintsOf(facts: Facts): string[] {
 /** The row of a command with the words that were typed behind it. */
 function commandItem(c: Named, words: readonly string[], hits: readonly number[] = []): Item {
   const name = `/${c.name}`;
-  if (isOwn(c)) return { name, help: c.help, hits: hits.map((h) => h + 1), fills: name, take: { does: "own", name: c.name } };
+  if (isOwn(c)) {
+    // `/help gate` stays one row named /help; `/config set theme light` names what it runs.
+    const second = c.name === "help" || words[0] === undefined || words[0].startsWith("-") ? "" : ` ${words[0]}`;
+    return { name: name + second, help: c.help, hits: hits.map((h) => h + 1), fills: `${name}${words.length === 0 ? "" : ` ${lineOf(words)}`}`, take: { does: "own", name: c.name, words } };
+  }
   const second = words[0] === undefined || words[0].startsWith("-") ? "" : ` ${words[0]}`;
   return { name: name + second, help: c.help, hits: hits.map((h) => h + 1), fills: `${name} ${words.length === 0 ? "" : lineOf(words)}`, take: { does: "command", command: c, words } };
 }
 
-/** `/ga`, `/gate`, `/gate --port-dir go`, `/help gate`. */
+/** `/ga`, `/gate`, `/gate --port-dir go`, `/help gate`, `/help review`, `/review`. */
 function slashOffer(text: string, all: readonly Named[]): Offer {
   const line = text.slice(1).trimStart();
   const [typed = ""] = /^\S*/.exec(line) ?? [];
   const rest = line.slice(typed.length);
   const named = byName(typed, all);
-  const about = named?.name === "help" ? byName(wordsOf(rest)[0] ?? "", all) : undefined;
-  if (about !== undefined && !isOwn(about)) return { items: [{ ...commandItem(about, ["--help"]), name: `/${about.name} --help`, help: "everything this command can do", fills: text }], ready: true };
+  if (named?.name === "help") {
+    const words = wordsOf(rest);
+    const word = words[0];
+    if (word === undefined) return { items: [{ ...commandItem(named, []), name: "/help", fills: text }], ready: true };
+    const about = byName(word, all);
+    if (about !== undefined) return { items: [{ ...commandItem(about, ["--help"]), name: `/${about.name} --help`, help: "everything this command can do", fills: text }], ready: true };
+    const lower = word.toLowerCase();
+    if (isCliOnly(lower, all)) {
+      const argv = [lower, "--help"];
+      return { items: [{ name: lineOf(["rewa", ...argv]), help: "everything this command can do", fills: text, take: { does: "words", words: argv } }], ready: true };
+    }
+    // Not a command: Enter leaves the reason and the nearest command on the screen.
+    return { items: [{ ...commandItem(named, [word]), name: "/help", fills: text }], ready: true };
+  }
   if (rest !== "" && named !== undefined) return { items: [{ ...commandItem(named, wordsOf(rest)), fills: text }], ready: true };
   const found = rest === "" ? matching(typed, all, (c) => c.name) : [];
   if (found.length > 0 || named !== undefined) return { items: found.length > 0 ? found.map(({ item, hits }) => commandItem(item, [], hits)) : [commandItem(named!, [])], ready: true };
-  const near = meant(typed, all);
-  return {
-    items: [],
-    ready: false,
-    empty: `There is no /${typed}. ${near === undefined ? "Type / alone to see the commands." : `Did you mean /${near.name}?`}`,
-    ...(near === undefined ? {} : { instead: `/${near.name}${rest}` }),
-  };
+  const lower = typed.toLowerCase();
+  if (isCliOnly(lower, all)) {
+    const argv = [lower, ...wordsOf(rest)];
+    return { items: [{ name: lineOf(["rewa", ...argv]), help: "run it as typed", fills: text, take: { does: "words", words: argv } }], ready: true };
+  }
+  const near = nearestOf(typed, all);
+  const said = near === undefined ? "" : near.cliOnly ? ` Did you mean rewa ${near.name}?` : ` Did you mean /${near.name}?`;
+  const empty = `There is no /${typed}.${said} rewa --help lists every command.`;
+  const instead = near === undefined ? undefined : near.cliOnly ? `rewa ${near.name}${rest}` : `/${near.name}${rest}`;
+  return { items: [], ready: false, empty, ...(instead === undefined ? {} : { instead }) };
 }
 
 /** Text without a slash: a command as in a shell, or a wish in plain words. */
@@ -103,6 +139,14 @@ function textOffer(text: string, all: readonly Named[], facts: Facts): Offer {
     // The start of a name works as it does behind a slash. One letter may begin anything.
     const begun = rest.length > 0 || first.length < 2 ? [] : all.filter((c) => c.name.startsWith(first.toLowerCase()));
     if (begun.length > 0) return { items: begun.map((c) => commandItem(c, [], [...first].map((_, i) => i))), ready: true };
+    // A word that is nearly a command name: say which one was meant.
+    const near = first === "" || named !== undefined ? undefined : nearestOf(first, all);
+    if (near !== undefined) {
+      const tail = rest.length === 0 ? "" : ` ${lineOf(rest)}`;
+      const instead = near.cliOnly ? `rewa ${near.name}${tail}` : `/${near.name}${tail}`;
+      const said = near.cliOnly ? `rewa ${near.name}` : `/${near.name}`;
+      return { items: [], ready: false, empty: `There is no ${first}. Did you mean ${said}? rewa --help lists every command.`, instead };
+    }
     return asCommand ?? { items: [], ready: false, empty: `Say "rewrite this in ${exampleOf(facts)}", or type / to see the commands.` };
   }
   const to = wish.command === "rewrite" ? wish.to : undefined;

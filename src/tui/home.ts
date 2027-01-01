@@ -2,18 +2,51 @@
 // it starts. The terminal belongs to this screen or to one command, never to
 // both, and every way out gives it back as it was.
 
-import { homedir } from "node:os";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import {
+  type LayerName,
+  type LoadedSettings,
+  type SettingKey,
+  LAYERS,
+  SETTING_KEYS,
+  homeOf,
+  isSettingKey,
+  loadSettings,
+  pathsOf,
+  setSetting,
+  shownValue,
+  unsetSetting,
+  validateSetting,
+  valueFromText,
+} from "../settings.js";
+import { closest } from "../toolkit-cli/suggest.js";
 import { type Style, paint } from "../ui.js";
 import { type Ask, type Ends, type Facts, type HomeCommand, answered, argvOf, lineOf, nextAsk } from "./commands.js";
+import { CLI_NAMES } from "./cli-names.js";
 import { type Field, edit, fieldOf } from "./field.js";
 import { Screen } from "./frame.js";
 import { type Key, Keys } from "./keys.js";
-import { type Item, type Offer, type OwnName, answersOf, hintsOf, offerOf } from "./offer.js";
+import { type Item, type Offer, OWN, type OwnName, answersOf, hintsOf, offerOf } from "./offer.js";
 import { duration } from "./parts.js";
 import { HOME_COMMANDS } from "./table.js";
 import { type Output, type Terminal, sizeOf, terminalOf } from "./terminal.js";
 import { clean, clip } from "./text.js";
-import { type HomeState, type Plan, helpLines, homeFrame, planOf, topOf } from "./view.js";
+import {
+  type HomeState,
+  type Plan,
+  configHelpLines,
+  configLines,
+  helpLines,
+  homeFrame,
+  messageLines,
+  planOf,
+  themeLines,
+  topOf,
+  versionLines,
+} from "./view.js";
 
 type Listener = (...args: any[]) => void;
 
@@ -57,8 +90,9 @@ export interface HomeOptions {
 
 /** Opens the home screen and gives the exit code once the person leaves. Without a terminal it prints the start text. */
 export async function openHome(options: HomeOptions): Promise<number> {
-  const t = terminalOf(options.output, options.env);
-  if (t.live && options.input.isTTY === true && options.input.setRawMode !== undefined) return new Home(options, t).open();
+  const loaded = loadSettings({ cwd: options.cwd, env: options.env });
+  const t = terminalOf(options.output, options.env, undefined, undefined, undefined, loaded.settings);
+  if (t.live && options.input.isTTY === true && options.input.setRawMode !== undefined) return new Home(options, t, loaded).open();
   const { startScreen } = await import("../toolkit-cli/help.js");
   // `rewa | head -1`: whoever reads has seen enough, which is no error.
   options.output.on?.("error", () => {});
@@ -82,7 +116,8 @@ const ENDS: Ends = {
   0: ["good", "Done"],
   1: ["bad", "Not passed"],
   2: ["warn", "The command was not right, see above"],
-  3: ["warn", "Not finished, see above"],
+  3: ["warn", "Not finished, see above. /doctor shows what is missing."],
+  4: ["bad", "Invalid receipt, see above"],
 };
 
 const PASTE_ON = "\u001b[?2004h";
@@ -117,6 +152,34 @@ export function shortFolder(cwd: string, home: string): string {
 }
 
 const plain = (name: string): boolean => clean(name) === name;
+
+const unknownKey = (key: string): string => `unknown key ${JSON.stringify(clean(key))}. Allowed keys: ${SETTING_KEYS.join(", ")}.`;
+
+type Scoped = { ok: true; rest: string[]; scope: LayerName } | { ok: false; reason: string };
+
+/** Pulls `--scope <layer>` (or `--scope=<layer>`) out of the words of `/config set` and `/config unset`. */
+function parseScope(words: readonly string[]): Scoped {
+  const rest: string[] = [];
+  let scope: LayerName | undefined;
+  const check = (v: string): string | undefined =>
+    (LAYERS as readonly string[]).includes(v) ? undefined : `scope must be one of ${LAYERS.join(", ")}; got ${JSON.stringify(v)}.`;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === "--scope") {
+      const v = words[++i];
+      if (v === undefined) return { ok: false, reason: "--scope needs user, project or local." };
+      const bad = check(v);
+      if (bad !== undefined) return { ok: false, reason: bad };
+      scope = v as LayerName;
+    } else if (w.startsWith("--scope=")) {
+      const v = w.slice("--scope=".length);
+      const bad = check(v);
+      if (bad !== undefined) return { ok: false, reason: bad };
+      scope = v as LayerName;
+    } else rest.push(w);
+  }
+  return { ok: true, rest, scope: scope ?? "project" };
+}
 
 /**
  * Facts without codes for the terminal: the names come from a folder that anybody
@@ -161,21 +224,41 @@ class Home {
   private againTimer: NodeJS.Timeout | undefined;
 
   /** The command that has the terminal now. */
-  private running: { stop: AbortController; presses: number; end: (result: number | Error) => void } | undefined;
+  private running: { stop: AbortController; presses: number; end: (result: number | Error) => void; argv: readonly string[] } | undefined;
   private closed = false;
   /** Asking for the size may fire "resize"; whoever asks draws anyway. */
   private measuring = false;
   /** The terminal went away: nothing can be written any more. */
   private gone = false;
+  private loaded: LoadedSettings;
+  private settings: LoadedSettings["settings"];
 
   constructor(
     private readonly o: HomeOptions,
-    private readonly t: Terminal,
+    private t: Terminal,
+    loaded: LoadedSettings,
   ) {
     this.commands = o.commands ?? HOME_COMMANDS;
     this.host = o.host ?? process;
     this.folder = shortFolder(o.cwd, homedir());
     this.screen = new Screen((text) => this.put(text));
+    this.loaded = loaded;
+    this.settings = loaded.settings;
+    // A settings file that is wrong is said once, on the first frame; the bad layer fell back to its defaults.
+    const [first, ...more] = loaded.problems;
+    if (first !== undefined) {
+      const home = homeOf(o.env) ?? "";
+      const file = first.layer === "user" ? shortFolder(first.file, home) : relative(o.cwd, first.file).replaceAll("\\", "/");
+      this.note = { style: "warn", text: `${file}: ${first.reason}${more.length === 0 ? "" : ` (and ${more.length} more)`}` };
+    }
+  }
+
+  /** Reads the settings again and takes their look for the next frame. */
+  private reload(): void {
+    this.loaded = loadSettings({ cwd: this.o.cwd, env: this.o.env });
+    this.settings = this.loaded.settings;
+    this.t = terminalOf(this.o.output, this.o.env, undefined, undefined, undefined, this.settings);
+    this.still();
   }
 
   open(): Promise<number> {
@@ -328,6 +411,7 @@ class Home {
       hints: q === undefined ? hintsOf(this.facts) : ["type, or choose with the arrow keys", "type or choose"],
       ...(this.note === undefined ? {} : { note: this.note }),
       ...(this.light === undefined ? {} : { light: this.light }),
+      footer: this.settings.footer,
     };
   }
 
@@ -412,6 +496,7 @@ class Home {
     this.againTimer = undefined;
     if (key.ctrl && key.name === "d" && this.field.text === "") return this.leave(0);
     if (key.ctrl && key.name === "l") return this.wipe();
+    if (key.ctrl && key.name === "g") return this.editLine();
     if (key.name === "enter") return this.enter();
     if (key.name === "escape") return this.back();
     if (key.name === "tab") return key.shift ? this.move(-1) : this.complete();
@@ -511,7 +596,7 @@ class Home {
   private take({ take }: Item): void {
     const asked = this.question;
     this.question = undefined;
-    if (take.does === "own") return this.own(take.name);
+    if (take.does === "own") return this.own(take.name, take.words);
     if (take.does === "words") return this.launch(take.words, lineOf(["rewa", ...take.words]));
     if (take.does === "command") return this.begin(take.command, take.words);
     const { command, words, ask, before } = asked!;
@@ -520,11 +605,148 @@ class Home {
     this.say("dim", "Nothing ran.");
   }
 
-  private own(name: OwnName): void {
+  private own(name: OwnName, words: readonly string[] = []): void {
     this.fill("");
     if (name === "exit") return this.leave(0);
     if (name === "clear") return this.wipe();
-    this.above(helpLines(this.commands, this.terminal()));
+    const t = this.terminal();
+    if (name === "help") return this.ownHelp(words, t);
+    if (name === "config") return this.config(words, t);
+    if (name === "theme") return this.theme(words, t);
+    if (name === "version") return this.above(versionLines(this.o.version, t));
+  }
+
+  /** `/help <name>`: the flags of a command, or why there is no such command. */
+  private ownHelp(words: readonly string[], t: Terminal): void {
+    const [word] = words;
+    if (word === undefined || word === "--help") return this.above(helpLines(this.commands, t));
+    const lower = word.toLowerCase();
+    if (lower === "help" || lower === "clear" || lower === "exit" || lower === "config" || lower === "theme" || lower === "version") {
+      if (lower === "help") return this.above(helpLines(this.commands, t));
+      if (lower === "config") return this.above(configHelpLines(t));
+      if (lower === "theme") return this.above(themeLines(this.settings.theme, t));
+      if (lower === "version") return this.above(versionLines(this.o.version, t));
+      const text = lower === "clear" ? "Clears the screen. Ctrl+L does the same." : "Leaves REWA. Ctrl+D does the same.";
+      return this.above(messageLines(text, "dim", t));
+    }
+    const command = this.commands.find((c) => c.name === lower);
+    if (command !== undefined) return this.launch(argvOf(command, ["--help"]), `/${command.name} --help`);
+    if ((CLI_NAMES as readonly string[]).includes(lower)) return this.launch([lower, "--help"], `rewa ${lower} --help`);
+    const names = [...this.commands.map((c) => c.name), ...OWN.map((o) => o.name), ...CLI_NAMES];
+    const near = closest(lower, names);
+    const here = near !== undefined && (this.commands.some((c) => c.name === near) || OWN.some((o) => o.name === near));
+    const said = near === undefined ? "Type /help to see the commands." : `Did you mean ${here ? `/${near}` : `rewa ${near}`}?`;
+    this.above(messageLines(`There is no command "${clean(word)}". ${said}`, "warn", t));
+  }
+
+  /** `/config`: list, get, set, unset and path, on the same settings module as `rewa config`. */
+  private config(words: readonly string[], t: Terminal): void {
+    if (words.includes("--help")) return this.above(configHelpLines(t));
+    const [sub = "list", ...rest] = words;
+    if (sub === "list") {
+      this.reload();
+      return this.above(configLines(this.loaded, this.terminal()));
+    }
+    if (sub === "path") {
+      const home = homeOf(this.o.env) ?? "";
+      const lines = pathsOf(this.o.cwd, this.o.env).map(({ layer, file }) => `${layer.padEnd(8)} ${shortFolder(file, home)}`);
+      return this.above(lines.flatMap((l) => messageLines(l, "dim", this.terminal())));
+    }
+    if (sub === "get") {
+      const [key] = rest;
+      if (key === undefined) return this.say("warn", "Use: /config get <key>");
+      if (!isSettingKey(key)) return this.say("warn", unknownKey(key));
+      this.reload();
+      const e = this.loaded.entries[key];
+      return this.above(messageLines(`${key} = ${shownValue(e.value)}  (${e.source})`, "dim", this.terminal()));
+    }
+    if (sub === "set" || sub === "unset") {
+      const parsed = parseScope(rest);
+      if (!parsed.ok) return this.say("warn", parsed.reason);
+      if (sub === "set") {
+        const [key, ...valueWords] = parsed.rest;
+        if (key === undefined || valueWords.length === 0) return this.say("warn", "Use: /config set <key> <value> [--scope user|project|local]");
+        if (!isSettingKey(key)) return this.say("warn", unknownKey(key));
+        const checked = valueFromText(key, valueWords.join(" "));
+        if (!checked.ok) return this.say("warn", checked.reason);
+        const r = setSetting(key, checked.value, { scope: parsed.scope, cwd: this.o.cwd, env: this.o.env });
+        if (!r.ok) return this.say("warn", r.reason);
+        this.reload();
+        return this.above(messageLines(`${r.key} = ${shownValue(r.value)}  (${r.scope})`, "good", this.terminal()));
+      }
+      const [key, ...extra] = parsed.rest;
+      if (key === undefined || extra.length > 0) return this.say("warn", "Use: /config unset <key> [--scope user|project|local]");
+      if (!isSettingKey(key)) return this.say("warn", unknownKey(key));
+      const r = unsetSetting(key, { scope: parsed.scope, cwd: this.o.cwd, env: this.o.env });
+      if (!r.ok) return this.say("warn", r.reason);
+      this.reload();
+      const text = r.changed ? `${r.key} unset  (${r.scope})` : `${r.key} is not set in ${r.scope} settings.`;
+      return this.above(messageLines(text, r.changed ? "good" : "dim", this.terminal()));
+    }
+    return this.say("warn", `Unknown action "${clean(sub)}". Use /config, /config set <key> <value> or /config unset <key>.`);
+  }
+
+  /** `/theme`: list the themes, or set one in this project and redraw. */
+  private theme(words: readonly string[], t: Terminal): void {
+    const name = words.find((w) => !w.startsWith("-"));
+    if (name === undefined) return this.above(themeLines(this.settings.theme, t));
+    const checked = validateSetting("theme", name);
+    if (!checked.ok) return this.say("warn", checked.reason);
+    const r = setSetting("theme", checked.value, { scope: "project", cwd: this.o.cwd, env: this.o.env });
+    if (!r.ok) return this.say("warn", r.reason);
+    this.reload();
+    this.above(messageLines(`theme = ${String(r.value)}  (project)`, "good", this.terminal()));
+  }
+
+  /** Ctrl+G: the editor of the settings edits the current line in a temporary file. */
+  private editLine(): void {
+    if (this.running !== undefined) return;
+    const editor = this.settings.editor;
+    if (editor === "") {
+      this.say("warn", "No editor is set. Use: /config set editor <command>");
+      return;
+    }
+    let dir: string;
+    let file: string;
+    try {
+      dir = mkdtempSync(join(tmpdir(), "rewa-edit-"));
+      file = join(dir, "line.txt");
+      writeFileSync(file, this.field.text, "utf8");
+    } catch (e) {
+      this.say("warn", `The editor could not start: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    this.rest();
+    this.lineMode();
+    const line = `${editor} "${file.replaceAll('"', '\\"')}"`;
+    let finished = false;
+    const finish = (text: string | undefined, problem: string | undefined): void => {
+      if (finished) return;
+      finished = true;
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // A file that cannot be removed stays in the temp folder.
+      }
+      if (this.closed) return;
+      this.regain();
+      if (text !== undefined && problem === undefined) this.field = fieldOf(clean(text.trimEnd()));
+      if (problem !== undefined) this.say("warn", clean(problem));
+      // The editor had the terminal: draw the whole frame again instead of patching a row it changed.
+      this.screen.leave([], this.terminal());
+      this.draw();
+    };
+    const child = spawn(line, { stdio: "inherit", shell: true });
+    child.once("error", (e) => finish(undefined, `The editor could not start: ${e.message}`));
+    child.once("close", (code) => {
+      let text: string | undefined;
+      try {
+        text = readFileSync(file, "utf8");
+      } catch {
+        text = undefined;
+      }
+      finish(text, code === 0 ? undefined : `The editor ended with code ${code ?? "none"}.`);
+    });
   }
 
   /** Cleans the screen. What is typed or asked stays. */
@@ -563,7 +785,7 @@ class Home {
     const started = performance.now();
     void new Promise<number | Error>((end) => {
       const stop = new AbortController();
-      this.running = { stop, presses: 0, end };
+      this.running = { stop, presses: 0, end, argv: [...argv] };
       const start = async (): Promise<number> => {
         this.lineMode();
         return this.o.run([...argv], stop.signal);
@@ -581,6 +803,7 @@ class Home {
   }
 
   private ended(result: number | Error, ms: number, ends: Ends): void {
+    const argv = this.running!.argv;
     const stopped = this.running!.presses > 0 || (typeof result === "number" && STOPPED.has(result));
     if (this.closed) return;
     this.regain();
@@ -592,8 +815,29 @@ class Home {
     const { signs, depth } = this.t;
     const sign = style === "good" ? signs.good : style === "bad" ? signs.bad : signs.warn;
     const line = ms < 1_000 ? text : `${text}, ${duration(ms)}`;
-    this.above([clip(`${paint(style, sign, depth)} ${paint("dim", line, depth)}`, this.terminal().columns - 1, signs.more)]);
+    const columns = this.terminal().columns - 1;
+    const shown = [clip(`${paint(style, sign, depth)} ${paint("dim", line, depth)}`, columns, signs.more)];
+    // The answer of /doctor stays on the screen: which toolchains are ready and which are missing.
+    if (!stopped && !(result instanceof Error) && argv[0] === "doctor") {
+      const summary = this.toolchainLine();
+      if (summary !== undefined) shown.push(clip(summary, columns, signs.more));
+    }
+    this.above(shown);
     this.look(true);
     this.draw();
+  }
+
+  /** `Ready: Go, Rust. Missing: Python.` from what is known about this computer. */
+  private toolchainLine(): string | undefined {
+    const { ready, known } = this.facts;
+    if (ready === undefined || known === undefined) return undefined;
+    const nameOf = (id: string): string => known.find((l) => l.id === id)?.name ?? id;
+    const readyNames = ready.map(nameOf);
+    const missing = known.filter((l) => !ready.includes(l.id)).map((l) => l.name);
+    const { depth } = this.t;
+    const parts: string[] = [];
+    if (readyNames.length > 0) parts.push(`${paint("good", `${this.t.signs.good} Ready:`, depth)} ${readyNames.join(", ")}.`);
+    if (missing.length > 0) parts.push(`${paint("warn", `${this.t.signs.warn} Missing:`, depth)} ${missing.join(", ")}.`);
+    return parts.length === 0 ? "No toolchain is ready here. /doctor tells how to get one." : parts.join(" ");
   }
 }

@@ -1,7 +1,9 @@
 // What the terminal at the other end can do, read from its variables and never
 // assumed: whether a person looks at it, its colours, its signs and its size.
 
+import type { PartialSettings } from "../settings.js";
 import { type Depth, colourDepth, inCi } from "../ui.js";
+import { type Palette, paletteOf } from "./palette.js";
 
 /** The part of a terminal's output stream that is needed here. */
 export interface Output {
@@ -75,10 +77,25 @@ export interface Terminal {
   moves: boolean;
   depth: Depth;
   signs: Signs;
+  /** The colours of the logo, the bars and the beams for the chosen theme. */
+  palette: Palette;
   /** It breaks its lines anew when it gets narrower. */
   reflows: boolean;
   columns: number;
   rows: number;
+}
+
+/** A variable such as REWA_NO_ANIMATION: set, and not "0" or "false". */
+const on = (value: string | undefined): boolean => value !== undefined && value !== "" && !/^(0|false)$/i.test(value);
+
+/** Colours with the settings and the variables of the terminal: `never` like NO_COLOR, `always` in a pipe too, `ansi` at most 16 colours. */
+function depthOf(env: NodeJS.ProcessEnv, output: { isTTY?: boolean }, platform: NodeJS.Platform, version: string | undefined, settings: PartialSettings): Depth {
+  const theme = settings.theme ?? "auto";
+  const mode = settings.color ?? "auto";
+  if (mode === "never" || theme === "plain") return 0;
+  let depth = colourDepth(env, output, platform, version);
+  if (mode === "always" && depth === 0) depth = colourDepth({ ...env, FORCE_COLOR: env.FORCE_COLOR ?? "3" }, output, platform, version);
+  return theme === "ansi" && depth > 4 ? 4 : depth;
 }
 
 const side = (reported: number | undefined, variable: string | undefined, usual: number): number =>
@@ -97,13 +114,17 @@ export function terminalOf(
   platform: NodeJS.Platform = process.platform,
   version?: string,
   language: () => string = systemLanguage,
+  settings: PartialSettings = {},
 ): Terminal {
   const live = output.isTTY === true && env.TERM !== "dumb" && !inCi(env);
+  const theme = settings.theme ?? "auto";
   return {
     live,
-    moves: live && !env.REWA_NO_ANIMATION,
-    depth: colourDepth(env, output, platform, version),
-    signs: signsOf(env, platform, language),
+    // A terminal that nobody looks at has no movement; nor has a person who asks for less of it.
+    moves: live && !on(env.REWA_NO_ANIMATION) && !on(env.REWA_REDUCED_MOTION) && settings.motion !== "reduced",
+    depth: depthOf(env, output, platform, version, settings),
+    signs: settings.ascii === true ? ASCII : signsOf(env, platform, language),
+    palette: paletteOf(theme === "light" ? "light" : "dark"),
     // xterm, GNU screen and the Linux console cut their lines instead.
     reflows: !(env.XTERM_VERSION || (env.STY && !env.TMUX) || env.TERM === "linux"),
     ...sizeOf(output, env),

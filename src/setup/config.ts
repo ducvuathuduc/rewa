@@ -54,7 +54,9 @@ export function entry(format: Format, raw: string, path: readonly string[]): unk
     return node && JSON.parse(JSON.stringify(getNodeValue(node)));
   }
   const value = format === "toml" ? parseToml(raw) : yamlDocument(raw).toJS({ maxAliasCount: 0 });
-  return descend(value, path);
+  const found = descend(value, path);
+  // A TOML parser returns objects without a prototype, so a strict comparison with a plain object would never be equal.
+  return found === undefined ? undefined : JSON.parse(JSON.stringify(found));
 }
 
 function jsonInsert(raw: string, path: readonly string[], value: Settings, strict: boolean) {

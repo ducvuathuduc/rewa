@@ -71,7 +71,9 @@ You need [Node.js](https://nodejs.org/en/download) 22 or later, and the compiler
 npx -y rewa-agents setup
 ```
 
-Setup finds the agents on your computer, such as Claude Code, Codex and Cursor. It shows the files it will change and asks before it writes them. Restart the agent, then tell it:
+Setup finds the 32 agents it supports on your computer, such as Claude Code, Codex and Cursor. It shows the files it will change and asks before it writes them. Restart the agent, then tell it:
+
+Four agents also take REWA as a plugin, with the same skills and the same MCP server. Use `/plugin install rewa --marketplace ducvuathuduc/rewa` for Claude Code and `codex plugin marketplace add ducvuathuduc/rewa` for Codex. Cursor reads the folder `plugins/cursor` of the repository, and any agent that reads the Agent Plugins format reads `plugins/portable`. [Every way to install](docs/agents.md).
 
 > Use REWA to rewrite this project in Rust.
 

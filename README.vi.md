@@ -66,7 +66,9 @@ Máy cần có [Node.js](https://nodejs.org/en/download) 22 trở lên và trìn
 npx -y rewa-agents setup
 ```
 
-Lệnh này tìm các agent có trên máy, chẳng hạn Claude Code, Codex và Cursor. Nó cho bạn xem những tệp sẽ thay đổi và hỏi lại trước khi ghi. Mở lại agent rồi nhắn:
+Lệnh này tìm 32 agent mà REWA hỗ trợ trên máy, chẳng hạn Claude Code, Codex và Cursor. Nó cho bạn xem những tệp sẽ thay đổi và hỏi lại trước khi ghi. Mở lại agent rồi nhắn:
+
+Bốn agent còn nhận REWA như một plugin, với cùng các skill và cùng máy chủ MCP. Dùng `/plugin install rewa --marketplace ducvuathuduc/rewa` cho Claude Code và `codex plugin marketplace add ducvuathuduc/rewa` cho Codex. Cursor đọc thư mục `plugins/cursor` của repo, và mọi agent đọc định dạng Agent Plugins đọc `plugins/portable`. [Mọi cách cài đặt](docs/agents.md).
 
 > Dùng REWA viết lại dự án này bằng Rust.
 

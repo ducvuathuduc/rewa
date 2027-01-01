@@ -1,4 +1,4 @@
-# Upgrade to 0.3.0-beta.6
+# Upgrade to 0.3.0-beta.7
 
 ## From 0.3.0-beta.5
 

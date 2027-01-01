@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0-beta.7
+
+[How to upgrade](docs/upgrade.md)
+
+### Changed
+
+- **npm has the current version.** `npx -y rewa-agents setup` and `npm install rewa-agents` installed 0.3.0-beta.2 until this release. Every change of 0.3.0-beta.3 to 0.3.0-beta.6 reaches npm for the first time here, among them the gate that refuses a port that copies the answers, the side-effect guard, the memory limit of a Node or Go run and the home and temp folder comparison of `rewa app`.
+- **The package no longer ships a benchmark file that nothing used.** The code that ran it left the repository with the evidence it produced.
+- **The Vietnamese README reports the ten rewritten projects** and sends every older version to the upgrade page.
+- **The MCP page says that the server speaks over stdio only.** A client starts it as a command; it has no HTTP address.
+
 ## 0.3.0-beta.6
 
 [How to upgrade](docs/upgrade.md)

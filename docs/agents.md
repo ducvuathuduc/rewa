@@ -41,11 +41,11 @@ A project entry can hold paths of your computer. Look at it before you commit it
 
 ## Let the MCP server run code
 
-The server starts without permission to run code. `plan` and `doctor` answer right away. `rewrite` answers right away for every step except the check. `gate`, `compare` and that check answer with the command for your terminal, where your agent asks you for permission.
+The server starts without permission to run code. `doctor` answers right away, and so does `plan`, unless the original is C#, PHP or Ruby, which it must load to list the functions. `rewrite` answers right away for every step except the check. `gate`, `compare` and that check answer with the command for your terminal, where your agent asks you for permission.
 
 To let the agent run these checks through the server, add `"--approve"` to `args` in the `rewa` entry. For Claude Code that is `~/.claude.json`. Do this only when you trust the code of every project that you open with this agent.
 
-In a folder with a `package.json`, setup for Claude Code also asks "Enable automatic Go verification?". The default answer is no. With yes, `gate` may run this project and the Go port inside it, but only while the source stays the same.
+In a folder with a `package.json`, setup for Claude Code also asks "Allow these checks for <folder>?". It offers to check a Go version of this TypeScript package without asking each time, and it runs this package and the generated Go code, so say yes only for a project you trust. The default answer is no. With yes, `gate` may run this project and the Go port inside it, but only while the source stays the same.
 
 These are the start options of the server:
 
@@ -54,7 +54,7 @@ These are the start options of the server:
 | `--approve` | Allows the tools that run the original and the port. |
 | `--tools all` | Adds the older tools for single functions, receipts and suites. |
 | `--runs-dir <dir>` | Sets the folder for logs, recordings and receipts. |
-| `--max-parallel <n>` | Limits how many tool calls run code at the same time. Default: 4. |
+| `--max-parallel <n>` | Limits how many tool calls run code at the same time. Default: half the CPUs, at most 4. |
 
 An approval field inside a tool call has no effect. Only the start option counts.
 
@@ -63,12 +63,12 @@ An approval field inside a tool call has no effect. Only the start option counts
 | Tool | What it does | Needs `--approve` |
 | --- | --- | :---: |
 | `rewrite` | Leads the rewrite of a whole project: plan it, hand out its parts, check each part and the finished program | for a check |
-| `plan` | Prints what the port of a function or library needs, before the agent writes it | |
+| `plan` | Prints what the port of a function or library needs, before the agent writes it | for C#, PHP or Ruby |
 | `gate` | Checks every public function of the port | ✓ |
 | `compare` | Compares a command-line program, a web server or a web application with its port | ✓ |
 | `doctor` | Lists the compilers and runtimes that are ready | |
 
-The list of these five tools costs an agent about 1,300 tokens. It was about 4,535 tokens before. `gate` sends progress while it runs. The agent must read `accepted`: `accepted: true` is the only pass.
+The list of these five tools stays under 8,000 characters, about 2,000 tokens, in the context of the agent that uses it. `gate` sends progress while it runs. The agent must read `accepted`: `accepted: true` is the only pass.
 
 ## Supported agents
 

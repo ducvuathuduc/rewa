@@ -15,7 +15,7 @@ This page lists what comes next. Nothing here works yet unless another page says
 | Item | Problem it solves | Done when |
 | --- | --- | --- |
 | Agent comparison on harder tasks | An agent that already writes a right port gains nothing from a check | Both sides run on tasks where the agent alone fails some hidden checks, with at least five runs per side |
-| Classes that need constructor arguments | REWA lists their methods as not checked | The gate builds an object from values in the tests and compares its methods |
+| Classes that need constructor arguments, except TypeScript, JavaScript and Python to Rust | REWA lists their methods as not checked | The gate builds an object from values in the tests and compares its methods |
 | Files that a function writes | Only `rewa app` and the TypeScript to Go check see them | The gate compares the files of a function in every pair |
 | Rattle on a real compiler | No port has been built with one | The Rattle workflow passes on Linux with a built compiler |
 | Items for gate accuracy from other people | The current items helped to build REWA | A set that the authors have not seen runs with `--holdout` |

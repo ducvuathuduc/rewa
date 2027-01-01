@@ -135,7 +135,7 @@ This is a small sample project with five packages. [Rewrite a whole project](sit
 | PHP | ✓ | ✓ | PHP 8.2 or later |
 | Ruby | ✓ | ✓ | Ruby 3.2 or later |
 | Dart | ✓ | ✓ | Dart SDK 3.4 or later |
-| Rattle | | experimental | Only from TypeScript and Python |
+| Rattle | | experimental | Only from TypeScript and Python, on x86-64 Linux with `REWA_RATTLE_HOME` set |
 
 Each original works with each port in another language. `rewa doctor` lists what is missing on your computer and how to install it.
 

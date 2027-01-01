@@ -130,7 +130,7 @@ Only compiled, nothing in them was called: labels, main
 | PHP | ✓ | ✓ | PHP 8.2 trở lên |
 | Ruby | ✓ | ✓ | Ruby 3.2 trở lên |
 | Dart | ✓ | ✓ | Dart SDK 3.4 trở lên |
-| Rattle | | thử nghiệm | Chỉ từ TypeScript và Python |
+| Rattle | | thử nghiệm | Chỉ từ TypeScript và Python, trên Linux x86-64 với `REWA_RATTLE_HOME` đã đặt |
 
 Mỗi ngôn ngữ gốc đi được với mọi ngôn ngữ đích khác nó. `rewa doctor` cho biết máy còn thiếu gì và cách cài.
 
@@ -240,7 +240,7 @@ Nếu chưa cài REWA vào máy, hãy viết `npx -y rewa-agents` thay cho `rewa
 ## Những gì REWA không kiểm tra
 
 - Đầu vào chưa chạy tới. Kết quả "passed" dựa trên các lần chạy thử, không phải một chứng minh.
-- Phương thức của lớp có hàm khởi tạo cần tham số. REWA ghi chúng là chưa kiểm tra và thoát với mã 3.
+- Phương thức của lớp, trừ khi bản gốc là TypeScript, JavaScript hoặc Python và bản port là Rust. REWA ghi chúng là chưa kiểm tra và thoát với mã 3.
 - Thứ tự phần tử trong map, nội dung một hàm ghi ra stderr, tệp do hàm ghi và tốc độ của hàm.
 
 REWA không phải môi trường cách ly. Cả hai chương trình chạy với quyền của bạn.

@@ -62,6 +62,6 @@ Order of map entries, stderr of a function, files a function writes, speed, and 
 - [MCP server](https://preview.twinport.pages.dev/docs/mcp/): Five tools for a coding agent, how to allow them to run code, and how to add the server by hand.
 - [Languages and pairs](https://preview.twinport.pages.dev/docs/language-pairs/): Twelve languages to port from, eleven to port to, and what each one needs on your computer.
 - [Exit codes and CI](https://preview.twinport.pages.dev/docs/exit-codes/): What each exit code means and how to stop a build when a port no longer matches the original.
-- [Upgrade](https://preview.twinport.pages.dev/docs/upgrade/): Move from version 0.2 or 0.3.0-beta.1 to 0.3.0-beta.6 to the newest one. Run setup again and check your ports.
+- [Upgrade](https://preview.twinport.pages.dev/docs/upgrade/): Move from version 0.2 or any 0.3.0-beta to the newest one. Run setup again and check your ports.
 - [Benchmarks](https://preview.twinport.pages.dev/docs/benchmark/): How often the check stops a wrong port and accepts a right one, how it was measured and what the numbers do not show.
 - [Limits](https://preview.twinport.pages.dev/docs/limits/): What a pass means, what is never compared and what to know before you let REWA run code.

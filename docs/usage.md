@@ -12,7 +12,7 @@ Without a global installation, write `npx -y rewa-agents` in place of `rewa`. In
 | 1 | The port differs, or it does not build. |
 | 2 | The command line or a configuration file is wrong. |
 | 3 | Incomplete. Nothing differs, but REWA could not compare something. It lists each item with the reason. |
-| 4 | A receipt is not valid, because a file or a digest in it changed. Only the `verify` commands use this code. |
+| 4 | A receipt or an audit log is not valid, because a file or a digest in it changed. The `verify` commands and `rewa audit verify` use this code. |
 
 When REWA itself stops with an error, it prints the reason and exits with 3, because it compared nothing. Treat every code other than 0 as "not passed" in CI.
 

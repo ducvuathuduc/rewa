@@ -17,7 +17,7 @@ summary: Five tools for a coding agent, how to allow them to run code, and how t
 | `compare` | A command-line program, a web server or a web application compared with its rewrite |
 | `doctor` | The compilers on this computer and how to fix a missing one |
 
-The list of these five tools costs an agent about 1,300 tokens.
+The list of these five tools stays under 8,000 characters, about 2,000 tokens, in the context of the agent that uses it.
 
 `accepted: true` is the only pass. An agent must report every name listed as not checked.
 

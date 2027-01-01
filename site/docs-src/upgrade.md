@@ -1,6 +1,6 @@
 ---
 title: Upgrade
-summary: Move from version 0.2 or 0.3.0-beta.1 to 0.3.0-beta.6 to the newest one. Run setup again and check your ports.
+summary: Move from version 0.2 or any 0.3.0-beta to the newest one. Run setup again and check your ports.
 ---
 
 # Upgrade

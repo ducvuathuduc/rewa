@@ -58,7 +58,7 @@ For this pair, REWA also checks command-line entry points and HTTP services. It 
 
 ## Rattle, experimental
 
-Rattle is a research-preview systems language. REWA has an experimental target for it, from TypeScript and Python. It has not been verified on a real Rattle toolchain.
+Rattle is a research-preview systems language. REWA has an experimental target for it, from TypeScript and Python. It has not been verified on a real Rattle toolchain. It runs on x86-64 Linux only and needs `REWA_RATTLE_HOME` to point at a built checkout.
 
 ## Any other language
 

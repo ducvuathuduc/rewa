@@ -85,7 +85,25 @@ jobs:
           npm pack --ignore-scripts
           sha256sum rewa-agents-*.tgz > SHA256SUMS
           cat SHA256SUMS
+      - name: Does npm already have this tarball?
+        id: published
+        # A version on npm cannot be replaced, and a maintainer may have published it from a machine.
+        # The same bytes pass; other bytes under the same version fail loudly instead of being hidden.
+        run: |
+          version=$(node -p "require('./package.json').version")
+          mine=$(sha1sum rewa-agents-*.tgz | cut -d' ' -f1)
+          theirs=$(npm view "rewa-agents@$version" dist.shasum 2>/dev/null || true)
+          if [ -z "$theirs" ]; then
+            echo "on_npm=false" >> "$GITHUB_OUTPUT"
+          elif [ "$theirs" = "$mine" ]; then
+            echo "on_npm=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::rewa-agents@$version is already on npm with this exact tarball, published outside this workflow. The publish step is skipped."
+          else
+            echo "::error::npm has rewa-agents@$version with another tarball ($theirs; this build is $mine). Raise the version in package.json and tag again."
+            exit 1
+          fi
       - name: Publish with provenance
+        if: steps.published.outputs.on_npm != 'true'
         # The latest dist-tag keeps `npx rewa-agents` resolving the new version, prereleases included.
         run: npm publish ./rewa-agents-*.tgz --provenance --access public --tag latest --ignore-scripts
       - name: Attach the tarball and SHA256SUMS to the GitHub Release

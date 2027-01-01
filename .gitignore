@@ -68,8 +68,12 @@ __pycache__/
 
 # What an editor or a toolchain creates on a new machine
 target/
-.vscode/
+.vscode/*
+!.vscode/mcp.json
 .idea/
 .venv/
 venv/
 ._*
+
+# Settings of REWA that belong to this computer only
+.rewa/settings.local.json

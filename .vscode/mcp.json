@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "rewa": {
+      "command": "npx",
+      "args": ["-y", "rewa-agents@0.3.0-beta.8", "mcp"]
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "{{mcpServer}}": {
+      "command": "npx",
+      "args": ["-y", "{{npmPackage}}@{{version}}", "mcp"]
+    }
+  }
+}

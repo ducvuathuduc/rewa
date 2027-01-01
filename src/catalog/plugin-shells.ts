@@ -23,7 +23,10 @@ const NAMED: Readonly<Record<string, (cli: string) => string>> = {
 };
 
 /** Agents with a folder under `templates/plugins/`. */
-export type ShellTarget = AgentTarget | "gemini";
+export type ShellTarget = AgentTarget | "gemini" | "portable";
+
+/** Files copied as bytes, never rendered as text. */
+const BINARY = /\.(?:png|ico|jpe?g|gif|webp)$/i;
 
 /** Folders of `templates/` that go into the plugin as they are. */
 const SHARED: Readonly<Partial<Record<ShellTarget, readonly string[]>>> = { claude: ["hooks", "workflows"], codex: ["hooks"] };
@@ -31,7 +34,7 @@ const SHARED: Readonly<Partial<Record<ShellTarget, readonly string[]>>> = { clau
 export interface RenderedShell {
   /** Output path relative to `plugins/<agent>/`, `/`-separated. */
   path: string;
-  content: string;
+  content: string | Buffer;
   /** Template label, for example `templates/plugins/<agent>/<path>`. */
   template: string;
 }
@@ -48,6 +51,9 @@ export function shellParams(product: Product, version: string, packageName: stri
     // A workflow and a Subagent of a plugin are called `<plugin>:<name>`.
     workflowName: "rewrite",
     agentPrefix: `${product.cliName}:${product.cliName}-`,
+    rewriteSkill: `${product.cliName}-rewrite`,
+    portSkill: `${product.cliName}-port`,
+    gateSkill: `${product.cliName}-gate`,
   };
 }
 
@@ -98,14 +104,15 @@ export function renderShells(
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   return files.map(({ source, rel }) => {
     const template = `templates/${source}`;
-    let text: string;
+    let raw: Buffer;
     try {
-      text = readFileSync(join(opts.templatesDir, ...source.split("/")), "utf8");
+      raw = readFileSync(join(opts.templatesDir, ...source.split("/")));
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code ?? "read error";
       throw new CatalogRenderError(template, "template", `cannot read the template (${code})`);
     }
-    const content = renderTemplate(text, params, template).replace(/\n*$/, "\n");
+    if (BINARY.test(rel)) return { path: outputPath(agent, rel, product), content: raw, template };
+    const content = renderTemplate(raw.toString("utf8"), params, template).replace(/\n*$/, "\n");
     if (rel.toLowerCase().endsWith(".json")) {
       try {
         JSON.parse(content);

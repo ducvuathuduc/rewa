@@ -20,7 +20,11 @@ afterEach(() => {
 });
 
 function byPath(build: CatalogBuild): Map<string, string> {
-  return new Map(build.files.map((file) => [file.path, file.content]));
+  return new Map(build.files.map((file) => [file.path, typeof file.content === "string" ? file.content : file.content.toString("latin1")]));
+}
+
+function bytesOf(content: string | Buffer): Buffer {
+  return typeof content === "string" ? Buffer.from(content, "utf8") : content;
 }
 
 function namesUnder(files: Map<string, string>, dir: string, kind: "skills" | "agents"): string[] {
@@ -41,7 +45,7 @@ describe("Catalog_Build determinism (Req 17.4)", () => {
     expect(a.files.map((file) => file.path)).toEqual(b.files.map((file) => file.path));
     expect(a.files.length).toBeGreaterThan(0);
     for (let i = 0; i < a.files.length; i++) {
-      expect(a.files[i]!.content, a.files[i]!.path).toBe(b.files[i]!.content);
+      expect(bytesOf(a.files[i]!.content).equals(bytesOf(b.files[i]!.content)), a.files[i]!.path).toBe(true);
     }
   });
 });
@@ -53,8 +57,10 @@ describe("Catalog_Build plugin sets (Req 15.3, 16.4)", () => {
     const claudeSkills = namesUnder(files, "claude", "skills");
     const codexSkills = namesUnder(files, "codex", "skills");
     const cursorSkills = namesUnder(files, "cursor", "skills");
+    const portableSkills = namesUnder(files, "portable", "skills");
     expect(codexSkills).toEqual(claudeSkills);
     expect(cursorSkills).toEqual(claudeSkills);
+    expect(portableSkills).toEqual(claudeSkills);
     expect(claudeSkills).toEqual(catalog.skills.map((skill) => skill.name).sort());
     expect(claudeSkills).toHaveLength(catalog.skills.length);
     const claudeAgents = namesUnder(files, "claude", "agents");
@@ -62,6 +68,7 @@ describe("Catalog_Build plugin sets (Req 15.3, 16.4)", () => {
     expect(claudeAgents).toEqual(catalog.agents.map((agent) => agent.name).sort());
     expect(claudeAgents).toHaveLength(catalog.agents.length);
     expect([...files.keys()].some((path) => path.startsWith("plugins/codex/agents/"))).toBe(false);
+    expect([...files.keys()].some((path) => path.startsWith("plugins/portable/agents/"))).toBe(false);
   });
 
   it("holds the same Skill files in every plugin and in skills/", () => {
@@ -70,7 +77,7 @@ describe("Catalog_Build plugin sets (Req 15.3, 16.4)", () => {
       [...files].filter(([path]) => path.startsWith(`${dir}/`)).map(([path, content]) => [path.slice(dir.length), content]);
     const own = under("skills");
     expect(own.length).toBeGreaterThan(0);
-    for (const dir of ["claude", "codex", "cursor"]) expect(under(`plugins/${dir}/skills`), dir).toEqual(own);
+    for (const dir of ["claude", "codex", "cursor", "portable"]) expect(under(`plugins/${dir}/skills`), dir).toEqual(own);
   });
 
   it("writes the one file `rewa setup` installs, with no link to a page it does not have", () => {
@@ -156,9 +163,17 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     const files = byPath(buildCatalogTree({ root: ROOT }));
     const version = (JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { version: string }).version;
     const expected = { command: "npx", args: ["-y", `rewa-agents@${version}`, "mcp"] };
-    for (const path of ["plugins/claude/.claude-plugin/plugin.json", "plugins/codex/.mcp.json", "plugins/cursor/mcp.json"]) {
+    for (const path of ["plugins/claude/.claude-plugin/plugin.json", "plugins/codex/.mcp.json", "plugins/cursor/mcp.json", ".mcp.json"]) {
       const config = JSON.parse(files.get(path)!) as { mcpServers: Record<string, unknown> };
       expect(config.mcpServers, path).toEqual({ rewa: expected });
+    }
+    for (const path of ["plugins/portable/mcp.json"]) {
+      const config = JSON.parse(files.get(path)!) as { mcpServers: Record<string, unknown> };
+      expect(config.mcpServers, path).toEqual({ rewa: { type: "stdio", ...expected } });
+    }
+    {
+      const config = JSON.parse(files.get(".vscode/mcp.json")!) as { servers: Record<string, unknown> };
+      expect(config.servers).toEqual({ rewa: expected });
     }
     const temp = tempDir();
     cpSync(join(ROOT, "templates"), join(temp, "templates"), { recursive: true });
@@ -181,7 +196,9 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     const build = buildCatalogTree({ root: ROOT, product: test, version: "9.9.9", packageName: "zzprod-pkg" });
     for (const file of build.files) {
       // Schema identifiers such as rewa.contract/1, rewa.app/1, the .rewa/ state directory and REWA_* environment variables name a format, not the product.
-      const text = file.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web|http)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
+      const raw = bytesOf(file.content);
+      const text = (typeof file.content === "string" ? raw.toString("utf8") : raw.toString("latin1"))
+        .replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web|http)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
       expect(file.path.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.cliName);
       expect(text.toLowerCase(), file.path).not.toContain(REWA.displayName.toLowerCase());

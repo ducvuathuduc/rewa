@@ -21,16 +21,18 @@ import {
   CatalogRenderError,
   countsLine,
   generateCatalog,
+  renderTemplate,
 } from "./generator.js";
 import { agentFile } from "./agent-files.js";
-import { DEFAULT_PACKAGE_NAME, pluginMcpLaunch, renderShells } from "./plugin-shells.js";
+import { DEFAULT_PACKAGE_NAME, pluginMcpLaunch, renderShells, shellParams } from "./plugin-shells.js";
 import { GATE_SKILLS, TARGET_SKILL } from "./task-kinds.js";
 
-/** Output directories of the three Plugin_Packages, relative to the repo root. */
+/** Output directories of the Plugin_Packages, relative to the repo root. */
 export const PLUGIN_DIRS = {
   claude: "plugins/claude",
   codex: "plugins/codex",
   cursor: "plugins/cursor",
+  portable: "plugins/portable",
 } as const;
 
 /** The agent-neutral Skills at the repository root, for `npx skills add <repo>`. */
@@ -43,9 +45,19 @@ export const SETUP_DIR = `plugins/${REWA.cliName}-${TARGET_SKILL}`;
 export const GEMINI_DIR = "plugins/gemini";
 export const GEMINI_MANIFEST = "gemini-extension.json";
 export const GEMINI_AGENTS_DIR = "agents";
+export const COMMANDS_DIR = "commands";
+
+/** VS Code, Copilot and Codex read these files from the repository root. */
+export const ROOT_MCP = ".mcp.json";
+export const VSCODE_MCP = ".vscode/mcp.json";
+export const CODEX_MARKETPLACE = ".agents/plugins/marketplace.json";
+
+/** Canonical Agent Plugins schema identifiers (version 1.1.0). */
+export const PORTABLE_PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
+export const PORTABLE_MCP_SCHEMA = "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json";
 
 /** Every directory the build owns: it writes there and removes files it no longer produces. */
-export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SETUP_DIR, GEMINI_DIR, GEMINI_AGENTS_DIR, SKILLS_DIR];
+export const OUTPUT_DIRS: readonly string[] = [...Object.values(PLUGIN_DIRS), SETUP_DIR, GEMINI_DIR, GEMINI_AGENTS_DIR, SKILLS_DIR, COMMANDS_DIR];
 
 /** The Docs_Site Skills and agents page (Requirement 17.6). */
 export const DOCS_PAGE = "site/docs-src/skills-and-agents.md";
@@ -53,7 +65,8 @@ export const DOCS_PAGE = "site/docs-src/skills-and-agents.md";
 export interface BuiltFile {
   /** Path relative to the repo root, `/`-separated. */
   path: string;
-  content: string;
+  /** Text files end with one LF; binary files (the plugin icon) are raw bytes. */
+  content: string | Buffer;
 }
 
 export interface CatalogBuild {
@@ -178,6 +191,9 @@ function sameNames(kind: "Skill" | "Subagent", left: Catalog, right: Catalog, ri
 }
 
 function parseJsonObject(file: DraftFile, parameter: string): Record<string, unknown> {
+  if (typeof file.content !== "string") {
+    throw new CatalogRenderError(file.template, parameter, "must be a JSON text file");
+  }
   let value: unknown;
   try {
     value = JSON.parse(file.content);
@@ -191,8 +207,8 @@ function parseJsonObject(file: DraftFile, parameter: string): Record<string, unk
 }
 
 /** The server entries of a config, asserting that there is exactly one. */
-function serversOf(manifest: Record<string, unknown>, file: DraftFile): Record<string, Record<string, unknown>> {
-  const value = manifest.mcpServers;
+function serversOf(manifest: Record<string, unknown>, file: DraftFile, key = "mcpServers"): Record<string, Record<string, unknown>> {
+  const value = manifest[key];
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new CatalogRenderError(file.template, "mcpServers", "must be an object of server entries");
   }
@@ -258,6 +274,7 @@ function localNames(): string[] {
 
 /** Deterministic output checks (Requirement 17.4): LF, one final newline, no local path. */
 function checkDraft(file: DraftFile, forbidden: readonly string[]): void {
+  if (typeof file.content !== "string") return;
   if (file.content.includes("\r")) {
     throw new CatalogRenderError(file.template, "output", "contains a CR byte");
   }
@@ -317,13 +334,42 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   for (const entry of [...standalone.skills, ...standalone.references]) {
     drafts.push({ path: entry.path, content: entry.content, template: entry.template });
   }
+  for (const shell of renderShells("portable", { templatesDir, product, version, packageName })) {
+    drafts.push({ path: `${PLUGIN_DIRS.portable}/${shell.path}`, content: shell.content, template: shell.template });
+  }
+  for (const entry of [...standalone.skills, ...standalone.references]) {
+    drafts.push({ path: `${PLUGIN_DIRS.portable}/${entry.path}`, content: entry.content, template: entry.template });
+  }
   drafts.push({ path: `plugins/${single.name}/SKILL.md`, content: single.content, template: single.template });
   for (const shell of renderShells("gemini", { templatesDir, product, version, packageName })) {
-    drafts.push({ path: shell.path === GEMINI_MANIFEST ? shell.path : `${GEMINI_DIR}/${shell.path}`, content: shell.content, template: shell.template });
+    // The Gemini CLI extension lives at the repository root, so its commands
+    // sit in the root `commands/` folder and its context file under plugins/gemini.
+    const path = shell.path === GEMINI_MANIFEST || shell.path.startsWith(`${COMMANDS_DIR}/`) ? shell.path : `${GEMINI_DIR}/${shell.path}`;
+    drafts.push({ path, content: shell.content, template: shell.template });
   }
   for (const entry of standalone.agents) {
     drafts.push({ path: `${GEMINI_AGENTS_DIR}/${entry.name}.md`, content: agentFile("gemini", entry.content), template: entry.template });
   }
+
+  const rootParams = shellParams(product, version, packageName);
+  const rootDraft = (name: string, path: string): DraftFile => {
+    const template = `templates/root/${name}`;
+    let text: string;
+    try {
+      text = readFileSync(join(templatesDir, "root", name), "utf8");
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? "read error";
+      throw new CatalogRenderError(template, "template", `cannot read the template (${code})`);
+    }
+    const content = renderTemplate(text, rootParams, template).replace(/\n*$/, "\n");
+    try {
+      JSON.parse(content);
+    } catch (err) {
+      throw new CatalogRenderError(template, "json", `does not parse as JSON (${(err as Error).message})`);
+    }
+    return { path, content, template };
+  };
+  drafts.push(rootDraft("mcp.json", ROOT_MCP), rootDraft("vscode-mcp.json", VSCODE_MCP), rootDraft("marketplace.json", CODEX_MARKETPLACE));
 
   const byPath = new Map<string, DraftFile>();
   for (const draft of drafts) {
@@ -371,8 +417,108 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   if (!claudeManifestFile) {
     throw new CatalogRenderError("templates/plugins/claude/.claude-plugin/plugin.json", "manifest", "the Claude Code plugin manifest is missing");
   }
-  for (const [name, entry] of Object.entries(serversOf(parseJsonObject(claudeManifestFile, "manifest"), claudeManifestFile))) {
+  const claudeManifest = parseJsonObject(claudeManifestFile, "manifest");
+  for (const [name, entry] of Object.entries(serversOf(claudeManifest, claudeManifestFile))) {
     checkServer(claudeManifestFile, name, entry, launch, product.cliName);
+  }
+  if (typeof claudeManifest.icon !== "string" || !claudeManifest.icon.startsWith("./")) {
+    throw new CatalogRenderError(claudeManifestFile.template, "icon", 'must be a "./" path to an image inside the plugin');
+  }
+  if (!byPath.has(`${PLUGIN_DIRS.claude}/${claudeManifest.icon.slice(2)}`)) {
+    throw new CatalogRenderError(claudeManifestFile.template, "icon", "must name a generated file");
+  }
+  const network = claudeManifest.network;
+  if (
+    network === null ||
+    typeof network !== "object" ||
+    !Array.isArray((network as { hosts?: unknown }).hosts) ||
+    (network as { hosts: unknown[] }).hosts.length === 0 ||
+    (network as { hosts: unknown[] }).hosts.some((host) => typeof host !== "string" || host === "")
+  ) {
+    throw new CatalogRenderError(claudeManifestFile.template, "network.hosts", "must list the hosts the plugin reaches");
+  }
+
+  const portableManifestFile = byPath.get(`${PLUGIN_DIRS.portable}/plugin.json`);
+  if (!portableManifestFile) {
+    throw new CatalogRenderError("templates/plugins/portable/plugin.json", "manifest", "the Agent Plugins manifest is missing");
+  }
+  const portableManifest = parseJsonObject(portableManifestFile, "manifest");
+  if (portableManifest.$schema !== PORTABLE_PLUGIN_SCHEMA) {
+    throw new CatalogRenderError(portableManifestFile.template, "$schema", `must be "${PORTABLE_PLUGIN_SCHEMA}"`);
+  }
+  if (portableManifest.name !== product.cliName) {
+    throw new CatalogRenderError(portableManifestFile.template, "name", `must be "${product.cliName}"`);
+  }
+  if (portableManifest.version !== version) {
+    throw new CatalogRenderError(portableManifestFile.template, "version", `must be "${version}"`);
+  }
+  if (portableManifest.license !== "MIT") {
+    throw new CatalogRenderError(portableManifestFile.template, "license", 'must be "MIT"');
+  }
+  for (const key of ["description", "homepage", "repository"] as const) {
+    if (typeof portableManifest[key] !== "string" || portableManifest[key] === "") {
+      throw new CatalogRenderError(portableManifestFile.template, key, "must be a non-empty string");
+    }
+  }
+  if (portableManifest.author === null || typeof portableManifest.author !== "object" || typeof (portableManifest.author as { name?: unknown }).name !== "string") {
+    throw new CatalogRenderError(portableManifestFile.template, "author", "must be an object with a name");
+  }
+  if (!Array.isArray(portableManifest.keywords) || portableManifest.keywords.length === 0) {
+    throw new CatalogRenderError(portableManifestFile.template, "keywords", "must be a non-empty array");
+  }
+  // The portable hooks format defines SessionStart, UserPromptSubmit, Stop,
+  // PreToolUse and PostToolUse only. The REWA hooks use SubagentStop, matchers
+  // and shell command strings, so they stay in the Claude Code and Codex plugins.
+  if ([...byPath.keys()].some((path) => path === `${PLUGIN_DIRS.portable}/hooks.json` || path.startsWith(`${PLUGIN_DIRS.portable}/hooks/`))) {
+    throw new CatalogRenderError(portableManifestFile.template, "hooks", "the portable package carries no hooks: its hook format does not support the REWA hooks");
+  }
+  const portableMcpFile = byPath.get(`${PLUGIN_DIRS.portable}/mcp.json`);
+  if (!portableMcpFile) {
+    throw new CatalogRenderError(portableManifestFile.template, "mcp.json", "the portable MCP config is missing");
+  }
+  const portableMcp = parseJsonObject(portableMcpFile, "mcpServers");
+  if (portableMcp.$schema !== PORTABLE_MCP_SCHEMA) {
+    throw new CatalogRenderError(portableMcpFile.template, "$schema", `must be "${PORTABLE_MCP_SCHEMA}"`);
+  }
+  const portableEntries = serversOf(portableMcp, portableMcpFile);
+  for (const [name, entry] of Object.entries(portableEntries)) {
+    checkServer(portableMcpFile, name, entry, launch, product.cliName);
+    if (entry.type !== "stdio") {
+      throw new CatalogRenderError(portableMcpFile.template, `mcpServers.${name}.type`, 'must be "stdio"');
+    }
+  }
+
+  const rootMcpFile = byPath.get(ROOT_MCP);
+  if (!rootMcpFile) {
+    throw new CatalogRenderError("templates/root/mcp.json", "mcpServers", "the workspace MCP config is missing");
+  }
+  for (const [name, entry] of Object.entries(serversOf(parseJsonObject(rootMcpFile, "mcpServers"), rootMcpFile))) {
+    checkServer(rootMcpFile, name, entry, launch, product.cliName);
+  }
+  const vscodeMcpFile = byPath.get(VSCODE_MCP);
+  if (!vscodeMcpFile) {
+    throw new CatalogRenderError("templates/root/vscode-mcp.json", "servers", "the VS Code MCP config is missing");
+  }
+  for (const [name, entry] of Object.entries(serversOf(parseJsonObject(vscodeMcpFile, "servers"), vscodeMcpFile, "servers"))) {
+    checkServer(vscodeMcpFile, name, entry, launch, product.cliName);
+  }
+  const marketplaceFile = byPath.get(CODEX_MARKETPLACE);
+  if (!marketplaceFile) {
+    throw new CatalogRenderError("templates/root/marketplace.json", "plugins", "the Codex marketplace entry is missing");
+  }
+  const marketplace = parseJsonObject(marketplaceFile, "plugins");
+  const marketplacePlugins = marketplace.plugins;
+  if (
+    typeof marketplace.name !== "string" ||
+    marketplace.name === "" ||
+    !Array.isArray(marketplacePlugins) ||
+    marketplacePlugins.length !== 1 ||
+    typeof (marketplacePlugins[0] as { name?: unknown }).name !== "string" ||
+    (marketplacePlugins[0] as { name: string }).name !== product.cliName ||
+    typeof ((marketplacePlugins[0] as { source?: { path?: unknown } }).source?.path) !== "string" ||
+    !((marketplacePlugins[0] as { source: { path: string } }).source.path).startsWith("./")
+  ) {
+    throw new CatalogRenderError(marketplaceFile.template, "plugins", "must list the plugin once with a ./ source path");
   }
   for (const [name, entry] of Object.entries(serversOf(parseJsonObject(codexMcpFile, "mcpServers"), codexMcpFile))) {
     checkServer(codexMcpFile, name, entry, launch, product.cliName);
@@ -457,12 +603,13 @@ export function writeCatalogTree(
 
   for (const file of build.files) {
     const abs = join(rootDir, ...file.path.split("/"));
-    if (existsSync(abs) && readFileSync(abs, "utf8") === file.content) {
+    const bytes = typeof file.content === "string" ? Buffer.from(file.content, "utf8") : file.content;
+    if (existsSync(abs) && readFileSync(abs).equals(bytes)) {
       unchanged++;
       continue;
     }
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, file.content, "utf8");
+    writeFileSync(abs, bytes);
     written.push(file.path);
   }
 

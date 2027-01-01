@@ -22,8 +22,13 @@ function tempCopy(): string {
   cpSync(join(ROOT, "plugins"), join(dir, "plugins"), { recursive: true });
   cpSync(join(ROOT, "skills"), join(dir, "skills"), { recursive: true });
   cpSync(join(ROOT, "agents"), join(dir, "agents"), { recursive: true });
+  cpSync(join(ROOT, "commands"), join(dir, "commands"), { recursive: true });
+  cpSync(join(ROOT, ".agents", "plugins"), join(dir, ".agents", "plugins"), { recursive: true });
   cpSync(join(ROOT, "site", "docs-src"), join(dir, "site", "docs-src"), { recursive: true });
-  for (const file of ["package.json", "gemini-extension.json"]) copyFileSync(join(ROOT, file), join(dir, file));
+  mkdirSync(join(dir, ".vscode"), { recursive: true });
+  for (const file of ["package.json", "gemini-extension.json", ".mcp.json", join(".vscode", "mcp.json")]) {
+    copyFileSync(join(ROOT, file), join(dir, file));
+  }
   for (const file of ["README.md", join("site", "index.html")]) {
     if (existsSync(join(ROOT, file))) copyFileSync(join(ROOT, file), join(dir, file));
   }

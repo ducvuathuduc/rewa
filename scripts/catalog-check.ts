@@ -301,14 +301,17 @@ export function checkCatalog(rootArg: string, product: Product = REWA): CatalogC
       produced.add(file.path);
       const text = readText(root, file.path);
       if (file.path === DOCS_PAGE || file.path === GEMINI_MANIFEST) filesChecked++;
-      if (text === null) {
+      const absFile = abs(root, file.path);
+      if (!existsSync(absFile)) {
         fail({ path: file.path, rule: "missing", message: "the generator produces this file but it is not committed (run npm run catalog-gen)" });
-      } else if (text !== file.content) {
-        fail({
-          path: file.path,
-          rule: "differs",
-          message: `differs from a fresh generator run from line ${firstDiffLine(text, file.content)} (run npm run catalog-gen)`,
-        });
+        continue;
+      }
+      const expected = typeof file.content === "string" ? Buffer.from(file.content, "utf8") : file.content;
+      if (!readFileSync(absFile).equals(expected)) {
+        const message = typeof file.content === "string" && text !== null
+          ? `differs from a fresh generator run from line ${firstDiffLine(text, file.content)} (run npm run catalog-gen)`
+          : "differs from a fresh generator run (run npm run catalog-gen)";
+        fail({ path: file.path, rule: "differs", message });
       }
     }
     for (const path of [...onDisk].sort()) {
@@ -320,6 +323,7 @@ export function checkCatalog(rootArg: string, product: Product = REWA): CatalogC
     claude: entriesOf(root, PLUGIN_DIRS.claude, committed.get(PLUGIN_DIRS.claude)!),
     codex: entriesOf(root, PLUGIN_DIRS.codex, committed.get(PLUGIN_DIRS.codex)!),
     cursor: entriesOf(root, PLUGIN_DIRS.cursor, committed.get(PLUGIN_DIRS.cursor)!),
+    portable: entriesOf(root, PLUGIN_DIRS.portable, committed.get(PLUGIN_DIRS.portable)!),
     skills: entriesOf(root, SKILLS_DIR, committed.get(SKILLS_DIR)!),
   };
   const skillMaps: Record<string, Map<string, Entry>> = {};
@@ -335,6 +339,7 @@ export function checkCatalog(rootArg: string, product: Product = REWA): CatalogC
   }
 
   for (const path of [...onDisk, GEMINI_MANIFEST, DOCS_PAGE, PROJECT_TEXT]) {
+    if (/\.(?:png|ico|jpe?g|gif|webp)$/i.test(path)) continue;
     for (const message of commandProblems(readText(root, path) ?? "")) fail({ path, rule: "command", message });
   }
 

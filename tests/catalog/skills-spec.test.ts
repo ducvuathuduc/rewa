@@ -18,7 +18,7 @@ import { loadHttpConfig, loadRequests } from "../../src/rewa/http/config.js";
 import { loadFlows, loadWebConfig } from "../../src/rewa/web/config.js";
 
 const ROOT = resolve(__dirname, "..", "..");
-const SKILL_DIRS = ["plugins/claude/skills", "plugins/codex/skills", "plugins/cursor/skills", "skills"];
+const SKILL_DIRS = ["plugins/claude/skills", "plugins/codex/skills", "plugins/cursor/skills", "plugins/portable/skills", "skills"];
 const SKILLS = ["rewa-gate", "rewa-port", "rewa-rewrite"];
 
 interface Parsed {

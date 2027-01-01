@@ -12,9 +12,19 @@ export interface AgentText {
 
 /** The parts of a Subagent file as the generator writes it. */
 export function agentText(content: string): AgentText {
-  const m = /^---\r?\nname: (.+?)\r?\ndescription: (.+?)\r?\n---\r?\n\s*([\s\S]*)$/.exec(content);
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n\s*([\s\S]*)$/.exec(content);
   if (m === null) throw new Error("not a Subagent file: it needs a name, a description and instructions");
-  return { name: m[1]!, description: m[2]!, body: `${m[3]!.trimEnd()}\n` };
+  const fields: Record<string, string> = {};
+  for (const line of m[1]!.split(/\r?\n/)) {
+    const kv = /^([A-Za-z][A-Za-z0-9-]*):\s?(.*)$/.exec(line);
+    if (kv !== null) fields[kv[1]!] = kv[2]!.trim();
+  }
+  const name = fields.name;
+  const description = fields.description;
+  if (name === undefined || name === "" || description === undefined || description === "") {
+    throw new Error("not a Subagent file: it needs a name, a description and instructions");
+  }
+  return { name, description, body: `${m[2]!.trimEnd()}\n` };
 }
 
 /** The file for a client, from the one the generator writes for Claude Code. */

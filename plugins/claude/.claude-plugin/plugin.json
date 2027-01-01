@@ -7,6 +7,10 @@
     "name": "REWA contributors"
   },
   "license": "MIT",
+  "icon": "./.claude-plugin/icon.png",
+  "network": {
+    "hosts": ["registry.npmjs.org"]
+  },
   "keywords": [
     "rewrite",
     "porting",

@@ -3,6 +3,9 @@ description: REWA said that the port differs or does not build, and the port is 
 title: "Refused, but right: "
 labels: [right port refused]
 body:
+  - type: markdown
+    attributes:
+      value: Remove API keys, tokens and .env contents before you paste anything.
   - type: textarea
     id: code
     attributes:

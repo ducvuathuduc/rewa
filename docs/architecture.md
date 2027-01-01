@@ -10,9 +10,11 @@ This page is for contributors. It follows one `rewa gate` through the source fil
 | MCP server | `src/mcp/main.ts`, `server.ts`, `tools.ts`, `call-worker.ts` | Offers the same commands to agents. Each call that runs code gets a process of its own. |
 | Package gate | `src/port-project/package-gate.ts` | Records and compares every public function and builds one result. |
 | Engine | `src/engine/` | Chooses inputs, runs both programs and compares answers. It names no language. |
-| Languages | `src/adapters/lang/`, `harness/` | Everything that depends on a language. |
+| Languages | `src/adapters/lang/`, `src/adapters/scan/`, `harness/` | Everything that depends on a language. |
 | Pairs | `src/adapters/pairs/`, `src/adapters/index.ts` | Joins an original and a target, with the tables of types and errors. |
+| Whole projects | `src/rewrite/` | Plans a rewrite, writes the brief of each part and checks every part. |
 | Whole programs | `src/rewa/app/`, `src/rewa/web/` | `rewa app` and `rewa web`. |
+| Home screen | `src/tui/` | The interactive screen of `rewa` without a command. |
 | Contracts and suites | `src/rewa/` | `check`, `verify`, `project`, `review` and the Repair Guard. |
 | Setup and texts for agents | `src/setup/`, `src/catalog/`, `templates/` | Writes agent settings. Generates `skills/` and `plugins/`. |
 

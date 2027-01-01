@@ -2,6 +2,9 @@ name: Something else does not work
 description: A crash, a wrong message, a setup that fails
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: Remove API keys, tokens and .env contents before you paste anything.
   - type: textarea
     id: what
     attributes:

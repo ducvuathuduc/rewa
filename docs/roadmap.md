@@ -2,7 +2,7 @@
 
 This page lists what comes next. Nothing here works yet unless another page says so. Each item names the check that decides whether it is done.
 
-## Before 0.3.0
+## Before 1.0
 
 | Item | Done when |
 | --- | --- |

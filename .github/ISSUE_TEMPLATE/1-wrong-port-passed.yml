@@ -5,7 +5,7 @@ labels: [wrong pass]
 body:
   - type: markdown
     attributes:
-      value: This is the most important kind of report. A small example is enough, and it becomes a test.
+      value: This is the most important kind of report. A small example is enough, and it becomes a test. Remove API keys, tokens and .env contents before you paste anything.
   - type: textarea
     id: original
     attributes:

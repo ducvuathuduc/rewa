@@ -16,6 +16,18 @@ Without a global installation, write `npx -y rewa-agents` in place of `rewa`. In
 
 When REWA itself stops with an error, it prints the reason and exits with 3, because it compared nothing. Treat every code other than 0 as "not passed" in CI.
 
+## Environment variables
+
+REWA needs none. These change how a run behaves.
+
+| Variable | What it does |
+| --- | --- |
+| `REWA_NODE_MAX_OLD_SPACE_MB` | Heap of a Node original or port in megabytes. The default is 2048. |
+| `REWA_GO_MEMORY_LIMIT` | Soft memory limit of a Go run, such as `2GiB`. The default is `2GiB`. |
+| `TWINPORT_PYTHON` | Path of the Python interpreter that runs a Python original. |
+| `REWA_RATTLE_HOME` | Folder of a built Rattle checkout. Rattle runs on x86-64 Linux only. |
+| `REWA_CACHE_DIR` | Folder for the build caches that REWA reuses between runs. The default is the cache folder of your user. |
+
 ## Write and check a port
 
 ### rewa plan

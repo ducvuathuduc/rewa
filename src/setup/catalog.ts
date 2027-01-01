@@ -44,6 +44,7 @@ const launchStdio = ({ command, args }: Launch) => ({ type: "stdio", command, ar
 const configHome = ({ home, env }: SetupContext) => env.XDG_CONFIG_HOME || join(home, ".config");
 const codexHome = ({ home, env }: SetupContext) => env.CODEX_HOME || join(home, ".codex");
 const opencodeDirectory = (context: SetupContext) => join(configHome(context), "opencode");
+const piAgentDirectory = ({ home, env }: SetupContext) => env.PI_CODING_AGENT_DIR || join(home, ".pi", "agent");
 /** Several clients read this folder. */
 const sharedSkills = userFile(".agents", "skills");
 const copilotSkills = ({ home, env }: SetupContext) => join(env.COPILOT_HOME || join(home, ".copilot"), "skills");
@@ -267,6 +268,57 @@ export const agents: readonly AgentAdapter[] = [
     key: "mcp_servers",
     skills: userFile(".grok", "skills"), skillSource: SKILL_FOLDERS,
     subagents: { folder: userFile(".grok", "agents"), format: "claude", source: "https://cursor.com/docs/subagents" },
+  },
+  {
+    id: "qoder", name: "Qoder CLI", tier: 2, detection: "qoder",
+    source: "https://docs.qoder.com/cli/mcp-reference",
+    scope: "user", file: userFile(".qoder", "settings.json"), format: "json",
+    key: "mcpServers",
+    skills: sharedSkills, skillSource: SKILL_FOLDERS,
+  },
+  {
+    id: "qoder-cn", name: "Qoder CN CLI (Lingma)", tier: 2, detection: "qodercn",
+    source: "https://docs.qoder.cn/cli/mcp-reference",
+    scope: "user", file: userFile(".qoder-cn", "settings.json"), format: "json",
+    key: "mcpServers",
+    skills: sharedSkills, skillSource: SKILL_FOLDERS,
+  },
+  {
+    id: "codebuddy", name: "CodeBuddy CLI", tier: 2, detection: "codebuddy",
+    source: "https://codebuddy.cn/docs/cli/mcp",
+    scope: "user", file: ({ home }) => existingOrDefault(
+      join(home, ".codebuddy", ".mcp.json"), join(home, ".codebuddy", "mcp.json"), join(home, ".codebuddy.json"),
+    ),
+    format: "jsonc", key: "mcpServers",
+    skills: userFile(".codebuddy", "skills"), skillSource: SKILL_FOLDERS,
+  },
+  {
+    id: "pi", name: "Pi", tier: 2, detection: "pi",
+    source: "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/mcp.md",
+    scope: "user", file: context => join(piAgentDirectory(context), "mcp.json"), format: "json",
+    key: "mcpServers",
+    skills: context => join(piAgentDirectory(context), "skills"),
+    skillSource: "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/configuration.md",
+  },
+  {
+    id: "tabnine", name: "Tabnine IDE plugin", tier: 2,
+    source: "https://docs.tabnine.com/main/getting-started/tabnine-agent/mcp-intro-and-setup",
+    scope: "user", file: userFile(".tabnine", "mcp_servers.json"), format: "json",
+    key: "mcpServers",
+  },
+  {
+    id: "kimi-code", name: "Kimi Code CLI", tier: 2, detection: "kimi",
+    source: "https://kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html",
+    scope: "user", file: ({ home, env }) => join(env.KIMI_CODE_HOME || join(home, ".kimi-code"), "mcp.json"),
+    format: "json", key: "mcpServers",
+    skills: sharedSkills, skillSource: SKILL_FOLDERS,
+  },
+  {
+    id: "rovo-dev", name: "Rovo Dev CLI", tier: 2, detection: "acli",
+    source: "https://support.atlassian.com/rovo/docs/connect-to-an-mcp-server-in-rovo-dev-cli",
+    scope: "user", file: userFile(".rovodev", "mcp.json"), format: "json",
+    key: "mcpServers", server: ({ command, args }) => ({ command, args, transport: "stdio" }),
+    skills: sharedSkills, skillSource: SKILL_FOLDERS,
   },
   {
     id: "aider", name: "Aider (instructions)", tier: 3, detection: "aider",

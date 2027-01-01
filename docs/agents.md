@@ -33,7 +33,7 @@ Uninstall removes only the entries that setup recorded. It leaves an entry that 
 ## What setup installs
 
 - An MCP server entry named `rewa` in the settings of the agent. It names the exact version of REWA that you installed.
-- Two skills, for the 24 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, and `rewa-port` writes one function or library. The plugins add a third one, `rewa-gate`, which keeps receipts for a port that other people must trust.
+- Two skills, for the 30 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, and `rewa-port` writes one function or library. The plugins add a third one, `rewa-gate`, which keeps receipts for a port that other people must trust.
 - Three sub-agents, for Claude Code, Codex CLI, Cursor, Gemini CLI, OpenCode and Grok Build. `rewa-scout` records the original, `rewa-porter` writes one part, and `rewa-reviewer` checks the result.
 - For Aider, the same instructions in `AGENTS.md`. Start it with `aider --read AGENTS.md`.
 
@@ -99,6 +99,13 @@ The list of these five tools stays under 8,000 characters, about 2,000 tokens, i
 | [Factory Droid](https://docs.factory.com/harness/mcp#configuration-files) | `factory-droid` | User | file only |
 | [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) | `copilot-cli` | User | file only |
 | [Grok Build Terminal UI](https://docs.grok.com/build/features/mcp-servers) | `grok-build` | User | file only |
+| [Qoder CLI](https://docs.qoder.com/cli/mcp-reference) | `qoder` | User | file only |
+| [Qoder CN CLI (Lingma)](https://docs.qoder.cn/cli/mcp-reference) | `qoder-cn` | User | file only |
+| [CodeBuddy CLI](https://codebuddy.cn/docs/cli/mcp) | `codebuddy` | User | file only |
+| [Pi](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/mcp.md) | `pi` | User | file only |
+| [Tabnine IDE plugin](https://docs.tabnine.com/main/getting-started/tabnine-agent/mcp-intro-and-setup) | `tabnine` | User | file only |
+| [Kimi Code CLI](https://kimi.com/code/docs/en/kimi-code-cli/customization/mcp.html) | `kimi-code` | User | file only |
+| [Rovo Dev CLI](https://support.atlassian.com/rovo/docs/connect-to-an-mcp-server-in-rovo-dev-cli) | `rovo-dev` | User | file only |
 | [Aider](https://aider.chat/docs/usage/conventions.html) | `aider` | Project | file only, no MCP |
 
 "Tested" means that setup, a second unchanged run and uninstall passed with temporary settings. "Server started" means that REWA also started from the written settings and answered. "File only" means that the same round trip wrote and parsed the file, and nobody opened it in the agent. The round trip runs in CI on Linux and Windows on every push and on macOS on a schedule; the windows of the applications were outside these tests. Setup does not support Trae, because its settings path is not confirmed.

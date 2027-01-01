@@ -242,8 +242,8 @@ describe("Python toolchain entry", () => {
     expect(`${r.stdout}${r.stderr}`).toMatch(/^Python 3\./);
   });
 
-  it("picks TWINPORT_PYTHON, else the platform default", () => {
-    expect(pythonCommand({ TWINPORT_PYTHON: " C:\\Py\\python.exe " }, "win32")).toBe("C:\\Py\\python.exe");
+  it("picks REWA_PYTHON, then TWINPORT_PYTHON, else the platform default", () => {
+    expect(pythonCommand({ REWA_PYTHON: " C:\\Py\\python.exe " }, "win32")).toBe("C:\\Py\\python.exe");
     expect(pythonCommand({}, "win32")).toBe("python");
     expect(pythonCommand({}, "linux")).toBe("python3");
   });

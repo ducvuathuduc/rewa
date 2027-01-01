@@ -24,7 +24,7 @@ REWA needs none. These change how a run behaves.
 | --- | --- |
 | `REWA_NODE_MAX_OLD_SPACE_MB` | Heap of a Node original or port in megabytes. The default is 2048. |
 | `REWA_GO_MEMORY_LIMIT` | Soft memory limit of a Go run, such as `2GiB`. The default is `2GiB`. |
-| `TWINPORT_PYTHON` | Path of the Python interpreter that runs a Python original. |
+| `REWA_PYTHON` | Path of the Python interpreter that runs a Python original. `TWINPORT_PYTHON` is still read. |
 | `REWA_RATTLE_HOME` | Folder of a built Rattle checkout. Rattle runs on x86-64 Linux only. |
 | `REWA_CACHE_DIR` | Folder for the build caches that REWA reuses between runs. The default is the cache folder of your user. |
 

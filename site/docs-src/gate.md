@@ -198,7 +198,7 @@ Whole numbers of Python and Ruby have no limit, those of most other languages do
 
 ## Python as the original
 
-REWA runs a Python original with the virtual environment of its project. It looks for `.venv`, `venv` and `env` in the project folder, then uses the active environment in `VIRTUAL_ENV`. Set `TWINPORT_PYTHON` to choose another interpreter. `rewa gate` names the interpreter in the result:
+REWA runs a Python original with the virtual environment of its project. It looks for `.venv`, `venv` and `env` in the project folder, then uses the active environment in `VIRTUAL_ENV`. Set `REWA_PYTHON` to choose another interpreter. `rewa gate` names the interpreter in the result:
 
 ```text
 The original ran with .venv/Scripts/python.exe.

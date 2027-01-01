@@ -89,7 +89,7 @@ export function pythonPackage(name: string): string {
 
 export const PYTHON_INSTALL_HINT =
   "Install Python 3.9 or later from https://www.python.org/downloads/ and put `python` on PATH " +
-  "(or set TWINPORT_PYTHON to the interpreter path); on Windows also run `python -m pip install tzdata` for IANA time zones.";
+  "(or set REWA_PYTHON to the interpreter path); on Windows also run `python -m pip install tzdata` for IANA time zones.";
 
 /** The command of Python that everybody has. */
 const usualPython = (platform: NodeJS.Platform): string => (platform === "win32" ? "python" : "python3");
@@ -113,11 +113,11 @@ function pythonIn(dir: string, platform: NodeJS.Platform): string | undefined {
 }
 
 /**
- * The interpreter command: TWINPORT_PYTHON, else the Python of the project's virtual environment, else that of the active
- * one, else `python` on Windows and `python3` elsewhere.
+ * The interpreter command: REWA_PYTHON, then TWINPORT_PYTHON, else the Python of the project's virtual environment, else that of
+ * the active one, else `python` on Windows and `python3` elsewhere.
  */
 export function pythonCommand(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, root: string = process.cwd()): string {
-  const configured = (env.TWINPORT_PYTHON ?? "").trim();
+  const configured = (env.REWA_PYTHON ?? env.TWINPORT_PYTHON ?? "").trim();
   if (configured !== "") return configured;
   const environments = [...projectFolders(root).flatMap((dir) => ENVIRONMENTS.map((name) => join(dir, name))), ...(env.VIRTUAL_ENV ? [env.VIRTUAL_ENV] : [])];
   for (const dir of environments) {

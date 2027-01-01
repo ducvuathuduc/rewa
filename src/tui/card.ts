@@ -96,7 +96,7 @@ export function resultCard(t: Terminal, card: Card): string[] {
   ] as const;
   const some = parts.filter((p) => p.n > 0);
   const counts = widthOf(parts.map((p) => p.text).join("   ")) <= inner ? parts : some;
-  const lines = some.length === 0 ? ["Nothing was compared."] : flowed(counts.map((p) => paint(p.n === 0 ? "dim" : p.style, p.text, t.depth)), inner);
+  const lines = some.length === 0 ? ["Nothing was compared."] : flowed(counts.map((p) => (p.n === 0 ? paint("dim", p.text, t.depth) : paint("bold", paint(p.style, p.text, t.depth), t.depth))), inner);
   for (const c of card.calls ?? []) {
     const label = inner >= 30 ? ["  original  ", "  port      "] : ["  ", "  "];
     const d = differing(t, c.original, c.port, inner - label[0]!.length);
@@ -104,8 +104,8 @@ export function resultCard(t: Terminal, card: Card): string[] {
       "",
       `${paint("bold", clean(c.name), t.depth)}${c.said === undefined ? "" : `   ${paint("dim", c.said, t.depth)}`}`,
       `  ${clip(clean(c.call), inner - 2, t.signs.more)}`,
-      paint("dim", label[0]!, t.depth) + d.original,
-      paint("dim", label[1]!, t.depth) + d.port,
+      paint("dim", paint("good", label[0]!, t.depth), t.depth) + d.original,
+      paint("dim", paint("bad", label[1]!, t.depth), t.depth) + d.port,
       ...(d.under === undefined ? [] : [" ".repeat(label[0]!.length) + d.under]),
     );
   }

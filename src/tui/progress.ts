@@ -52,7 +52,8 @@ export function stepLines(steps: readonly Step[], t: Terminal, turn?: number): s
     if (s.total !== undefined) {
       const [done, total] = [s.done ?? 0, s.total].map((n) => n.toLocaleString("en-US")) as [string, string];
       if (barWidth > 0) parts.push(bar(t, s.done ?? 0, s.total, barWidth));
-      parts.push(`${done.padStart(total.length)} of ${total}`);
+      const padded = done.padStart(total.length);
+      parts.push(`${paint("bold", padded, t.depth)} of ${total}`);
     }
     // Whole seconds while it runs: tenths would only flicker.
     const time = s.ms === undefined ? "" : s.ended !== undefined ? duration(s.ms) : s.ms < 1_000 ? "" : duration(s.ms, false);
@@ -61,7 +62,9 @@ export function stepLines(steps: readonly Step[], t: Terminal, turn?: number): s
     const rest = parts.map((p) => `  ${p}`).join("");
     const title = clean(s.name);
     const name = fit(title, Math.max(10, Math.min(Math.max(NAMES, widthOf(title)), width - 2 - widthOf(rest))), more);
-    return clip(`${sign} ${name}${rest}`.trimEnd(), width, more);
+    // The step that runs is in bold, so the eye finds it among the steps that ended.
+    const shown = s.ended === undefined ? paint("bold", name, t.depth) : name;
+    return clip(`${sign} ${shown}${rest}`.trimEnd(), width, more);
   });
 }
 

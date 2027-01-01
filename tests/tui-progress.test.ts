@@ -279,6 +279,68 @@ describe("where two values differ", () => {
   });
 });
 
+describe("the look of progress and cards", () => {
+  it("marks the running step in bold and colours the bar from pink to purple", () => {
+    const t = terminal(100, LIVE);
+    const lines = stepLines([
+      { name: "Running the original", ended: "good", ms: 812 },
+      { name: "Comparing", done: 24, total: 60, ms: 12_000 },
+    ], t, 800);
+    expect(bare(lines)).toEqual([
+      "✓ Running the original  0.8 s",
+      expect.stringMatching(/^. Comparing {13}█{9}▌·{14} {2}24 of 60 {2}12 s$/),
+    ]);
+    // The step that runs is in bold, the one that ended is not; the count is bold too.
+    expect(lines[1]).toContain("\u001b[1mComparing");
+    expect(lines[0]).not.toMatch(/\u001b\[1m/);
+    expect(lines[1]).toContain("\u001b[1m24\u001b[22m of 60");
+    // The filled cells have their own colours.
+    const filled = [...lines[1]!.matchAll(/\u001b\[38;2;(\d+);(\d+);(\d+)m([█▌▎▍▊▋▉▏])/g)];
+    expect(filled.length).toBeGreaterThan(2);
+    expect(new Set(filled.map((m) => m.slice(1, 4).join(","))).size).toBeGreaterThan(2);
+    // 16 colours and no colour.
+    const low = stepLines([{ name: "Comparing", done: 24, total: 60 }], terminal(100, { ...LIVE, FORCE_COLOR: "1" }), 0);
+    expect(low[0]).not.toContain("38;");
+    expect(low[0]).toContain("\u001b[95m");
+    expect(bare(stepLines([{ name: "Comparing", done: 24, total: 60 }], terminal(100, { ...LIVE, NO_COLOR: "1" }), 0))).toEqual(bare(stepLines([{ name: "Comparing", done: 24, total: 60 }], terminal(100), 0)));
+    expect(stepLines([{ name: "Comparing", done: 24, total: 60 }], terminal(100, { ...LIVE, NO_COLOR: "1" }), 0)[0]).not.toContain("\u001b");
+  });
+
+  it("keeps the coloured progress inside narrow terminals", () => {
+    for (const columns of [8, 20, 40, 80]) {
+      for (const step of [{ name: "Comparing", done: 24, total: 60, note: "2 differ so far" }, { name: "A long name of a step that does not fit", ended: "good" as const, ms: 4_200 }]) {
+        const line = stepLines([step], terminal(columns, LIVE), 800)[0]!;
+        expect(widthOf(line)).toBeLessThan(Math.max(columns, 2));
+        expect(bare([line])).toEqual(bare(stepLines([step], terminal(columns), 800)));
+      }
+    }
+  });
+
+  it("strengthens the counts and tints the labels of the result card", () => {
+    const card = { style: "bad" as const, title: "Not passed", passed: 1, differs: 2, unchecked: 0, calls: [{ name: "discount", call: "discount(1)", original: "returns 1", port: "returns 2" }] };
+    const lines = resultCard(terminal(80, LIVE), card);
+    const text = lines.join("\n");
+    // Border and title in the colour of the result.
+    expect(lines[0]).toContain("\u001b[31m╭");
+    expect(lines[0]).toContain("\u001b[31m\u001b[1m✗ Not passed");
+    // Counts that matter are bold; a zero count is quiet.
+    expect(text).toContain("\u001b[1m\u001b[32m✓ 1 matches\u001b[39m\u001b[22m");
+    expect(text).toContain("\u001b[2m! 0 not checked\u001b[22m");
+    // The labels of the two sides are tinted.
+    expect(text).toContain("\u001b[2m\u001b[32m  original  \u001b[39m\u001b[22m");
+    expect(text).toContain("\u001b[2m\u001b[31m  port      \u001b[39m\u001b[22m");
+    // No colour keeps the plain card.
+    expect(resultCard(terminal(80), card).join("\n")).not.toContain("\u001b");
+    // Narrow cards keep their plain text and their width.
+    const plain = { style: "bad" as const, title: "Not passed", passed: 1, differs: 2, unchecked: 0 };
+    for (const columns of [8, 20, 40]) {
+      const narrow = resultCard(terminal(columns, LIVE), plain);
+      expect(Math.max(...narrow.map(widthOf))).toBeLessThan(columns);
+      expect(bare(narrow)).toEqual(bare(resultCard(terminal(columns), plain)));
+    }
+  });
+});
+
 describe("the result as a card", () => {
   const unit = (api: string, cases: number): PackageGateResult["units"][number] => ({ api, verdict: "parity", cases });
   const wrong = (api: string): PackageGateResult["units"][number] => ({ api, verdict: "failed", cases: 576, differences: 227, examples: [{ call: `${api}(333, 50)`, original: "returns 167", port: "returns 166" }] });

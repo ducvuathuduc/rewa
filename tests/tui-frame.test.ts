@@ -21,6 +21,19 @@ const screenOn = (f: FakeTerminal, reflows = true): { draw(frame: Frame): void; 
   return { draw: (frame) => s.draw(frame, size()), leave: (lines) => s.leave(lines, size()) };
 };
 
+/** The signs of a line with the foreground colour in force for each. */
+const rgbOf = (line: string): { sign: string; rgb?: [number, number, number] }[] => {
+  const out: { sign: string; rgb?: [number, number, number] }[] = [];
+  let rgb: [number, number, number] | undefined;
+  for (const part of line.split(/(\u001b\[[\d;]*m)/)) {
+    if (part.startsWith("\u001b[")) {
+      const m = /^38;2;(\d+);(\d+);(\d+)$/.exec(part.slice(2, -1));
+      rgb = m === null ? undefined : [Number(m[1]), Number(m[2]), Number(m[3])];
+    } else for (const sign of signs(part)) out.push({ sign, rgb });
+  }
+  return out;
+};
+
 describe("a change of the screen", () => {
   it("is one write that hides the cursor only inside", () => {
     const f = new FakeTerminal(40, 10);
@@ -181,6 +194,7 @@ describe("random frames", () => {
 
 describe("parts", () => {
   const colourless = (lines: string[]): string[] => lines.map((l) => l.replace(/\u001b\[[\d;]*m/g, ""));
+  const colourCodes = (line: string): string[] => [...line.matchAll(/\u001b\[([\d;]*)m/g)].map((m) => m[1]!);
 
   it("draws a box with a title and the first note that has room", () => {
     expect(box(BARE, ["x"], 24, { title: "Title", notes: ["a longer note", "note"] })[0]).toBe("╭─ Title ─────── note ─╮");
@@ -211,6 +225,94 @@ describe("parts", () => {
     expect(bar(BARE, 0, 0, 4)).toBe("····");
     expect(bar(PLAIN, 1, 8, 4)).toBe("▌···");
     expect(bar(ASCII, 3, 8, 8)).toBe("###.....");
+  });
+
+  it("moves a beam along the top edge of a box only while the light runs", () => {
+    const edge = `╭${"─".repeat(28)}╮`;
+    expect(box(BARE, ["x"], 30, { style: "brand", light: 0.5 })[0]).toBe(box(BARE, ["x"], 30, { style: "brand" })[0]);
+    const still = box(COLOUR, ["x"], 30, { style: "brand" })[0]!;
+    const lit = box(COLOUR, ["x"], 30, { style: "brand", light: 0.5 })[0]!;
+    expect(colourless([lit])).toEqual([edge]);
+    expect(colourless([still])).toEqual([edge]);
+    expect(widthOf(lit)).toBe(30);
+    expect(new Set(colourCodes(still).filter((c) => c.startsWith("38;2")))).toEqual(new Set(["38;2;149;116;255"]));
+    expect(new Set(colourCodes(lit).filter((c) => c.startsWith("38;2"))).size).toBeGreaterThan(3);
+    // The light travels with the number.
+    expect(box(COLOUR, ["x"], 30, { style: "brand", light: 0.2 })[0]).not.toBe(box(COLOUR, ["x"], 30, { style: "brand", light: 0.8 })[0]);
+    // A question has the accent border.
+    expect(colourless([box(COLOUR, ["x"], 30, { style: "accent", light: 0.5 })[0]!])).toEqual([edge]);
+    // 16 colours keep the named colour and have no beam.
+    const low = box(terminal(80, { WT_SESSION: "1", FORCE_COLOR: "1" }), ["x"], 30, { style: "brand", light: 0.5 })[0]!;
+    expect(low).not.toContain("38;");
+    expect(colourless([low])).toEqual([edge]);
+    // Narrow boxes still fit and keep their text.
+    for (const width of [8, 9, 12, 20]) {
+      for (const style of ["brand", "accent"] as const) {
+        const a = box(COLOUR, ["short", "a line that is far too long for this box, 日本語"], width, { style, light: 0.5 });
+        expect(a.map(widthOf)).toEqual(Array.from({ length: 4 }, () => width));
+        expect(colourless(a)).toEqual(colourless(box(BARE, ["short", "a line that is far too long for this box, 日本語"], width, { style })));
+      }
+    }
+  });
+
+  it("colours a bar from pink to purple without recolouring the cells it has", () => {
+    const cells = (text: string): { sign: string; code: string }[] => {
+      let code = "";
+      const out: { sign: string; code: string }[] = [];
+      for (const part of text.split(/(\u001b\[[\d;]*m)/)) {
+        if (part.startsWith("\u001b[")) {
+          const c = part.slice(2, -1);
+          code = c === "39" || c === "0" ? "" : c;
+        } else for (const sign of signs(part)) out.push({ sign, code });
+      }
+      return out;
+    };
+    const shown = cells(bar(COLOUR, 24, 60, 10));
+    expect(shown.map((c) => c.sign).join("")).toBe(bar(BARE, 24, 60, 10));
+    const filled = shown.filter((c) => c.sign !== "·");
+    expect(filled.length).toBe(4);
+    expect(new Set(filled.map((c) => c.code)).size).toBeGreaterThan(2);
+    // A cell keeps its colour when the bar grows: the colours follow the column.
+    const early = cells(bar(COLOUR, 20, 60, 10));
+    expect(early.slice(0, 4).map((c) => c.code)).toEqual(filled.map((c) => c.code));
+    // 16 colours use the brand style.
+    const low = bar(terminal(80, { WT_SESSION: "1", FORCE_COLOR: "1" }), 24, 60, 10);
+    expect(low).toContain("\u001b[95m");
+    expect(low).not.toContain("38;");
+    // Narrow bars and no colour.
+    for (const width of [1, 2, 4, 8]) {
+      expect(widthOf(bar(COLOUR, 3, 8, width))).toBe(width);
+      expect(withoutColour(bar(COLOUR, 3, 8, width))).toBe(bar(BARE, 3, 8, width));
+    }
+  });
+
+  it("shows the chosen row as a pill in reverse video and keeps the hit marks", () => {
+    const rows = [{ name: "/gate", help: "compare every public function", hits: [1, 2] }, { name: "/plan", help: "list what the port needs" }];
+    const plain = list(BARE, rows, { chosen: 0, height: 2, width: 50 });
+    expect(plain[0]).toBe("❯ /gate  compare every public function");
+    const shown = list(COLOUR, rows, { chosen: 0, height: 2, width: 50 });
+    expect(shown.map(withoutColour)).toEqual(plain);
+    expect(shown[0]!.startsWith("\u001b[1m\u001b[38;2;224;91;184m❯")).toBe(true);
+    expect(shown[0]).toMatch(/\u001b\[7m/);
+    expect(shown[1]).not.toMatch(/\u001b\[7m/);
+    // The hits stay bold inside the pill, the other letters do not.
+    const f = new FakeTerminal(60, 4);
+    f.output.write(shown.join("\r\n"));
+    expect(f.codesOf("gate")).toMatch(/(^|;)1(;|$)/);
+    expect(f.codesOf("gate")).toMatch(/(^|;)7(;|$)/);
+    expect(f.codesOf("te")).not.toMatch(/(^|;)1(;|$)/);
+    expect(f.codesOf("te")).toMatch(/(^|;)7(;|$)/);
+    // 16 colours reverse the label too.
+    const low = list(terminal(80, { WT_SESSION: "1", FORCE_COLOR: "1" }), rows, { chosen: 0, height: 2, width: 50 });
+    expect(low[0]).toContain("\u001b[7m");
+    expect(low[0]).not.toContain("38;");
+    // Narrow rows keep the chosen row and the width.
+    for (const width of [12, 20]) {
+      const narrow = list(COLOUR, rows, { chosen: 0, height: 2, width });
+      expect(narrow.every((l) => widthOf(l) <= width)).toBe(true);
+      expect(narrow.map(withoutColour)).toEqual(list(BARE, rows, { chosen: 0, height: 2, width }));
+      expect(withoutColour(narrow[0]!)).toMatch(/^❯ /);
+    }
   });
 
   it("turns the spinner and tells the time", () => {
@@ -252,5 +354,31 @@ describe("the logo", () => {
     expect(codes({ FORCE_COLOR: "2" })).toBe("\u001b[38;5 \u001b[39");
     expect(codes({ FORCE_COLOR: "1" })).toBe("\u001b[95 \u001b[39 \u001b[90");
     expect(codes({ FORCE_COLOR: "0" })).toBe("");
+  });
+
+  it("has a glossy gradient and a bright sweep that only runs with the light", () => {
+    const dark = logo(COLOUR, "large", 80);
+    const plain = logo(BARE, "large", 80);
+    expect(dark.map(withoutColour)).toEqual(plain);
+    const cells = dark.flatMap(rgbOf).filter((c) => c.sign === "█");
+    expect(new Set(cells.map((c) => c.rgb!.join(","))).size).toBeGreaterThan(20);
+    // The top edge catches the light from above and is lighter than the pixel under it.
+    const top = rgbOf(dark[0]!)[0]!.rgb!;
+    const under = rgbOf(dark[1]!)[0]!.rgb!;
+    expect(top[1]! + top[2]!).toBeGreaterThan(under[1]! + under[2]!);
+    // A bright core appears only while the light runs.
+    const brightest = (lines: readonly string[]): number => Math.max(...lines.flatMap(rgbOf).filter((c) => c.rgb !== undefined).map((c) => c.rgb![1]));
+    expect(brightest(dark)).toBeLessThan(200);
+    const lit = logo(COLOUR, "large", 80, 0.5);
+    expect(brightest(lit)).toBeGreaterThan(220);
+    expect(lit.map(withoutColour)).toEqual(plain);
+    // Narrow sizes keep their width and their gradient.
+    for (const [size, width] of [["small", 25], ["large", 50], ["large", 80]] as const) {
+      const lines = logo(COLOUR, size, width);
+      expect(Math.max(...lines.map(widthOf))).toBeLessThanOrEqual(width);
+      expect(new Set(lines.flatMap(rgbOf).filter((c) => c.sign !== " ").map((c) => c.rgb!.join(","))).size).toBeGreaterThan(4);
+    }
+    // No colour: plain signs only.
+    expect(logo(BARE, "large", 80).join("")).not.toContain("\u001b");
   });
 });

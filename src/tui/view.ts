@@ -98,7 +98,7 @@ const quiet = (t: Terminal, text: string): string => paint("dim", text, t.depth)
 const heading = (t: Terminal, text: string, width: number): string => {
   const title = clip(text, width, t.signs.more);
   const rest = width - widthOf(title) - 1;
-  return paint("bold", title, t.depth) + (rest > 0 ? ` ${paint("frame", t.signs.across.repeat(rest), t.depth)}` : "");
+  return paint("bold", paint("brand", title, t.depth), t.depth) + (rest > 0 ? ` ${paint("frame", t.signs.across.repeat(rest), t.depth)}` : "");
 };
 
 /** What this folder holds and what is ready here. `done`: what is not known yet is left out, it will never come. */
@@ -110,7 +110,7 @@ function factLines(s: HomeState, t: Terminal, width: number, done: boolean): str
   const extra = open !== undefined ? `A rewrite in ${open} is open: /status` : sure.length > 0 ? `Port: ${sure.map((p) => `${p.folder} (${p.language})`).join(", ")}` : "";
   const names = ready?.map((id) => known?.find((l) => l.id === id)?.name ?? id);
   const nobody = "No compiler found. /doctor tells how to get one.";
-  const folder = (columns: number): string[] => [clipStart(s.folder, columns, t.signs.more), holds === undefined ? wait("Looking at the files") : short(holds, columns), quiet(t, short(extra, columns))];
+  const folder = (columns: number): string[] => [paint("bold", clipStart(s.folder, columns, t.signs.more), t.depth), holds === undefined ? wait("Looking at the files") : short(holds, columns), quiet(t, short(extra, columns))];
   if (width < 70) {
     const tools = names === undefined ? wait("Looking for compilers") : short(names.length === 0 ? nobody : `Ready: ${names.join(", ")}`, width);
     return [...folder(width), tools];
@@ -147,7 +147,7 @@ export function topOf(s: HomeState, t: Terminal, done = false): string[] {
     lines.push("", ...logo(t, plan.logo, width, done ? undefined : s.light), "");
     const room = width - widthOf(version) - 2;
     const says = SAYS.find((text) => widthOf(text) <= room);
-    lines.push(says === undefined ? SAYS.at(-1)! : fit(says, room + 2) + quiet(t, version), "");
+    lines.push(says === undefined ? SAYS.at(-1)! : fit(paint("brand", says, t.depth), room + 2) + quiet(t, version), "");
   }
   if (plan.facts) {
     const facts = factLines(s, t, width, done);
@@ -175,7 +175,7 @@ function keyLine(s: HomeState, t: Terminal, plan: Plan, width: number): string {
     : [...(s.instead === undefined ? [["enter", "run"] as const] : [["enter", `take ${s.instead.split(" ")[0]}`] as const]), ["esc", "clear"]];
   let line = "";
   for (const [key, does] of keys) {
-    const next = `${line === "" ? "" : "   "}${key} ${quiet(t, does)}`;
+    const next = `${line === "" ? "" : "   "}${paint("brand", key, t.depth)} ${quiet(t, does)}`;
     if (widthOf(line) + widthOf(next) > width) break;
     line += next;
   }
@@ -189,13 +189,17 @@ export function homeFrame(s: HomeState, t: Terminal): Frame {
   const plan = planOf(t, s);
   const width = plan.width - plan.margin;
   const top = s.first ? topOf(s, t) : Array.from({ length: rowsAbove(t, false) }, () => "");
-  const pointer = paint("accent", t.signs.pointer, t.depth);
+  const pointer = paint("bold", paint("accent", t.signs.pointer, t.depth), t.depth);
   const inner = Math.max(1, plan.framed ? width - 4 : width);
   const part = shownPart(s.field, Math.max(1, inner - 3));
   const hint = s.hints.find((h) => widthOf(h) <= inner - 2) ?? "";
   const typed = `${pointer} ${s.field.text === "" ? quiet(t, hint) : part.text}`;
   const input = plan.framed
-    ? box(t, [typed], width, s.question === undefined ? {} : { title: s.question, ...(s.asker === undefined ? {} : { notes: [quiet(t, s.asker)] }), style: "accent" })
+    ? box(t, [typed], width, {
+        ...(s.question === undefined ? { style: "brand" as const } : { title: paint("bold", paint("accent", s.question, t.depth), t.depth), style: "accent" as const }),
+        ...(s.asker === undefined ? {} : { notes: [quiet(t, s.asker)] }),
+        ...(s.light === undefined ? {} : { light: s.light }),
+      })
     : [clip(s.question !== undefined && s.field.text === "" ? `${pointer} ${s.question}` : typed, width, "")];
   // What stands below the frame starts where the text in it starts.
   const pad = plan.framed ? "  " : "";
@@ -226,7 +230,7 @@ export function helpLines(commands: readonly HomeCommand[], t: Terminal): string
   const width = Math.min(t.columns - 1, WIDEST);
   const { up, down } = t.signs.keys;
   const own = OWN.filter((o) => !commands.some((c) => c.name === o.name));
-  const title = (text: string): string => paint("bold", text, t.depth);
+  const title = (text: string): string => paint("bold", paint("brand", text, t.depth), t.depth);
   return [
     title("Commands"),
     ...explained([...commands, ...own].map((c) => [`/${c.name}`, c.help] as const), width, t),

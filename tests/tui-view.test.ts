@@ -2,9 +2,10 @@
 // wide or a frame that is too high would scroll and leave old text behind.
 import { describe, expect, it } from "vitest";
 import { type Terminal, terminalOf } from "../src/tui/terminal.js";
-import { widthOf } from "../src/tui/text.js";
+import { widthOf, withoutColour } from "../src/tui/text.js";
 import { HOME_COMMANDS } from "../src/tui/table.js";
 import { type HomeState, helpLines, homeFrame, planOf, topOf } from "../src/tui/view.js";
+import { FakeTerminal } from "./tui-fake-terminal.js";
 
 const terminal = (columns: number, rows: number, env: NodeJS.ProcessEnv = { WT_SESSION: "1" }, language = "en"): Terminal =>
   terminalOf({ isTTY: true, columns, rows }, env, "win32", "10.0.26100", () => language);
@@ -103,6 +104,84 @@ describe("the space", () => {
     const narrow = topOf(STATE, bare(60, 30)).join("\n");
     expect(narrow).not.toContain("This folder");
     expect(narrow).toContain("Ready: TypeScript, Go, Rust");
+  });
+});
+
+describe("the look", () => {
+  const BRAND = "38;2;149;116;255";
+  const ACCENT = "38;2;224;91;184";
+  const BOLD = /(^|;)1(;|$)/;
+  const DIM = /(^|;)2(;|$)/;
+  const REVERSE = /(^|;)7(;|$)/;
+  const shown = (state: HomeState, t: Terminal): FakeTerminal => {
+    const f = new FakeTerminal(t.columns, t.rows);
+    f.output.write(homeFrame(state, t).lines.join("\r\n"));
+    return f;
+  };
+
+  it("sets the sections apart with brand headings, a bold path and a framed input line", () => {
+    const f = shown(STATE, terminal(100, 30));
+    expect(f.codesOf("This folder")).toMatch(BOLD);
+    expect(f.codesOf("This folder")).toContain(BRAND);
+    expect(f.codesOf("Ready on this computer")).toContain(BRAND);
+    expect(f.codesOf("~/work")).toMatch(BOLD);
+    expect(f.codesOf("Rewrite in another")).toContain(BRAND);
+    // The input line has a brand frame and a bold accent pointer; its hint is quiet.
+    expect(f.codesOf("╭")).toContain(BRAND);
+    expect(f.codesOf("❯")).toMatch(BOLD);
+    expect(f.codesOf("❯")).toContain(ACCENT);
+    expect(f.codesOf("a long hint")).toMatch(DIM);
+    // The keys stand out from what they do.
+    expect(f.codesOf("commands")).toMatch(DIM);
+    const keyRow = f.picture()[f.rowOf("commands")]!;
+    expect(keyRow.find((c) => c.sign === "/")!.codes).toContain(BRAND);
+  });
+
+  it("marks a question with the accent border and a bold title", () => {
+    const ask: HomeState = { ...STATE, opened: true, question: "Which language should it become?", asker: "/rewrite", chosen: 0, rows: [{ name: "Rust", help: "ready here" }] };
+    const f = shown(ask, terminal(100, 30));
+    expect(f.codesOf("╭")).toContain(ACCENT);
+    expect(f.codesOf("Which language")).toMatch(BOLD);
+    expect(f.codesOf("Which language")).toContain(ACCENT);
+    // The chosen answer is a reversed pill.
+    expect(f.codesOf("Rust  ready here")).toMatch(REVERSE);
+    expect(f.codesOf("Rust  ready here")).toContain(ACCENT);
+    expect(f.codesOf("/rewrite")).toMatch(DIM);
+  });
+
+  it("colours the help headings and names too", () => {
+    const f = new FakeTerminal(100, 30);
+    f.output.write(helpLines(HOME_COMMANDS, terminal(100, 30)).join("\r\n"));
+    expect(f.codesOf("Commands")).toMatch(BOLD);
+    expect(f.codesOf("Commands")).toContain(BRAND);
+    expect(f.codesOf("/rewrite")).toContain(BRAND);
+  });
+
+  it("writes no colour with NO_COLOR, and only named colours in 16 colours", () => {
+    const plain = homeFrame({ ...STATE, light: 0.5 }, bare(100, 30)).lines.join("\n");
+    expect(plain).not.toContain("\u001b");
+    expect(plain).toContain("This folder");
+    expect(plain).toContain("❯");
+    const low = homeFrame(STATE, terminal(100, 30, { WT_SESSION: "1", FORCE_COLOR: "1" })).lines.join("\n");
+    expect(low).not.toContain("38;");
+    expect(low).toContain("\u001b[95m");
+    expect(low).toContain("\u001b[90m");
+    // ASCII terminals still get plain ASCII signs.
+    const asciiText = homeFrame({ ...STATE, light: 0.5 }, ascii(80, 24)).lines.join("\n");
+    expect(asciiText).toMatch(/^[\n -~]*$/);
+  });
+
+  it("keeps every line inside a narrow or wide terminal while the beam runs", () => {
+    for (const [columns, rows] of [[8, 4], [20, 10], [40, 24], [60, 20], [80, 24], [132, 40]] as const) {
+      const t = terminal(columns, rows);
+      const still = withoutColour(homeFrame(STATE, t).lines.join("\n"));
+      for (const light of [0.2, 0.5, 0.8]) {
+        const { lines } = homeFrame({ ...STATE, light }, t);
+        expect(Math.max(...lines.map(widthOf))).toBeLessThanOrEqual(Math.max(0, columns - 1));
+        expect(lines.length).toBeLessThanOrEqual(Math.max(1, rows - 1));
+        expect(withoutColour(lines.join("\n"))).toBe(still);
+      }
+    }
   });
 });
 

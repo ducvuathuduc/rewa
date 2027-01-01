@@ -505,6 +505,95 @@ describe("the light over the logo", () => {
     vi.advanceTimersByTime(5_000);
     expect(f.writes.length).toBe(writes);
   });
+
+  /** The top edge of the input frame with the codes of every cell. */
+  const border = (f: FakeTerminal): string => f.picture()[f.rowOf("╭")]!.map((c) => `${c.sign}${c.codes}`).join("");
+
+  it("moves a beam over the input frame too, one write per picture, and restores it", () => {
+    const f = open(COLOURS);
+    const still = f.screen();
+    const edge = border(f);
+    const pointer = f.codesOf("❯");
+    const seen = new Set<string>();
+    const writes = f.writes.length;
+    for (let i = 0; i < 40; i++) {
+      vi.advanceTimersByTime(33);
+      seen.add(border(f));
+      expect(f.screen()).toEqual(still);
+    }
+    // 0.9 s of 30 ms pictures: one write per picture, never more.
+    expect(f.writes.length - writes).toBe(30);
+    expect(seen.size).toBeGreaterThan(3);
+    expect(border(f)).toBe(edge);
+    expect(f.codesOf("❯")).toBe(pointer);
+    const after = f.writes.length;
+    vi.advanceTimersByTime(5_000);
+    expect(f.writes.length).toBe(after);
+  });
+
+  it("stops the beam at once on a key press, in one write", () => {
+    const f = open(COLOURS);
+    const edge = border(f);
+    vi.advanceTimersByTime(200);
+    expect(border(f)).not.toBe(edge);
+    const writes = f.writes.length;
+    f.type("/");
+    expect(f.writes.length - writes).toBe(1);
+    expect(border(f)).toBe(edge);
+  });
+
+  it("sweeps the small logo on a narrow screen without moving a sign or overflowing", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const f = home({ env: COLOURS, size: [80, 24], facts: undefined }).f;
+    const still = f.screen();
+    const codes = f.codesOf("█▀▀▀▄");
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      vi.advanceTimersByTime(33);
+      seen.add(f.codesOf("█▀▀▀▄"));
+      expect(f.screen()).toEqual(still);
+      expect(f.screen().every((l) => l.length <= 79)).toBe(true);
+      expect(f.unknown).toEqual([]);
+    }
+    expect(seen.size).toBeGreaterThan(3);
+    expect(f.codesOf("█▀▀▀▄")).toBe(codes);
+  });
+
+  it("does not sweep where the logo has no picture", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const f = home({ env: COLOURS, size: [110, 14], facts: undefined }).f;
+    const writes = f.writes.length;
+    vi.advanceTimersByTime(5_000);
+    expect(f.writes.length).toBe(writes);
+  });
+});
+
+describe("the look", () => {
+  it("shows the chosen row as a reversed pill and the input frame in the colour of its state", async () => {
+    const h = home();
+    await settle();
+    h.f.type("/");
+    const row = h.f.picture()[h.f.rowOf("❯ /rewrite")]!;
+    expect(row.find((c) => c.sign === "/")!.codes).toMatch(/(^|;)7(;|$)/);
+    expect(h.f.codesOf("╭")).toContain("38;2;149;116;255");
+    h.f.type("gate\r");
+    expect(h.f.codesOf("╭")).toContain("38;2;224;91;184");
+    expect(h.f.codesOf("Where is the port?")).toMatch(/(^|;)1(;|$)/);
+    expect(h.f.codesOf("Where is the port?")).toContain("38;2;224;91;184");
+    h.f.type(CTRL_C, CTRL_C, CTRL_D);
+    await h.left;
+  });
+
+  it("keeps the plain look without colour", async () => {
+    const h = home({ env: { ...COLOURS, NO_COLOR: "1" } });
+    await settle();
+    h.f.type("/");
+    expect(h.f.writes.join("")).not.toMatch(/\u001b\[[\d;]*m/);
+    expect(inputLine(h.f)).toBe("❯ /");
+    expect(rows(h.f)[0]).toBe("❯ /rewrite  rewrite this project in another language, package by package");
+    h.f.type(CTRL_C, CTRL_C, CTRL_D);
+    await h.left;
+  });
 });
 
 describe("other terminals", () => {

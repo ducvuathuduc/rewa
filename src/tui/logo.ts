@@ -3,6 +3,7 @@
 // width, so nothing around the logo moves.
 
 import { type Depth, paint } from "../ui.js";
+import { ACCENT, type Colour, DEEP, GREY, PINK, PURPLE, WHITE, colourCode, mix } from "./palette.js";
 import type { Look } from "./parts.js";
 import { hasBlocks } from "./terminal.js";
 
@@ -20,26 +21,6 @@ const WORD = [
 export type LogoSize = "large" | "small";
 export const LOGO: Record<LogoSize, { columns: number; rows: number }> = { large: { columns: 50, rows: 7 }, small: { columns: 25, rows: 4 } };
 
-type Colour = readonly [red: number, green: number, blue: number];
-const PINK: Colour = [0xff, 0x62, 0xd0];
-const PURPLE: Colour = [0xa2, 0x7d, 0xff];
-/** Where the strokes end: a grey that is quiet on black and on white. */
-const GREY: Colour = [0x7b, 0x77, 0x90];
-const WHITE: Colour = [0xff, 0xff, 0xff];
-
-const mix = (a: Colour, b: Colour, share: number): Colour => {
-  const s = Math.min(1, Math.max(0, share));
-  return [0, 1, 2].map((i) => Math.round(a[i]! + (b[i]! - a[i]!) * s)) as unknown as Colour;
-};
-
-/** The nearest of the 216 colours of the cube, and its number. */
-function nearest([r, g, b]: Colour): number {
-  const step = (v: number): number => (v < 48 ? 0 : v < 115 ? 1 : Math.min(5, Math.floor((v - 35) / 40)));
-  return 16 + 36 * step(r) + 6 * step(g) + step(b);
-}
-
-const code = (c: Colour, depth: Depth): string => (depth === 24 ? `38;2;${c.join(";")}` : `38;5;${nearest(c)}`);
-
 interface Spot {
   sign: string;
   colour: Colour;
@@ -52,7 +33,7 @@ function coloured(spots: readonly Spot[], depth: Depth, simple: (text: string) =
   let out = "";
   let last = "";
   for (const s of spots.slice(0, text.length)) {
-    const next = s.sign === " " ? last : code(s.colour, depth);
+    const next = s.sign === " " ? last : colourCode(s.colour, depth);
     if (next !== last) out += `\u001b[${next}m`;
     last = next;
     out += s.sign;
@@ -80,7 +61,11 @@ function glow(x: number, y: number, width: number, light: number | undefined): n
   if (light === undefined) return 0;
   const reach = 9;
   const middle = light * (width + 4 * reach) - 2 * reach;
-  return Math.max(0, 1 - Math.abs(x + y - middle) / reach) ** 1.5;
+  const at = x + y;
+  const core = Math.max(0, 1 - Math.abs(at - middle) / reach) ** 2;
+  // A soft tail behind the light makes it read as movement.
+  const tail = at < middle ? Math.max(0, 1 - (middle - at) / (reach * 2.4)) ** 2 : 0;
+  return Math.min(1, core + tail * 0.22);
 }
 
 /** The logo, `width` columns wide with its strokes. `light`: how far the light has come, from 0 to 1. */
@@ -96,14 +81,23 @@ export function logo(t: Look, size: LogoSize, width: number, light?: number): st
   };
   return Array.from({ length: rows }, (_, y) => {
     const word = Array.from({ length: Math.min(columns, width) }, (_, x): Spot => {
-      const share = (x / columns) * 0.93 + (y / rows) * 0.07;
-      return { sign: sign(x, y), colour: mix(mix(PINK, PURPLE, share), WHITE, glow(x, y, width, light) * 0.85) };
+      const share = (x / columns) * 0.72 + (y / rows) * 0.28;
+      let colour = mix(PINK, PURPLE, share);
+      // The light from above: the top edge of a letter is lighter, the bottom
+      // edge falls into a deeper violet. The small logo covers two rows at once.
+      const [px, top, bottom] = full ? [x >> 1, y - 1, y + 1] : [x, y * 2 - 1, y * 2 + 2];
+      if (sign(x, y) !== " ") {
+        if (!at(px, top)) colour = mix(colour, WHITE, 0.34);
+        else if (!at(px, bottom)) colour = mix(colour, DEEP, 0.38);
+      }
+      return { sign: sign(x, y), colour: mix(colour, WHITE, glow(x, y, width, light) * 0.9) };
     });
     const start = columns + 2 + rows - y;
     const strokes = Array.from({ length: Math.max(0, width - columns) }, (_, i): Spot => {
       const n = columns + i - start;
       const share = n / Math.max(1, width - start);
-      return { sign: n >= 0 && isStroke(n, width - columns - 2 - rows) ? t.signs.stroke : " ", colour: mix(mix(PURPLE, GREY, share), WHITE, glow(columns + i, y, width, light) * 0.6) };
+      const colour = mix(mix(PINK, ACCENT, 0.25), GREY, share);
+      return { sign: n >= 0 && isStroke(n, width - columns - 2 - rows) ? t.signs.stroke : " ", colour: mix(colour, WHITE, glow(columns + i, y, width, light) * 0.7) };
     });
     const line = coloured(word, t.depth, (text) => paint("brand", text, t.depth));
     const beside = coloured(strokes, t.depth, (text) => paint("frame", text, t.depth));

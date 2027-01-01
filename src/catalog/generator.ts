@@ -96,6 +96,8 @@ export interface GenerateOptions {
   readonly skills?: readonly GateSkill[];
   readonly roles?: readonly Role[];
   readonly packageName?: string;
+  /** Version pinned in the Skill texts. Default: the version in the package.json next to the templates. */
+  readonly version?: string;
 }
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*\}\}/g;
@@ -229,6 +231,17 @@ function checkClean(content: string, template: string, forbidden: readonly strin
   }
 }
 
+/** The version of the package the templates ship in. A templates copy without a package still renders. */
+function packageVersionOf(templatesDir: string): string {
+  try {
+    const pkg = JSON.parse(readFileSync(join(templatesDir, "..", "package.json"), "utf8")) as { version?: unknown };
+    if (typeof pkg.version === "string" && pkg.version !== "") return pkg.version;
+  } catch {
+    // no package.json next to this templates folder
+  }
+  return "0.0.0";
+}
+
 const bullets = (xs: readonly string[]): string => xs.map((x) => `- ${x}`).join("\n");
 
 function targetParams(t: CatalogTarget, product: Product): Record<string, string> {
@@ -264,6 +277,7 @@ export function generateCatalog(options: GenerateOptions = {}): Catalog {
     product: product.displayName,
     cli: product.cliName,
     npmPackage: options.packageName ?? DEFAULT_PACKAGE_NAME,
+    version: options.version ?? packageVersionOf(templatesDir),
     rewriteSkill: skillName("rewrite"),
     portSkill: skillName("port"),
     gateSkill: skillName("gate"),

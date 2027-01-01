@@ -79,13 +79,13 @@ describe("Catalog_Generator determinism (Req 17.4)", () => {
 });
 
 describe("Catalog counts (Req 14.5, 17.1, 17.2, 17.3)", () => {
-  it("renders the three Skills, one page per target language and the three Subagents", () => {
+  it("renders the four Skills, one page per target language and the three Subagents", () => {
     const catalog = generateCatalog();
-    expect(catalog.skills.map((s) => s.name)).toEqual(["rewa-rewrite", "rewa-port", "rewa-gate"]);
+    expect(catalog.skills.map((s) => s.name)).toEqual(["rewa-rewrite", "rewa-port", "rewa-gate", "rewa-setup"]);
     expect(catalog.agents.map((a) => a.name)).toEqual(["rewa-porter", "rewa-scout", "rewa-reviewer"]);
     expect(catalog.references.map((r) => r.path)).toEqual(PAGES.map((p) => `skills/${p}.md`));
     expect(capture([]).out).toBe(`${countsLine(catalog)}\n`);
-    expect(countsLine(catalog)).toBe("Catalog: 3 Skills, 3 Subagents");
+    expect(countsLine(catalog)).toBe("Catalog: 4 Skills, 3 Subagents");
   });
 
   it("reads the languages from the registry, so a new pair needs no edit here", () => {
@@ -188,7 +188,7 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
       const text = e.content.replace(/\brewa\.(?:contract|project|receipt|check|verify|hook|app|web|http)\b|\.rewa\b|\bREWA_[A-Z_]+\b/g, "");
       expect(text.toLowerCase()).not.toContain(REWA.cliName);
     }
-    expect(c.skills.map((s) => s.name)).toEqual(["zeta-test-rewrite", "zeta-test-port", "zeta-test-gate"]);
+    expect(c.skills.map((s) => s.name)).toEqual(["zeta-test-rewrite", "zeta-test-port", "zeta-test-gate", "zeta-test-setup"]);
     expect(c.agents.map((a) => a.name)).toEqual(["zeta-test-porter", "zeta-test-scout", "zeta-test-reviewer"]);
     expect(c.skills[1]!.content).toContain("`npx -y zeta-pkg`");
   });

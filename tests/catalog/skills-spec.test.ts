@@ -5,8 +5,8 @@
  * most, no leading, trailing or doubled hyphen; `description` of 1 to 1024
  * characters that says what and when; `license: MIT`; `compatibility` of 1 to
  * 500 characters; a body of 500 lines at most. Each client holds exactly the
- * two Skills with the same bytes, and the main Skill has one reference page per
- * target language of the adapter registry.
+ * four Skills with the same bytes, and the main Skill has one reference page
+ * per target language of the adapter registry.
  */
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +19,7 @@ import { loadFlows, loadWebConfig } from "../../src/rewa/web/config.js";
 
 const ROOT = resolve(__dirname, "..", "..");
 const SKILL_DIRS = ["plugins/claude/skills", "plugins/codex/skills", "plugins/cursor/skills", "plugins/portable/skills", "skills"];
-const SKILLS = ["rewa-gate", "rewa-port", "rewa-rewrite"];
+const SKILLS = ["rewa-gate", "rewa-port", "rewa-rewrite", "rewa-setup"];
 
 interface Parsed {
   fields: Record<string, string>;
@@ -51,7 +51,7 @@ function jsonBlocks(text: string): string[] {
 
 describe("generated SKILL.md files follow the agentskills.io spec", () => {
   for (const dir of SKILL_DIRS) {
-    it(`${dir} holds exactly the three Skills`, () => {
+    it(`${dir} holds exactly the four Skills`, () => {
       const names = readdirSync(join(ROOT, dir)).filter((n) => statSync(join(ROOT, dir, n)).isDirectory()).sort();
       expect(names).toEqual(SKILLS);
     });
@@ -68,7 +68,7 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
         expect(description.length).toBeGreaterThan(0);
         expect(description.length).toBeLessThanOrEqual(1024);
         expect(description).toMatch(/\bUse (?:it )?when\b/);
-        expect(description).toMatch(/\bport/i);
+        if (name !== "rewa-setup") expect(description).toMatch(/\bport/i);
         expect(fields.license).toBe("MIT");
         const compatibility = fields.compatibility ?? "";
         expect(compatibility.length).toBeGreaterThan(0);
@@ -88,6 +88,11 @@ describe("generated SKILL.md files follow the agentskills.io spec", () => {
   it("names every trigger of a whole project in the rewrite Skill, in English and Vietnamese", () => {
     const description = parse(read("skills", "rewa-rewrite"))!.fields.description!;
     for (const word of ["Rewrite", "port", "convert", "migrate", "whole project", "use REWA to rewrite this project in Rust", "app", "service", "library", "command-line tool", "codebase", "Viết lại", "chuyển đổi", "cả dự án", "cả repo"]) expect(description, word).toContain(word);
+  });
+
+  it("names every trigger of setup in the setup Skill description, in English and Vietnamese", () => {
+    const description = parse(read("skills", "rewa-setup"))!.fields.description!;
+    for (const word of ["Connect", "install", "remove", "setup", "setting", "hook", "agent", "Kết nối", "cài đặt", "gỡ cài đặt"]) expect(description, word).toContain(word);
   });
 
   it("teaches one plan call and one gate call, and no step of the old loop", () => {

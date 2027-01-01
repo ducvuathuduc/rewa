@@ -5,9 +5,9 @@ summary: What setup adds to your coding agent, how to call each Skill, and how t
 
 # Skills, agents and hooks
 
-Catalog: 3 Skills, 3 Subagents
+Catalog: 4 Skills, 3 Subagents
 
-Your coding agent learns REWA from these files. `rewa setup` installs `rewa-rewrite`, `rewa-port` and the Subagents. The plugins add `rewa-gate`, and those for Claude Code and Codex add the hooks.
+Your coding agent learns REWA from these files. `rewa setup` installs `rewa-rewrite`, `rewa-port`, `rewa-setup` and the Subagents. The plugins add `rewa-gate`, and those for Claude Code and Codex add the hooks.
 
 ## Skills
 
@@ -18,6 +18,7 @@ A Skill starts by itself when your request matches it. You can also call it by n
 | `rewa-rewrite` | Rewrite, port, convert or migrate a whole project to another language, such as Rust, Go, TypeScript, Java or C#. Plans, hands each part to an agent and compares all with the original, including functions, the program, its server and pages. Use when the user says "use REWA to rewrite this project in Rust", or wants an app, service, library, command-line tool or codebase converted. For one function or file, use the rewa-port Skill. | `/rewa:rewa-rewrite` | `$rewa-rewrite` | `/rewa-rewrite` |
 | `rewa-port` | Port, convert, migrate, rewrite or translate code to another programming language, move a web app to another framework or upgrade a runtime. Checks that the new code behaves like the original. Covers a function, a file, a library and any finished port. Use when the user asks for any of these, before you write the port, and when the user asks whether a port is correct. For a whole project, use the rewa-rewrite Skill. | `/rewa:rewa-port` | `$rewa-port` | `/rewa-port` |
 | `rewa-gate` | Keep evidence for a port that other people must trust. Covers contracts, receipts that another person can replay, project manifests, the bundled review suites (date, escape, integer, float) and the Repair Guard. Use when the user asks for a receipt, a contract, a port review before merge, or repairs that must not break a passing case. To write or check a port, use the rewa-port Skill. | `/rewa:rewa-gate` | `$rewa-gate` | `/rewa-gate` |
+| `rewa-setup` | Connect, install, remove or set up REWA for a coding agent. List the agents REWA supports, change a REWA setting, or find out why a REWA hook did not run. Covers the `rewa setup`, `rewa doctor` and `rewa config` commands. Use when the user asks to connect, install or remove REWA for a coding agent. Use it when the user asks which agents REWA supports or how to change a REWA setting. Use it when the user asks why a REWA hook did not run. Kết nối, cài đặt, gỡ cài đặt hoặc đổi cài đặt REWA cho agent, hoặc kiểm tra vì sao hook REWA không chạy. | `/rewa:rewa-setup` | `$rewa-setup` | `/rewa-setup` |
 
 ## Subagents
 

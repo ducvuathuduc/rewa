@@ -64,8 +64,8 @@ describe("portable Agent Plugins package (1.1.0)", () => {
     expect(entry.type).toBe("stdio");
   });
 
-  it("has the same three skill names and bytes as the other plugins", () => {
-    const names = ["rewa-gate", "rewa-port", "rewa-rewrite"];
+  it("has the same four skill names and bytes as the other plugins", () => {
+    const names = ["rewa-gate", "rewa-port", "rewa-rewrite", "rewa-setup"];
     for (const dir of ["plugins/claude/skills", "plugins/codex/skills", "plugins/cursor/skills", "skills"]) {
       for (const name of names) {
         expect(read(`plugins/portable/skills/${name}/SKILL.md`), `${dir}/${name}`).toBe(read(`${dir}/${name}/SKILL.md`));

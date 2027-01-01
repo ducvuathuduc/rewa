@@ -129,7 +129,7 @@ function renderDocsPage(catalog: Catalog, product: Product): string {
     "",
     countsLine(catalog),
     "",
-    `Your coding agent learns ${name} from these files. \`${cli} setup\` installs \`${cli}-rewrite\`, \`${cli}-port\` and the Subagents. The plugins add \`${cli}-gate\`, and those for Claude Code and Codex add the hooks.`,
+    `Your coding agent learns ${name} from these files. \`${cli} setup\` installs \`${cli}-rewrite\`, \`${cli}-port\`, \`${cli}-setup\` and the Subagents. The plugins add \`${cli}-gate\`, and those for Claude Code and Codex add the hooks.`,
     "",
     "## Skills",
     "",
@@ -310,11 +310,11 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
   const catalogs = {} as Record<AgentTarget, Catalog>;
   const shells = {} as Record<AgentTarget, ReturnType<typeof renderShells>>;
   for (const agent of AGENT_TARGETS) {
-    catalogs[agent] = generateCatalog({ templatesDir, agent, product, packageName });
+    catalogs[agent] = generateCatalog({ templatesDir, agent, product, packageName, version });
     shells[agent] = renderShells(agent, { templatesDir, product, version, packageName });
   }
-  const standalone = generateCatalog({ templatesDir, agent: "skills", product, packageName });
-  const single = generateCatalog({ templatesDir, agent: "setup", product, packageName, skills: GATE_SKILLS.filter((s) => s.slug === TARGET_SKILL) }).skills[0]!;
+  const standalone = generateCatalog({ templatesDir, agent: "skills", product, packageName, version });
+  const single = generateCatalog({ templatesDir, agent: "setup", product, packageName, version, skills: GATE_SKILLS.filter((s) => s.slug === TARGET_SKILL) }).skills[0]!;
 
   sameNames("Skill", catalogs.claude, catalogs.codex, "codex");
   sameNames("Skill", catalogs.claude, catalogs.cursor, "cursor");

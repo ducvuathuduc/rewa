@@ -33,7 +33,7 @@ Uninstall removes only the entries that setup recorded. It leaves an entry that 
 ## What setup installs
 
 - An MCP server entry named `rewa` in the settings of the agent. It names the exact version of REWA that you installed.
-- Two skills, for the 29 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, and `rewa-port` writes one function or library. The plugins add a third one, `rewa-gate`, which keeps receipts for a port that other people must trust.
+- Three skills, for the 29 agents that read skills. `rewa-rewrite` leads the rewrite of a whole project, `rewa-port` writes one function or library, and `rewa-setup` connects an agent and changes settings. The plugins add a fourth one, `rewa-gate`, which keeps receipts for a port that other people must trust.
 - Three sub-agents, for Claude Code, Codex CLI, Cursor, Gemini CLI, OpenCode and Grok Build. `rewa-scout` records the original, `rewa-porter` writes one part, and `rewa-reviewer` checks the result.
 - For Aider, the same instructions in `AGENTS.md`. Start it with `aider --read AGENTS.md`.
 
@@ -111,7 +111,7 @@ The list of these five tools stays under 8,000 characters, about 2,000 tokens, i
 
 ## Plugins
 
-The repository also holds plugins with the skills `rewa-port`, `rewa-rewrite` and `rewa-gate`, the sub-agents, the slash commands `port`, `gate`, `rewrite` and `status`, and the MCP server. Their manifests are tested. On 31 Dec 2026 the Claude Code and Codex installs were run in a throwaway home folder; Cursor, Gemini CLI and the portable package were not.
+The repository also holds plugins with the skills `rewa-port`, `rewa-rewrite`, `rewa-gate` and `rewa-setup`, the sub-agents, the slash commands `port`, `gate`, `rewrite` and `status`, and the MCP server. Their manifests are tested. On 31 Dec 2026 the Claude Code and Codex installs were run in a throwaway home folder; Cursor, Gemini CLI and the portable package were not.
 
 | Client | Install |
 | --- | --- |
@@ -119,7 +119,7 @@ The repository also holds plugins with the skills `rewa-port`, `rewa-rewrite` an
 | Codex | `codex plugin marketplace add ducvuathuduc/rewa`, then `codex plugin add rewa@rewa`. Hooks run after you trust them in `/hooks` |
 | Cursor | the folder `plugins/cursor` |
 | Gemini CLI | `gemini extensions install https://github.com/ducvuathuduc/rewa` (not run) |
-| Any agent that reads the Agent Plugins format | the folder `plugins/portable`: the three skills and the MCP server, without hooks. Its format was checked against the 1.1.0 schemas; it was not run in an agent |
+| Any agent that reads the Agent Plugins format | the folder `plugins/portable`: the four skills and the MCP server, without hooks. Its format was checked against the 1.1.0 schemas; it was not run in an agent |
 
 VS Code and Copilot read `.vscode/mcp.json` of a folder. `rewa setup --agent vscode` writes the same server entry to `.mcp.json` of your project.
 

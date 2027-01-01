@@ -26,9 +26,10 @@ export interface GateSkill {
 
 /**
  * One Skill for a whole project, one for single functions and finished ports,
- * and one for people who keep contracts, receipts, bundled suites or a Repair
- * Guard store. Details live in the reference pages and in the work order of each
- * part, because every line of a Skill stays in the agent's context.
+ * one for people who keep contracts, receipts, bundled suites or a Repair
+ * Guard store, and one for connecting an agent and changing settings. Details
+ * live in the reference pages and in the work order of each part, because
+ * every line of a Skill stays in the agent's context.
  */
 export const GATE_SKILLS: readonly GateSkill[] = Object.freeze([
   {
@@ -54,6 +55,14 @@ export const GATE_SKILLS: readonly GateSkill[] = Object.freeze([
     editsFiles: true,
     compatibility: "Requires Node.js 22 or later and the compiler or runtime of both languages.",
     references: ["receipts", "projects"],
+  },
+  {
+    slug: "setup",
+    title: "connect an agent and change settings",
+    template: "rewa-setup.md.tmpl",
+    editsFiles: false,
+    compatibility: "Requires Node.js 22 or later.",
+    references: [],
   },
 ].map((k) => Object.freeze(k)));
 

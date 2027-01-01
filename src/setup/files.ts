@@ -11,7 +11,11 @@ import { mcpLaunch, rewaLaunch } from "./launch.js";
 
 const text = (path: string): string => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
-const SKILLS = { "rewa-rewrite": "skills/rewa-rewrite/SKILL.md", "rewa-port": "plugins/rewa-port/SKILL.md" } as const;
+const SKILLS = {
+  "rewa-rewrite": "skills/rewa-rewrite/SKILL.md",
+  "rewa-port": "plugins/rewa-port/SKILL.md",
+  "rewa-setup": "skills/rewa-setup/SKILL.md",
+} as const;
 const SUBAGENTS = ["rewa-porter", "rewa-scout", "rewa-reviewer"] as const;
 
 /** `go`: the project whose TypeScript package this client may check without asking each time. */

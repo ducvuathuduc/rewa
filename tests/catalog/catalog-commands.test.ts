@@ -20,6 +20,14 @@ describe("commandProblems", () => {
     expect(commandProblems("Add `--no-such-flag`.")).toEqual(["`--no-such-flag`: no command takes --no-such-flag"]);
   });
 
+  it("accepts the actions of rewa config and names one it does not have", () => {
+    const text = ["\`\`\`sh", "rewa config list --json", "rewa config get theme", "rewa config set <key> <value> --scope user", "rewa config unset theme", "rewa config path", "\`\`\`", ""].join("\n");
+    expect(commandProblems(text)).toEqual([]);
+    expect(commandProblems("Run `rewa config frobnicate x`.")).toEqual([expect.stringContaining('there is no action "frobnicate"')]);
+    expect(commandProblems("Run `rewa config list theme`.")).toEqual([expect.stringContaining("list takes 0 words after it, not 1")]);
+    expect(commandProblems("Run `rewa config list --frob`.")).toEqual([expect.stringContaining("no flag --frob")]);
+  });
+
   it("names a tool that the MCP server hides by default", () => {
     expect(commandProblems("Call the `verify` tool.")).toEqual(["the MCP server does not show the tool verify by default"]);
     expect(commandProblems("allowed-tools: mcp__rewa__generate_go_tests")).toEqual(["the MCP server does not show the tool generate_go_tests by default"]);

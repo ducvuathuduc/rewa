@@ -10,6 +10,21 @@ This page lists what comes next. Nothing here works yet unless another page says
 | Language matrix on Linux and macOS | The same matrix runs in CI on both systems, and its result files are in `bench/language-matrix/results` |
 | Someone else follows the README | A person who did not build REWA gets from the README to a first result without help |
 
+## The repository
+
+These are about the code, the package and the checks around them. Several are decisions that the maintainer still has to make.
+
+| Item | Problem it solves | Done when |
+| --- | --- | --- |
+| One product in the npm package | The package still installs the older `migration-agent`, `twinport` and `twinport-mcp` commands and the research trees | The package installs one set of commands, and an older name no longer starts a different tool |
+| Layers that hold | Product modules import the command layer, and shared helpers sit in a command folder | `src/rewrite`, `src/adapters` and `src/mcp` import no command presentation code, and the shared helpers live in `src/core` |
+| Tests that are typechecked and linted | Tests are transpiled without type checking, and no linter runs | A typecheck of `tests/` and a linter run in CI on every pull request |
+| The site check in CI | `npm run site-check` fails on `main`, and CI does not run it | The check passes on `main` and runs in CI |
+| macOS as a gate | macOS runs on a schedule only, and its last runs were cancelled | A macOS job runs on every push to `main` and on a release tag |
+| Questions and ideas in Discussions | They go to the issue tracker | Discussions is on, and the idea form points there |
+| REWA in the MCP registry | `server.json` names a server that is not listed | The registry lists `io.github.ducvuathuduc/rewa` at the current npm version |
+| A smaller clone | About 50 MB of removed demo videos stay in the git history | A fresh clone downloads them no more |
+
 ## Next
 
 | Item | Problem it solves | Done when |

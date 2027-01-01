@@ -36,7 +36,7 @@ function codeOf(text: string): string[] {
 const argvOf = (code: string): string[] => (code.match(/(?:"[^"]*"|<[^>]*>|[^\s"<])+/g) ?? []).map((word) => word.replace(/<[^>]*>/g, "1").replace(/"/g, ""));
 
 /** The actions of `rewa config`, which reads its own words in src/toolkit-cli.ts; its spec holds only the flags. */
-const CONFIG_ACTIONS: readonly string[] = ["list", "get", "set", "unset", "path"];
+const CONFIG_ACTIONS: readonly string[] = ["list", "get", "set", "unset", "path", "validate"];
 
 /** Why `rewa config ...` is not accepted: an unknown action or flag, or a wrong number of keys. */
 function configProblem(rest: readonly string[]): string | undefined {
@@ -55,6 +55,7 @@ function configProblem(rest: readonly string[]): string | undefined {
   const [action, ...after] = keys;
   if (action === undefined) return undefined;
   if (!CONFIG_ACTIONS.includes(action)) return `there is no action "${action}"`;
+  if (action === "validate") return undefined; // any number of files
   const takes = action === "set" ? [1, 2] : action === "get" || action === "unset" ? [1] : [0];
   return takes.includes(after.length) ? undefined : `${action} takes ${takes.join(" or ")} words after it, not ${after.length}`;
 }

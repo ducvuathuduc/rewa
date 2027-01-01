@@ -21,7 +21,7 @@ describe("commandProblems", () => {
   });
 
   it("accepts the actions of rewa config and names one it does not have", () => {
-    const text = ["\`\`\`sh", "rewa config list --json", "rewa config get theme", "rewa config set <key> <value> --scope user", "rewa config unset theme", "rewa config path", "\`\`\`", ""].join("\n");
+    const text = ["\`\`\`sh", "rewa config list --json", "rewa config get theme", "rewa config set <key> <value> --scope user", "rewa config unset theme", "rewa config path", "rewa config validate", "rewa config validate rewa.app.json --json", "\`\`\`", ""].join("\n");
     expect(commandProblems(text)).toEqual([]);
     expect(commandProblems("Run `rewa config frobnicate x`.")).toEqual([expect.stringContaining('there is no action "frobnicate"')]);
     expect(commandProblems("Run `rewa config list theme`.")).toEqual([expect.stringContaining("list takes 0 words after it, not 1")]);

@@ -67,7 +67,7 @@ The list shows each key, its value, its source and its default. Pass `--scope us
 
 ## When a command stops
 
-- Exit code 2 means the command or a value is wrong. Read the message, correct the command and run it again.
+- Exit code 2 means the command or a value is wrong. Read the message, correct the command and run it again. `rewa config validate <file>` checks a configuration file before a run and names each key that is wrong.
 - Exit code 3 means a toolchain is missing. Run `rewa doctor` and name each missing tool and its fix.
 - If a hook did not run, check `rewa doctor --task hooks` and `rewa setup --list --json`. A project is allowed only after `rewa setup --agent <id> --hooks` ran in that folder. A file that changes after that is not allowed any more.
 

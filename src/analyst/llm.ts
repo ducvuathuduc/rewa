@@ -4,7 +4,7 @@
  * The analyst only ever calls `complete(system, user)` and reads `calls`.
  * Text completions only; this agent never uses function/tool calling.
  *
- * LebrelClient is the SUBMISSION provider (Lebrel DeepSeek, OpenAI-
+ * LebrelClient is the first provider (Lebrel DeepSeek, OpenAI-
  * compatible). The key comes from env LEBREL_API_KEY at runtime — never
  * hardcoded, never committed. No key → the constructor throws a clear
  * error instead of a mock answer.
@@ -14,7 +14,7 @@
  * at api.fireworks.ai/inference/v1 with model "auto" (Nexus Auto router;
  * it answered as deepseek-v4p1-flash-1017-ultrafast on the smoke test).
  * Use the --fireworks-llm CLI flag; the client class is unchanged, only
- * the endpoint/key/model differ. Lebrel stays the named submission
+ * the endpoint/key/model differ. Lebrel stays the first
  * provider if its credits return; until then every live-LLM run is
  * labelled fireworks/nexus-auto, never "Lebrel".
  *

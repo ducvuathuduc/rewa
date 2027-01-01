@@ -19,7 +19,6 @@ import { createDefaultRegistry } from "../adapters/index.js";
 import { AuditLog, type AuditEvent, type AuditEventType } from "../audit.js";
 import { projectTool, projectTools } from "../port-project/run.js";
 import { type ToolContext, type ToolOutcome, type ToolProgress, approvalFields, runTool } from "./tools.js";
-import { uuidTool, verifyUuid } from "./uuid-go.js";
 
 /** Test-only tool, registered when REWA_TEST_SLOW_TOOL=1: sleeps in a grandchild process. */
 export const TEST_SLOW_TOOL = "test_slow";
@@ -37,7 +36,6 @@ export interface WorkerCall {
   runId: string;
   sessionId: string;
   project?: { root: string; digest: string };
-  uuidRoot?: string;
 }
 
 export type WorkerMessage =
@@ -71,7 +69,6 @@ function sleepInGrandchild(args: unknown): Promise<ToolOutcome> {
 export async function runWorkerCall(c: WorkerCall, relay: (m: WorkerMessage) => void): Promise<ToolOutcome> {
   if (c.name === TEST_SLOW_TOOL && testSlowEnabled()) return sleepInGrandchild(c.args);
   if (c.project !== undefined && projectTools.some((k) => k === c.name)) return projectTool(c.cwd, c.project, c.name, c.args, c.runsDir);
-  if (c.name === uuidTool && c.uuidRoot !== undefined) return verifyUuid(c.cwd, c.uuidRoot, c.args);
   const registry = createDefaultRegistry();
   let runs = 0;
   const ctx: ToolContext = {

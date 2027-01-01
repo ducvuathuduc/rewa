@@ -109,7 +109,6 @@ test("Claude project checks require opt-in, bind to unchanged source and can be 
   expect(args().slice(-3)).toEqual(["--go-project", expect.any(String),snapshot(box.cwd).digest]);
   expect(args()).not.toContain("--approve");
   expect(readFileSync(skill,"utf8")).toContain("allowed-tools: mcp__rewa__plan mcp__rewa__gate\n");
-  expect(readFileSync(skill,"utf8")).not.toContain("verify_uuid_go");
   await choose("no");
   expect(args()).not.toContain("--go-project");
   expect(readFileSync(skill,"utf8")).not.toContain("allowed-tools:");

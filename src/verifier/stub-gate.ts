@@ -1,8 +1,7 @@
 /**
  * Stub_Gate — rejects hollow ports before the verifier calls them done.
  *
- * Requirements 6.1–6.4, 6.6–6.8 of the inferathon-submission-upgrade spec:
- * scan both generated Go files for placeholder markers, scan the non-test
+ * It scans both generated Go files for placeholder markers, scans the non-test
  * Go file for copied TypeScript test answers, and fail the port on any hit.
  * Pure: no fs, no network, no process/env access, no imports.
  */

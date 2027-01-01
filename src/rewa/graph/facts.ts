@@ -40,7 +40,7 @@ export interface Facts {
 export interface PortEntry {
   variant: string;
   dir: string;
-  /** Where the Candidate came from, in words (shown to judges). */
+  /** Where the Candidate came from, in words (shown in the answer). */
   origin: string;
   /** The Port the demo treats as the current Candidate. */
   current: boolean;

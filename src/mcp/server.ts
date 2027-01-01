@@ -41,7 +41,6 @@ import { redactValue } from "../redact.js";
 import { SessionLog } from "./session-log.js";
 import { RESULT_TEXT_LIMIT, boundResult } from "./bounds.js";
 import { TEST_SLOW_TOOL, type WorkerCall, type WorkerMessage, testSlowEnabled } from "./call-worker.js";
-import { uuidEnabled, uuidTool, verifyUuid } from "./uuid-go.js";
 import { snapshot } from "../port-project/analyze.js";
 import { projectTool, projectTools } from "../port-project/run.js";
 import {realpathSync} from "node:fs";
@@ -74,8 +73,6 @@ export function mcpServerName(entry: string | undefined = process.argv[1]): stri
 
 export interface ServerOptions {
   project?: {root:string,digest:string};
-  /** Optional user opt-in for running the fixed UUID checks, independent of unit writes. */
-  uuidRoot?: string;
   /** `--approve` given at process start: the only source of write approval (Requirement 13.9). */
   approved: boolean;
   runsDir?: string;
@@ -201,16 +198,6 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
     server.registerTool(name, { title: t.title, description: t.description, inputSchema: t.shape, ...(TEXT_TOOLS.includes(name) ? {} : { outputSchema: toolOutputSchema() }), annotations: t.annotations }, async () => handleCall(name, {}));
   }
 
-  const uuidRoot = uuidEnabled(ctx.cwd, opts.uuidRoot) ? opts.uuidRoot : undefined;
-  if (uuidRoot) {
-    server.registerTool(uuidTool, {
-      title: "Verify the UUID Go port",
-      description: "Build and test the Go library and CLI you wrote in go-port/ against the original uuidjs/uuid TypeScript package. No arguments. Repair any failure and rerun. Check accepted, exitCode and log.",
-      inputSchema: {},
-      outputSchema: toolOutputSchema(),
-      annotations: WRITES,
-    }, async () => handleCall(uuidTool, {}));
-  }
   const project=opts.project && realpathSync(ctx.cwd)===opts.project.root ? opts.project:undefined;
   // `gate` does what these two did in one call, so the default list leaves them out.
   if(project && opts.tools !== "core")for(const name of projectTools){
@@ -244,8 +231,6 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   const inlineOutcome = async (name: string, args: unknown): Promise<ToolOutcome> =>
     project && projectTools.some(k=>k===name)
       ? projectTool(ctx.cwd,project,name,args,ctx.runsDir)
-      : name === uuidTool && uuidRoot
-      ? verifyUuid(ctx.cwd, uuidRoot, args)
       : await runTool({ ...ctx, approved: ctx.approved || trustedGate(name, args) }, name, args);
 
   /** `--go-project`: the person agreed to run this package at this digest, so gate may run it and a port inside it. */
@@ -347,7 +332,6 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
         ...(ctx.harnessDir === undefined ? {} : { harnessDir: ctx.harnessDir }),
         runId: ctx.nextRunId(), sessionId: session.sessionId,
         ...(project === undefined ? {} : { project }),
-        ...(uuidRoot === undefined ? {} : { uuidRoot }),
       };
       const child = fork(workerEntry(), [], {
         cwd: ctx.cwd,
@@ -429,7 +413,6 @@ export function createTwinportMcp(opts: ServerOptions): TwinportMcp {
   const isKnownCall = (name: string): boolean =>
     (TOOL_NAMES as readonly string[]).includes(name) ||
     (project !== undefined && projectTools.some((k) => k === name)) ||
-    (name === uuidTool && uuidRoot !== undefined) ||
     (name === TEST_SLOW_TOOL && slowTool);
 
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {

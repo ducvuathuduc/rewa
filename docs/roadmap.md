@@ -22,7 +22,8 @@ These are about the code, the package and the checks around them. Several are de
 | macOS as a gate | macOS runs on a schedule only, and its last runs were cancelled | A macOS job runs on every push to `main` and on a release tag |
 | Questions and ideas in Discussions | They go to the issue tracker | Discussions is on, and the idea form points there |
 | REWA in the MCP registry | `server.json` names a server that is not listed | The registry lists `io.github.ducvuathuduc/rewa` at the current npm version |
-| A smaller clone | About 50 MB of removed demo videos stay in the git history | A fresh clone downloads them no more |
+| Releases that match the package | A tag, a GitHub release and the npm version were out of step, and the package on npm was once packed from an older tree | Every `v*` tag has a GitHub release, `docs/status.md` names the version on npm, and the release notes say which build is on the registry |
+| A publish that CI verifies | A release is published from a machine, by hand | npm trusts the repository, a `v*` tag publishes through GitHub Actions with provenance, and the published tarball is the one that CI installed and ran |
 
 ## Next
 
@@ -33,6 +34,8 @@ These are about the code, the package and the checks around them. Several are de
 | Files that a function writes | Only `rewa app` and the TypeScript to Go check see them | The gate compares the files of a function in every pair |
 | Rattle on a real compiler | No port has been built with one | The Rattle workflow passes on Linux with a built compiler |
 | Items for gate accuracy from other people | The current items helped to build REWA | A set that the authors have not seen runs with `--holdout` |
+| A first result without Go | `rewa demo` needs Go, so a person without it reads an error as the first thing | `rewa demo` shows a port that fails and then passes in a clean folder without a Go toolchain |
+| What each language pair showed | The benchmark page has totals, so a reader cannot see where a pair differs | The site shows, for every pair and every rewritten project, what passed and what still differs |
 
 ## Later
 

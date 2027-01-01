@@ -21,7 +21,10 @@ const work = mkdtempSync(join(tmpdir(), "rewa cli paths "));
 const home = join(work, "home");
 mkdirSync(home);
 afterAll(() => rmSync(work, { recursive: true, force: true, maxRetries: 3 }));
-const env = { ...process.env, HOME: home, USERPROFILE: home };
+// Rust toolchains stay where rustup keeps them: a temporary home would hide
+// the other toolchains that REWA falls back to when the default one cannot link.
+const rustupHome = process.env.RUSTUP_HOME ?? join(process.env.HOME ?? process.env.USERPROFILE ?? "", ".rustup");
+const env = { ...process.env, HOME: home, USERPROFILE: home, RUSTUP_HOME: rustupHome };
 
 function cli(cwd: string, ...args: string[]) {
   const r = spawnSync(process.execPath, ["--import", TSX, CLI, "review", ...args, "--json"], { cwd, env, encoding: "utf8" });

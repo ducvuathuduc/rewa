@@ -5,7 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { fileURLToPath } from "node:url";
 import { removeTemp } from "../temp.js";
 import { canonicalDigest, canonicalJson, sha256Hex } from "./canonical.js";
-import { type CompilerDiagnostic, CargoError, buildCargo, cargoVersion, formatCargoRegression, snapshotCargo } from "./cargo.js";
+import { type CompilerDiagnostic, CargoError, buildCargo, cargoVersion, chooseLinkingToolchain, formatCargoRegression, snapshotCargo } from "./cargo.js";
 import * as escape from "./escape-targets.js";
 import { rustRequiresFullSchedule } from "./cargo-state.js";
 import { type Call, type ScheduleMode, PATTERNS, ddmin, planSequences, scheduleOptions } from "./sequence.js";
@@ -223,7 +223,7 @@ function spawn(cwd: string, command: string, args: string[], input = "", timeout
     TZ: "UTC", LANG: "C", CGO_ENABLED: "0", GOPROXY: "off", GOENV: "off", GOWORK: "off",
     GOTOOLCHAIN: "local", GOMAXPROCS: "2", GOSUMDB: "off", ...extra,
   };
-  for (const key of ["PATH","HOME","USERPROFILE","SystemRoot","LOCALAPPDATA","APPDATA","TEMP","TMP","TMPDIR","GOCACHE","GOROOT","RUSTUP_HOME","CARGO_HOME"])
+  for (const key of ["PATH","HOME","USERPROFILE","SystemRoot","LOCALAPPDATA","APPDATA","TEMP","TMP","TMPDIR","GOCACHE","GOROOT","RUSTUP_HOME","RUSTUP_TOOLCHAIN","CARGO_HOME"])
     if (process.env[key]) env[key] = process.env[key];
   const r = spawnSync(command, args, { cwd, env, input, timeout, killSignal: "SIGKILL",
     windowsHide: true, encoding: "utf8", maxBuffer: 1024 * 1024 });
@@ -401,6 +401,7 @@ function run(o: ReviewOptions, cwd: string) {
   if (outputInsideCandidate(o.candidate, o.runsDir))
     throw new Stop("usage", "output-inside-candidate", "The runs directory is inside the candidate. Choose --runs-dir outside it, so review never changes the code it checks.");
   if (!process.env.PATH) throw new Stop("incomplete", "toolchain-unavailable", "No toolchain search path is configured.");
+  if (target === "rust" || target === "cargo") chooseLinkingToolchain();
   const tool = target === "go" ? "go" : target === "python" ? escape.python : "rustc";
   const flags = target === "go" ? ["version"] : target === "python" ?
     ["-I","-S","-B","-c","import sys; print(sys.version)"] : ["-vV"];

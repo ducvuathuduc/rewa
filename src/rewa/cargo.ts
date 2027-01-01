@@ -3,6 +3,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdt
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { removeTemp } from "../temp.js";
+import { linkingToolchain } from "../adapters/lang/rust.js";
 import { snapshotCargoVendor, validateCargoVendor } from "./cargo-deps.js";
 
 type CargoFile = { name: string; code: string };
@@ -392,6 +393,29 @@ function toolEnvironment(dir: string): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * `rewa gate` builds Rust with another installed toolchain when the default
+ * one cannot link (src/adapters/lang/rust.ts). A build made here makes the
+ * same choice: a machine without the default linker builds with the toolchain
+ * that links, instead of failing on "linker not found". A machine where none
+ * links is told so.
+ */
+export function chooseLinkingToolchain(): void {
+  if (process.env.RUSTUP_TOOLCHAIN !== undefined) return;
+  const dir = mkdtempSync(join(tmpdir(), "rewa-rust-probe-"));
+  try {
+    const exe = join(dir, process.platform === "win32" ? "probe.exe" : "probe");
+    writeFileSync(join(dir, "probe.rs"), "fn main() {}\n");
+    const probe = spawnSync("rustc", ["--edition=2021", "probe.rs", "-o", exe], { cwd: dir, env: toolEnvironment(dir), encoding: "utf8", timeout: 60000, windowsHide: true });
+    if (probe.status === 0 && existsSync(exe)) return;
+  } finally {
+    removeTemp(dir);
+  }
+  const other = linkingToolchain(process.env);
+  if (other === undefined) throw new CargoError("toolchain-unavailable", "rustc cannot link a program here; install the MSVC C++ build tools or a GNU toolchain.");
+  process.env.RUSTUP_TOOLCHAIN = other;
+}
+
 function runTool(dir: string, tool: "cargo" | "rustc", args: string[], env: NodeJS.ProcessEnv, checkingVersion = false) {
   const result = spawnSync(tool, args, { cwd: dir, env, encoding: "utf8", timeout: 30000, killSignal: "SIGKILL", windowsHide: true });
   if (result.status !== 0) {
@@ -500,6 +524,7 @@ export function formatCargoRegression(files: CargoFile[], source: string, member
 }
 
 export function buildCargo(cwd: string, files: CargoFile[], driver: string, member?: string): { binary: string; adaptiveEligible: boolean; compileRegression: (source: string) => string } {
+  chooseLinkingToolchain();
   const selected = selectLibrary(files, member);
   const driverCode = bindPort(driver);
   const dir = mkdtempSync(join(realpathSync(cwd), "cargo-"));

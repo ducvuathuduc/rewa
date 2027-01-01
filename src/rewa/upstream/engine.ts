@@ -1,9 +1,27 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { currentKeyValues } from "../../config.js";
+import { childEnv } from "../../engine/child-runner.js";
 import { sha256Hex } from "../canonical.js";
 import { outputInsideCandidate, review } from "../review.js";
 import { distinct, type Call } from "../sequence.js";
+
+/** Variables an external engine needs to find its toolchains. */
+const ENGINE_ENV_VARS = [
+  "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "WINDIR", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE",
+  "LOCALAPPDATA", "APPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA", "NUMBER_OF_PROCESSORS", "LD_LIBRARY_PATH", "LANG",
+  "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_HOME",
+];
+
+/**
+ * The environment of an external engine: the toolchain variables only. The
+ * engine runs the code of the project, so it never receives a provider key,
+ * a variable that holds the value of one, or the rest of the shell.
+ */
+export function upstreamEnv(parentEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  return childEnv({ toolchainVars: ENGINE_ENV_VARS, vars: {}, parentEnv, keyValues: currentKeyValues() });
+}
 
 type Engine = "rust-anything" | "go-anything";
 interface Args {
@@ -104,13 +122,13 @@ export function runUpstreamCli(argv: readonly string[]): number | undefined {
       inputBytes = readFileSync(inputs);
       imported = importCases(inputBytes, fn);
     }
-    const version = spawnSync(executable, ["--version"], { encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024, shell: false, windowsHide: true });
+    const version = spawnSync(executable, ["--version"], { encoding: "utf8", timeout: 10_000, maxBuffer: 64 * 1024, shell: false, windowsHide: true, env: upstreamEnv() });
     if (version.error || version.status !== 0) {
       process.stderr.write("REWA could not identify " + engine + ". Install its native executable or set " +
         (engine === "rust-anything" ? "REWA_RUST_ANYTHING.\n" : "REWA_GO_ANYTHING.\n"));
       return 3;
     }
-    const result = spawnSync(executable, args, { timeout: 300_000, maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true });
+    const result = spawnSync(executable, args, { timeout: 300_000, maxBuffer: 16 * 1024 * 1024, shell: false, windowsHide: true, env: upstreamEnv() });
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     if (result.error) process.stderr.write(result.error.message + "\n");

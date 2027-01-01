@@ -1,4 +1,6 @@
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 /**
  * Deletes temporary files. On Windows a virus scanner may still hold a program
@@ -11,4 +13,24 @@ export function removeTemp(path: string): void {
   } catch {
     // Left for the system to clean up.
   }
+}
+
+/**
+ * Where REWA keeps what it reuses between runs: compiled kits, Cargo build
+ * folders and learned signatures. They lie in the cache folder of the user
+ * who runs REWA, read and written by that user only. The temporary folder is
+ * shared on Linux, where another user could put files there first.
+ * `REWA_CACHE_DIR` moves the folder.
+ */
+export function cacheDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, home: string = homedir()): string {
+  if (env.REWA_CACHE_DIR !== undefined && env.REWA_CACHE_DIR !== "") return env.REWA_CACHE_DIR;
+  if (platform === "win32") return join(env.LOCALAPPDATA ?? join(home, "AppData", "Local"), "rewa", "cache");
+  return join(env.XDG_CACHE_HOME ?? join(home, ".cache"), "rewa");
+}
+
+/** The folder `name` under the cache folder, created with access for the user only. */
+export function cacheFolder(name: string): string {
+  const root = cacheDir();
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  return join(root, name);
 }

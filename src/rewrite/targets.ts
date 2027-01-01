@@ -4,7 +4,8 @@
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { devNull } from "node:os";
+import { cacheFolder } from "../temp.js";
 import { join, posix } from "node:path";
 import { KIT_ENV_VARS, findTool, inCase } from "../adapters/lang/kit.js";
 import type { AdapterPair, BuildResult } from "../adapters/types.js";
@@ -71,7 +72,7 @@ const major = (version: string, or: string): string => /\d+\.\d+/.exec(version)?
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const none = (): [] => [];
 /** A folder for compiled crates that stays between checks. */
-const cargoTarget = (dir: string): string => join(tmpdir(), "rewa-cargo", `check-${createHash("sha256").update(dir).digest("hex").slice(0, 16)}`);
+const cargoTarget = (dir: string): string => join(cacheFolder("rewa-cargo"), `check-${createHash("sha256").update(dir).digest("hex").slice(0, 16)}`);
 const NEVER = /^(?!)/;
 const EXE = process.platform === "win32" ? ".exe" : "";
 /** Where the TypeScript compiler puts a file. */

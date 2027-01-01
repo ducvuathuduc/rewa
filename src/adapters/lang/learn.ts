@@ -8,7 +8,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cacheFolder } from "../../temp.js";
 import { basename, delimiter, dirname, isAbsolute, join as pathOf, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Canonical, bool, canonicalEquals, entriesOf, float, int, list, map, nul, object, str, undef } from "../../engine/canonical.js";
@@ -414,11 +414,11 @@ function codeStamp(): string {
 
 /**
  * What an earlier command learned about the same program (`digest`) and question, or what `learn` finds now. It stays
- * in the system's temporary folder. That nothing was found is kept as well: this takes the longest to find out.
+ * in the user's cache folder. That nothing was found is kept as well: this takes the longest to find out.
  */
 export async function kept(digest: string, question: unknown, learn: () => Promise<UnitSignature>): Promise<UnitSignature> {
   const key = createHash("sha256").update(JSON.stringify([codeStamp(), process.version, digest, question])).digest("hex").slice(0, 40);
-  const file = pathOf(tmpdir(), "rewa-learned", `${key}.json`);
+  const file = pathOf(cacheFolder("rewa-learned"), `${key}.json`);
   let known: { signature?: UnitSignature; reason?: string } | undefined;
   try {
     known = JSON.parse(readFileSync(file, "utf8"));

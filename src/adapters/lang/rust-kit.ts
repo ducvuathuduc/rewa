@@ -8,7 +8,7 @@
 import { parser } from "@lezer/rust";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cacheFolder } from "../../temp.js";
 import { basename, dirname, isAbsolute, join, posix } from "node:path";
 import { EARLIER_CALL } from "../../engine/differ.js";
 import type { CanonicalType, ObjectField } from "../../engine/types.js";
@@ -1286,8 +1286,8 @@ async function prepare({ root, out, files, sh }: { root: string; out: string; fi
     // The versions that the port was built with: a newer one of a crate may not build here.
     const locked = lockOf(root);
     if (locked !== undefined) cpSync(locked, join(out, "Cargo.lock"));
-    // Compiled dependencies stay between runs, in the system's temporary folder.
-    cargo = { name, target: join(tmpdir(), "rewa-cargo", createHash("sha256").update(root).digest("hex").slice(0, 16)) };
+    // Compiled dependencies stay between runs, in the user's cache folder.
+    cargo = { name, target: join(cacheFolder("rewa-cargo"), createHash("sha256").update(root).digest("hex").slice(0, 16)) };
   }
   const compile = async (): Promise<string | undefined> => {
     try {

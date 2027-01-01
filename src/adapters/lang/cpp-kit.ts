@@ -9,6 +9,7 @@ import { parser } from "@lezer/cpp";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
+import { cacheFolder } from "../../temp.js";
 import { basename, join } from "node:path";
 import { type LanguageKit, KitBuildError, type Shell, findTool, harnessDir } from "./kit.js";
 
@@ -259,7 +260,7 @@ async function choose(sh: Shell): Promise<Compiler> {
         const flags = [...before, standard, "-O0", "-g0", "-w", "-ffp-contract=off", ...checks];
         try {
           const version = await sh(command!, [...before, "--version"], tmpdir());
-          const kit = join(tmpdir(), "rewa-cpp", createHash("sha256").update(JSON.stringify([command, flags, version, sources])).digest("hex").slice(0, 16));
+          const kit = join(cacheFolder("rewa-cpp"), createHash("sha256").update(JSON.stringify([command, flags, version, sources])).digest("hex").slice(0, 16));
           const made = [["rewa.hpp.gch", "-x", "c++-header", "rewa.hpp"], ["main.o", "-c", "main.cpp"]] as const;
           if (![...sources, ...made].every(([f]) => existsSync(join(kit, f)))) {
             mkdirSync(kit, { recursive: true });

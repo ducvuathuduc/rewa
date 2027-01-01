@@ -127,12 +127,12 @@
       <h2 id="whats-new">What's new</h2>
       <p>Version 0.3.0-beta.7 is on npm: the first release there since 0.3.0-beta.2, with every change of 0.3.0-beta.3 to 0.3.0-beta.6. Run the setup command again to get it.</p>
       <ul>
-        <li>A port that copies the answers fails. The gate reads the source of the port and replays recorded calls with a changed answer, so a stub or a table of expected results no longer passes.</li>
+        <li>A port that copies the answers fails. The gate reads the source of the port and replays recorded calls with a changed answer. A stub or a table of expected results no longer passes.</li>
         <li>Side effects are guarded. A function that changes files or a database, starts programs or uses the network is never called with values that REWA made up.</li>
-        <li>Limits in your documentation become inputs. "At most 100" in a comment, a docstring or the README adds 99, 100 and 101 to the values REWA tries.</li>
+        <li>Limits in your documentation become inputs. A limit in a comment, a docstring or the README adds the number and its neighbours to the values REWA tries.</li>
         <li>Programs are compared in their home and temp folders too. Files a program writes there must match the original.</li>
-        <li>A Node or Go run has a memory limit. A function that needs more than 2 GB fails instead of slowing your computer down.</li>
-        <li>The start is faster. <code>rewa --version</code> answers in about 50 ms.</li>
+        <li>A Node or Go run has a memory limit. A function that needs more than the limit fails instead of slowing your computer down.</li>
+        <li>The start is faster. <code>rewa --version</code> answers without starting the whole engine.</li>
       </ul>
       <p><a href="docs/upgrade/">How to upgrade</a> · <a href="https://github.com/ducvuathuduc/rewa/blob/main/CHANGELOG.md">All changes</a></p>
       <h2 id="features">Features</h2>

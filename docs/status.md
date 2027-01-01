@@ -10,24 +10,23 @@ gh run list -R ducvuathuduc/rewa -L 3
 
 | Item | State |
 | --- | --- |
-| Version in the repository | `0.3.0-beta.6` |
+| Version in the repository | `0.3.0-beta.7` |
 | Version on npm | `0.3.0-beta.2` |
 | Branch | `main` |
-| Checks for the last commit of `main` | green on Linux and Windows |
+| Checks for the last commit of `main` | see the run list above |
 
 ## What blocks the next release
 
-The package `rewa-agents` has no trusted publisher for the repository `ducvuathuduc/rewa` on npm. The tag `v0.3.0-beta.6` passed every check and failed at `npm publish` with `E404 Not Found`.
+`0.3.0-beta.7` is in the repository and not on npm. Until it is there, `npx -y rewa-agents setup` installs `0.3.0-beta.2`.
 
-The maintainer adds the trusted publisher on npmjs.com. Open `rewa-agents`, then Settings, then Trusted publishing. Name the workflow `release.yml` and the environment `release`.
+The npm account that owns `rewa-agents` asks for a one-time code from an authenticator for every publish from a maintainer's machine. The package has no trusted publisher for the repository `ducvuathuduc/rewa`, so GitHub Actions cannot publish it either.
 
-Run the failed job of the release again once the trusted publisher exists.
+The maintainer does one of these:
 
-```bash
-gh run rerun <run id> --failed
-```
+- Publish from his machine with the code: `npm publish rewa-agents-0.3.0-beta.7.tgz --access public --tag latest --otp <code>`.
+- Add a trusted publisher on npmjs.com. Open `rewa-agents`, then Settings, then Trusted publishing. Name the workflow `release.yml` and the environment `release`. A pushed `v*` tag then publishes through GitHub Actions with provenance.
 
-A new tag fails the same way until npm trusts the repository.
+A pushed tag cannot publish until npm trusts the repository.
 
 ## What is in the repository
 

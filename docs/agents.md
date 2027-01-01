@@ -101,7 +101,7 @@ The list of these five tools stays under 8,000 characters, about 2,000 tokens, i
 | [Grok Build Terminal UI](https://docs.grok.com/build/features/mcp-servers) | `grok-build` | User | file only |
 | [Aider](https://aider.chat/docs/usage/conventions.html) | `aider` | Project | file only, no MCP |
 
-"Tested" means that setup, a second unchanged run and uninstall passed on Windows with temporary settings. "Server started" means that REWA also started from the written settings and answered. "File only" means that tests wrote and parsed the file, and nobody opened it in the agent. macOS, Linux and the windows of the applications were outside these tests. Setup does not support Trae, because its settings path is not confirmed.
+"Tested" means that setup, a second unchanged run and uninstall passed with temporary settings. "Server started" means that REWA also started from the written settings and answered. "File only" means that the same round trip wrote and parsed the file, and nobody opened it in the agent. The round trip runs in CI on Linux and Windows on every push and on macOS on a schedule; the windows of the applications were outside these tests. Setup does not support Trae, because its settings path is not confirmed.
 
 ## Plugins
 

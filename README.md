@@ -65,7 +65,7 @@ In Rust, `len()` counts bytes. In TypeScript, `length` counts UTF-16 units. Afte
 
 ## Install
 
-You need [Node.js](https://nodejs.org/en/download) 22 or later, and the compiler or runtime of both languages. Run this in your project.
+You need [Node.js](https://nodejs.org/en/download) 22 or later, and the compiler or runtime of both languages. Linux and Windows are tested on every change; macOS is tested on a schedule and is not yet a release gate. Run this in your project.
 
 ```bash
 npx -y rewa-agents setup
@@ -238,7 +238,7 @@ Limits: a few tasks and a few runs per side show what happened here, not what yo
 | `rewa setup` | Connects your coding agent |
 | `rewa mcp` | Serves five of these checks to an agent over MCP |
 
-Without a global installation, write `npx -y rewa-agents` in place of `rewa`. `--approve` lets REWA run the original and the port. Use it only with code you trust.
+Without a global installation, write `npx -y rewa-agents` in place of `rewa`. `--approve` lets `rewa gate`, `rewa plan` and `rewa rewrite` run the original and the port. Use it only with code you trust. [What REWA does on your computer](SECURITY.md#what-rewa-does-on-your-computer) lists which commands run code.
 
 `rewa gate` exits with 0 when the port passed and with 1 when it differs or does not build. It exits with 3 when something was not checked. [Every command, flag and exit code](docs/usage.md)
 

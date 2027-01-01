@@ -22,7 +22,7 @@
 | 2 | `rewa gate: ...` | The command line is wrong | Fix the flag or path it names |
 | 3 | `! INCOMPLETE` | Nothing differs, but something was not compared | Report the names as not checked. This is not a pass |
 | 3 | `approval required` | `--approve` is missing | Ask the user, then add `--approve`. It runs the original and the port on this computer |
-| 4 | | REWA itself failed, or a receipt does not match the files | Report the message |
+| 4 | | A receipt or an audit log does not match the files | Report the message |
 
 When a function still differs after two repairs, write it again from the source. If it differs again, stop and report it.
 

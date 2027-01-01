@@ -16,9 +16,16 @@ REWA compares two programs by running them. It is not a sandbox.
 
 - The original and the port run with your rights. They can read files and use the network, like any program that you start.
 - One run of a function has a time limit, a limit on what it prints and a memory limit: 2 GB of heap for a Node original or port, a soft limit of 2 GiB for Go and 1 GB for PHP. Set `REWA_NODE_MAX_OLD_SPACE_MB` or `REWA_GO_MEMORY_LIMIT` to change it.
-- `rewa gate`, `rewa plan` and `rewa rewrite` run no code of a project before you allow it with `--approve`.
-- `rewa app`, `rewa http` and `rewa web` run the commands in your own configuration file. Read a file of somebody else before you use it.
-- The MCP server runs no code unless you start it with `--approve`. An agent cannot give this approval itself.
+- Which commands run code of your project:
+
+| Command | Runs code of your project | What allows it |
+| --- | --- | --- |
+| `rewa gate`, `rewa plan`, `rewa rewrite` | yes | `--approve` |
+| `rewa app`, `rewa http`, `rewa web`, `rewa measure` | the commands named in your configuration file | the file itself; read it before you use it |
+| `rewa check`, `rewa verify`, `rewa project`, `rewa review` | yes | nothing; they run as soon as you call them |
+| `rewa doctor`, `rewa pairs` | no | |
+
+- The MCP server runs no code unless you start it with `--approve`. An agent cannot give this approval itself. `rewa setup` may ask whether REWA may check a Go version of the TypeScript package you are in. If you say yes, it records that folder and the digest of its files, and the MCP `gate` tool runs that package while its files stay the same.
 - REWA has no account and sends nothing about you or your code to anybody.
 
 Check code that you do not trust in a virtual machine or a container without secrets.

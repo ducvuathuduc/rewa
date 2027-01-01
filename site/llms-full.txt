@@ -1841,7 +1841,7 @@ A step for GitHub Actions. This file is an example and was not run for these doc
 
 `--approve` runs the code of the pull request. Do not give this job any secrets.
 
-Pin a version, such as `rewa-agents@0.3.0-beta.8`, so that a new release cannot change the result of an old commit.
+Pin a version, such as `rewa-agents@0.3.0-beta.9`, so that a new release cannot change the result of an old commit.
 
 ## Accept an incomplete result
 
@@ -1919,6 +1919,19 @@ These commands were run on Windows for this site. The table gives each exit code
 https://preview.twinport.pages.dev/docs/upgrade/
 
 # Upgrade
+
+## From 0.3.0-beta.8
+
+Update the command, run setup again and restart your agent. Setup now installs a third skill, `rewa-setup`.
+
+```bash
+npm install --global rewa-agents@latest
+npx -y rewa-agents setup
+```
+
+Nothing changed for ports. The home screen has a command palette, a status footer and terminal effects. `rewa config set motion reduced` turns the effects off.
+
+New commands: `rewa config`, `rewa config validate`, `rewa skills list` and `rewa cache show|clear`. `rewa setup --list` and `rewa init --app`, `--http` or `--web` are new too. `rewa doctor` now also checks the setup state, the allowed hook projects and the configuration files.
 
 ## From 0.3.0-beta.7
 

@@ -5,6 +5,19 @@ summary: Move from version 0.2 or any 0.3.0-beta to the newest one. Run setup ag
 
 # Upgrade
 
+## From 0.3.0-beta.8
+
+Update the command, run setup again and restart your agent. Setup now installs a third skill, `rewa-setup`.
+
+```bash
+npm install --global rewa-agents@latest
+npx -y rewa-agents setup
+```
+
+Nothing changed for ports. The home screen has a command palette, a status footer and terminal effects. `rewa config set motion reduced` turns the effects off.
+
+New commands: `rewa config`, `rewa config validate`, `rewa skills list` and `rewa cache show|clear`. `rewa setup --list` and `rewa init --app`, `--http` or `--web` are new too. `rewa doctor` now also checks the setup state, the allowed hook projects and the configuration files.
+
 ## From 0.3.0-beta.7
 
 Update the command, run setup again and restart your agent. This version replaces the package that npm served as 0.3.0-beta.7, which was packed from an older tree.

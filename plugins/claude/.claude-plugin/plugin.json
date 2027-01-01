@@ -1,7 +1,7 @@
 {
   "name": "rewa",
   "displayName": "REWA",
-  "version": "0.3.0-beta.8",
+  "version": "0.3.0-beta.9",
   "description": "Rewrite a whole project in another language with one agent for each part, and compare every part with the original. Skills, sub-agents, a workflow, hooks and an MCP server.",
   "author": {
     "name": "REWA contributors"
@@ -24,7 +24,7 @@
   "mcpServers": {
     "rewa": {
       "command": "npx",
-      "args": ["-y", "rewa-agents@0.3.0-beta.8", "mcp"]
+      "args": ["-y", "rewa-agents@0.3.0-beta.9", "mcp"]
     }
   }
 }

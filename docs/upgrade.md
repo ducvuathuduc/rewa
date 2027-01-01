@@ -1,8 +1,16 @@
-# Upgrade to 0.3.0-beta.8
+# Upgrade to 0.3.0-beta.9
+
+## From 0.3.0-beta.8
+
+1. Install it with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards. Setup now installs a third skill, `rewa-setup`.
+2. Nothing changed for ports.
+3. The home screen has a command palette (Ctrl+P), a status footer and terminal effects. `rewa config set motion reduced` turns the effects off.
+4. New commands: `rewa config`, `rewa config validate`, `rewa skills list`, `rewa cache show`, `rewa cache clear`, `rewa setup --list`, and `rewa init --app`, `--http` or `--web`.
+5. `rewa doctor` also checks the setup state, the allowed hook projects and the configuration files of the folder. It has `--summary`, `--ascii` and `--no-color`.
 
 ## From 0.3.0-beta.7
 
-1. The package that npm served as 0.3.0-beta.7 was packed from an older tree. Install 0.3.0-beta.8 with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
+1. The package that npm served as 0.3.0-beta.7 was packed from an older tree. Install `0.3.0-beta.8` or a later version with `npm install -g rewa-agents`, and run `npx -y rewa-agents setup` again. Restart your agents afterwards.
 2. The older `twinport`, `twinport-mcp` and `migration-agent` commands are no longer installed. Use `rewa`, `rewa-agents` and `rewa-mcp`.
 3. `rewa setup --hooks` without a mode now prints what `.rewa/hook.json` asks for. It asks before it allows a manifest, so a script has to pass `--hook-manifest <file> --hook-sha256 <digest>` for one.
 

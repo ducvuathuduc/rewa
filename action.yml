@@ -9,7 +9,7 @@ inputs:
   version:
     description: rewa-agents version on npm.
     required: false
-    default: 0.3.0-beta.8
+    default: 0.3.0-beta.9
   command:
     description: "One of: check, project, review, app replay."
     required: true

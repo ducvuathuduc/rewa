@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0-beta.9
+
+[How to upgrade](docs/upgrade.md)
+
+### Added
+
+- **Settings in three layers and `rewa config`.** `~/.rewa/settings.json`, `.rewa/settings.json` of the project and `.rewa/settings.local.json` hold `theme`, `color`, `motion`, `ascii`, `footer`, `footer.items` and `editor`. `rewa config list|get|set|unset|path` reads and writes them, and `/config`, `/theme` and `/version` do the same on the home screen.
+- **`rewa config validate`, `rewa skills list` and `rewa cache show|clear`.** `validate` checks a run settings file or a `rewa.app.json`, `rewa.http.json` or `rewa.web.json` with the loader that the command uses. `skills list` shows where setup installed each skill, sub-agent and plugin file. `cache` shows the cache folder of the user and deletes it on request.
+- **`rewa init --app`, `--http` and `--web`** write a starter configuration that the matching command accepts.
+- **`rewa setup --list`** prints the detected agents, the files that setup manages with their state, and the projects allowed to run hooks.
+- **A fourth skill, `rewa-setup`,** lets an agent run `rewa setup`, `rewa doctor` and `rewa config` for a person.
+- **A command palette, a status footer and terminal effects on the home screen.** Ctrl+P lists the commands, settings and themes. Terminals that support it show tab progress, clickable report paths and synchronized frames. `rewa config set motion reduced`, `NO_COLOR` and a pipe switch the effects off.
+
+### Changed
+
+- **`rewa doctor` checks more.** Besides the toolchains it reports the state of the files that setup manages, the allowed hook projects and the configuration files of the folder. `--summary`, `--ascii` and `--no-color` are new.
+- **The plugins carry slash commands and a portable package.** `plugins/portable` follows the Agent Plugins format, and the Cursor and Gemini plugins have the commands `port`, `gate`, `rewrite` and `status`.
+- **Setup supports 32 agents.** Qoder, Qoder CN, Pi, Tabnine, Kimi Code and Rovo Dev are new.
+
 ## 0.3.0-beta.8
 
 [How to upgrade](docs/upgrade.md)

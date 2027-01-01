@@ -30,8 +30,8 @@ Ask which agent to connect, or take the one the person names. The agent IDs are 
 Run the command with `--dry-run` first. Show the person the changes it lists. Then run it without `--dry-run`.
 
 ```sh
-npx -y rewa-agents@0.3.0-beta.8 setup --agent <id> --dry-run
-npx -y rewa-agents@0.3.0-beta.8 setup --agent <id>
+npx -y rewa-agents@0.3.0-beta.9 setup --agent <id> --dry-run
+npx -y rewa-agents@0.3.0-beta.9 setup --agent <id>
 ```
 
 The guided picker needs a terminal. If the person wants it, tell them to run `npx -y rewa-agents setup` themselves.
@@ -45,8 +45,8 @@ Hooks are off unless the person asks for them. A hook builds and runs the code o
 Hooks work for Claude Code, Codex, Cursor, Gemini CLI and Kiro. Name the suite or the manifest and its digest:
 
 ```sh
-npx -y rewa-agents@0.3.0-beta.8 setup --agent <id> --hooks --hook-suite <date|escape> --dry-run
-npx -y rewa-agents@0.3.0-beta.8 setup --agent <id> --hooks --hook-manifest <file> --hook-sha256 <digest> --dry-run
+npx -y rewa-agents@0.3.0-beta.9 setup --agent <id> --hooks --hook-suite <date|escape> --dry-run
+npx -y rewa-agents@0.3.0-beta.9 setup --agent <id> --hooks --hook-manifest <file> --hook-sha256 <digest> --dry-run
 ```
 
 Remove `--dry-run` to install them. A digest comes from the owner. Never compute it yourself from the checkout. Without a mode, `--hooks` allows the `.rewa/hook.json` that the project already has. Setup prints what that file asks for and asks before it allows a manifest.

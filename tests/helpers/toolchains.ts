@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach } from "vitest";
+import { linkingToolchain } from "../../src/adapters/lang/rust.js";
 import { toolchainDirs, withLocalPaths } from "../../src/setup/launch.js";
 
 /**
@@ -134,10 +135,11 @@ export function findGo(): string {
 let rustLink: boolean | undefined;
 
 /**
- * True when rustc can compile and link `fn main(){}` here. rustc without a
- * native linker (MSVC link.exe) still answers `--version`; on such machines
- * the Rust build tests are replaced by the test that the gate reports a
- * missing toolchain (src/adapters/lang/rust.ts rustLinkProbe).
+ * True when rustc can compile and link `fn main(){}` here, with the default
+ * toolchain or with another installed one that the product falls back to.
+ * rustc without a native linker (MSVC link.exe) still answers `--version`; on
+ * such machines the Rust build tests are replaced by the test that the gate
+ * reports a missing toolchain (src/adapters/lang/rust.ts rustLinkProbe).
  */
 export function rustLinks(): boolean {
   if (rustLink === undefined) {
@@ -149,6 +151,8 @@ export function rustLinks(): boolean {
         cwd: dir, encoding: "utf8", windowsHide: true, timeout: 90_000,
       });
       rustLink = res.status === 0 && existsSync(exe);
+      // The product falls back to another installed toolchain when the default one cannot link.
+      if (!rustLink) rustLink = linkingToolchain(process.env) !== undefined;
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

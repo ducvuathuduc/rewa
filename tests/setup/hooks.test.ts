@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -89,20 +89,53 @@ test("regression: a hook run leaves no rewa-hook-* temp dir and removes its run 
   expect(existsSync(join(project, ".rewa"))).toBe(false);
 }, 130000);
 
-test("the plugin Stop hook runs only after setup opted the project in", () => {
+test("the plugin Stop hook runs only in a project that the user allowed on this computer", () => {
   const project = temp("rewa-hook-project-");
-  const none = hook(["--client", "claude-code", "--event", "stop", "--opt-in"], { cwd: project }, project);
+  const home = join(temp("rewa-hook-home-"), "home");
+  mkdirSync(home);
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  const stop = () => hook(["--client", "claude-code", "--event", "stop", "--opt-in"], { cwd: project }, project, env);
+  const notAllowed = { systemMessage: expect.stringContaining("rewa setup --hooks") };
+  const none = stop();
   expect(none.status, none.stderr).toBe(0);
   expect(none.stdout.trim()).toBe("{}");
+
+  // A hook file in the project alone starts nothing.
   mkdirSync(join(project, ".rewa"));
-  writeFileSync(join(project, ".rewa", "hook.json"), JSON.stringify({ schema: "rewa.hook/1", suite: "escape" }));
-  const opted = hook(["--client", "claude-code", "--event", "stop", "--opt-in"], { cwd: project }, project);
-  expect(JSON.parse(opted.stdout)).toEqual({ decision: "block", reason: expect.stringContaining("port/") });
+  const file = join(project, ".rewa", "hook.json");
+  writeFileSync(file, JSON.stringify({ schema: "rewa.hook/1", suite: "escape" }));
+  const alone = stop();
+  expect(alone.status, alone.stderr).toBe(0);
+  expect(JSON.parse(alone.stdout)).toEqual(notAllowed);
+
+  // Setup without a mode allows the file that the project already has, and records the project with the digest of that file.
+  // Codex is used here so that the project gets no Claude Code hook of its own and the plugin hook stays the one that answers.
+  const allowed = spawnSync(process.execPath, [cli, "setup", "--agent", "codex", "--hooks"], { cwd: project, env, encoding: "utf8", timeout: 60000 });
+  expect(allowed.status, allowed.stdout + allowed.stderr).toBe(0);
+  expect(allowed.stdout).toContain("The hooks may run REWA in this project.");
+  expect(readFileSync(file, "utf8")).toBe(JSON.stringify({ schema: "rewa.hook/1", suite: "escape" }));
+  const trust = JSON.parse(readFileSync(join(home, ".rewa", "trusted-hooks.json"), "utf8"));
+  expect(trust.schema).toBe("rewa.trusted-hooks/1");
+  expect(Object.keys(trust.projects)).toEqual([realpathSync(project)]);
+  expect(trust.projects[realpathSync(project)]).toMatch(/^[0-9a-f]{64}$/);
+  const checked = stop();
+  expect(JSON.parse(checked.stdout)).toEqual({ decision: "block", reason: expect.stringContaining("port/") });
+
+  // A file that changed after the allowance is not the file that was allowed.
+  writeFileSync(file, JSON.stringify({ schema: "rewa.hook/1", suite: "date" }));
+  expect(JSON.parse(stop().stdout)).toEqual(notAllowed);
+
+  // A mode of your own does not replace a file that REWA did not write.
+  const own = spawnSync(process.execPath, [cli, "setup", "--agent", "claude-code", "--hooks", "--hook-suite", "escape"], { cwd: project, env, encoding: "utf8", timeout: 60000 });
+  expect(own.status).toBe(1);
+  expect(own.stdout).toContain("without a mode");
+  expect(readFileSync(file, "utf8")).toBe(JSON.stringify({ schema: "rewa.hook/1", suite: "date" }));
+
   mkdirSync(join(project, ".claude"));
   writeFileSync(join(project, ".claude", "settings.local.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: "x " + HOOK_MARKER }] }] } }));
-  const twice = hook(["--client", "claude-code", "--event", "stop", "--opt-in"], { cwd: project }, project);
+  const twice = stop();
   expect(twice.stdout.trim()).toBe("{}");
-});
+}, 120000);
 
 test("setup merges into an existing hooks array, keeps the user's handler and undo restores the file byte for byte", () => {
   const root = temp("rewa-hook-test-");
@@ -127,10 +160,13 @@ test("setup merges into an existing hooks array, keeps the user's handler and un
   expect(config.hooks.PostToolUse[1].hooks[0].command).toContain(HOOK_MARKER);
   expect(config.hooks.Stop[0].hooks[0].command).toContain(HOOK_MARKER);
   expect(JSON.parse(readFileSync(join(cwd, ".rewa", "hook.json"), "utf8"))).toEqual({ schema: "rewa.hook/1", suite: "escape" });
+  const trustFile = join(home, ".rewa", "trusted-hooks.json");
+  expect(JSON.parse(readFileSync(trustFile, "utf8")).projects).toEqual({ [realpathSync(cwd)]: expect.stringMatching(/^[0-9a-f]{64}$/) });
   expect(invoke(install, 0)).toContain("unchanged " + file);
   invoke(["setup", "--uninstall"], 0);
   expect(readFileSync(file, "utf8")).toBe(existing);
   expect(existsSync(join(cwd, ".rewa", "hook.json"))).toBe(false);
+  expect(JSON.parse(readFileSync(trustFile, "utf8")).projects).toEqual({});
 }, 60000);
 
 test("setup --hook-manifest pins the owner manifest and digest in the hook command", () => {
@@ -143,6 +179,8 @@ test("setup --hook-manifest pins the owner manifest and digest in the hook comma
   const env = { ...process.env, HOME: home, USERPROFILE: home };
   const digest = "a".repeat(64);
   const run = (args: string[]) => spawnSync(process.execPath, [cli, "setup", "--agent", "codex", ...args], { cwd, env, encoding: "utf8", timeout: 60000 });
+  // Without a mode and without a hook file there is nothing to allow.
+  expect(run(["--hooks"]).status).toBe(2);
   const ok = run(["--hooks", "--hook-manifest", "rewa/project.json", "--hook-sha256", digest]);
   expect(ok.status, ok.stdout + ok.stderr).toBe(0);
   const hooks = readFileSync(join(cwd, ".codex", "hooks.json"), "utf8");
@@ -153,7 +191,9 @@ test("setup --hook-manifest pins the owner manifest and digest in the hook comma
   );
   expect(run(["--hooks", "--hook-manifest", "../outside.json", "--hook-sha256", digest]).status).toBe(2);
   expect(run(["--hooks", "--hook-manifest", "rewa/project.json", "--hook-sha256", "xyz"]).status).toBe(2);
-  expect(run(["--hooks"]).status).toBe(2);
+  // With the hook file in place, `--hooks` alone allows it as it is.
+  expect(run(["--hooks"]).status).toBe(0);
+  expect(JSON.parse(readFileSync(join(cwd, ".rewa", "hook.json"), "utf8"))).toEqual({ schema: "rewa.hook/1", manifest: "rewa/project.json", sha256: digest });
 }, 60000);
 
 test("generated project hook files hold no absolute path, machine path or Node path", () => {

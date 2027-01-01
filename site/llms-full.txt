@@ -1658,7 +1658,7 @@ Each one has a single job and a fresh context, so a large project never has to f
 
 ## Hooks
 
-The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project.
+The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project. A hook that checks a port runs only in a project that you allowed with `rewa setup --hooks`.
 
 | Hook | What it does |
 | --- | --- |

@@ -89,7 +89,7 @@
 <h2 id="the-workflow-for-claude-code">The workflow for Claude Code</h2>
 <p><code>/rewa:rewrite rust</code> rewrites the project of the current folder in Rust. It plans the parts, records the original, keeps six writers at work, compares the finished program and asks a reviewer.</p>
 <h2 id="hooks">Hooks</h2>
-<p>The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project.</p>
+<p>The plugins for Claude Code and Codex have three hooks. They only read the progress of an open rewrite, and do nothing in any other project. A hook that checks a port runs only in a project that you allowed with <code>rewa setup --hooks</code>.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Hook</th><th scope="col">What it does</th></tr></thead>

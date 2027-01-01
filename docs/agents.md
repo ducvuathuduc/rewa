@@ -124,6 +124,8 @@ npx -y rewa-agents setup --agent claude-code --hooks --hook-suite escape --dry-r
 
 Remove `--dry-run` to install the hooks. For a manifest, use `--hook-manifest project.json --hook-sha256 <digest>` in place of `--hook-suite`.
 
+REWA runs a hook only in a project that you allowed this way. It keeps the list of allowed projects, with a digest of each `.rewa/hook.json`, in `~/.rewa/trusted-hooks.json`. A `.rewa/hook.json` in a repository that you cloned does nothing until you run `rewa setup --agent <agent> --hooks` in it, without a mode, which allows that file as it is. A file that changes after that is not allowed any more. `rewa setup --uninstall` removes the project from the list.
+
 | Client | When the check fails at the end of a turn |
 | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/hooks) | The agent must continue |

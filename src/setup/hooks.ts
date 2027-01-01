@@ -8,6 +8,7 @@ import { removeTemp } from "../temp.js";
 import type { CommandSpec } from "../toolkit-cli/command.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { withLocalPaths } from "./launch.js";
+import { homeOf, isTrusted } from "./trust.js";
 import type { SetupContext, Target } from "./installer.js";
 
 const CLIENTS = ["claude-code", "codex", "cursor", "gemini-cli", "kiro"] as const;
@@ -23,7 +24,7 @@ export const supportsHooks = (client: string): client is Client => clients.inclu
 
 /** Every command REWA writes into a hook file ends with this argument, so merge and undo find REWA's handlers. */
 export const HOOK_MARKER = "rewa-hook";
-/** The opt-in file `setup --hooks` writes; the plugin Stop hook runs only when it exists. */
+/** The opt-in file `setup --hooks` writes; the plugin Stop hook runs only when it exists and the user allowed the project. */
 export const HOOK_CONFIG = join(".rewa", "hook.json");
 /** Hook runs live here and are deleted when the hook returns. */
 export const HOOK_RUNS = join(".rewa", "hook-runs");
@@ -225,16 +226,32 @@ function projectRoot(flag: unknown, payload: unknown, cwd: string): string {
   return realpathSync(cwd);
 }
 
-/** Reads `.rewa/hook.json` for the plugin Stop hook. Undefined when the project has not opted in. */
-function optInMode(project: string): HookMode | undefined {
-  const file = join(project, HOOK_CONFIG);
-  if (!existsSync(file)) return undefined;
-  const value = object(JSON.parse(readFileSync(file, "utf8")));
+/** The mode a `.rewa/hook.json` holds. */
+export function parseHookMode(bytes: Uint8Array): HookMode {
+  let value: Record<string, unknown>;
+  try {
+    value = object(JSON.parse(Buffer.from(bytes).toString("utf8")));
+  } catch {
+    throw new CliStop(2, HOOK_CONFIG + " is not a JSON object");
+  }
   if (value.suite === "date" || value.suite === "escape") return { suite: value.suite };
   if (typeof value.manifest === "string" && SAFE_TOKEN.test(value.manifest) && typeof value.sha256 === "string" && SHA256.test(value.sha256)) {
     return { manifest: value.manifest, sha256: value.sha256 };
   }
   throw new CliStop(2, HOOK_CONFIG + " must hold a suite, or a manifest and its sha256");
+}
+
+/**
+ * Reads `.rewa/hook.json` for the plugin Stop hook. Undefined when the project
+ * has no hook file. A file that the user did not allow is not read further:
+ * nothing of it is parsed.
+ */
+function optInMode(project: string, home: string): { mode: HookMode; allowed: true } | { allowed: false } | undefined {
+  const file = join(project, HOOK_CONFIG);
+  if (!existsSync(file)) return undefined;
+  const bytes = readFileSync(file);
+  if (!isTrusted(home, project, bytes)) return { allowed: false };
+  return { mode: parseHookMode(bytes), allowed: true };
 }
 
 /** True when the project's own hook file already runs REWA, so the plugin hook would run it twice. */
@@ -257,7 +274,7 @@ export const hookCommand: CommandSpec = {
     { name: "suite", kind: "string", value: "<date|escape>", description: "Bundled source oracle for port/." },
     { name: "manifest", kind: "string", value: "<file>", description: "Owner-pinned rewa.project/1 manifest, relative to the project." },
     { name: "sha256", kind: "string", value: "<digest>", description: "Owner SHA-256 of the manifest bytes." },
-    { name: "opt-in", kind: "boolean", description: "Plugin hook: run only when .rewa/hook.json exists, with the mode it holds." },
+    { name: "opt-in", kind: "boolean", description: "Plugin hook: run only when .rewa/hook.json exists and the user allowed this project." },
   ],
   examples: ["hook --client codex --event stop --suite escape", "hook --client claude-code --event stop --opt-in"],
   async run(flags, ctx) {
@@ -265,13 +282,23 @@ export const hookCommand: CommandSpec = {
     if (!supportsHooks(client) || (event !== "post-edit" && event !== "stop")) throw new CliStop(2, "invalid hook client or event");
     const input = await stdinPayload();
     const project = projectRoot(flags.project, input, ctx.cwd);
+    const feedback = (verdict?: HookVerdict) => {
+      if (verdict && client === "cursor" && (event === "post-edit" || !verdict.block)) ctx.io.err(verdict.reason + "\n");
+      if (verdict && !(client === "cursor" && event === "post-edit")) ctx.io.out(hookOutput(client, event, verdict.reason, verdict.block) + "\n");
+      else if (!verdict && client !== "kiro") ctx.io.out("{}\n");
+      return 0;
+    };
     let mode: HookMode | undefined;
     if (flags["opt-in"] === true) {
-      mode = optInMode(project);
-      if (!mode || projectHookInstalled(project, client)) {
+      const optIn = optInMode(project, homeOf(ctx.env));
+      if (!optIn || projectHookInstalled(project, client)) {
         if (client !== "kiro") ctx.io.out("{}\n");
         return 0;
       }
+      if (!optIn.allowed) {
+        return feedback({ reason: "REWA did not run a check in this project. Its .rewa/hook.json asks for one, and nobody allowed it on this computer. Run `rewa setup --hooks` in the project to allow it.", block: false });
+      }
+      mode = optIn.mode;
     } else if (flags.suite === "date" || flags.suite === "escape") {
       mode = { suite: flags.suite };
     } else if (typeof flags.manifest === "string" && typeof flags.sha256 === "string" && SHA256.test(flags.sha256) && SAFE_TOKEN.test(flags.manifest)) {
@@ -281,12 +308,6 @@ export const hookCommand: CommandSpec = {
     }
     // Kiro applies the port path matcher before invoking this event.
     const payload = client === "kiro" && event === "post-edit" ? { file_path: "port/_changed" } : input;
-    const feedback = (verdict?: HookVerdict) => {
-      if (verdict && client === "cursor" && (event === "post-edit" || !verdict.block)) ctx.io.err(verdict.reason + "\n");
-      if (verdict && !(client === "cursor" && event === "post-edit")) ctx.io.out(hookOutput(client, event, verdict.reason, verdict.block) + "\n");
-      else if (!verdict && client !== "kiro") ctx.io.out("{}\n");
-      return 0;
-    };
     if ("suite" in mode) {
       if (event === "post-edit" && !editedPort(payload, project)) return feedback();
       if (client === "cursor" && event === "stop" && object(payload).status === "aborted") return feedback();

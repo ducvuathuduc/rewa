@@ -483,6 +483,6 @@ Each program is a self-contained ES module. It reads a JSON array on stdin and p
 | --- | --- |
 | `rewa repo` | Lists the public names of a TypeScript package and compares observations that you supply. |
 | `rewa handoff` | Compares an original, a reconstruction and a port on rows that you measured. |
-| `rewa graph build`, `rewa graph next`, `rewa graph query` | Store the results of contract checks as a call graph and rank what to check next. |
+| `rewa graph build`, `rewa graph next` | Store the results of contract checks as a call graph and rank what to check next. |
 | `rewa port` | Lets a model write the port of one function, then gates it. It needs a model key and makes paid calls. |
 | `rewa bench` | Runs the old paid benchmark of this repository. |

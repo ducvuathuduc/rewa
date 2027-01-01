@@ -1,49 +1,27 @@
 // `rewa graph next` (design 7.5 query 3, 7.6; tasks 4.3, 4.4; Requirements
 // 10.5, 10.8, 11.3 to 11.7, 12.2, 12.3).
 //
-// Both backends return the same raw rows for the same parameters: the Relate
-// backend runs NEXT_CYPHER read-only, the flat backend walks the Flat_Index
-// arrays with the same semantics (variable-length CALLS of 0 to 3 hops with
-// relationship uniqueness, current edges only unless `history`). The rows are
-// normalized (sorted by canonical JSON) and then one shared function ranks
-// them, picks the Witness to replay first, and applies the output budget.
+// flatNext walks the Flat_Index arrays (variable-length CALLS of 0 to 3 hops
+// with relationship uniqueness, current edges only unless `history`) and
+// returns raw rows. They are normalized (sorted by canonical JSON) and then
+// assembled: ranked, the Witness to replay first, and the output budget.
 
 import { canonicalJson } from "../canonical.js";
 import type { Facts, FactEdge, FactNode, Prop } from "./facts.js";
-import type { Row } from "./relate.js";
 
 export const GRAPH_ANSWER_SCHEMA = "rewa.graph-answer/1";
 /** Output cap. The pinned tokenizer is not a dependency, so the design 7.6 byte fallback applies. */
 export const BUDGET = { unit: "bytes", cap: 8000 } as const;
 
-export const RESOLVE_CYPHER = "MATCH (s:SourceUnit) WHERE s.id = $caller OR s.symbol = $caller RETURN s.id AS id ORDER BY id";
-
-export const NEXT_CYPHER = [
-  "MATCH p = (start:SourceUnit {id: $node})-[:CALLS*0..3]->(u:SourceUnit)",
-  "WHERE all(r IN relationships(p) WHERE r.current = true OR $history)",
-  "MATCH (u)<-[:COVERS]-(o:Obligation)",
-  "OPTIONAL MATCH (port:Port)-[:CHECKED_BY]->(g:ParityGate {obligation: o.id})",
-  "OPTIONAL MATCH (g)-[:FOUND]->(w:Witness)",
-  "RETURN o.id AS obligation, o.criticality AS criticality, o.public AS public, o.oracle AS oracle, o.observe AS observe, o.note AS note,",
-  "  u.id AS unit, length(p) AS hops, [r IN relationships(p) | r.kind] AS kinds,",
-  "  [r IN relationships(p) | r.file + ':' + toString(r.line)] AS callsites, [r IN relationships(p) | r.current] AS currents,",
-  "  [r IN relationships(p) | r.seeded] AS seeded, [r IN relationships(p) | r.commit] AS commits,",
-  "  port.id AS port, port.candidateSha256 AS portSha256, port.dir AS portDir, port.current AS portCurrent, port.origin AS portOrigin,",
-  "  g.status AS status, g.reasons AS reasons, g.cases AS cases, g.failed AS failed, g.report AS report, g.createdAt AS checkedAt, g.run AS run,",
-  "  w.evidence AS evidence, w.class AS class, w.count AS count, w.input AS input, w.env AS env, w.expected AS expected,",
-  "  w.actual AS actual, w.traceFile AS traceFile, w.traceLine AS traceLine",
-].join("\n");
-
-export const PORTS_CYPHER = "MATCH (p:Port) RETURN p.id AS id, p.candidateSha256 AS candidateSha256, p.dir AS dir, p.current AS current, p.origin AS origin ORDER BY id";
-
-export const CONTRACT_CYPHER = "MATCH (c:Contract) RETURN c.id AS id, c.version AS version, c.file AS file, c.sha256 AS sha256 ORDER BY id";
+/** One row of a query answer: a named value per column. */
+export type Row = Record<string, unknown>;
 
 export interface NextParams {
   node: string;
   history: boolean;
 }
 
-/** Normal form of a row list: sorted by canonical JSON, so backend order does not matter. */
+/** Normal form of a row list: sorted by canonical JSON, so path order does not matter. */
 export function normalizeRows(rows: readonly Row[]): Row[] {
   return rows.map((r) => JSON.parse(canonicalJson(r)) as Row).sort((a, b) => {
     const x = canonicalJson(a);
@@ -53,7 +31,7 @@ export function normalizeRows(rows: readonly Row[]): Row[] {
 }
 
 // ---------------------------------------------------------------------------
-// Flat backend: the same rows from the Flat_Index arrays.
+// The rows from the Flat_Index arrays.
 
 function index(f: Facts) {
   const byKey = new Map<string, FactNode>();
@@ -167,7 +145,7 @@ export function flatNext(f: Facts, params: NextParams): Row[] {
 }
 
 // ---------------------------------------------------------------------------
-// Answer assembly, shared by both backends.
+// Answer assembly.
 
 export interface PortRow {
   id: string;
@@ -218,14 +196,12 @@ export interface NextItem {
 export interface NextAnswer {
   schema: typeof GRAPH_ANSWER_SCHEMA;
   query: "next";
-  backend: "relate" | "flat";
   caller: string;
   candidate: Selected;
   items: NextItem[];
   callerGap?: { caller: string; calls: string[]; reason: string; check: string };
   passed: string[];
   budget: { unit: "bytes"; cap: number; used: number; truncated: boolean; cursor?: string };
-  cypher: { text: string; params: Record<string, unknown> }[];
   note?: string;
 }
 
@@ -241,13 +217,11 @@ function parseJson(v: unknown): unknown {
 }
 
 export interface AssembleInput {
-  backend: "relate" | "flat";
   caller: string;
   rows: Row[];
   selected: Selected;
   contractFile: string;
   cliArgv: readonly string[];
-  cypher: { text: string; params: Record<string, unknown> }[];
   cursor?: number;
   note?: string;
 }
@@ -347,14 +321,12 @@ export function assembleNext(i: AssembleInput): NextAnswer {
   const answer: NextAnswer = {
     schema: GRAPH_ANSWER_SCHEMA,
     query: "next",
-    backend: i.backend,
     caller: i.caller,
     candidate: i.selected,
     items,
     ...(callerGap === undefined ? {} : { callerGap }),
     passed: passed.sort(),
     budget: { unit: BUDGET.unit, cap: BUDGET.cap, used: 0, truncated: false },
-    cypher: i.cypher,
     ...(i.note === undefined ? {} : { note: i.note }),
   };
   return applyBudget(answer, i.cursor ?? 0);

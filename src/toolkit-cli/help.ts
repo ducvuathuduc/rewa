@@ -148,7 +148,7 @@ const GROUPS: readonly [string, readonly string[]][] = [
   ["Rewrite a project", ["rewrite start", "rewrite next", "rewrite brief", "rewrite check", "rewrite status", "rewrite note", "rewrite block"]],
   ["Functions and libraries", ["plan", "gate", "pairs", "record", "replay", "fuzz", "port", "review", "repo", "project"]],
   ["Programs, servers and web pages", ["app record", "app replay", "app verify", "app drift", "http record", "http check", "http shadow", "http capture", "http import", "http verify", "web pairs", "web record", "web check", "web verify", "measure"]],
-  ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify", "coverage", "mutate", "drift", "graph build", "graph next", "graph query"]],
+  ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify", "coverage", "mutate", "drift", "graph build", "graph next"]],
   ["Setup", ["setup", "doctor", "demo", "mcp", "init", "hook"]],
 ];
 /** Handled before the dispatch table (src/rewa-cli.ts). */

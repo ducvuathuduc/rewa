@@ -3,7 +3,7 @@
 > [!NOTE]
 > Paths in this historical example refer to the source repository. The npm package includes only this guide.
 
-A behavior Contract, three stored Go ports, two traces recorded from the source, the check results for each port and the Relate evidence store built from them. Everything here runs offline with no model call. Run every command from the repository root, after `npm ci` and `npm run build`, with Go 1.23 or later on `PATH` and date-fns cloned into `vendor/date-fns` at `a9739fb3e5384a810e90d7376446f6d84ecc5029` (`npm run rewa:demo` does the clone).
+A behavior Contract, three stored Go ports, two traces recorded from the source, the check results for each port and the evidence graph built from them. Everything here runs offline with no model call. Run every command from the repository root, after `npm ci` and `npm run build`, with Go 1.23 or later on `PATH` and date-fns cloned into `vendor/date-fns` at `a9739fb3e5384a810e90d7376446f6d84ecc5029` (`npm run rewa:demo` does the clone).
 
 ## The Contract
 
@@ -28,7 +28,7 @@ The two traces overlap: both hold the 4 fixture inputs. They are separate Obliga
 | `ports/corrected/` | Byte copy of `docs/evidence/demo-video/cli-20261209-103206-0723bd/output/port/`: the corrected port from the Twinport demo video | `isvalid.go` `b5678600…` |
 | `ports/fixed-year1/` | **Hand edit**, not an agent fix: the corrected port with its three-line `if d.IsZero() { return false }` guard removed. Public Dev evidence; it repairs a failure already disclosed | `isvalid.go` `cc3ea6f9…` |
 | `evidence/<port>/` | `check.json`, `receipt.json`, `groups.json` and the two parity reports of `rewa check` on each port, made by `npm run rewa:example` | see each receipt |
-| `rewa.rl`, `rewa.flat.json` | The Relate store and the Flat_Index with the same facts, built by `rewa graph build` from the Contract, `ports.json`, the evidence folders and `seeded-controls.json` | rebuilt files differ in bytes; compare query rows |
+| `rewa.flat.json` | The evidence graph (Flat_Index), built by `rewa graph build` from the Contract, `ports.json`, the evidence folders and `seeded-controls.json` | rebuilt files differ in bytes; compare `graph next` answers |
 
 ## Expected results
 
@@ -40,9 +40,9 @@ The two traces overlap: both hold the 4 fixture inputs. They are separate Obliga
 
 `rewa check … --only ISVALID-RANGE-001,ISVALID-YEAR1-001` on `fixed-year1` exits 0: a pass scoped to the unit. `rewa verify` of that receipt against the whole Contract exits 3 and names `FORMAT-THROW-001`. After a one-byte edit of the Candidate it exits 4 (`candidateSha256`).
 
-## Seeded controls in the store
+## Seeded controls in the graph
 
-`seeded-controls.json` adds two CALLS edges that are not in the pinned source. Both carry `seeded: true` in the store, and `graph next` labels answers that use them.
+`seeded-controls.json` adds two CALLS edges that are not in the pinned source. Both carry `seeded: true` in the graph, and `graph next` labels answers that use them.
 
 - `formatISO → isValid` with an old commit and `current: false`: a stale edge. It never answers a current query. `graph next --caller formatISO` returns nothing; add `--history` to see it.
 - `intlFormat → isValid` with `kind: inferred`: answers through it are labelled unverified.

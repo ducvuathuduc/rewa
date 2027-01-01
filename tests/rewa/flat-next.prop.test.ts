@@ -1,20 +1,11 @@
-// Feature: rewa, task 4.5: Property 19, the Relate and flat backends agree.
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// flatNext answers only what the Flat_Index holds: a short path of CALLS edges
+// to a unit that an Obligation covers, current edges unless `history` is asked
+// for, and `history` never removes a row.
 import fc from "fast-check";
-import { afterAll, describe, expect, it } from "vitest";
-import {
-  FLAT_SCHEMA,
-  type Facts,
-  type FactEdge,
-  type FactNode,
-  type Props,
-} from "../../src/rewa/graph/facts.js";
-import { NEXT_CYPHER, type NextParams, flatNext, normalizeRows } from "../../src/rewa/graph/next.js";
-import { loadRelate, withReadOnlyStore, writeStore } from "../../src/rewa/graph/relate.js";
-
-const TIMEOUT = 120_000;
+import { describe, expect, it } from "vitest";
+import { canonicalJson } from "../../src/rewa/canonical.js";
+import { FLAT_SCHEMA, type FactEdge, type FactNode, type Facts, type Props } from "../../src/rewa/graph/facts.js";
+import { flatNext, normalizeRows, type NextParams } from "../../src/rewa/graph/next.js";
 
 type Status = "passed" | "failed" | "incomplete";
 
@@ -91,7 +82,7 @@ const callArb: fc.Arbitrary<CallSpec> = fc.record({
 });
 const obligationArb: fc.Arbitrary<ObligationSpec> = fc.record({
   unit: fc.nat({ max: 5 }),
-  criticality: fc.constantFrom<"required" | "optional">("required", "optional"),
+  criticality: fc.constantFrom<"required", "optional">("required", "optional"),
   public: fc.boolean(),
   oracle: fc.option(fc.string({ minLength: 1, maxLength: 8 }), { nil: null }),
   note: fc.option(fc.string({ maxLength: 8 }), { nil: null }),
@@ -226,31 +217,35 @@ function materialize(spec: Spec): { facts: Facts; params: NextParams } {
   };
 }
 
-const binding = loadRelate();
-const mod = "error" in binding ? undefined : binding.mod;
-if (mod === undefined) console.warn(`backends.prop.test: skipping: ${"error" in binding ? binding.error : ""}`);
+describe("flatNext", () => {
+  it("answers with a path of at most three CALLS edges to a unit its Obligation covers", () => {
+    fc.assert(
+      fc.property(specArb, (spec) => {
+        const { facts, params } = materialize(spec);
+        const covered = new Set(facts.edges.filter((e) => e.type === "COVERS").map((e) => `${e.from}|${e.to}`));
+        for (const row of flatNext(facts, params)) {
+          const hops = Number(row.hops);
+          expect(hops).toBeLessThanOrEqual(3);
+          expect((row.callsites as unknown[]).length).toBe(hops);
+          expect((row.kinds as unknown[]).length).toBe(hops);
+          expect((row.currents as unknown[]).length).toBe(hops);
+          if (hops === 0) expect(row.unit).toBe(params.node);
+          expect(covered.has(`obligation:${String(row.obligation)}|unit:${String(row.unit)}`)).toBe(true);
+          if (!params.history) for (const current of row.currents as unknown[]) expect(current).toBe(true);
+        }
+      }),
+      { numRuns: 120 },
+    );
+  });
 
-const BASE = mkdtempSync(join(tmpdir(), "rewa-backends-prop-"));
-afterAll(() => rmSync(BASE, { recursive: true, force: true }));
-let stores = 0;
-
-describe("Property 19: Relate and flat backends agree", () => {
-  it.skipIf(mod === undefined)(
-    "normalized NEXT_CYPHER rows equal flatNext on random fact sets",
-    () => {
-      const relate = mod;
-      if (relate === undefined) return;
-      fc.assert(
-        fc.property(specArb, (spec) => {
-          const { facts, params } = materialize(spec);
-          const store = join(BASE, `store-${++stores}.rl`);
-          writeStore(relate, facts, store);
-          const rows = withReadOnlyStore(relate, store, (q) => q(NEXT_CYPHER, params));
-          expect(normalizeRows(rows)).toEqual(normalizeRows(flatNext(facts, params)));
-        }),
-        { numRuns: 120 },
-      );
-    },
-    TIMEOUT,
-  );
+  it("keeps every row of the current edges when history is asked for", () => {
+    fc.assert(
+      fc.property(specArb, (spec) => {
+        const { facts, params } = materialize(spec);
+        const withHistory = new Set(normalizeRows(flatNext(facts, { ...params, history: true })).map((r) => canonicalJson(r)));
+        for (const row of normalizeRows(flatNext(facts, { ...params, history: false }))) expect(withHistory.has(canonicalJson(row))).toBe(true);
+      }),
+      { numRuns: 120 },
+    );
+  });
 });

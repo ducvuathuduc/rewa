@@ -47,7 +47,7 @@ import { checkCommand } from "./toolkit-cli/commands/check.js";
 import { evidenceCommand } from "./toolkit-cli/commands/evidence.js";
 import { verifyCommand } from "./toolkit-cli/commands/verify.js";
 import { projectCommand } from "./toolkit-cli/commands/project.js";
-import { graphBuildCommand, graphNextCommand, graphQueryCommand } from "./toolkit-cli/commands/graph.js";
+import { graphBuildCommand, graphNextCommand } from "./toolkit-cli/commands/graph.js";
 import { APP_COMMANDS } from "./toolkit-cli/commands/app.js";
 import { WEB_COMMANDS } from "./toolkit-cli/commands/web.js";
 import { HTTP_COMMANDS } from "./toolkit-cli/commands/http.js";
@@ -85,7 +85,7 @@ export const COMMANDS: readonly CommandSpec[] = [
  * command unchanged. The `twinport` bin keeps COMMANDS, so its output stays
  * byte-identical (task 1.1).
  */
-export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphQueryCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS];
+export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS];
 
 export function usageLine(product: Product = PRODUCT): string {
   return renderUsageLine(product);

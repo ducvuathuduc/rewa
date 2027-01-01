@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Rebuilds the committed REWA example evidence and store from the stored ports:
+// Rebuilds the committed REWA example evidence and graph from the stored ports:
 //   node scripts/demo/rewa-build-example.mjs
 // 1. `rewa check` on each Port of examples/date-fns-isvalid/ports.json into
 //    examples/date-fns-isvalid/evidence/<variant>/ (check.json, receipt.json,
 //    groups.json, reports/). The raw engine sandbox (engine/) is removed: its
 //    audit log holds machine paths.
-// 2. `rewa graph build` into rewa.rl and rewa.flat.json.
+// 2. `rewa graph build` into rewa.flat.json.
 // Needs: npm run build, Go on PATH (or GO_BIN), vendor/date-fns at the pinned commit.
 
 import { spawnSync } from "node:child_process";
@@ -30,4 +30,4 @@ for (const p of ports) {
   run(["check", "--contract", `${ex}/rewa.contract.json`, "--candidate", p.dir, "--runs-dir", `${ex}/evidence`, "--run-id", p.variant, "--quiet"], expected[p.variant] ?? [0, 1, 3]);
   rmSync(join(dir, "engine"), { recursive: true, force: true });
 }
-run(["graph", "build", "--contract", `${ex}/rewa.contract.json`, "--ports", `${ex}/ports.json`, "--seeded", `${ex}/seeded-controls.json`, "--out", `${ex}/rewa.rl`, "--flat", `${ex}/rewa.flat.json`], [0]);
+run(["graph", "build", "--contract", `${ex}/rewa.contract.json`, "--ports", `${ex}/ports.json`, "--seeded", `${ex}/seeded-controls.json`, "--flat", `${ex}/rewa.flat.json`], [0]);

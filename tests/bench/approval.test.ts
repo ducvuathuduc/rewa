@@ -119,7 +119,7 @@ describe("approval amendments", () => {
     expect(validateOwnerApproval({ ...good, amendments: [] })).toContain("amendments must be a non-empty array when present");
   });
 
-  it("rejects a deadline that moves backwards or reaches the hackathon end", () => {
+  it("rejects a deadline that moves backwards or reaches the latest instant", () => {
     expect(validateOwnerApproval(withAmendment({ mergeGateDeadline: "2026-12-08T12:00:00Z" }))).toContain("amendments[0].mergeGateDeadline must be later than the deadline it replaces");
     expect(validateOwnerApproval(withAmendment({ mergeGateDeadline: "2026-12-09T18:30:00Z" }))).toContain("amendments[0].mergeGateDeadline must be earlier than 2026-12-09T18:30:00Z");
     expect(validateOwnerApproval(withAmendment({ mergeGateDeadline: "2026-12-09 16:30" }))).toContain("amendments[0].mergeGateDeadline must be a UTC instant YYYY-MM-DDTHH:MM:SSZ");

@@ -97,7 +97,7 @@ function step(title, args, expect, why) {
 }
 const runs = ["--runs-dir", out];
 
-step("Open the committed Relate store from a fresh process and ask what the caller format still needs", ["graph", "next", "--caller", "format"], 0, "answer printed");
+step("Open the committed graph from a fresh process and ask what the caller format still needs", ["graph", "next", "--caller", "format"], 0, "answer printed");
 step("Check the legacy port (it passed its own 5 Go tests)", ["check", "--contract", CONTRACT, "--candidate", `${EX}/ports/legacy`, ...runs, "--run-id", "legacy"], C(1), "failed");
 step("Check the corrected port: the original trace passes, the year-0001 trace does not", ["check", "--contract", CONTRACT, "--candidate", `${EX}/ports/corrected`, ...runs, "--run-id", "corrected"], C(1), "failed");
 const replay = hasGo ? JSON.parse(readFileSync(join(out, "corrected", "check.json"), "utf8")).replay : undefined;

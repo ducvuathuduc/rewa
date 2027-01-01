@@ -9,4 +9,4 @@
 
 [Contract and graph](date-fns-isvalid/README.md) · [Recorded results](review-history.md)
 
-The source tree also includes `date-fns-caller-pilot`, `consumer-pilot`, `package-boundary` and `relate-lookup`. A review does not close a missing observation in a separate contract.
+The source tree also includes `date-fns-caller-pilot`, `consumer-pilot` and `package-boundary`. A review does not close a missing observation in a separate contract.

@@ -120,7 +120,6 @@
   "mcpName": "io.github.ducvuathuduc/rewa",
   "name": "rewa-agents",
   "optionalDependencies": {
-    "@relate/relate": "1.6.0",
     "playwright-core": "1.66.1"
   },
   "repository": {

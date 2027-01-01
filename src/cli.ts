@@ -60,7 +60,7 @@ import { verify } from "./verifier/index.js";
 
 function usage(): string {
   return [
-    "migration-agent — Verifiable Migration Agent (Infer-a-Thon Track 2)",
+    "migration-agent — Verifiable Migration Agent",
     "",
     "  plan | classify | migrate <fn> | verify <fn> | ab <fn> | demo | report <run-id>",
     "  flags: --approve --dry-run --arm with-sie|without-sie --local-context --mock-llm --fireworks-llm --stepfun-llm --model <id> --plan <path>",

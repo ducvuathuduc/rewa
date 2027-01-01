@@ -1,9 +1,8 @@
 // Evidence_Graph facts (design 7.2; task 4.2; Requirements 10.1 to 10.4, 12.1).
 //
-// One fact set feeds both backends: the Relate store and the Flat_Index JSON
-// (`rewa.flat-index/1`). Nodes carry a label and a key; edges carry a type,
-// the two keys and their properties. Every property is a string, number,
-// boolean or null, so both backends store the same values.
+// The facts are stored as the Flat_Index JSON (`rewa.flat-index/1`). Nodes
+// carry a label and a key; edges carry a type, the two keys and their
+// properties. Every property is a string, number, boolean or null.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";

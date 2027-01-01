@@ -68,10 +68,10 @@ export interface DriverConfig {
 /** Project deadline; the Merge_Gate deadline must be earlier. */
 export const PROJECT_DEADLINE_UTC = "2026-12-09T00:00:00Z";
 /**
- * Hackathon end (9 Dec 2026, end of day IST = 18:30 UTC). An amendment may
+ * Latest instant for starting runs (9 Dec 2026, 18:30 UTC). An amendment may
  * move the deadline for starting runs, but never to this instant or later.
  */
-export const HACKATHON_END_UTC = "2026-12-09T18:30:00Z";
+export const AMENDMENT_LIMIT_UTC = "2026-12-09T18:30:00Z";
 
 const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -138,7 +138,7 @@ function sameCap(a: unknown, b: unknown): boolean {
  * Amendments: a non-empty array, each with the Owner's verbatim quotes and
  * date, the same agent, model, effort and cap kind/plan as the original
  * record, a Run-count cap no higher than the original, and a deadline later
- * than the one it replaces and earlier than HACKATHON_END_UTC.
+ * than the one it replaces and earlier than AMENDMENT_LIMIT_UTC.
  */
 function validateAmendments(raw: Record<string, unknown>): string[] {
   const errors: string[] = [];
@@ -173,7 +173,7 @@ function validateAmendments(raw: Record<string, unknown>): string[] {
     }
     const t = Date.parse(d);
     if (!(t > previous)) errors.push(`${at}.mergeGateDeadline must be later than the deadline it replaces`);
-    if (t >= Date.parse(HACKATHON_END_UTC)) errors.push(`${at}.mergeGateDeadline must be earlier than ${HACKATHON_END_UTC}`);
+    if (t >= Date.parse(AMENDMENT_LIMIT_UTC)) errors.push(`${at}.mergeGateDeadline must be earlier than ${AMENDMENT_LIMIT_UTC}`);
     previous = t;
   });
   return errors;

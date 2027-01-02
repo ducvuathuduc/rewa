@@ -1926,6 +1926,12 @@ Every check uses the same codes.
 
 When REWA itself stops with an error, the command exits with `3`, because it compared nothing.
 
+On Node.js older than 22, `rewa` and `rewa-mcp` exit with `3` before they start. The error names the version found and where to get Node.js 22.
+
+```text
+REWA needs Node.js 22 or later; this is Node.js v20.11.0. Install it from https://nodejs.org/en/download
+```
+
 `--approve` is missing? The command stops with `3`, because nothing was compared.
 
 A function or method of the port that nothing can call, such as one that takes a closure, also ends incomplete with exit code `3`. The result names the type.

@@ -11,7 +11,7 @@ import { linkingToolchain, rustLinkProbe } from "../adapters/lang/rust.js";
 import { languageName } from "../toolkit-cli/languages.js";
 import type { Style } from "../ui.js";
 import { readSetupState, type ManagedFile, type StateProblem } from "./installer.js";
-import { withLocalPaths } from "./launch.js";
+import { nodeVersionProblem, withLocalPaths } from "./launch.js";
 import { readTrustState, trustedProjectStates, type TrustedProject } from "./trust.js";
 
 export const DOCTOR_TASKS = ["review-go", "review-rust", "review-python", "project", "hooks"] as const;
@@ -180,8 +180,7 @@ function needs(): { needs: Map<string, Need>; pairs: { source: string; target: s
   return { needs: all, pairs };
 }
 
-const oldNode = (platform: NodeJS.Platform): string | undefined =>
-  Number(process.versions.node.split(".")[0]) >= 22 ? undefined : "Node.js " + process.version + " is too old; " + install("node", platform);
+const oldNode = (): string | undefined => nodeVersionProblem(process.version);
 
 /** `rewa.app.json`, `rewa.http.json`, `rewa.web.json` and suffixed variants such as `rewa.app.admin.json`. */
 const RUN_CONFIG = /^rewa\.(app|http|web)(?:\.[\w-]+)?\.json$/;
@@ -237,7 +236,7 @@ export async function doctorReport(options: DoctorOptions): Promise<DoctorReport
   const checks: DoctorCheck[] = [];
   for (const tool of TOOLS[options.task]) {
     if (tool === "node") {
-      const fix = oldNode(options.platform);
+      const fix = oldNode();
       checks.push(fix === undefined ? { name: tool, ok: true, version: process.version, path: process.execPath } : { name: tool, ok: false, fix });
       continue;
     }
@@ -263,7 +262,7 @@ export async function doctorReport(options: DoctorOptions): Promise<DoctorReport
     const checks = await Promise.all([...all.values()].map(async (n): Promise<DoctorCheck> => {
       const base = { name: n.name, languages: [...n.languages] };
       if (n.name === "node") {
-        const fix = oldNode(options.platform);
+        const fix = oldNode();
         return { ...base, ok: fix === undefined, version: process.version, path: process.execPath, ...(fix === undefined ? {} : { problem: "it is too old", fix }) };
       }
       const version = await probe(n.command, n.args, env);

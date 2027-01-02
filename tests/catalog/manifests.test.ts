@@ -48,7 +48,9 @@ describe("Gemini CLI gemini-extension.json", () => {
     expect(extension.name).toBe("rewa");
     expect(extension.version).toBe(pkg.version);
     expect(extension.mcpServers).toEqual({ rewa: { command: "npx", args: ["-y", `${pkg.name}@${pkg.version}`, "mcp"] } });
-    expect(json("plugins/codex/.mcp.json").mcpServers.rewa).toEqual(extension.mcpServers.rewa);
+    // The Codex plugin entry may carry its own timeout; the launch must be the same.
+    const codex = json("plugins/codex/.mcp.json").mcpServers.rewa;
+    expect({ command: codex.command, args: codex.args }).toEqual(extension.mcpServers.rewa);
   });
 
   it("loads a short text in every session; Gemini finds the Skills by itself", () => {

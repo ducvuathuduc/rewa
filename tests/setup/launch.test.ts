@@ -1,9 +1,21 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { expect, test } from "vitest";
-import { mcpLaunch, toolchainDirs, withLocalPaths } from "../../src/setup/launch.js";
+import { mcpLaunch, onPath, toolchainDirs, withLocalPaths } from "../../src/setup/launch.js";
 import { removeTemp } from "../../src/temp.js";
+
+function writePackage(dir: string, version = "0.3.0-beta.9"): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "rewa-agents", version }));
+}
+
+function writeBinary(dir: string): string {
+  const binary = join(dir, "dist", "mcp", "rewa-mcp.js");
+  mkdirSync(dirname(binary), { recursive: true });
+  writeFileSync(binary, "");
+  return binary;
+}
 
 test("npm cache setup records a release tarball instead of a temporary binary path", () => {
   const root = mkdtempSync(join(tmpdir(), "rewa-npx-"));
@@ -59,6 +71,111 @@ test("npx rewa-agents setup pins the public package and ignores unrelated cached
     expect(() => mcpLaunch({npm_execpath:cli},installed)).toThrow();
     write("https://example.com/rewa-agents/-/rewa-agents-0.2.0-beta.1.tgz");
     expect(() => mcpLaunch({npm_execpath:cli},installed)).toThrow();
+  } finally {
+    removeTemp(root);
+  }
+});
+
+test("pnpm dlx cache records the installed binary directly when it exists", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-pnpm-dlx-"));
+  try {
+    // The resolved real path inside pnpm's virtual store.
+    const installed = join(root, "pnpm-cache", "dlx", "a".repeat(64), "1a2b3c-1234", "node_modules", ".pnpm", "rewa-agents@0.3.0-beta.9", "node_modules", "rewa-agents");
+    const binary = writeBinary(installed);
+    expect(mcpLaunch({}, installed)).toEqual({ command: process.execPath, args: [binary] });
+    // The link pnpm puts in the dlx folder's node_modules.
+    const linked = join(root, "pnpm-cache", "dlx", "a".repeat(64), "1a2b3c-1234", "node_modules", "rewa-agents");
+    const linkedBinary = writeBinary(linked);
+    expect(mcpLaunch({}, linked)).toEqual({ command: process.execPath, args: [linkedBinary] });
+  } finally {
+    removeTemp(root);
+  }
+});
+
+test("pnpm dlx cache without the binary names the command to run", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-pnpm-dlx-"));
+  try {
+    const installed = join(root, "pnpm-cache", "dlx", "a".repeat(64), "1a2b3c-1234", "node_modules", "rewa-agents");
+    writePackage(installed);
+    expect(() => mcpLaunch({}, installed)).toThrow("Run setup from a persistent install: npx -y rewa-agents@0.3.0-beta.9 setup");
+  } finally {
+    removeTemp(root);
+  }
+});
+
+test("yarn dlx folders ask for setup from a persistent install", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-yarn-dlx-"));
+  try {
+    // Yarn deletes the temporary folder when the command ends, even when the binary is there now.
+    const installed = join(root, "xfs-abc123", "dlx-4321", "node_modules", "rewa-agents");
+    writePackage(installed);
+    writeBinary(installed);
+    expect(() => mcpLaunch({}, installed)).toThrow("Run setup from a persistent install: npx -y rewa-agents@0.3.0-beta.9 setup");
+    // Plug'n'Play loads the package from inside a cache zip, where no binary path exists.
+    const zipped = join(root, ".yarn", "berry", "cache", "rewa-agents-npm-0.3.0-beta.9-abc.zip", "node_modules", "rewa-agents");
+    expect(() => mcpLaunch({}, zipped)).toThrow("Run setup from a persistent install: npx -y rewa-agents setup");
+  } finally {
+    removeTemp(root);
+  }
+});
+
+test("bunx folders record the installed binary directly when it exists", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-bunx-"));
+  try {
+    const installed = join(root, "bunx-236140311-rewa-agents@0.3.0-beta.9", "node_modules", "rewa-agents");
+    const binary = writeBinary(installed);
+    expect(mcpLaunch({}, installed)).toEqual({ command: process.execPath, args: [binary] });
+    // Bun's global cache holds <package>@<version> folders.
+    const cached = join(root, ".bun", "install", "cache", "rewa-agents@0.3.0-beta.9@@@1");
+    const cachedBinary = writeBinary(cached);
+    expect(mcpLaunch({}, cached)).toEqual({ command: process.execPath, args: [cachedBinary] });
+  } finally {
+    removeTemp(root);
+  }
+});
+
+test("bunx folder without the binary names the command to run", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-bunx-"));
+  try {
+    const installed = join(root, "bunx-236140311-rewa-agents@0.3.0-beta.9", "node_modules", "rewa-agents");
+    writePackage(installed);
+    expect(() => mcpLaunch({}, installed)).toThrow("Run setup from a persistent install: npx -y rewa-agents@0.3.0-beta.9 setup");
+  } finally {
+    removeTemp(root);
+  }
+});
+
+test("a persistent install records the binary when it exists and names the command when it does not", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-install-"));
+  try {
+    const installed = join(root, "node_modules", "rewa-agents");
+    writePackage(installed);
+    expect(() => mcpLaunch({}, installed)).toThrow("Run setup from a persistent install: npx -y rewa-agents@0.3.0-beta.9 setup");
+    const binary = writeBinary(installed);
+    expect(mcpLaunch({}, installed)).toEqual({ command: process.execPath, args: [binary] });
+  } finally {
+    removeTemp(root);
+  }
+});
+
+test("onPath ignores copies that package managers keep in their caches", () => {
+  const root = mkdtempSync(join(tmpdir(), "rewa-onpath-"));
+  try {
+    const executable = "rewa" + (process.platform === "win32" ? ".cmd" : "");
+    const dirs = [
+      join(root, "_npx", "abc", "node_modules", ".bin"),
+      join(root, "pnpm-cache", "dlx", "hash", "id", "node_modules", ".bin"),
+      join(root, "xfs-abc", "dlx-1234", "node_modules", ".bin"),
+      join(root, "bunx-123-rewa-agents@latest", "node_modules", ".bin"),
+      join(root, "installed", "bin"),
+    ];
+    for (const dir of dirs) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, executable), "");
+    }
+    const path = dirs.slice(0, 4).join(delimiter);
+    expect(onPath("rewa", { env: { PATH: path }, platform: process.platform })).toBe(false);
+    expect(onPath("rewa", { env: { PATH: join(root, "installed", "bin") }, platform: process.platform })).toBe(true);
   } finally {
     removeTemp(root);
   }

@@ -114,14 +114,23 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect((manifest as { hooks?: string }).hooks).toBe("./hooks/hooks.json");
     expect(files.has("plugins/codex/plugin.json")).toBe(false);
     for (const dir of ["claude", "codex"]) {
-      const hooks = JSON.parse(files.get(`plugins/${dir}/hooks/hooks.json`)!) as { hooks: Record<string, Array<{ matcher?: string }>> };
+      const hooks = JSON.parse(files.get(`plugins/${dir}/hooks/hooks.json`)!) as {
+        description?: string;
+        hooks: Record<string, Array<{ matcher?: string; hooks: Array<{ command: string; timeout?: number }> }>>;
+      };
       expect(Object.keys(hooks.hooks).sort()).toEqual(dir === "claude" ? ["PreToolUse", "SessionStart", "Stop", "SubagentStop"] : ["SessionStart", "Stop", "SubagentStop"]);
       expect(hooks.hooks.SessionStart![0]!.matcher).toBe("startup|resume|clear|compact|fork");
-      if (dir === "claude") expect(hooks.hooks.PreToolUse![0]!.matcher).toBe("Write|Edit|MultiEdit|apply_patch");
+      if (dir === "claude") {
+        expect(hooks.hooks.PreToolUse![0]!.matcher).toBe("Write|Edit|MultiEdit|apply_patch");
+        expect(hooks.hooks.PreToolUse![0]!.hooks[0]!.timeout).toBe(120);
+        expect(hooks.description).toContain("cold npx download");
+      }
       expect(files.get(`plugins/${dir}/hooks/stop.mjs`)).toContain('".rewa", "hook.json"');
     }
     expect([...files.keys()].some((path) => path.startsWith("plugins/codex/skills/"))).toBe(true);
     expect(files.has("plugins/codex/.mcp.json")).toBe(true);
+    const codexMcp = JSON.parse(files.get("plugins/codex/.mcp.json")!) as { mcpServers: Record<string, unknown> };
+    expect(codexMcp.mcpServers.rewa).toMatchObject({ tool_timeout_sec: 600 });
 
     const agents = files.get("plugins/codex/AGENTS.md")!;
     const start = `<!-- ${REWA.cliName}:gate:start -->`;
@@ -166,7 +175,7 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     const expected = { command: "npx", args: ["-y", `rewa-agents@${version}`, "mcp"] };
     for (const path of ["plugins/claude/.claude-plugin/plugin.json", "plugins/codex/.mcp.json", "plugins/cursor/mcp.json", ".mcp.json"]) {
       const config = JSON.parse(files.get(path)!) as { mcpServers: Record<string, unknown> };
-      expect(config.mcpServers, path).toEqual({ rewa: expected });
+      expect(config.mcpServers, path).toEqual({ rewa: path === "plugins/codex/.mcp.json" ? { ...expected, tool_timeout_sec: 600 } : expected });
     }
     for (const path of ["plugins/portable/mcp.json"]) {
       const config = JSON.parse(files.get(path)!) as { mcpServers: Record<string, unknown> };

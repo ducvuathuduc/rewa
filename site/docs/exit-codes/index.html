@@ -73,13 +73,15 @@
 </table>
 </div>
 <p>When REWA itself stops with an error, the command exits with <code>3</code>, because it compared nothing.</p>
+<p>On Node.js older than 22, <code>rewa</code> and <code>rewa-mcp</code> exit with <code>3</code> before they start. The error names the version found and where to get Node.js 22.</p>
+<div class="code-block"><div class="code-head"><span class="code-lang">text</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1">REWA needs Node.js 22 or later; this is Node.js v20.11.0. Install it from https://nodejs.org/en/download</code></pre></div>
 <p><code>--approve</code> is missing? The command stops with <code>3</code>, because nothing was compared.</p>
 <p>A function or method of the port that nothing can call, such as one that takes a closure, also ends incomplete with exit code <code>3</code>. The result names the type.</p>
 <h2 id="in-a-ci-job">In a CI job</h2>
 <p>Run the check as a normal step. Any code other than <code>0</code> stops the job.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-1" hidden>Copy</button></div><pre><code id="docs-code-1" class="language-bash">npx -y rewa-agents gate --repo . --port-dir go-port --approve</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-bash">npx -y rewa-agents gate --repo . --port-dir go-port --approve</code></pre></div>
 <p>A step for GitHub Actions. This file is an example and was not run for these docs.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">yaml</span><button class="copy" type="button" data-copy="docs-code-2" hidden>Copy</button></div><pre><code id="docs-code-2" class="language-yaml">- uses: actions/setup-node@v4
+<div class="code-block"><div class="code-head"><span class="code-lang">yaml</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-yaml">- uses: actions/setup-node@v4
   with:
     node-version: 22
 - uses: actions/setup-go@v5
@@ -90,11 +92,11 @@
 <p>Pin a version, such as <code>rewa-agents@0.3.0-beta.9</code>, so that a new release cannot change the result of an old commit.</p>
 <h2 id="accept-an-incomplete-result">Accept an incomplete result</h2>
 <p>Some packages have parts that REWA cannot call. Accept code <code>3</code> only when you test those parts another way.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-3" hidden>Copy</button></div><pre><code id="docs-code-3" class="language-bash">rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">rewa gate --repo . --port-dir go-port --approve || [ $? -eq 3 ]</code></pre></div>
 <p>This line is for bash. It still stops at <code>1</code>, <code>2</code> and <code>4</code>.</p>
 <h2 id="read-the-result-in-a-script">Read the result in a script</h2>
 <p><code>--json</code> prints one JSON document on stdout. Progress goes to stderr.</p>
-<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-4" hidden>Copy</button></div><pre><code id="docs-code-4" class="language-bash">rewa gate --repo . --port-dir go-port --approve --json</code></pre></div>
+<div class="code-block"><div class="code-head"><span class="code-lang">bash</span><button class="copy" type="button" data-copy="docs-code-5" hidden>Copy</button></div><pre><code id="docs-code-5" class="language-bash">rewa gate --repo . --port-dir go-port --approve --json</code></pre></div>
 <p><code>rewa app replay</code> can also write a report file with <code>--junit</code> or <code>--sarif</code>.</p>
 <h2 id="recorded-runs">Recorded runs</h2>
 <p>These commands were run on Windows for this site. The table gives each exit code.</p>

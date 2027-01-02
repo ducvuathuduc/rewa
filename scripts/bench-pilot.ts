@@ -20,7 +20,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,8 +43,8 @@ import { realStepHome, resolveStepCommand, type StepCommand } from "../src/bench
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DEFAULT_TOKEN_CAP = 4_500_000_000;
 const USAGE =
-  "usage: bench-pilot [--manifest <file>] [--tasks <id,id>] [--repetitions <n>] [--token-cap <n>]\n" +
-  "                   [--approval <file>] [--allow-dirty] [--dry-run]";
+  "usage: bench-pilot [--manifest <file>] [--tasks <id,id>] [--repetitions <n>] [--iteration <n>]\n" +
+  "                   [--token-cap <n>] [--approval <file>] [--allow-dirty] [--dry-run]";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -304,10 +304,13 @@ function findPython(): { command: string; prefixArgs: string[] } {
   throw new Error("Python 3 was not found for the hidden checks (set PYTHON or REWA_PYTHON)");
 }
 
+/** The folder of a pilot task's hidden checks: the cases, one `original.*` adapter and one `port.*` adapter. */
 function pilotHiddenDir(root: string, taskId: string): string | undefined {
   const dir = join(root, "bench", "real-projects", "hidden", taskId);
-  if (existsSync(join(dir, "hidden-checks.json")) && existsSync(join(dir, "original.py")) && existsSync(join(dir, "port.go"))) return dir;
-  return undefined;
+  if (!existsSync(join(dir, "hidden-checks.json"))) return undefined;
+  const names = readdirSync(dir);
+  const has = (prefix: string): boolean => names.some((name) => name.startsWith(`${prefix}.`));
+  return has("original") && has("port") ? dir : undefined;
 }
 
 interface HiddenRunOptions {
@@ -340,8 +343,9 @@ function runHiddenChecks(task: ProjectTask, ctx: ProjectHiddenContext, o: Hidden
       cpSync(join(runnerDir, "run.mjs"), join(work, "run.mjs"));
       const taskDir = join(work, task.id);
       mkdirSync(taskDir, { recursive: true });
-      cpSync(join(pilotDir, "original.py"), join(taskDir, "original.py"));
-      cpSync(join(pilotDir, "port.go"), join(taskDir, "port.go"));
+      for (const name of readdirSync(pilotDir)) {
+        if (/^(original|port)\./.test(name)) cpSync(join(pilotDir, name), join(taskDir, name));
+      }
       writeFileSync(join(taskDir, "hidden-checks.json"), readFileSync(ctx.hiddenFile), { mode: 0o600 });
       const r = spawnSync(process.execPath, [
         join(work, "run.mjs"), "--task", o.manifestPath, "--id", task.id,
@@ -375,6 +379,8 @@ export interface PilotOptions {
   tasks?: readonly string[];
   repetitions?: number;
   tokenCap?: number;
+  /** Iteration number recorded with each run. Runs of earlier iterations stay in the ledger and are not repeated. Default: 1. */
+  iteration?: number;
   allowDirty?: boolean;
   dryRun?: boolean;
   paths?: BenchPaths;
@@ -534,7 +540,7 @@ export async function runPilot(o: PilotOptions = {}): Promise<PilotResult> {
               config,
               approval,
               price,
-              iteration: 1,
+              iteration: o.iteration ?? 1,
               repetitions: repetition,
               arms: [arm],
               paths,
@@ -589,6 +595,7 @@ export interface PilotCliArgs {
   tasks?: string[];
   repetitions?: number;
   tokenCap?: number;
+  iteration?: number;
   allowDirty: boolean;
   dryRun: boolean;
   help: boolean;
@@ -617,6 +624,7 @@ export function parsePilotArgs(argv: readonly string[]): PilotCliArgs {
       if (list.length === 0) throw new Error("--tasks needs at least one task id");
       out.tasks = list;
     } else if (arg === "--repetitions") out.repetitions = wholeNumber(value(), "--repetitions");
+    else if (arg === "--iteration") out.iteration = wholeNumber(value(), "--iteration");
     else if (arg === "--token-cap") out.tokenCap = wholeNumber(value(), "--token-cap");
     else if (arg === "--allow-dirty") out.allowDirty = true;
     else if (arg === "--dry-run") out.dryRun = true;
@@ -644,6 +652,7 @@ async function main(argv: readonly string[]): Promise<number> {
       ...(args.approval === undefined ? {} : { approvalPath: args.approval }),
       ...(args.tasks === undefined ? {} : { tasks: args.tasks }),
       ...(args.repetitions === undefined ? {} : { repetitions: args.repetitions }),
+      ...(args.iteration === undefined ? {} : { iteration: args.iteration }),
       ...(args.tokenCap === undefined ? {} : { tokenCap: args.tokenCap }),
       allowDirty: args.allowDirty,
       dryRun: args.dryRun,

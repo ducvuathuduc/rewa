@@ -4,7 +4,7 @@
  * One call of `runStep` is one Coding_Agent run of one arm:
  *
  *   step -p "<prompt>" --mode json --no-session -C <snapshot> --no-update-check
- *     --approval-mode auto --non-interactive-approval deny --model <model>
+ *     --approval-mode auto --non-interactive-approval allow --model <model>
  *     --no-skills --no-extensions --no-prompt-templates
  *     [--no-approve | --approve --skill <skillsDir>]
  *
@@ -169,14 +169,22 @@ export interface StepArgsOptions {
   skillsDir?: string;
 }
 
-/** Arguments after `step` for one run. The prompt is one argument. */
+/**
+ * Arguments after `step` for one run. The prompt is one argument.
+ *
+ * The fallback for a call that would need approval is `allow`: a headless run
+ * has no approver, and with `deny` every such call is blocked, which ends the
+ * run at its first command. StepCode has no filesystem or network sandbox, so
+ * an arm can read and write what the user can. Run the benchmark on a machine
+ * whose files the agent may see.
+ */
 export function buildStepArgs(o: StepArgsOptions): string[] {
   if (o.arm === "baseline" && o.skillsDir !== undefined) throw new Error("the Baseline_Arm takes no Toolkit components");
   if (o.arm === "toolkit" && (o.skillsDir === undefined || o.skillsDir.trim() === "")) throw new Error("the Toolkit_Arm needs the REWA skills directory");
   if (o.model.trim() === "") throw new Error("the model must be named");
   const args = [
     "-p", o.prompt, "--mode", "json", "--no-session", "-C", o.snapshot, "--no-update-check",
-    "--approval-mode", "auto", "--non-interactive-approval", "deny", "--model", o.model,
+    "--approval-mode", "auto", "--non-interactive-approval", "allow", "--model", o.model,
     "--no-skills", "--no-extensions", "--no-prompt-templates",
   ];
   if (o.arm === "toolkit") args.push("--approve", "--skill", o.skillsDir!);

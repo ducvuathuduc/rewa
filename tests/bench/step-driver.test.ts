@@ -139,7 +139,7 @@ describe("command line and child environment", () => {
     const base = buildStepArgs({ arm: "baseline", prompt: "Reply with the single word OK.", model: "step-5", snapshot: "C:/snap" });
     expect(base).toEqual([
       "-p", "Reply with the single word OK.", "--mode", "json", "--no-session", "-C", "C:/snap", "--no-update-check",
-      "--approval-mode", "auto", "--non-interactive-approval", "deny", "--model", "step-5",
+      "--approval-mode", "auto", "--non-interactive-approval", "allow", "--model", "step-5",
       "--no-skills", "--no-extensions", "--no-prompt-templates", "--no-approve",
     ]);
     expect(base.filter((a) => a === "OK.")).toEqual([]);

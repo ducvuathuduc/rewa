@@ -44,7 +44,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DEFAULT_TOKEN_CAP = 4_500_000_000;
 const USAGE =
   "usage: bench-pilot [--manifest <file>] [--tasks <id,id>] [--repetitions <n>] [--iteration <n>]\n" +
-  "                   [--token-cap <n>] [--approval <file>] [--allow-dirty] [--dry-run]";
+  "                   [--token-cap <n>] [--approval <file>] [--bench-home <dir>] [--allow-dirty] [--dry-run]";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -381,6 +381,8 @@ export interface PilotOptions {
   tokenCap?: number;
   /** Iteration number recorded with each run. Runs of earlier iterations stay in the ledger and are not repeated. Default: 1. */
   iteration?: number;
+  /** Private bench home of this process. Give each parallel runner its own, or the second one is refused by the lock. */
+  benchHome?: string;
   allowDirty?: boolean;
   dryRun?: boolean;
   paths?: BenchPaths;
@@ -474,7 +476,8 @@ export async function runPilot(o: PilotOptions = {}): Promise<PilotResult> {
     if (mcpEntry === undefined) mcpEntry = join(root, "bench", "real-projects", "stub-mcp.mjs");
     if (source === undefined) source = () => join(root, "bench", "real-projects", "tiny-local", "source");
   } else {
-    paths = o.paths ?? benchPaths();
+    // One bench home per process: its lock lets one runner use the records, so parallel tasks need separate homes.
+    paths = o.paths ?? (o.benchHome === undefined ? benchPaths() : benchPaths(resolve(o.benchHome)));
   }
   const step: StepCommand = o.step ?? (dryRun
     ? { command: process.execPath, prefixArgs: [join(root, "bench", "real-projects", "stub-step.mjs")] }
@@ -596,6 +599,7 @@ export interface PilotCliArgs {
   repetitions?: number;
   tokenCap?: number;
   iteration?: number;
+  benchHome?: string;
   allowDirty: boolean;
   dryRun: boolean;
   help: boolean;
@@ -625,6 +629,7 @@ export function parsePilotArgs(argv: readonly string[]): PilotCliArgs {
       out.tasks = list;
     } else if (arg === "--repetitions") out.repetitions = wholeNumber(value(), "--repetitions");
     else if (arg === "--iteration") out.iteration = wholeNumber(value(), "--iteration");
+    else if (arg === "--bench-home") out.benchHome = value();
     else if (arg === "--token-cap") out.tokenCap = wholeNumber(value(), "--token-cap");
     else if (arg === "--allow-dirty") out.allowDirty = true;
     else if (arg === "--dry-run") out.dryRun = true;
@@ -653,6 +658,7 @@ async function main(argv: readonly string[]): Promise<number> {
       ...(args.tasks === undefined ? {} : { tasks: args.tasks }),
       ...(args.repetitions === undefined ? {} : { repetitions: args.repetitions }),
       ...(args.iteration === undefined ? {} : { iteration: args.iteration }),
+      ...(args.benchHome === undefined ? {} : { benchHome: args.benchHome }),
       ...(args.tokenCap === undefined ? {} : { tokenCap: args.tokenCap }),
       allowDirty: args.allowDirty,
       dryRun: args.dryRun,

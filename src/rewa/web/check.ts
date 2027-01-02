@@ -62,7 +62,7 @@ export interface WebCheckOptions {
   loader?: PlaywrightLoader;
 }
 
-function readRecord(dir: string): WebRecordFile {
+export function readRecord(dir: string): WebRecordFile {
   const file = join(dir, "record.json");
   if (!existsSync(file)) throw new WebRefusal(`no web record in ${dir}; run rewa web record first`);
   let r: WebRecordFile;

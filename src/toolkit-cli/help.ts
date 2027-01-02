@@ -8,6 +8,9 @@
 // command.ts, so there is no runtime import cycle with toolkit-cli.ts.
 
 import type { Product } from "../product.js";
+import type { Facts } from "../tui/commands.js";
+import { configsText, languagesText, openText, portsText } from "../tui/fact-words.js";
+import { STARTERS } from "../tui/starters.js";
 import { type Style, paint } from "../ui.js";
 import type { CommandSpec, FlagSpec } from "./command.js";
 
@@ -120,39 +123,49 @@ export function renderUsageLine(product: Product): string {
 
 type Paint = (style: Style, text: string) => string;
 
-/** What `rewa` alone prints: the few commands most people need. */
-export function startScreen(p: Paint = paint): string {
-  const rows: [string, string][] = [
-    ["rewa rewrite start --to <language>", "rewrite this project, package by package"],
-    ['rewa plan --pair "typescript->rust"', "what the port needs, before you write it"],
-    ["rewa gate --port-dir <port> --approve", "check every public function of the port"],
-    ["rewa app replay --config rewa.app.json", "check a command-line program"],
-    ["rewa http check --config rewa.http.json", "check a web server"],
-    ["rewa web check --config rewa.web.json", "check a web app in a browser"],
-    ["rewa measure", "compare speed, memory and size"],
-    ["rewa doctor", "which compilers are ready here"],
-    ["rewa setup", "connect your coding agent"],
-  ];
-  return [
-    `${p("bold", "REWA")} rewrites software in another language and checks that it still works the same.`,
+/** What `rewa` alone prints: what REWA sees in this folder, and the starter commands in REWA's own words. */
+export function startScreen(p: Paint = paint, o: { folder?: string; facts?: Facts } = {}): string {
+  const facts = o.facts ?? {};
+  const known = [languagesText(facts), portsText(facts), configsText(facts), openText(facts)].filter((line) => line !== "");
+  const width = Math.max(...STARTERS.map((starter) => starter.cli.length)) + 2;
+  const lines = [`${p("bold", "REWA")} rewrites software in another language and checks it still works the same.`];
+  if (o.folder !== undefined || facts.holds !== undefined || known.length > 0) {
+    lines.push("", p("bold", "This folder"));
+    if (o.folder !== undefined) lines.push(`  ${p("brand", o.folder)}`);
+    if (facts.holds !== undefined) lines.push(`  ${facts.holds}`);
+    for (const line of known) lines.push(`  ${line}`);
+  }
+  lines.push(
     "",
-    ...rows.map(([command, text]) => `  ${p("brand", command.padEnd(41))}${text}`),
+    p("bold", "Start here"),
+    ...STARTERS.map((starter) => `  ${p("brand", starter.cli.padEnd(width))}${starter.name}`),
     "",
     `See it work: ${p("brand", "rewa demo")}        All commands: ${p("brand", "rewa --help")}`,
     "",
-  ].join("\n");
+  );
+  return lines.join("\n");
 }
 
 /** `rewa --help`: the commands by task. A command that no group names is under Other. */
 const GROUPS: readonly [string, readonly string[]][] = [
-  ["Rewrite a project", ["rewrite start", "rewrite next", "rewrite brief", "rewrite check", "rewrite status", "rewrite note", "rewrite block"]],
-  ["Functions and libraries", ["plan", "gate", "pairs", "review", "project"]],
-  ["Programs, servers and web pages", ["app record", "app replay", "app verify", "app drift", "http record", "http check", "http shadow", "http capture", "http import", "http verify", "web pairs", "web record", "web check", "web verify", "measure"]],
+  ["Rewrite a project", ["rewrite start", "rewrite next", "rewrite brief", "rewrite check", "rewrite status", "rewrite note", "rewrite block", "rewrite undo", "rewrite restore", "rewrite reset", "rewrite patch"]],
+  ["Functions and libraries", ["plan", "gate", "pairs", "pairs matrix", "pairs types", "pairs errors", "review", "project"]],
+  ["Programs, servers and web pages", ["app record", "app replay", "app verify", "app drift", "http record", "http check", "http shadow", "http capture", "http import", "http verify", "web pairs", "web record", "web check", "web verify", "web measure", "measure"]],
   ["Receipts and contracts", ["check", "verify", "evidence show", "report", "audit verify"]],
-  ["Setup", ["setup", "doctor", "demo", "mcp", "init", "hook", "config", "skills list", "cache show", "cache clear"]],
+  ["Setup", ["setup", "setup status", "setup verify", "doctor", "doctor tools", "doctor fix", "demo", "mcp", "init", "hook", "config", "skills list", "cache show", "cache clear"]],
+  ["Interface", ["commands", "completion", "inspect", "keys", "languages", "statusline"]],
 ];
 /** Kept for existing scripts; a new user does not need them. */
 const OLDER: readonly string[] = ["record", "replay", "fuzz", "port", "repo", "bench", "coverage", "mutate", "drift", "graph build", "graph next", "handoff", "selftest"];
+
+/** The group of a terminal command, by its full name or its first word; `rewa commands` and `rewa --help` share it. */
+export function groupOf(name: string): string {
+  const first = name.split(" ")[0] ?? name;
+  for (const [title, names] of GROUPS) {
+    if (names.some((n) => n === name || n.startsWith(`${name} `) || n.startsWith(`${first} `))) return title;
+  }
+  return OLDER.includes(name) || OLDER.includes(first) ? "Older commands" : "Other";
+}
 /** Handled before the dispatch table (src/rewa-cli.ts). */
 export const MCP_ROW = { name: "mcp", summary: "serve these checks to a coding agent over MCP" };
 

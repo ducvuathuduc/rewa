@@ -3,7 +3,7 @@
 
 import { type Depth, type Style, paint } from "../ui.js";
 import { type Colour, type Palette, colourCode, mix } from "./palette.js";
-import type { Terminal } from "./terminal.js";
+import { type Terminal, hasBlocks } from "./terminal.js";
 import { clip, fit, signs, widthOf } from "./text.js";
 
 /** What a part needs to know of a terminal. */
@@ -105,10 +105,23 @@ export function bar(t: Look, done: number, total: number, width: number): string
   return filledBar(filled, width, t.depth, t.palette) + paint("frame", rest.repeat(width - widthOf(filled)), t.depth);
 }
 
-/** Milliseconds for which one picture of the spinner stands. */
+/** Milliseconds for which one block of the working mark stands. */
 export const SPIN_MS = 80;
 
-export const spinner = (t: Look, ms: number): string => paint("accent", t.signs.spinner[Math.floor(ms / SPIN_MS) % t.signs.spinner.length]!, t.depth);
+/**
+ * The working mark for `ms` of waiting: a 2x2 pixel block in the style of the
+ * wordmark, whose four blocks light in turn. Each block takes the next colour
+ * of the pink-to-purple gradient, so the mark twinkles as it turns.
+ */
+export function mark(t: Look, ms: number): string {
+  const blocks = t.signs.mark;
+  const frame = Math.floor(ms / SPIN_MS) % blocks.length;
+  const sign = blocks[frame]!;
+  if (t.depth < 8 || !hasBlocks(t.signs)) return paint(frame % 2 === 0 ? "accent" : "brand", sign, t.depth);
+  const p = t.palette;
+  const colour = [p.pink, p.purple, p.accent, p.brand][frame % 4]!;
+  return `\u001b[${colourCode(mix(colour, p.white, 0.3), t.depth)}m${sign}\u001b[39m`;
+}
 
 /** `6.4 s`, `48 s`, `3 min 07 s`. */
 export function duration(ms: number, tenths = true): string {

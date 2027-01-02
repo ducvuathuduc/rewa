@@ -72,6 +72,34 @@ describe("validateOwnerApproval", () => {
   });
 });
 
+describe("owner approval with its own project window", () => {
+  const good = loadOwnerApproval(APPROVAL);
+  const window = { projectDeadlineUtc: "2027-01-16T00:00:00Z", amendmentLimitUtc: "2027-01-16T18:30:00Z" };
+  const amendment = good.amendments![0]!;
+
+  it("accepts a deadline before the project deadline and rejects one at or after it", () => {
+    const blank = { ...good, amendments: undefined };
+    expect(validateOwnerApproval({ ...blank, ...window, mergeGateDeadline: "2027-01-15T12:00:00Z" })).toEqual([]);
+    expect(validateOwnerApproval({ ...blank, ...window, mergeGateDeadline: "2027-01-16T00:00:00Z" })).toEqual(["mergeGateDeadline must be earlier than 2027-01-16T00:00:00Z"]);
+    expect(validateOwnerApproval({ ...blank, ...window, mergeGateDeadline: "2027-01-20T00:00:00Z" })).toEqual(["mergeGateDeadline must be earlier than 2027-01-16T00:00:00Z"]);
+    expect(validateOwnerApproval({ ...blank, mergeGateDeadline: "2027-01-10T00:00:00Z" })).toEqual(["mergeGateDeadline must be earlier than 2026-12-09T00:00:00Z"]);
+  });
+
+  it("keeps an amendment before the limit of the record", () => {
+    const withAmendment = (deadline: string) => ({ ...good, ...window, mergeGateDeadline: "2027-01-10T12:00:00Z", amendments: [{ ...amendment, quotes: ["Later."], mergeGateDeadline: deadline }] });
+    expect(validateOwnerApproval(withAmendment("2027-01-16T17:00:00Z"))).toEqual([]);
+    expect(validateOwnerApproval(withAmendment("2027-01-16T18:30:00Z"))).toContain("amendments[0].mergeGateDeadline must be earlier than 2027-01-16T18:30:00Z");
+  });
+
+  it("needs both window fields, as UTC instants, with the limit after the project deadline", () => {
+    expect(validateOwnerApproval({ ...good, projectDeadlineUtc: "2027-01-16T00:00:00Z" })).toContain("projectDeadlineUtc and amendmentLimitUtc belong together");
+    expect(validateOwnerApproval({ ...good, amendmentLimitUtc: "2027-01-15T18:00:00Z" })).toContain("projectDeadlineUtc and amendmentLimitUtc belong together");
+    expect(validateOwnerApproval({ ...good, projectDeadlineUtc: "2027-01-16", amendmentLimitUtc: "2027-01-15T18:00:00Z" })).toContain("projectDeadlineUtc must be a UTC instant YYYY-MM-DDTHH:MM:SSZ");
+    expect(validateOwnerApproval({ ...good, projectDeadlineUtc: "2027-01-16T00:00:00Z", amendmentLimitUtc: "2027-01-16T18:30:00Z " })).toContain("amendmentLimitUtc must be a UTC instant YYYY-MM-DDTHH:MM:SSZ");
+    expect(validateOwnerApproval({ ...good, projectDeadlineUtc: "2027-01-16T00:00:00Z", amendmentLimitUtc: "2027-01-16T00:00:00Z" })).toContain("amendmentLimitUtc must be later than projectDeadlineUtc");
+  });
+});
+
 describe("validatePriceTable", () => {
   const good = loadPriceTable(PRICES);
 

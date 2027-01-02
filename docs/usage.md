@@ -100,6 +100,9 @@ Prints the languages of the originals and of the ports. With `--pair`, it prints
 rewa pairs --pair "typescript->rust"
 ```
 
+`rewa pairs matrix` lists every registered pair and whether both toolchains are ready here.
+`rewa pairs types --pair <pair>` prints the type mapping of one pair, and `rewa pairs errors --pair <pair>` prints its error mapping.
+
 ## Command-line programs
 
 `rewa app` compares two whole programs in any two languages. It compares the exit code, stdout, stderr and the files each program changes in the copy of its `fresh` folders, in its home folder and in its temp folder.
@@ -349,6 +352,7 @@ Write the flows in `flows.json`. A `snapshot` step is a checkpoint.
 | `rewa web check --config <file>` | Builds the port once, runs each flow and compares each checkpoint. |
 | `rewa web verify --receipt <file>` | Checks the digests of a receipt and repeats a pass. |
 | `rewa web pairs` | Lists the framework pairs with extra rules. |
+| `rewa web measure --config <file>` | Checks the behaviour first. Then it runs each flow 10 times on the original and on the port and compares how fast they load. `--runs 20` changes the number of runs. It exits with 1 when the port is slower, larger or over a limit in the `performance` block of the configuration. |
 
 REWA does not compare canvas, video, iframes and WebSockets.
 
@@ -420,6 +424,13 @@ rewa rewrite start --to go
 | `rewa rewrite note --known "<what differs>" --why "<reason>"` | Keeps a difference that you accept. The final check counts and lists it. It changes no result. |
 | `rewa rewrite note --skip "<name>" --why "<reason>"` | Takes a route, a command, an option, a function, a file or `"the library"` out of the final check. The report keeps the reason. |
 | `rewa rewrite block <package> --why "<reason>"` | Sets a package aside. |
+| `rewa rewrite undo <package> --to <n>` | Puts the files of a package back to snapshot `n`. The current files are saved as a new snapshot first. |
+| `rewa rewrite restore <package>` | Copies the last files of a package that passed a check or compiled back into the new folder. |
+| `rewa rewrite reset` | Removes what the rewrite wrote into the new folder and starts the packages over. It keeps the plan, the notes, the records and the snapshots. It asks first, and needs `--yes` when there is no terminal. |
+| `rewa rewrite patch` | Writes `.rewa/rewrite/port.patch` and `port.pr.md` for a person to review and apply. REWA does not commit or push. |
+
+Each time a writer takes a package with `rewa rewrite brief`, REWA copies the files of that package to `.rewa/rewrite/history/<package>/<n>/` and keeps the newest ten.
+The port folder is the only place a writer edits; the only way back to an earlier state is these commands or your own version control.
 
 Each command prints the next one to run. `--json` prints data for a script, and `--repo` names a project in another folder. The progress is stored in `.rewa/rewrite/`.
 
@@ -441,6 +452,25 @@ Each command prints the next one to run. `--json` prints data for a script, and 
 | `rewa cache show` | Shows the cache folder of your user, its size and its sub-folders. |
 | `rewa cache clear --yes` | Deletes the cache folder of your user. On a terminal it asks first. |
 | `rewa mcp` | Serves the checks to an agent over MCP. See [agents](agents.md). |
+| `rewa setup status` | Shows which agents REWA found and which files it manages. It changes nothing. |
+| `rewa setup verify` | Checks that every file REWA installed is still the one it wrote. |
+| `rewa doctor tools` | Lists only the compilers and runtimes found here, with path and version. |
+| `rewa doctor fix` | Prints only the fix for each missing tool. Exits with 3 while a tool is missing. |
+| `rewa config schema` | Prints every settings key with its type, allowed values and default, as JSON Schema. |
+| `rewa config reset --scope project` | Removes every key set in one scope, so the defaults apply again. |
+
+## Look around
+
+These commands only read. They write no file and run no code of your project.
+
+| Command | What it does |
+| --- | --- |
+| `rewa inspect` | Shows what REWA sees in this folder: files, languages, likely ports, config files, open rewrite and tools. |
+| `rewa languages` | Lists every language REWA has an adapter for and whether it is ready here. |
+| `rewa commands` | Lists every command with its group and one-line summary. |
+| `rewa keys` | Prints the keys of the home screen. |
+| `rewa statusline [items...]` | Chooses which items the footer of the home screen shows, and in what order. |
+| `rewa completion <shell>` | Prints a completion script for bash, zsh, fish or PowerShell. |
 
 ## One function, step by step
 

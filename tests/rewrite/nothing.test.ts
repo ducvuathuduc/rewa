@@ -3,6 +3,7 @@
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import type { Answer } from "../../src/rewrite/answer.js";
+import { openRewrite, recordOriginal } from "../../src/rewrite/state.js";
 import { type Place, place } from "./run.js";
 
 const TSC = createRequire(import.meta.url).resolve("typescript/bin/tsc");
@@ -41,6 +42,8 @@ describe("a port of which nothing was compared", () => {
 
   it("is compared through that program, which finds the mistake", async () => {
     at.write("try.js", 'const { each } = require("./walk");\neach(process.argv.slice(2).map(Number), (n) => console.log(n));\n');
+    // The comparison program is part of the original now: record it as the baseline.
+    recordOriginal(openRewrite(at.root));
     at.write("typescript/src/try.ts", 'import { each } from "./walk.js";\ndeclare const process: { argv: string[] };\neach(process.argv.slice(2).map(Number), (n) => console.log(n));\n');
     at.write("rewa.app.json", JSON.stringify({ schema: "rewa.app/1", source: { run: ["node", "try.js"] }, candidate: { build: ["node", TSC, "-p", "typescript"], run: ["node", "typescript/dist/try.js"] }, fresh: [], cases: "cases.jsonl" }));
     at.write("cases.jsonl", '{"name":"two","args":["1","2"],"stdin":""}\n');

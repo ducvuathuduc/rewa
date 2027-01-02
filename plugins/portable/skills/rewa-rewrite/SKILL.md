@@ -12,6 +12,8 @@ You lead. REWA plans, hands out and compares. Its progress is on disk, so a new 
 - Where are we? `rewa rewrite status`: done, in work, blocked, not recorded.
 - What is next? `rewa rewrite next`: one line per writer, copied as it is.
 
+Front agents (marked `front-agent: true`): `rewa-porter`, `rewa-scout`, `rewa-reviewer`. Call every other sub-agent by name only.
+
 1. **Plan.** In the project folder: `rewa rewrite start --to <language> --approve`. An open rewrite: `rewa rewrite status`. A large project prints the `start --only <folder>` of a small first part. Finish it, then add the next folder alike.
 2. **Record the original.** Step 1 names each program, server and page set to record. Write the file it asks for, cover every command, route and page, and run it. `rewa rewrite status` names each route, command and option without a record: add requests or cases until none is left. Drop what nobody needs with the user's reason: `rewa rewrite note --skip "<name>" --why "<reason>"`. A difference the user accepts stays visible: `rewa rewrite note --known "<it>" --why "<reason>"`. Do this before any new code. Give each program to one `rewa-scout` sub-agent.
 3. **Decide once.** Shared names, error types and libraries: `rewa rewrite note "<decision>"`. Every writer sees it. When `next` shows the same mistake in several packages, note the rule it proposes before handing out more. Then look at the finished packages. Many parts and a cheap copy? Copy the project, write one part twice with two writers, compare, note the shared rule, and delete the copy. The copy is not progress.

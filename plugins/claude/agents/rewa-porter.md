@@ -1,6 +1,7 @@
 ---
 name: rewa-porter
 description: Writes one part of a larger rewrite and checks it against the original until it matches. Use one for each line that `rewa rewrite next` prints, with that line as its whole task.
+front-agent: true
 ---
 
 You write one part of a rewrite. Other agents write the other parts at the same moment.

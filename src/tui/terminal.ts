@@ -3,6 +3,7 @@
 
 import type { PartialSettings } from "../settings.js";
 import { type Depth, colourDepth, inCi } from "../ui.js";
+import { noAnimation } from "./motion.js";
 import { type Palette, paletteOf } from "./palette.js";
 
 /** The part of a terminal's output stream that is needed here. */
@@ -35,21 +36,22 @@ export interface Signs {
   bar: readonly string[];
   /** Cell of a bar that is still empty. */
   rest: string;
-  spinner: readonly string[];
+  /** The four blocks of the working mark; one lights after the other. */
+  mark: readonly string[];
   keys: { up: string; down: string };
 }
 
 const MODERN: Signs = {
   corners: ["╭", "╮", "╰", "╯"], across: "─", down: "│", stroke: "╱", pointer: "❯", good: "✓", bad: "✗", warn: "!", dot: "·", more: "…",
-  bar: ["▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"], rest: "·", spinner: [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"], keys: { up: "↑", down: "↓" },
+  bar: ["▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"], rest: "·", mark: [..."▘▝▗▖"], keys: { up: "↑", down: "↓" },
 };
 /** Signs that the fonts of the old Windows console and of a Linux console have. */
 const PLAIN: Signs = {
-  ...MODERN, corners: ["┌", "┐", "└", "┘"], stroke: "/", pointer: "›", good: "√", bad: "×", bar: ["▌", "█"], spinner: [..."|/-\\"],
+  ...MODERN, corners: ["┌", "┐", "└", "┘"], stroke: "/", pointer: "›", good: "√", bad: "×", bar: ["▌", "█"],
 };
 const ASCII: Signs = {
   corners: ["+", "+", "+", "+"], across: "-", down: "|", stroke: "/", pointer: ">", good: "+", bad: "x", warn: "!", dot: "-", more: "..",
-  bar: ["#"], rest: ".", spinner: [..."|/-\\"], keys: { up: "up", down: "down" },
+  bar: ["#"], rest: ".", mark: [..."#.#."], keys: { up: "up", down: "down" },
 };
 
 /** "vi-VN". Asking Intl for it costs 10 ms, this nothing. */
@@ -141,7 +143,8 @@ function capabilitiesOf(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, live:
 function depthOf(env: NodeJS.ProcessEnv, output: { isTTY?: boolean }, platform: NodeJS.Platform, version: string | undefined, settings: PartialSettings): Depth {
   const theme = settings.theme ?? "auto";
   const mode = settings.color ?? "auto";
-  if (mode === "never" || theme === "plain") return 0;
+  // A plain theme and ASCII signs carry no colour, whatever the terminal can show.
+  if (mode === "never" || theme === "plain" || settings.ascii === true) return 0;
   let depth = colourDepth(env, output, platform, version);
   if (mode === "always" && depth === 0) depth = colourDepth({ ...env, FORCE_COLOR: env.FORCE_COLOR ?? "3" }, output, platform, version);
   return theme === "ansi" && depth > 4 ? 4 : depth;
@@ -171,9 +174,10 @@ export function terminalOf(
   return {
     live,
     // A terminal that nobody looks at has no movement; nor has a person who asks for less of it.
-    moves: live && !on(env.REWA_NO_ANIMATION) && !on(env.REWA_REDUCED_MOTION) && settings.motion !== "reduced",
+    moves: live && !on(env.REWA_NO_ANIMATION) && !on(env.REWA_REDUCED_MOTION) && settings.motion !== "reduced" && !noAnimation(),
     depth,
-    signs: settings.ascii === true ? ASCII : signsOf(env, platform, language),
+    // ASCII signs and the plain theme draw no boxes and no colour.
+    signs: settings.ascii === true || theme === "plain" ? ASCII : signsOf(env, platform, language),
     palette: paletteOf(theme === "light" ? "light" : "dark"),
     // xterm, GNU screen and the Linux console cut their lines instead.
     reflows: !(env.XTERM_VERSION || (env.STY && !env.TMUX) || env.TERM === "linux"),

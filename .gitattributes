@@ -43,6 +43,9 @@ review/** -text
 bench/agent-ports/** -text whitespace=cr-at-eol
 bench/paired/** text eol=lf
 
+# The project benchmark checks the digest of a hidden-check file and replays manifests byte for byte.
+bench/real-projects/** text eol=lf
+
 # An image is bytes: a CR LF pair inside it is data, not a line end. -text switches the conversion
 # off, and !eol cancels the eol=lf of the rules above.
 *.png -text -diff -merge !eol

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { type Frame, Screen, type Size, change } from "../src/tui/frame.js";
 import { LOGO, logo } from "../src/tui/logo.js";
-import { bar, beside, box, duration, firstRow, list, spinner, table } from "../src/tui/parts.js";
+import { bar, beside, box, duration, firstRow, list, mark, table } from "../src/tui/parts.js";
 import { type Terminal, terminalOf } from "../src/tui/terminal.js";
 import { isSure, signWidth, signs, widthOf, withoutColour } from "../src/tui/text.js";
 import { FakeTerminal, numbers } from "./tui-fake-terminal.js";
@@ -315,8 +315,15 @@ describe("parts", () => {
     }
   });
 
-  it("turns the spinner and tells the time", () => {
-    expect(new Set(Array.from({ length: 10 }, (_, i) => spinner(BARE, i * 80))).size).toBe(10);
+  it("lights the blocks of the working mark in turn and tells the time", () => {
+    expect(Array.from({ length: 4 }, (_, i) => mark(BARE, i * 80))).toEqual([..."▘▝▗▖"]);
+    expect(mark(BARE, 320)).toBe("▘");
+    expect(new Set(Array.from({ length: 4 }, (_, i) => withoutColour(mark(COLOUR, i * 80)))).size).toBe(4);
+    // Each block takes its own colour of the gradient.
+    expect(new Set(Array.from({ length: 4 }, (_, i) => mark(COLOUR, i * 80))).size).toBe(4);
+    // ASCII signs get a lit and an unlit ASCII block.
+    expect(withoutColour(mark(ASCII, 0))).toBe("#");
+    expect(withoutColour(mark(ASCII, 80))).toBe(".");
     expect([400, 6_449, 59_900, 60_000, 187_000].map((ms) => duration(ms))).toEqual(["0.4 s", "6.4 s", "59.9 s", "1 min 00 s", "3 min 07 s"]);
     expect(duration(6_949, false)).toBe("6 s");
   });

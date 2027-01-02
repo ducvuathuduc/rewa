@@ -7,9 +7,10 @@
 // no LLM or SIE call and writes no file.
 
 import { P0_PAIR_NAMES, type DefaultRegistry } from "../../adapters/index.js";
-import type { CommandSpec } from "../command.js";
+import type { CommandSpec, FlagSpec } from "../command.js";
 import { languageName } from "../languages.js";
 import { lookupPair } from "../shared.js";
+import { doctorFor } from "./doctor-shared.js";
 
 export const PAIRS_COMMAND = "pairs";
 
@@ -65,6 +66,88 @@ export const pairsCommand: CommandSpec = {
     }
     const pair = lookupPair(registry, name);
     ctx.io.out(registry.tables(pair.pair));
+    return 0;
+  },
+};
+
+const PAIR_FLAG: FlagSpec = {
+  name: "pair",
+  kind: "string",
+  value: "<source->target>",
+  description: 'Two languages of one registered pair, e.g. "typescript->go".',
+  required: true,
+  example: '--pair "typescript->go"',
+};
+
+/** One table of `registry.tables`, without the heading of the other. */
+function pairSection(registry: DefaultRegistry, name: string, heading: "Type_Map" | "Error_Map"): string {
+  const pair = lookupPair(registry, name);
+  const lines = registry.tables(pair.pair).split("\n");
+  const start = lines.indexOf(heading);
+  if (start < 0) return "";
+  const end = lines.indexOf("", start + 1);
+  const body = end < 0 ? lines.slice(start) : lines.slice(start, end);
+  return `${body.join("\n")}\n`;
+}
+
+export interface PairMatrixRow {
+  pair: string;
+  source: string;
+  target: string;
+  ready: boolean;
+  tools: { name: string; ok: boolean }[];
+}
+
+export const pairsMatrixCommand: CommandSpec = {
+  name: "pairs matrix",
+  summary: "show every registered pair and whether both toolchains are ready here",
+  usesLlm: false,
+  flags: [{ name: "json", kind: "boolean", description: "Print one rewa.pairs-matrix/1 JSON document with one row per pair.", example: "--json" }],
+  examples: ["pairs matrix", "pairs matrix --json"],
+  async run(flags, ctx) {
+    const registry = ctx.registry();
+    const report = await doctorFor(ctx);
+    const checks = new Map(report.checks.map((c) => [c.name, c]));
+    const rows = registry.names().map((name): PairMatrixRow => {
+      const pair = registry.get(name);
+      const tools = pair.toolchains.map((t) => ({ name: t.name, ok: checks.get(t.name)?.ok === true }));
+      return { pair: name, source: pair.sourceLang, target: pair.targetLang, ready: tools.every((t) => t.ok), tools };
+    });
+    if (flags.json === true) {
+      ctx.io.out(`${JSON.stringify({ schema: "rewa.pairs-matrix/1", ok: true, rows }, null, 2)}\n`);
+      return 0;
+    }
+    const nameWidth = Math.max(...rows.map((r) => r.pair.length));
+    const lines = rows.map((r) => {
+      const state = r.ready ? "ready" : "not ready";
+      const tools = r.tools.map((t) => `${t.name} ${t.ok ? "ok" : "missing"}`).join(", ");
+      return `${r.pair.padEnd(nameWidth)}  ${state.padEnd(9)}  ${tools}`;
+    });
+    ctx.io.out(`${lines.join("\n")}\n`);
+    return 0;
+  },
+};
+
+export const pairsTypesCommand: CommandSpec = {
+  name: "pairs types",
+  summary: "print how each type of one language maps to the other",
+  usesLlm: false,
+  flags: [PAIR_FLAG],
+  examples: ['pairs types --pair "typescript->go"', 'pairs types --pair "python->rust"'],
+  async run(flags, ctx) {
+    ctx.io.out(pairSection(ctx.registry(), flags.pair as string, "Type_Map"));
+    return 0;
+  },
+};
+
+export const pairsErrorsCommand: CommandSpec = {
+  name: "pairs errors",
+  summary: "print how each error of the original maps to the port's error",
+  usesLlm: false,
+  flags: [PAIR_FLAG],
+  examples: ['pairs errors --pair "typescript->go"', 'pairs errors --pair "python->rust"'],
+  async run(flags, ctx) {
+    ctx.io.out(pairSection(ctx.registry(), flags.pair as string, "Error_Map"));
     return 0;
   },
 };

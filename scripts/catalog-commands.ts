@@ -8,6 +8,7 @@ import { parseMcpArgs } from "../src/mcp/main.js";
 import { CORE_TOOLS, TOOL_NAMES } from "../src/mcp/tools.js";
 import { projectTools } from "../src/port-project/run.js";
 import { REWA } from "../src/product.js";
+import { FOOTER_ITEMS } from "../src/settings.js";
 import { demoCommand, doctorCommand, setupCommand } from "../src/setup/commands.js";
 import { hookCommand } from "../src/setup/hooks.js";
 import { REWA_COMMANDS } from "../src/toolkit-cli.js";
@@ -19,7 +20,8 @@ const COMMANDS: readonly CommandSpec[] = [demoCommand, doctorCommand, setupComma
   ...spec,
   flags: spec.flags.map((f) => (f.kind === "file" || f.kind === "dir" ? { ...f, kind: "path" as const } : f)),
 }));
-const FLAGS = new Set(["help", ...COMMANDS.flatMap((spec) => spec.flags.map((f) => f.name))]);
+// "no-animation" is accepted by every command in src/toolkit-cli/args.ts, not by a spec.
+const FLAGS = new Set(["help", "no-animation", ...COMMANDS.flatMap((spec) => spec.flags.map((f) => f.name))]);
 const HIDDEN: readonly string[] = [...TOOL_NAMES, ...projectTools].filter((name) => !(CORE_TOOLS as readonly string[]).includes(name));
 
 const START = new RegExp(`^(?:npx -y ${DEFAULT_PACKAGE_NAME}(?:@\\S+)?|${REWA.cliName})\\s+`);
@@ -36,7 +38,7 @@ function codeOf(text: string): string[] {
 const argvOf = (code: string): string[] => (code.match(/(?:"[^"]*"|<[^>]*>|[^\s"<])+/g) ?? []).map((word) => word.replace(/<[^>]*>/g, "1").replace(/"/g, ""));
 
 /** The actions of `rewa config`, which reads its own words in src/toolkit-cli.ts; its spec holds only the flags. */
-const CONFIG_ACTIONS: readonly string[] = ["list", "get", "set", "unset", "path", "validate"];
+const CONFIG_ACTIONS: readonly string[] = ["list", "get", "set", "unset", "path", "validate", "schema", "reset"];
 
 /** Why `rewa config ...` is not accepted: an unknown action or flag, or a wrong number of keys. */
 function configProblem(rest: readonly string[]): string | undefined {
@@ -60,6 +62,19 @@ function configProblem(rest: readonly string[]): string | undefined {
   return takes.includes(after.length) ? undefined : `${action} takes ${takes.join(" or ")} words after it, not ${after.length}`;
 }
 
+/** Why `rewa statusline ...` is not accepted: a flag it does not take, or an item the footer does not know. */
+function statuslineProblem(rest: readonly string[]): string | undefined {
+  for (const word of rest) {
+    if (word === "--json") continue;
+    if (word.startsWith("-")) return `no flag ${word}`;
+    if (word === "none" || word === "[]") continue;
+    for (const item of word.split(/[\s,]+/).filter((w) => w !== "")) {
+      if (!(FOOTER_ITEMS as readonly string[]).includes(item)) return `there is no footer item "${item}"`;
+    }
+  }
+  return undefined;
+}
+
 function rejected(argv: readonly string[]): string | undefined {
   if (argv[0] === "mcp") {
     try {
@@ -73,6 +88,8 @@ function rejected(argv: readonly string[]): string | undefined {
   // A name alone is a mention, and the dispatcher answers --help before it reads the flags.
   if (found.rest.length === 0 || found.rest.includes("--help")) return undefined;
   if (found.spec.name === "config") return configProblem(found.rest);
+  // `statusline` reads its own item words in src/toolkit-cli.ts; its spec holds only the flags.
+  if (found.spec.name === "statusline") return statuslineProblem(found.rest);
   const parsed = parseFlags(found.spec, found.rest, process.cwd());
   return parsed.ok ? undefined : parsed.reason;
 }

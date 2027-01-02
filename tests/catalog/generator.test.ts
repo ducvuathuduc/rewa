@@ -9,6 +9,7 @@ import {
   GATE_RULE_TEMPLATE,
   MAX_DESCRIPTION,
   NAME_PATTERN,
+  budgetLines,
   countsLine,
   generateCatalog,
   renderTemplate,
@@ -84,7 +85,7 @@ describe("Catalog counts (Req 14.5, 17.1, 17.2, 17.3)", () => {
     expect(catalog.skills.map((s) => s.name)).toEqual(["rewa-rewrite", "rewa-port", "rewa-gate", "rewa-setup"]);
     expect(catalog.agents.map((a) => a.name)).toEqual(["rewa-porter", "rewa-scout", "rewa-reviewer"]);
     expect(catalog.references.map((r) => r.path)).toEqual(PAGES.map((p) => `skills/${p}.md`));
-    expect(capture([]).out).toBe(`${countsLine(catalog)}\n`);
+    expect(capture([]).out).toBe(`${[countsLine(catalog), ...budgetLines(catalog.budget)].join("\n")}\n`);
     expect(countsLine(catalog)).toBe("Catalog: 4 Skills, 3 Subagents");
   });
 
@@ -154,7 +155,7 @@ describe("Catalog naming and content (Req 14.5, 14.6, 17.1, 17.7, 17.8)", () => 
     for (const i of at) expect(i).toBeGreaterThan(-1);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
     // It stays in the context of a long session.
-    expect(content.length).toBeLessThan(4_500);
+    expect(content.length).toBeLessThan(4_800);
   });
 
   it("renders the same files for every agent", () => {

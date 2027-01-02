@@ -12,11 +12,18 @@ import { APP_SCHEMA, AppUsageError, loadAppConfig, loadCases } from "../../rewa/
 import { HTTP_SCHEMA, HttpUsageError, loadHttpConfig, loadRequests } from "../../rewa/http/config.js";
 import { FLOWS_SCHEMA, WEB_SCHEMA, WebUsageError, loadFlows, loadWebConfig } from "../../rewa/web/config.js";
 import {
+  COLORS,
+  DEFAULT_FOOTER_ITEMS,
+  FOOTER_ITEMS,
   type LayerName,
   type LoadedSettings,
   LAYERS,
+  MOTIONS,
   SETTING_KEYS,
+  type SettingKey,
   type SettingValue,
+  THEMES,
+  defaultsOf,
   isSettingKey,
   loadSettings,
   pathsOf,
@@ -64,6 +71,33 @@ function parseArgs(argv: readonly string[]): { ok: true; args: Args } | { ok: fa
     rest.push(a);
   }
   return { ok: true, args: { json, scope, rest } };
+}
+
+/** The settings as a JSON Schema for editors and docs. */
+export function settingsSchema(env: NodeJS.ProcessEnv): Record<string, unknown> {
+  const defaults = defaultsOf(env);
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    $id: "rewa.settings/1",
+    title: "REWA settings",
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      theme: { type: "string", enum: [...THEMES], default: defaults.theme, description: "Colour theme." },
+      color: { type: "string", enum: [...COLORS], default: defaults.color, description: "When to use colour." },
+      motion: { type: "string", enum: [...MOTIONS], default: defaults.motion, description: "Motion of the screen." },
+      ascii: { type: "boolean", default: defaults.ascii, description: "Use ASCII signs only." },
+      footer: { type: "boolean", default: defaults.footer, description: "Show the key line and the footer." },
+      "footer.items": {
+        type: "array",
+        items: { type: "string", enum: [...FOOTER_ITEMS] },
+        uniqueItems: true,
+        default: [...DEFAULT_FOOTER_ITEMS],
+        description: "Items of the footer, in this order.",
+      },
+      editor: { type: "string", maxLength: 2000, default: defaults.editor, description: "The command Ctrl+G runs. Default: $VISUAL, then $EDITOR." },
+    },
+  };
 }
 
 function listLines(loaded: LoadedSettings): string {
@@ -299,8 +333,33 @@ export async function runConfig(argv: readonly string[], ctx: CommandContext): P
     return 0;
   }
 
+  if (sub === "schema") {
+    if (scope !== undefined) return fail("--scope works with set, unset and reset.");
+    if (args.length > 0) return fail(`unexpected argument: ${args[0]}`);
+    io.out(`${JSON.stringify(settingsSchema(ctx.env), null, 2)}\n`);
+    return 0;
+  }
+
+  if (sub === "reset") {
+    if (args.length > 0) return fail(`unexpected argument: ${args[0]}`);
+    const layer: LayerName = scope ?? "project";
+    const loaded = loadSettings({ cwd: ctx.cwd, env: ctx.env });
+    const file = loaded.files[layer];
+    if (file === undefined) return fail("no home folder is known; set HOME or USERPROFILE for the user settings.");
+    warnProblems(loaded.problems, file);
+    const removed: SettingKey[] = [];
+    for (const key of SETTING_KEYS) {
+      const r = unsetSetting(key, { scope: layer, cwd: ctx.cwd, env: ctx.env });
+      if (!r.ok) return fail(r.reason);
+      if (r.changed) removed.push(key);
+    }
+    if (json) io.out(`${JSON.stringify({ scope: layer, removed }, null, 2)}\n`);
+    else io.out(removed.length === 0 ? `no settings are set in ${layer} settings.\n` : `${removed.map((key) => `${key} unset  (${layer})`).join("\n")}\n`);
+    return 0;
+  }
+
   if (sub === "validate") {
-    if (scope !== undefined) return fail("--scope works with set and unset.");
+    if (scope !== undefined) return fail("--scope works with set, unset and reset.");
     const paths = args.length === 0 ? [join(ctx.cwd, "rewa.config.json")] : args.map((a) => resolve(ctx.cwd, a));
     const entries: { path: string; raw: unknown; kind: ConfigKind; parsed: boolean }[] = [];
     for (const path of paths) {
@@ -340,18 +399,18 @@ export async function runConfig(argv: readonly string[], ctx: CommandContext): P
     return files.every((f) => f.ok) ? 0 : 1;
   }
 
-  return fail(`unknown action ${JSON.stringify(sub)}. Use list, get, set, unset or path, or validate.`);
+  return fail(`unknown action ${JSON.stringify(sub)}. Use list, get, set, unset, path, validate, schema or reset.`);
 }
 
 export const configCommand: CommandSpec = {
   name: "config",
-  summary: "read and write settings, and validate configuration files: list, get, set, unset, path, validate",
+  summary: "read and write settings, and validate configuration files: list, get, set, unset, path, validate, schema, reset",
   usesLlm: false,
   flags: [
-    { name: "json", kind: "boolean", description: "Print one JSON document (list, get and validate).", example: "--json" },
-    { name: "scope", kind: "string", value: "<user|project|local>", description: "The settings file that set and unset change. Default: project.", example: "--scope user" },
+    { name: "json", kind: "boolean", description: "Print one JSON document (list, get, validate and reset).", example: "--json" },
+    { name: "scope", kind: "string", value: "<user|project|local>", description: "The settings file that set, unset and reset change. Default: project.", example: "--scope user" },
   ],
-  examples: ["config list", "config list --json", "config get theme", "config set theme light --scope project", "config unset theme", "config path", "config validate", "config validate rewa.app.json --json"],
+  examples: ["config list", "config list --json", "config get theme", "config set theme light --scope project", "config unset theme", "config path", "config validate", "config validate rewa.app.json --json", "config schema", "config reset --scope project"],
   async run(_flags, ctx) {
     return runConfig([], ctx);
   },

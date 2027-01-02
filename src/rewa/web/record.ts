@@ -69,6 +69,8 @@ function serverInputs(config: WebConfig, s: WebServer, field: string) {
  * source server and build with their files, the services, the source bind
  * trees (after the source build), the flows file and the browser, capture,
  * normalizer and limit settings. The candidate section is not part of it.
+ * Page timing is not part of it either: it changes nothing in the comparison
+ * of behaviour, so a record made before timing was captured stays valid.
  * Throws WebRefusal when a bind path is missing.
  */
 export function webInputsDigest(config: WebConfig): string {

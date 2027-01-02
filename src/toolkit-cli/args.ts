@@ -5,10 +5,14 @@
 import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { pairName } from "../adapters/registry.js";
+import { setNoAnimation } from "../tui/motion.js";
 import type { CommandSpec, FlagSpec, FlagValues } from "./command.js";
 
 /** `unknown` and `missing` name the flags, for a caller that words the reason itself. */
 export type ParseResult = { ok: true; flags: FlagValues } | { ok: false; reason: string; unknown?: string; missing?: string[] };
+
+/** Every command that animates accepts `--no-animation`: it turns movement off for this process. */
+const NO_ANIMATION = "no-animation";
 
 /** Parses `--name value`, `--name=value` and boolean `--name`; rejects positionals, unknown and repeated flags. */
 export function parseFlags(spec: CommandSpec, argv: readonly string[], cwd: string): ParseResult {
@@ -16,6 +20,13 @@ export function parseFlags(spec: CommandSpec, argv: readonly string[], cwd: stri
   const flags: FlagValues = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === `--${NO_ANIMATION}`) {
+      if (flags[NO_ANIMATION] !== undefined) return { ok: false, reason: `flag given twice: --${NO_ANIMATION}` };
+      flags[NO_ANIMATION] = true;
+      setNoAnimation();
+      continue;
+    }
+    if (a.startsWith(`--${NO_ANIMATION}=`)) return { ok: false, reason: `--${NO_ANIMATION} takes no value` };
     if (!a.startsWith("--") && spec.positional !== undefined && flags[spec.positional] === undefined) {
       flags[spec.positional] = a;
       continue;

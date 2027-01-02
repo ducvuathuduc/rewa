@@ -15,6 +15,7 @@ import { CliStop } from "../toolkit-cli/shared.js";
 import { type Answer, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
 import { LACKS, howToInstall } from "./libraries.js";
 import { linkLines, notYet } from "./links.js";
+import { snapshotPart } from "./history.js";
 import { planned, usable } from "./port.js";
 import { standingOf, worked } from "./progress.js";
 import { onlyInside } from "./reach.js";
@@ -52,19 +53,25 @@ function take(ctx: CommandContext, r: Rewrite, p: PlannedPackage, args: BriefArg
     const s = row.s;
     const other = `Take another one: ${command(ctx, r.root, "next")}`;
     const mine = args.again === true || (args.by !== undefined && args.by === s.by);
-    if (row.standing === "done" || row.standing === "changed") return state;
+    const keep = (): State => {
+      const now = state[p.id]!;
+      const by = args.by ?? now.by;
+      snapshotPart(r, p, { at: new Date().toISOString(), ...(by === undefined ? {} : { by }), state: JSON.parse(JSON.stringify(now)) as PackageState });
+      return state;
+    };
+    if (row.standing === "done" || row.standing === "changed") return keep();
     if (row.standing === "working") {
       if (!mine) throw new CliStop(3, `somebody works on ${worked(row)}. ${other}. When it is yours, or its writer is gone, read its brief with --again.`);
       // Whoever takes it over has failed no check yet.
       if (args.again === true && (args.by === undefined || args.by !== s.by)) s.tries = 0;
       if (args.by !== undefined) s.by = args.by;
-      return state;
+      return keep();
     }
     if (row.waits.length > 0) throw new CliStop(3, `${p.id} uses ${few(row.waits)}, which ${row.waits.length === 1 ? "has" : "have"} no version that compiles yet. ${other}`);
     const now = new Date().toISOString();
     const { by: _by, reason: _reason, found: _found, ...rest } = s;
     state[p.id] = { ...rest, status: "taken", tries: 0, differs: [], at: now, since: now, ...(args.by === undefined ? {} : { by: args.by }) };
-    return state;
+    return keep();
   });
 }
 

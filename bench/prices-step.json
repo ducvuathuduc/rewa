@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "label": "estimated",
+  "currency": "USD",
+  "unit": "per 1M tokens",
+  "source": {
+    "url": "https://platform.stepfun.ai/docs/en/guides/pricing/details",
+    "fetchedAt": "2026-12-08",
+    "tier": "Pay-as-you-go list price"
+  },
+  "note": "Benchmark runs go through the owner's Step Plan subscription, which consumes plan credits instead of this rate, so these list prices estimate value only. The driver records the run cost as not reported, never as zero.",
+  "models": {
+    "step-5": {
+      "label": "estimated",
+      "inputPerMTok": 1.0,
+      "cachedInputPerMTok": 0.1,
+      "outputPerMTok": 2.7
+    },
+    "step-3.7-flash": {
+      "label": "estimated",
+      "inputPerMTok": 0.2,
+      "cachedInputPerMTok": 0.04,
+      "outputPerMTok": 1.15
+    }
+  }
+}

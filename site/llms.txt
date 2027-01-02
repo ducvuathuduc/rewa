@@ -50,6 +50,7 @@ Order of map entries, stderr of a function, files a function writes, speed, and 
 
 - [Getting started](https://preview.twinport.pages.dev/docs/getting-started/): Connect your coding agent, ask for a rewrite and read the first answer. Or do the same steps yourself.
 - [Install](https://preview.twinport.pages.dev/docs/install/): One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.
+- [How REWA works](https://preview.twinport.pages.dev/docs/how-it-works/): What REWA records, how the check decides, what a pass does not cover, and how it runs in your agent and in CI.
 - [Rewrite a whole project](https://preview.twinport.pages.dev/docs/rewrite/): Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.
 - [Large and mixed systems](https://preview.twinport.pages.dev/docs/systems/): Rewrite a system that is too large for one go, or that has several languages and services. Take one part at a time, while the rest keeps running.
 - [Plan a port](https://preview.twinport.pages.dev/docs/plan/): See what the port must declare and which calls behave differently in the new language, before anyone writes it.

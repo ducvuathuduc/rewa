@@ -115,8 +115,9 @@ describe("Catalog_Build manifests (Req 14.1, 14.7, 15.1, 15.2, 16.1, 32.6)", () 
     expect(files.has("plugins/codex/plugin.json")).toBe(false);
     for (const dir of ["claude", "codex"]) {
       const hooks = JSON.parse(files.get(`plugins/${dir}/hooks/hooks.json`)!) as { hooks: Record<string, Array<{ matcher?: string }>> };
-      expect(Object.keys(hooks.hooks).sort()).toEqual(["SessionStart", "Stop", "SubagentStop"]);
+      expect(Object.keys(hooks.hooks).sort()).toEqual(dir === "claude" ? ["PreToolUse", "SessionStart", "Stop", "SubagentStop"] : ["SessionStart", "Stop", "SubagentStop"]);
       expect(hooks.hooks.SessionStart![0]!.matcher).toBe("startup|resume|clear|compact|fork");
+      if (dir === "claude") expect(hooks.hooks.PreToolUse![0]!.matcher).toBe("Write|Edit|MultiEdit|apply_patch");
       expect(files.get(`plugins/${dir}/hooks/stop.mjs`)).toContain('".rewa", "hook.json"');
     }
     expect([...files.keys()].some((path) => path.startsWith("plugins/codex/skills/"))).toBe(true);
@@ -235,7 +236,7 @@ describe("Catalog_Build workflow, commands and Gemini Subagents", () => {
     expect(names).toEqual(namesUnder(files, "claude", "agents"));
     for (const name of names) {
       const own = files.get(`agents/${name}.md`)!;
-      expect(own).toMatch(/^---\nname: .+\ndescription: .+\nkind: local\nmax_turns: 200\ntimeout_mins: 120\n---\n\nYou /);
+      expect(own).toMatch(/^---\nname: .+\ndescription: .+\nfront-agent: true\nkind: local\nmax_turns: 200\ntimeout_mins: 120\n---\n\nYou /);
       expect(own.split("---\n")[2]!.trim()).toBe(files.get(`plugins/claude/agents/${name}.md`)!.split("---\n")[2]!.trim());
     }
   });

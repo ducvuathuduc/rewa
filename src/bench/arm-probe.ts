@@ -19,8 +19,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import type { ArmEntry } from "./arm-check.js";
-import type { CodexCommand } from "./codex-driver.js";
+import type { Arm, CodexCommand } from "./codex-driver.js";
 import { fileDigest, isInside } from "./held-out.js";
+import { buildStepChildEnv, buildStepRpcArgs, type StepCommand } from "./step-driver.js";
 
 export const PROBE_PROMPT = "arm configuration probe";
 export const PROBE_TIMEOUT_MS = 180_000;
@@ -131,4 +132,126 @@ export function toolkitLoadedEntries(pluginDir: string, pluginId: string, mcpNam
     { scope: "user", kind: "mcp", name: mcpName, fingerprint: "loaded" },
     ...skills,
   ];
+}
+
+// ---------------------------------------------------------------------------
+// StepCode arm probe: RPC get_commands (no model call) and `step mcp list --json`.
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Skills from a `step --mode rpc` `get_commands` response. Each skill command
+ *  carries the SKILL.md path in `sourceInfo.path`; the fingerprint is the
+ *  SHA-256 of that file. */
+export function parseStepCommands(stdout: string): ArmEntry[] {
+  let response: Record<string, unknown> | undefined;
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === "") continue;
+    let ev: unknown;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (isRecord(ev) && ev.type === "response" && ev.command === "get_commands") response = ev;
+  }
+  if (response === undefined) throw new Error("step get_commands returned no response");
+  if (response.success !== true) throw new Error("step get_commands failed");
+  const data = isRecord(response.data) ? response.data : undefined;
+  const commands = Array.isArray(data?.commands) ? data.commands : [];
+  const entries = new Map<string, ArmEntry>();
+  for (const cmd of commands) {
+    if (!isRecord(cmd) || cmd.source !== "skill" || typeof cmd.name !== "string" || cmd.name === "") continue;
+    const info = isRecord(cmd.sourceInfo) ? cmd.sourceInfo : undefined;
+    const path = typeof info?.path === "string" ? info.path : undefined;
+    const digest = path !== undefined && existsSync(path) ? fileDigest(readFileSync(path)) : "missing";
+    const entry: ArmEntry = { scope: "user", kind: "skill", name: cmd.name, fingerprint: `loaded:${digest}` };
+    entries.set(JSON.stringify([entry.scope, entry.kind, entry.name, entry.fingerprint]), entry);
+  }
+  return [...entries.values()];
+}
+
+/** MCP servers from `step mcp list --json`. */
+export function parseStepMcpList(stdout: string): ArmEntry[] {
+  const text = stdout.trim();
+  const parsed: unknown = text === "" ? {} : JSON.parse(text);
+  if (!isRecord(parsed)) throw new Error("step mcp list output is not a JSON object");
+  return Object.keys(parsed).map((name) => ({ scope: "user", kind: "mcp", name, fingerprint: "loaded" }) satisfies ArmEntry);
+}
+
+export interface StepProbeOptions {
+  step: StepCommand;
+  snapshot: string;
+  arm: Arm;
+  skillsDir?: string;
+  /** Child environment (HOME and USERPROFILE already set to the arm home). */
+  env: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}
+
+/** Asks StepCode what an arm loads without calling a model: the skill commands
+ *  from RPC `get_commands` and the configured MCP servers from `mcp list`. */
+export function probeStepArm(o: StepProbeOptions): ArmEntry[] {
+  const rpcArgs = buildStepRpcArgs({
+    arm: o.arm, snapshot: o.snapshot,
+    ...(o.arm === "toolkit" ? { skillsDir: o.skillsDir } : {}),
+  });
+  const rpc = spawnSync(o.step.command, [...o.step.prefixArgs, ...rpcArgs], {
+    cwd: o.snapshot, env: o.env, encoding: "utf8", windowsHide: true, timeout: o.timeoutMs ?? PROBE_TIMEOUT_MS,
+    input: JSON.stringify({ id: "probe", type: "get_commands" }) + "\n", maxBuffer: 64 * 1024 * 1024,
+  });
+  if (rpc.status !== 0 || typeof rpc.stdout !== "string") {
+    throw new Error(`step --mode rpc get_commands failed (exit ${rpc.status ?? rpc.error?.message})`);
+  }
+  const skills = parseStepCommands(rpc.stdout);
+  const mcp = spawnSync(o.step.command, [...o.step.prefixArgs, "mcp", "list", "--json"], {
+    cwd: o.snapshot, env: o.env, encoding: "utf8", windowsHide: true, timeout: o.timeoutMs ?? PROBE_TIMEOUT_MS,
+    stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024,
+  });
+  if (mcp.status !== 0 || typeof mcp.stdout !== "string") {
+    throw new Error(`step mcp list failed (exit ${mcp.status ?? mcp.error?.message})`);
+  }
+  const entries = new Map<string, ArmEntry>();
+  for (const e of [...skills, ...parseStepMcpList(mcp.stdout)]) entries.set(JSON.stringify([e.scope, e.kind, e.name, e.fingerprint ?? ""]), e);
+  return [...entries.values()];
+}
+
+export interface StepArmProbeOptions {
+  snapshot: string;
+  /** Arm home directory (HOME and USERPROFILE of the probe). */
+  homeDir: string;
+  arm: Arm;
+  skillsDir?: string;
+  env: NodeJS.ProcessEnv;
+  step: StepCommand;
+  heldOutPaths: readonly string[];
+  keyValues: readonly string[];
+  /** When given, the probe retries until this MCP server is reported loaded. */
+  expectMcp?: string;
+  timeoutMs?: number;
+}
+
+const STEP_PROBE_ATTEMPTS = 2;
+
+/** Inspects what a StepCode arm loads. Retries like the Codex probe when an
+ *  expected MCP server is missing. */
+export function probeStepArmInventory(o: StepArmProbeOptions): { inventory: ArmEntry[]; problem?: string } {
+  const childEnv = buildStepChildEnv(o.env, { homeDir: o.homeDir, heldOutPaths: o.heldOutPaths, keyValues: o.keyValues });
+  let problem = "";
+  let last: ArmEntry[] | undefined;
+  for (let attempt = 1; attempt <= STEP_PROBE_ATTEMPTS + 1; attempt++) {
+    try {
+      last = probeStepArm({
+        step: o.step, snapshot: o.snapshot, arm: o.arm, env: childEnv,
+        ...(o.skillsDir !== undefined ? { skillsDir: o.skillsDir } : {}),
+        ...(o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {}),
+      });
+      if (o.expectMcp === undefined || last.some((e) => e.kind === "mcp" && e.name === o.expectMcp && e.fingerprint === "loaded")) {
+        return { inventory: last };
+      }
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return last ? { inventory: last } : { inventory: [], problem };
 }

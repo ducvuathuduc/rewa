@@ -12,12 +12,17 @@ import type { Answer } from "./answer.js";
 import { type BriefArgs, brief } from "./brief.js";
 import { check } from "./check.js";
 import { checkAll } from "./finish.js";
+import { guardHook } from "./guard-hook.js";
+import { reset, restore, undo } from "./history.js";
+import { patch } from "./patch.js";
 import { block, next, note, status } from "./progress.js";
 import { type StartArgs, start } from "./start.js";
 import { HOME, logCommand, openRewrite } from "./state.js";
 
 export interface RewriteArgs extends Partial<StartArgs>, BriefArgs {
-  action: "start" | "next" | "brief" | "check" | "status" | "note" | "block";
+  action: "start" | "next" | "brief" | "check" | "status" | "note" | "block" | "undo" | "restore" | "reset" | "patch" | "guard";
+  /** `guard`: read a PreToolUse hook payload on standard input. */
+  hook?: boolean;
   /** `check`: the whole port and the finished program. */
   all?: boolean;
   /** `check` with `all`: also what has not changed since an earlier check. */
@@ -34,9 +39,20 @@ export interface RewriteArgs extends Partial<StartArgs>, BriefArgs {
   known?: string;
   /** `block`, and `note` with `skip` or `known`. */
   why?: string;
+  /** `reset`: remove without asking. Required when this is not a terminal. */
+  yes?: boolean;
 }
 
 export async function rewriteTool(args: RewriteArgs, ctx: CommandContext): Promise<Answer> {
+  // A hook writes one line to stderr or nothing at all: no progress line on a terminal.
+  if (args.action === "guard") {
+    try {
+      return await guardHook(args, ctx);
+    } catch (error) {
+      if (!(error instanceof CliStop)) throw error;
+      return { exitCode: error.exitCode, text: `${ctx.product.cliName} rewrite guard: ${error.message}\n`, json: { error: error.message } };
+    }
+  }
   const line = progressLine(ctx.io.err, process.stderr.isTTY === true && ctx.env.TERM !== "dumb");
   const began = Date.now();
   let dir = args.action === "start" ? join(resolve(ctx.cwd, args.repo ?? "."), HOME) : undefined;
@@ -72,5 +88,15 @@ async function run(args: RewriteArgs, ctx: CommandContext, line: ProgressLine, o
       return note(ctx, r, args);
     case "block":
       return block(ctx, r, args);
+    case "undo":
+      return undo(ctx, r, args);
+    case "restore":
+      return restore(ctx, r, args);
+    case "reset":
+      return reset(ctx, r, args);
+    case "patch":
+      return patch(ctx, r);
+    case "guard":
+      return guardHook(args, ctx);
   }
 }

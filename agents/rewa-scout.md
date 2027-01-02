@@ -1,6 +1,7 @@
 ---
 name: rewa-scout
 description: Records what a program does before it is rewritten, so that the new version can be compared with it. Covers command-line programs, HTTP servers and web pages. Use one for each program that `rewa rewrite start` names.
+front-agent: true
 kind: local
 max_turns: 200
 timeout_mins: 120

@@ -26,6 +26,9 @@ tools/
 /docs/evidence/demo-review/
 /docs/submission-checklist.md
 /bench/owner-approval.json
+# Hidden checks and ledgers of the real-project benchmark stay off the public tree until their results are published
+/bench/real-projects/hidden/
+/bench/real-projects/*/ledger.jsonl
 /.local/
 /tmp/
 /scratch/

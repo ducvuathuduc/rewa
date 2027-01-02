@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "about": "Dry-run project for the project-level benchmark harness. The source folder is local; the repository fields are placeholders and no clone is made.",
+  "tasks": [
+    {
+      "id": "tiny-slug-py",
+      "name": "tiny-slug",
+      "repo": "https://github.com/example/tiny-slug",
+      "commit": "0000000000000000000000000000000000000000",
+      "sourceLanguage": "javascript",
+      "targetLanguage": "python",
+      "spdx": "MIT",
+      "portContract": {
+        "portDir": "port",
+        "surface": "A Python module at `port/slug.py` with a top-level function `slugify(text)` that returns a string.",
+        "invocation": "Import `slug` from `port/` and call `slug.slugify(text)`."
+      },
+      "snapshotExclusions": ["tests", ".github", "docs"],
+      "hiddenChecks": {
+        "id": "tiny-slug-hidden-v1",
+        "digest": "9a8785719b9a2de3d06b6324d61ecef16ed0c02784a4eaf127d625d712b320b8",
+        "count": 4
+      },
+      "build": ["python", "-m", "py_compile", "slug.py"],
+      "test": ["python", "-c", "import slug; raise SystemExit(0 if slug.slugify('  A  B  ') == 'a-b' else 1)"],
+      "wallLimitMs": 5400000
+    }
+  ]
+}

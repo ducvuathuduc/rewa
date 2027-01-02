@@ -317,7 +317,8 @@ describe("site-build main", () => {
     const llms = readFileSync(join(root, "site", "llms.txt"), "utf-8");
     expect(llms).toContain("(https://twinport-preview.pages.dev/docs/limits/): Limits page summary.");
     expect(readFileSync(join(root, "site", "llms-full.txt"), "utf8")).toContain("https://twinport-preview.pages.dev/docs/install/");
-    expect(r.out).toContain("17 of 17 docs page(s) and llms.txt (19 file(s) written");
+    const pages = DOC_PAGES.length;
+    expect(r.out).toContain(`${pages} of ${pages} docs page(s) and llms.txt (${pages + 2} file(s) written`);
     expect(run(["--root", root, "--check", "--base-url", "https://twinport-preview.pages.dev"]).code).toBe(0);
     expect(run(["--root", root, "--check"]).code).toBe(1); // default base URL changes llms.txt
   });

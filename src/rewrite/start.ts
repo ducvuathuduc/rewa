@@ -20,7 +20,7 @@ import { planRewrite } from "./plan.js";
 import { type LinkMap, aboutMap, findLinks, notYet } from "./links.js";
 import { ownership } from "./port.js";
 import { MAX_FILES, type Project, UNSHIPPED, scanProject } from "./scan.js";
-import { HOME, type Plan, type PlannedPackage, type Rewrite, changeState, newState, openRewrite, readState, writeJson } from "./state.js";
+import { HOME, MAX_ORIGINAL_BYTES, MAX_ORIGINAL_FILES, type OriginalRecord, type Plan, type PlannedPackage, type Rewrite, changeState, newState, openRewrite, readState, recordOriginal, writeJson } from "./state.js";
 import { TARGETS, projectName } from "./targets.js";
 import { type Declared, type Found, type Unread, addLacking, assignUnits, declarations, findLacking, findUnits, howMany, namesOf, readable } from "./units.js";
 
@@ -105,8 +105,10 @@ export async function start(ctx: CommandContext, args: StartArgs, line: Progress
   const declared = large ? [] : await declareAll(registry, r, line, args.approve === true, added);
   writeJson(join(dir, "map.json"), map);
   writeJson(join(dir, "plan.json"), plan);
+  // The original as it is now is the baseline every check compares with.
+  const original = open === undefined ? recordOriginal(r) : undefined;
   line.end();
-  return summary(ctx, r, project, { created, missing: tools.missing, libraries, optional: tried.filter((n) => !libraries.includes(n)), declared, large, lines, added, map, ...(open === undefined || only === undefined ? {} : { joined: only === "" ? "the rest of the project" : only }) });
+  return summary(ctx, r, project, { created, missing: tools.missing, libraries, optional: tried.filter((n) => !libraries.includes(n)), declared, large, lines, added, map, ...(original === undefined ? {} : { original }), ...(open === undefined || only === undefined ? {} : { joined: only === "" ? "the rest of the project" : only }) });
 }
 
 /** Adds what this version of REWA finds and an older one did not. Everything that is written, checked and noted stays. */
@@ -249,6 +251,8 @@ interface Facts {
   /** What it added to an open rewrite. */
   joined?: string;
   map: LinkMap;
+  /** The digest of the original that a fresh start recorded. */
+  original?: OriginalRecord;
 }
 
 /** What REWA does with the functions it found. It has not read the declarations of all of them when there are many. */
@@ -302,13 +306,19 @@ function summary(ctx: CommandContext, r: Rewrite, project: Project, f: Facts): A
     servicesOf(r),
     aboutMap(ctx, r, f.map),
     notYet(ctx, r, f.added),
+    f.original === undefined || (!f.original.capped && f.original.skippedLarge === 0) ? [] : [
+      ...(f.original.capped ? [`The original has more files than the digest covers: only the first ${MAX_ORIGINAL_FILES.toLocaleString("en-US")} were hashed.`] : []),
+      ...(f.original.skippedLarge === 0 ? [] : [`${count(f.original.skippedLarge, "file")} larger than ${MAX_ORIGINAL_BYTES / 2 ** 20} MB ${f.original.skippedLarge === 1 ? "is" : "are"} not in the digest of the original.`]),
+    ],
     [...(f.created.length === 0 ? [] : [`Created: ${f.created.map((c) => here(ctx, r, c)).join(", ")}`]), ...(first === undefined ? [] : [first])],
     next,
   );
   const json = {
     schema: "rewa.rewrite-start/1", name: plan.name, to: plan.to, out: plan.out, packages: plan.packages.length, waves: plan.waves, ...(plan.folders === undefined ? {} : { folders: plan.folders }), added: f.added.length, languages: plan.languages, functions: units,
     unread: plan.unread, missing: f.missing.map((m) => ({ toolchain: m.toolchain, hint: m.installHint })), notInstalled: f.libraries, optional: f.optional, stays, assets: plan.assets, links: f.map.links.length, unknown: f.map.unknown,
-    parts: checks.map(({ part, kind, file, exists }) => ({ name: part.name, kind: part.kind, check: kind ?? null, file: file ?? null, exists })), created: f.created, next: next.at(-1)!.replace(/^Next: /, ""),
+    parts: checks.map(({ part, kind, file, exists }) => ({ name: part.name, kind: part.kind, check: kind ?? null, file: file ?? null, exists })), created: f.created,
+    ...(f.original === undefined ? {} : { original: { files: Object.keys(f.original.files).length, capped: f.original.capped, skippedLarge: f.original.skippedLarge } }),
+    next: next.at(-1)!.replace(/^Next: /, ""),
   };
   return { exitCode: 0, text, json };
 }

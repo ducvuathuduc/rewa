@@ -72,6 +72,7 @@ function compareCheckpoint(flow: string, a: Checkpoint, b: Checkpoint, labels: r
     if (w !== undefined) push("network", `network: ${w}`);
   }
   if (a.pageErrors !== b.pageErrors) push("pageErrors", `pageErrors: ${a.pageErrors} (${la}) vs ${b.pageErrors} (${lb})`);
+  // Timing and size (Checkpoint.perf) are not compared: a slower page is not a behaviour difference.
   return out;
 }
 

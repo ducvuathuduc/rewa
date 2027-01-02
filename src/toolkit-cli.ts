@@ -32,7 +32,13 @@ import { benchCommand } from "./toolkit-cli/commands/bench.js";
 import { fuzzCommand } from "./toolkit-cli/commands/fuzz.js";
 import { gateCommand } from "./toolkit-cli/commands/gate.js";
 import { initCommand } from "./toolkit-cli/commands/init.js";
-import { pairsCommand } from "./toolkit-cli/commands/pairs.js";
+import { pairsCommand, pairsErrorsCommand, pairsMatrixCommand, pairsTypesCommand } from "./toolkit-cli/commands/pairs.js";
+import { commandsCommand, completionCommand } from "./toolkit-cli/commands/catalog.js";
+import { inspectCommand, languagesCommand } from "./toolkit-cli/commands/discovery.js";
+import { doctorFixCommand, doctorToolsCommand } from "./toolkit-cli/commands/doctor-extra.js";
+import { keysCommand } from "./toolkit-cli/commands/keys.js";
+import { setupStatusCommand, setupVerifyCommand } from "./toolkit-cli/commands/setup-extra.js";
+import { STATUSLINE_COMMAND, runStatusline, statuslineCommand } from "./toolkit-cli/commands/statusline.js";
 import { planCommand } from "./toolkit-cli/commands/plan.js";
 import { portCommand } from "./toolkit-cli/commands/port.js";
 import { recordCommand } from "./toolkit-cli/commands/record.js";
@@ -88,7 +94,7 @@ export const COMMANDS: readonly CommandSpec[] = [
  * command unchanged. The `twinport` bin keeps COMMANDS, so its output stays
  * byte-identical (task 1.1).
  */
-export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS, configCommand, skillsListCommand, cacheShowCommand, cacheClearCommand];
+export const REWA_COMMANDS: readonly CommandSpec[] = [...REWRITE_COMMANDS, guardCommand, reviewCommand, projectCommand, upgradeCommand, handoffCommand, checkCommand, verifyCommand, evidenceCommand, graphNextCommand, graphBuildCommand, ...APP_COMMANDS, ...WEB_COMMANDS, ...HTTP_COMMANDS, measureCommand, selftestCommand, coverageCommand, mutateCommand, driftCommand, ...COMMANDS, configCommand, skillsListCommand, cacheShowCommand, cacheClearCommand, commandsCommand, inspectCommand, languagesCommand, pairsMatrixCommand, pairsTypesCommand, pairsErrorsCommand, doctorToolsCommand, doctorFixCommand, setupStatusCommand, setupVerifyCommand, statuslineCommand, keysCommand, completionCommand];
 
 export function usageLine(product: Product = PRODUCT): string {
   return renderUsageLine(product);
@@ -210,9 +216,23 @@ export function run(
       registry: deps.context?.registry ?? (() => createDefaultRegistry()),
       runsDir: deps.context?.runsDir ?? defaultRunsDir(product),
       newRunId: deps.context?.newRunId ?? (() => newRunId()),
-      services: deps.context?.services ?? { checkHttp },
+      services: { ...(deps.context?.services ?? { checkHttp }), commandTable: commands },
     };
     return runConfig(rest, configCtx);
+  }
+  // `statusline` takes any number of item words; it parses them itself.
+  if (spec.name === STATUSLINE_COMMAND) {
+    const statusCtx: CommandContext = {
+      io,
+      product,
+      cwd,
+      env: deps.context?.env ?? process.env,
+      registry: deps.context?.registry ?? (() => createDefaultRegistry()),
+      runsDir: deps.context?.runsDir ?? defaultRunsDir(product),
+      newRunId: deps.context?.newRunId ?? (() => newRunId()),
+      services: { ...(deps.context?.services ?? { checkHttp }), commandTable: commands },
+    };
+    return runStatusline(rest, statusCtx);
   }
   const parsed = parseFlags(spec, rest, cwd);
   if (!parsed.ok) {
@@ -228,7 +248,7 @@ export function run(
     registry: deps.context?.registry ?? (() => createDefaultRegistry()),
     runsDir: typeof runsFlag === "string" ? runsFlag : (deps.context?.runsDir ?? defaultRunsDir(product)),
     newRunId: deps.context?.newRunId ?? (() => newRunId()),
-    services: deps.context?.services ?? { checkHttp },
+    services: { ...(deps.context?.services ?? { checkHttp }), commandTable: commands },
   };
   return runCommand(spec, parsed.flags, ctx);
 }

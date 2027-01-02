@@ -44,6 +44,12 @@ export const REWRITE_COMMANDS: readonly CommandSpec[] = [
     ],
     ["--to rust", "--to go --only packages/core --out go-core"],
   ),
+  spec(
+    "guard",
+    "check a write before an agent's file tool makes it, from a PreToolUse hook payload on standard input",
+    [{ name: "hook", kind: "boolean", description: "Read a PreToolUse hook payload on standard input. Required.", example: "--hook" }],
+    ["--hook"],
+  ),
   spec("next", "name the packages that can be written now, one line for each writer", [{ name: "count", kind: "int", value: "<n>", description: "How many packages. Default: 5.", example: "--count 3" }], ["", "--count 3"]),
   spec(
     "brief",
@@ -85,5 +91,20 @@ export const REWRITE_COMMANDS: readonly CommandSpec[] = [
     ['cart --why "needs a Rust library for PDF files"'],
     "package",
   ),
+  spec(
+    "undo",
+    "put a package's files and state back to a snapshot that brief or undo took",
+    [PACKAGE, { name: "to", kind: "string", value: "<n>", description: "The snapshot number, from 1. Snapshots are in .rewa/rewrite/history/<package>/<n>/.", example: "--to 1" }],
+    ["cart --to 1"],
+    "package",
+  ),
+  spec("restore", "copy the last good version of a package back into the port", [PACKAGE], ["cart"], "package"),
+  spec(
+    "reset",
+    "remove the files of the port that REWA wrote and set every package open again, keeping the plan and the records",
+    [{ name: "yes", kind: "boolean", description: "Remove without asking. Required when this is not a terminal.", example: "--yes" }],
+    ["--yes"],
+  ),
+  spec("patch", "write the port as a patch and a pull request description for a person to apply", [], [""]),
   REWRITE_MAP,
 ];

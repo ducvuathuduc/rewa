@@ -7,7 +7,8 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Facts } from "../src/tui/commands.js";
 import { type HomeOptions, openHome, shortFolder } from "../src/tui/home.js";
-import { FakeTerminal } from "./tui-fake-terminal.js";
+import { STARTERS } from "../src/tui/starters.js";
+import { FakeInput, FakeTerminal } from "./tui-fake-terminal.js";
 
 /** Windows Terminal, and a terminal with all colours on Linux and macOS. */
 const COLOURS = { WT_SESSION: "1", TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "en_US.UTF-8" };
@@ -133,12 +134,12 @@ describe("the first frame", () => {
   it("fills in what the folder holds without moving a line", async () => {
     const h = home();
     const before = [h.f.rowOf("This folder"), h.f.rowOf("/rewrite"), h.f.cursor.y];
-    expect(h.f.text().join("\n")).toContain("Looking at the files");
+    expect(h.f.text().join("\n")).toContain("Looking at the folder");
     await settle();
     expect([h.f.rowOf("This folder"), h.f.rowOf("/rewrite"), h.f.cursor.y]).toEqual(before);
     const text = h.f.text().join("\n");
     expect(text).toContain("JavaScript package, 42 files");
-    expect(text).toContain("Port: go-port (Go), rust-port (Rust)");
+    expect(text).toContain("Ports: go-port (Go), rust-port (Rust)");
     expect(text).toContain("JavaScript, Rust");
     expect(text).not.toContain("Looking");
   });
@@ -277,20 +278,43 @@ describe("commands", () => {
     h.f.type(ESC);
     await pause();
     expect(inputLine(h.f)).toContain("/ for a command");
-    expect(rows(h.f)[0]).toMatch(/^\s*\/rewrite/);
+    expect(h.f.text().join("\n")).toContain(STARTERS[0]!.name);
   });
 
-  it("takes the pointer away with Esc or Ctrl+C, and the list stays", async () => {
+  it("takes the pointer away with Esc or Ctrl+C, and the screen stays", async () => {
     const h = home();
     await settle();
     const before = h.f.screen();
     for (const key of [ESC, CTRL_C]) {
       h.f.type(DOWN, DOWN);
-      expect(rows(h.f)[1]).toMatch(/❯ \/plan/);
+      expect(h.f.text().join("\n")).toContain(`❯ ${STARTERS[1]!.name}`);
       h.f.type(key);
       await pause();
       expect(h.f.screen()).toEqual(before);
     }
+  });
+
+  it("shows the starters above the input box and fills the line with the chosen one without running it", async () => {
+    const h = home();
+    await settle();
+    const text = h.f.text().join("\n");
+    for (const starter of STARTERS) expect(text).toContain(starter.name);
+    // The starters stand above the input box and the footer.
+    expect(text.indexOf(STARTERS[0]!.name)).toBeLessThan(text.indexOf("╭"));
+    expect(keyLine(h.f)).toContain("choose a starter");
+    h.f.type(DOWN);
+    expect(keyLine(h.f)).toContain("enter fill the line");
+    h.f.type("\r");
+    expect(inputLine(h.f)).toBe("❯ /rewrite");
+    expect(h.runs).toEqual([]);
+    // Now the command row is ready to run.
+    expect(keyLine(h.f)).toContain("enter run");
+    h.f.type(CTRL_C);
+    h.f.type(DOWN, DOWN, "\r");
+    expect(inputLine(h.f)).toBe("❯ /gate");
+    expect(h.runs).toEqual([]);
+    h.f.type(CTRL_C, CTRL_D);
+    expect(await h.left).toBe(0);
   });
 
   it("offers commands in a question too, and goes back to it", async () => {
@@ -363,9 +387,9 @@ describe("commands", () => {
     const h = home();
     await settle();
     h.f.type(DOWN, DOWN);
-    expect(rows(h.f)[1]).toMatch(/❯ \/plan/);
+    expect(h.f.text().join("\n")).toContain(`❯ ${STARTERS[1]!.name}`);
     h.f.type(UP, UP);
-    expect(rows(h.f).join("\n")).not.toContain("❯");
+    expect(h.f.text().join("\n")).not.toContain("❯ check a port");
     h.f.type("/", UP);
     expect(rows(h.f).join("\n")).toContain("❯ /exit");
   });
@@ -494,16 +518,18 @@ describe("the light over the logo", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
     return home({ env, facts: undefined }).f;
   };
+  /** The screen without the working mark beside the lines that wait for the folder. */
+  const signs = (f: FakeTerminal): string[] => f.screen().map((l) => l.replace(/[▘▝▗▖] /g, ""));
 
   it("runs once for 0.9 s and never moves a sign", () => {
     const f = open(COLOURS);
-    const still = f.screen();
+    const still = signs(f);
     const codes = f.codesOf("██████");
     const seen = new Set<string>();
     for (let i = 0; i < 40; i++) {
       vi.advanceTimersByTime(33);
       seen.add(f.codesOf("██████"));
-      expect(f.screen()).toEqual(still);
+      expect(signs(f)).toEqual(still);
     }
     expect(seen.size).toBeGreaterThan(3);
     expect(f.codesOf("██████")).toBe(codes);
@@ -541,7 +567,7 @@ describe("the light over the logo", () => {
 
   it("breathes the input frame border between brand and accent, one write per picture", () => {
     const f = open(COLOURS);
-    const still = f.screen();
+    const still = signs(f);
     const edge = border(f);
     const pointer = f.codesOf("❯");
     const seen = new Set<string>();
@@ -549,7 +575,7 @@ describe("the light over the logo", () => {
     for (let i = 0; i < 40; i++) {
       vi.advanceTimersByTime(33);
       seen.add(border(f));
-      expect(f.screen()).toEqual(still);
+      expect(signs(f)).toEqual(still);
     }
     // One write per picture, and the border visited many colours.
     expect(f.writes.length - writes).toBeGreaterThanOrEqual(30);
@@ -573,13 +599,13 @@ describe("the light over the logo", () => {
   it("sweeps the small logo on a narrow screen without moving a sign or overflowing", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
     const f = home({ env: COLOURS, size: [80, 24], facts: undefined }).f;
-    const still = f.screen();
+    const still = signs(f);
     const codes = f.codesOf("█▀▀▀▄");
     const seen = new Set<string>();
     for (let i = 0; i < 40; i++) {
       vi.advanceTimersByTime(33);
       seen.add(f.codesOf("█▀▀▀▄"));
-      expect(f.screen()).toEqual(still);
+      expect(signs(f)).toEqual(still);
       expect(f.screen().every((l) => l.length <= 79)).toBe(true);
       expect(f.unknown).toEqual([]);
     }
@@ -590,11 +616,30 @@ describe("the light over the logo", () => {
   it("does not sweep where the logo has no picture, while the border still breathes", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
     const f = home({ env: COLOURS, size: [110, 14], facts: undefined }).f;
-    const still = f.screen();
+    const still = signs(f);
     const writes = f.writes.length;
     vi.advanceTimersByTime(5_000);
     expect(f.writes.length).toBeGreaterThan(writes);
-    expect(f.screen()).toEqual(still);
+    expect(signs(f)).toEqual(still);
+  });
+
+  it("starts the working mark after 80 ms while the folder is read", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const f = home({ env: COLOURS, facts: undefined }).f;
+    expect(f.text().join("\n")).toContain("Looking at the folder");
+    expect(f.text().join("\n")).not.toMatch(/[▘▝▗▖] Looking at the folder/);
+    vi.advanceTimersByTime(90);
+    expect(f.text().join("\n")).toMatch(/[▘▝▗▖] Looking at the folder/);
+  });
+
+  it("stands still while a question waits for an answer", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const f = home({ env: COLOURS, facts: undefined }).f;
+    f.type("/gate\r");
+    expect(f.text().join("\n")).toContain("Where is the port?");
+    const writes = f.writes.length;
+    vi.advanceTimersByTime(5_000);
+    expect(f.writes.length).toBe(writes);
   });
 
   it("stops every animation with motion reduced, REWA_REDUCED_MOTION and REWA_NO_ANIMATION", () => {
@@ -949,13 +994,15 @@ describe("without a terminal", () => {
     const f = new FakeTerminal();
     change(f);
     const run = vi.fn();
-    expect(await openHome({ input: f.input, output: f.output, env: { ...env, NO_COLOR: "1" }, cwd: "/x", version: "1", run, facts: run })).toBe(0);
+    const facts = vi.fn((tell: (part: Facts) => void) => (tell({ over: true }), () => {}));
+    expect(await openHome({ input: f.input, output: f.output, env: { ...env, NO_COLOR: "1" }, cwd: "/x", version: "1", run, facts })).toBe(0);
     expect(f.writes).toHaveLength(1);
     expect(f.writes[0]).not.toMatch(/\u001b/);
     expect(f.writes[0]).toContain("rewa --help");
     expect(f.input.isRaw).toBe(false);
     expect(f.input.eventNames()).toEqual([]);
     expect(run).not.toHaveBeenCalled();
+    expect(facts).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1264,10 +1311,12 @@ describe("settings, themes and the commands around them", () => {
     const f = new FakeTerminal();
     f.output.isTTY = false;
     const run = vi.fn();
-    expect(await openHome({ input: f.input, output: f.output, env, cwd, version: "1", run, facts: run })).toBe(0);
+    const facts = vi.fn((tell: (part: Facts) => void) => (tell({ over: true }), () => {}));
+    expect(await openHome({ input: f.input, output: f.output, env, cwd, version: "1", run, facts })).toBe(0);
     expect(f.writes).toHaveLength(1);
     expect(f.writes[0]).not.toMatch(/\u001b/);
     expect(f.writes[0]).toContain("rewa --help");
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("asks for an editor on Ctrl+G and edits the line in it", async () => {
@@ -1521,5 +1570,32 @@ describe("terminal effects on the home screen", () => {
     expect(off.f.osc).toEqual([]);
     off.f.type(CTRL_C, CTRL_D);
     await off.left;
+  });
+});
+
+describe("the start screen in a pipe", () => {
+  it("prints the same facts and starter commands without ANSI or cursor movement", async () => {
+    let out = "";
+    const code = await openHome({
+      input: new FakeInput(),
+      output: { write: (text: string) => void (out += text) },
+      env: { TERM: "xterm-256color" },
+      cwd: "/code/shop",
+      version: "1.2.3",
+      run: async () => 0,
+      facts: (tell) => (tell(FACTS), () => {}),
+    });
+    expect(code).toBe(0);
+    expect(out).not.toContain("\u001b");
+    expect(out).not.toContain("\r");
+    for (const part of [
+      "/code/shop",
+      "JavaScript package, 42 files",
+      "Languages: JavaScript",
+      "Ports: go-port (Go), rust-port (Rust)",
+      "Config: rewa.app.json",
+      ...STARTERS.map((s) => s.name),
+      ...STARTERS.map((s) => s.cli),
+    ]) expect(out, part).toContain(part);
   });
 });

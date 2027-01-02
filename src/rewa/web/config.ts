@@ -49,6 +49,29 @@ export const DEFAULT_BROWSER = {
   seed: 20261225,
 } as const;
 
+/** Hard limits of `rewa web measure`. A value set in the configuration only loosens a limit when it is larger. */
+export const DEFAULT_WEB_PERFORMANCE = {
+  lcpMs: 2_500,
+  inpMs: 200,
+  cls: 0.1,
+  ttfbMs: 800,
+  fcpMs: 1_800,
+  scriptBytes: 170_000,
+} as const;
+export type WebPerformanceLimits = { -readonly [K in keyof typeof DEFAULT_WEB_PERFORMANCE]: number };
+
+/** The limits in force: the defaults, loosened by any larger value in the configuration. */
+export function effectivePerformance(given?: Partial<WebPerformanceLimits>): WebPerformanceLimits {
+  const out: WebPerformanceLimits = { ...DEFAULT_WEB_PERFORMANCE };
+  if (given !== undefined) {
+    for (const key of Object.keys(DEFAULT_WEB_PERFORMANCE) as (keyof WebPerformanceLimits)[]) {
+      const v = given[key];
+      if (v !== undefined && v > out[key]) out[key] = v;
+    }
+  }
+  return out;
+}
+
 const FLOWS_FILE_MAX = 1_048_576;
 const CASE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CASE_NAME_RULE = "letters, digits, '.', '_' or '-', at most 64, starting with a letter or digit";
@@ -119,6 +142,17 @@ const configShape = z
         domBytes: z.number().int().min(1).max(64 * 1_048_576).optional(),
         exchanges: z.number().int().min(1).max(100_000).optional(),
         bodyBytes: z.number().int().min(1).max(64 * 1_048_576).optional(),
+      })
+      .strict()
+      .optional(),
+    performance: z
+      .object({
+        lcpMs: z.number().min(0).max(600_000).optional(),
+        inpMs: z.number().min(0).max(600_000).optional(),
+        cls: z.number().min(0).max(100).optional(),
+        ttfbMs: z.number().min(0).max(600_000).optional(),
+        fcpMs: z.number().min(0).max(600_000).optional(),
+        scriptBytes: z.number().int().min(0).max(64 * 1_048_576).optional(),
       })
       .strict()
       .optional(),
@@ -225,6 +259,7 @@ export interface WebConfig {
   capture: WebCapture;
   normalize: WebNormalizer[];
   limits: WebLimits;
+  performance: WebPerformanceLimits;
 }
 
 function insidePath(dir: string, given: string, field: string): string {
@@ -353,6 +388,7 @@ export function loadWebConfig(path: string): WebConfig {
     capture: { aria, title: cap.title ?? true, dom, network: cap.network === undefined || cap.network === false ? false : { include: { ...cap.network.include } } },
     normalize: [...new Set(c.normalize ?? [])].sort(),
     limits: { ...DEFAULT_WEB_LIMITS, ...(c.limits ?? {}) },
+    performance: effectivePerformance(c.performance),
   };
 }
 

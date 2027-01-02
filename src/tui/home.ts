@@ -30,11 +30,12 @@ import { copyCode, stepTitle, synced, tabProgress, titleCode } from "./effects.j
 import { type Field, edit, fieldOf } from "./field.js";
 import { Screen } from "./frame.js";
 import { type Key, Keys } from "./keys.js";
-import { type Item, type Offer, OWN, type OwnName, type PaletteItem, type Take, answersOf, filterPalette, hintsOf, offerOf, paletteItems } from "./offer.js";
+import { type Item, type Offer, OWN, type OwnName, type PaletteItem, type Take, answersOf, filterPalette, hintsOf, offerOf, paletteItems, starterOffer } from "./offer.js";
 import { duration } from "./parts.js";
 import { HOME_COMMANDS } from "./table.js";
 import { type Output, type Terminal, sizeOf, terminalOf } from "./terminal.js";
 import { clean, clip } from "./text.js";
+import { VERDICTS, verdictOf } from "./verdict.js";
 import {
   type HomeState,
   type Plan,
@@ -89,6 +90,29 @@ export interface HomeOptions {
   host?: Host;
 }
 
+/** The first facts of the folder, for the plain start text of a pipe. */
+function plainFacts(source: FactSource | undefined): Promise<Facts> {
+  if (source === undefined) return Promise.resolve({});
+  return new Promise((resolve) => {
+    let stop: (() => void) | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    let done = false;
+    const finish = (facts: Facts): void => {
+      if (done) return;
+      done = true;
+      if (timer !== undefined) clearTimeout(timer);
+      stop?.();
+      resolve(facts);
+    };
+    timer = setTimeout(() => finish({}), 1_500);
+    timer.unref?.();
+    stop = source((part) => {
+      if (part.holds !== undefined || part.over === true) finish(part);
+    }, false);
+    if (done) stop();
+  });
+}
+
 /** Opens the home screen and gives the exit code once the person leaves. Without a terminal it prints the start text. */
 export async function openHome(options: HomeOptions): Promise<number> {
   const loaded = loadSettings({ cwd: options.cwd, env: options.env });
@@ -97,7 +121,9 @@ export async function openHome(options: HomeOptions): Promise<number> {
   const { startScreen } = await import("../toolkit-cli/help.js");
   // `rewa | head -1`: whoever reads has seen enough, which is no error.
   options.output.on?.("error", () => {});
-  options.output.write(startScreen((style, text) => paint(style, text, t.depth)));
+  const folder = shortFolder(options.cwd, homedir());
+  const facts = await plainFacts(options.facts);
+  options.output.write(startScreen((style, text) => paint(style, text, t.depth), { folder, facts }));
   return 0;
 }
 
@@ -114,15 +140,6 @@ const HISTORY_MAX = 100;
 const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143, SIGBREAK: 149 } as const;
 /** Ctrl+C ended the command: on Linux and macOS, and on Windows. */
 const STOPPED = new Set([130, 0xc000013a]);
-/** What an exit code of REWA says. */
-const ENDS: Ends = {
-  0: ["good", "Done"],
-  1: ["bad", "Not passed"],
-  2: ["warn", "The command was not right, see above"],
-  3: ["warn", "Not finished, see above. /doctor shows what is missing."],
-  4: ["bad", "Invalid receipt, see above"],
-};
-
 const PASTE_ON = "\u001b[?2004h";
 const PASTE_OFF = "\u001b[?2004l";
 const CLEAN_SCREEN = "\u001b[2J\u001b[H";
@@ -223,6 +240,8 @@ class Home {
 
   private light: number | undefined;
   private breath: number | undefined;
+  /** Milliseconds when the screen opened, for the mark that shows while the folder is read. */
+  private openedAt = 0;
   private motionTimer: NodeJS.Timeout | undefined;
   private keyTimer: NodeJS.Timeout | undefined;
   /** Runs after the first Ctrl+C: a second one leaves. */
@@ -276,6 +295,7 @@ class Home {
   open(): Promise<number> {
     return new Promise((done) => {
       this.done = done;
+      this.openedAt = performance.now();
       this.listen();
       this.o.input.setRawMode!(true);
       this.put(PASTE_ON);
@@ -430,13 +450,18 @@ class Home {
       hints: this.palette !== undefined ? ["Type to filter commands, settings and themes", "Type to filter", "Filter"]
         : q === undefined ? hintsOf(this.facts) : ["type, or choose with the arrow keys", "type or choose"],
       ...(this.note === undefined ? {} : { note: this.note }),
-      ...(this.light === undefined ? {} : { light: this.light }),
-      ...(this.breath === undefined ? {} : { breath: this.breath }),
+      // Nothing moves while a person is asked a question.
+      ...(this.light === undefined || this.question !== undefined ? {} : { light: this.light }),
+      ...(this.breath === undefined || this.question !== undefined ? {} : { breath: this.breath }),
+      // The mark beside "Looking at the folder" starts after 80 ms, and nothing moves while a person is asked.
+      ...(this.question === undefined && (this.facts.holds === undefined || this.facts.ready === undefined) ? { turn: performance.now() - this.openedAt } : {}),
       footer: this.settings.footer,
       footerItems: this.settings["footer.items"],
       elapsedMs: this.elapsedMs,
       ...(this.palette === undefined ? {} : { palette: true }),
       ...(this.facts.report === undefined || !this.t.caps.clipboard ? {} : { copyPath: this.facts.report }),
+      // The rows are the starters of the start screen: Enter fills the line instead of running.
+      ...(this.first && this.field.text === "" && q === undefined && this.palette === undefined && this.place.closed !== true ? { starter: true } : {}),
     };
   }
 
@@ -457,7 +482,7 @@ class Home {
     }
     const started = performance.now();
     this.motionTimer = setInterval(() => {
-      if (this.closed || this.running !== undefined) return;
+      if (this.closed || this.running !== undefined || this.question !== undefined) return;
       const now = performance.now();
       const share = (now - started) / LIGHT_MS;
       this.light = share < 1 ? share : undefined;
@@ -513,6 +538,7 @@ class Home {
   private offer(): Offer {
     if (this.palette !== undefined) return this.paletteOffer();
     const q = this.asked();
+    if (q === undefined && this.first && this.field.text === "") return starterOffer();
     return q === undefined ? offerOf(this.field.text, this.commands, this.facts) : answersOf(q.ask, this.field.text, this.facts, q.order);
   }
 
@@ -942,7 +968,7 @@ class Home {
         return this.o.run([...argv], stop.signal);
       };
       setImmediate(() => void start().then(end, (e: unknown) => end(e instanceof Error ? e : new Error(String(e)))));
-    }).then((result) => this.ended(result, performance.now() - started, { ...ENDS, ...ends }));
+    }).then((result) => this.ended(result, performance.now() - started, { ...VERDICTS, ...ends }));
   }
 
   /** Takes the title and the tab progress away when a command ends, or on Ctrl+C. */
@@ -973,10 +999,7 @@ class Home {
     this.running = undefined;
     this.elapsedMs = ms;
     this.startMotion();
-    const [style, text]: readonly [Style, string] =
-      stopped ? ["warn", "Stopped"]
-      : result instanceof Error ? ["bad", `The command crashed: ${clean(result.message)}`]
-      : (ends[result] ?? ["warn", `The command broke off with code ${result}`]);
+    const [style, text]: readonly [Style, string] = verdictOf(result, stopped, ends);
     const { signs, depth } = this.t;
     const sign = style === "good" ? signs.good : style === "bad" ? signs.bad : signs.warn;
     const line = ms < 1_000 ? text : `${text}, ${duration(ms)}`;

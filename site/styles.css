@@ -1143,6 +1143,82 @@ a {
   display: none;
 }
 
+/* The hero story: the still screen stays in the markup. hero.js adds the moving stage,
+   and the figure keeps its size because each stage has the same lines and columns. */
+.screen.is-live > pre:not(.hero-stage) {
+  display: none;
+}
+
+.hero-stage {
+  display: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.screen.is-live > .hero-stage.screen-wide {
+  display: block;
+}
+
+.screen.is-live > .hero-stage.screen-narrow {
+  display: none;
+}
+
+.hero-line {
+  display: block;
+  min-height: 1.32em;
+}
+
+.hero-reveal {
+  opacity: 0;
+  transform: translateY(0.16em);
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+.hero-reveal.is-on {
+  opacity: 1;
+  transform: none;
+}
+
+.hero-cursor {
+  color: #ff84e0;
+  animation: hero-blink 1s step-end infinite;
+}
+
+.hero-input.is-typing .hero-cursor {
+  animation: none;
+}
+
+@keyframes hero-blink {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+/* The filled part of a progress bar runs from pink to purple, as in the terminal. */
+.t-bar {
+  background: linear-gradient(90deg, #ff84e0, #bb9cff) no-repeat;
+  background-size: 24ch 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+.screen-narrow .t-bar {
+  background-size: 10ch 100%;
+}
+
+.t-warn {
+  color: #ffb35c;
+}
+
+@media (max-width: 768px) {
+  .screen.is-live > .hero-stage.screen-wide {
+    display: none;
+  }
+
+  .screen.is-live > .hero-stage.screen-narrow {
+    display: block;
+  }
+}
+
 /* ---------- Homepage: what it does ---------- */
 
 .prose .features {

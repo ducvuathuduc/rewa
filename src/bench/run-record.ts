@@ -5,16 +5,55 @@ import type { ArmEntry } from "./arm-check.js";
 import type { ModelPrice } from "./approval.js";
 import { NOT_REPORTED, type CodexRunResult, type CodexUsage, type NotReported } from "./codex-driver.js";
 import type { ScoreRecord } from "./scorer.js";
-import type { PairName, SplitName } from "./task-set.js";
+import type { StepUsage } from "./step-driver.js";
+import type { SplitName } from "./task-set.js";
 
-export interface RunRecord extends Omit<CodexRunResult, "reason"> {
+/** One project-level gate report saved with a project run. */
+export interface ProjectGateReport {
+  /** Where the report came from: the rewrite check report or an MCP gate session. */
+  source: "rewrite-check" | "mcp-gate";
+  /** Path of the saved copy, relative to the run directory. */
+  file: string;
+  /** SHA-256 of the report file bytes. */
+  digest: string;
+  /** Verdict the report states, when it states one. */
+  decision?: string;
+  /** Divergences the report states, when it states a count. */
+  divergenceCount?: number;
+  /** Failed parts of a rewrite report, when it lists parts. */
+  failedParts?: number;
+}
+
+/** Project-level results of one run: hidden checks and the task's build and test commands. */
+export interface ProjectRunDetails {
+  hiddenChecks: { passed: number; total: number };
+  build: "passed" | "failed" | "not run";
+  buildExitCode?: number;
+  test: "passed" | "failed" | "not run";
+  testExitCode?: number;
+  /** StepCode runs: REWA skill activity entries in the run's event stream. */
+  rewaSkillLoads?: number;
+  /** StepCode runs: REWA MCP tool calls recorded by the shim's logs. */
+  rewaToolCalls?: number;
+}
+
+/** Files saved under the run's directory for a project run. */
+export interface RunArtifacts {
+  finalMessage?: string;
+  gateReports?: string;
+  hiddenChecks?: string;
+  mcpInvocations?: string;
+}
+
+export interface RunRecord extends Omit<CodexRunResult, "reason" | "agent"> {
+  agent: "codex" | "step";
   reason?: string;
   started: boolean;
   agentVersion: string;
   taskSetDigest: string;
   toolkitCommit: string;
   iteration: number;
-  pair: PairName;
+  pair: string;
   split?: SplitName;
   repetition: number;
   promptDigest: string;
@@ -29,6 +68,22 @@ export interface RunRecord extends Omit<CodexRunResult, "reason"> {
   scoreError?: string;
   /** Operator note on the record (for example why a smoke run was relabelled). */
   note?: string;
+  /** Project tasks: hidden check and command results. */
+  project?: ProjectRunDetails;
+  /** Project tasks: project-level gate reports saved with the run. */
+  projectGateReports?: readonly ProjectGateReport[];
+  /** Project tasks: files saved under the run directory. */
+  artifacts?: RunArtifacts;
+  /** StepCode runs: usage fields the CLI reported, kept apart. */
+  stepUsage?: StepUsage;
+  /** StepCode runs: skill names the run reported as discovered. */
+  discoveredSkills?: string[];
+  /** StepCode runs: REWA skill activity entries in the event stream. */
+  rewaSkillLoads?: number;
+  /** StepCode runs: REWA MCP tool calls recorded by the shim's logs. */
+  rewaToolCalls?: number;
+  /** StepCode runs: number of JSON events by type. */
+  eventCounts?: Record<string, number>;
   cost: RunCost;
 }
 
@@ -38,7 +93,7 @@ interface RunCost {
   usage: CodexUsage;
 }
 
-export function estimatedCost(result: CodexRunResult, price: ModelPrice | undefined): RunCost {
+export function estimatedCost(result: Pick<CodexRunResult, "usage" | "otherUsage">, price: ModelPrice | undefined): RunCost {
   const usage = result.usage;
   const absent: RunCost = { label: "estimated", usd: NOT_REPORTED, usage };
   if (price?.label !== "estimated" || price.inputPerMTok === null || price.outputPerMTok === null) return absent;

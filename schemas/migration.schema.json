@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ducvuathuduc/rewa/schemas/migration.schema.json",
+  "title": "REWA migration record (rewa.migration/1)",
+  "description": "Written by the migration workflow in .rewa/migration.json (src/migration/record.ts). It names the languages of a migration and keeps the signatures of each stage.",
+  "type": "object",
+  "required": ["schema", "from", "to", "at", "stages"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema": { "const": "rewa.migration/1" },
+    "from": { "type": "string", "minLength": 1, "description": "Language of the project before the migration." },
+    "to": { "type": "string", "minLength": 1, "description": "Language of the project after the migration." },
+    "at": { "type": "string", "minLength": 1, "description": "ISO 8601 time when the migration was recorded." },
+    "stages": {
+      "type": "object",
+      "propertyNames": { "enum": ["assess", "specify", "design", "pilot", "build", "verify", "release", "retire"] },
+      "additionalProperties": { "$ref": "#/$defs/stage" },
+      "description": "Signatures by stage. A stage that is not listed has no signature."
+    }
+  },
+  "$defs": {
+    "stage": {
+      "type": "object",
+      "required": ["signatures"],
+      "additionalProperties": false,
+      "properties": {
+        "signatures": { "type": "array", "items": { "$ref": "#/$defs/signature" } }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "required": ["by", "why", "at", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "by": { "type": "string", "minLength": 1 },
+        "why": { "type": "string", "minLength": 1 },
+        "at": { "type": "string", "minLength": 1 },
+        "files": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "description": "SHA-256 of every artifact and evidence file the check covered, by path from the project root."
+        }
+      }
+    }
+  }
+}

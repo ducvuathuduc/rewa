@@ -6,6 +6,7 @@ import { relative } from "node:path";
 import { WebRefusal } from "../../rewa/web/browser.js";
 import { checkWeb } from "../../rewa/web/check.js";
 import { EXAMPLE_WEB_CONFIG, WebUsageError } from "../../rewa/web/config.js";
+import { formatWebSeries, measureWeb } from "../../rewa/web/measure.js";
 import { WEB_PAIRS } from "../../rewa/web/pairs.js";
 import { verifyWebReceipt } from "../../rewa/web/receipt.js";
 import { recordWeb } from "../../rewa/web/record.js";
@@ -114,6 +115,54 @@ export const webCheckCommand: CommandSpec = {
   },
 };
 
+export const webMeasureCommand: CommandSpec = {
+  name: "web measure",
+  summary: "check behaviour, then measure how fast the original and the port load in Chromium; exit 0 passed, 1 slower, larger or over a limit, 3 not possible",
+  usesLlm: false,
+  flags: [
+    configFlag,
+    { name: "recorded", kind: "dir", value: "<dir>", description: "Record folder from web record. Default: .rewa/web-record next to the configuration.", example: "--recorded .rewa/web-record" },
+    { name: "runs", kind: "int", value: "<n>", description: "Runs of each side, at least 5. Default: 10. More runs make small differences clear.", example: "--runs 20" },
+    { name: "runs-dir", kind: "path", value: "<dir>", description: "Where the files of each run go. Default: runs/ in this folder.", example: "--runs-dir runs" },
+    jsonFlag,
+  ],
+  examples: ["web measure --config rewa.web.json", "web measure --config rewa.web.json --runs 20 --json"],
+  async run(flags, ctx) {
+    const r = await guarded(() => measureWeb({
+      configPath: configOf(flags, ctx),
+      ...(flags.recorded === undefined ? {} : { recorded: flags.recorded as string }),
+      ...(flags.runs === undefined ? {} : { runs: flags.runs as number }),
+      runsDir: rewaRunsDir(flags, ctx),
+      runId: rewaRunId(ctx, "web"),
+      log: (l) => ctx.io.err(l + "\n"),
+    }));
+    if (flags.json) {
+      ctx.io.out(JSON.stringify(r, null, 2) + "\n");
+      return r.exitCode;
+    }
+    const items = r.metrics.map((m) => {
+      if (!m.measured) return `${m.name}   not measured`;
+      const note = m.note === undefined ? "" : `   ${m.note}`;
+      return `${m.name}   ${formatWebSeries(m.original, m.unit)} -> ${formatWebSeries(m.candidate, m.unit)}   ${m.said}${note}`;
+    });
+    for (const m of r.metrics) for (const t of m.thresholds) if (t.exceeded) items.push(`threshold   ${t.detail}`);
+    ctx.io.out(boundedSummary(
+      [
+        `REWA web measure   ${r.decision.toUpperCase()}   ${r.runs} runs per side, lab values, ${r.ms} ms`,
+        "Lab values: measured in the browser on this computer, not field data.",
+        ...(r.reason ? [r.reason] : []),
+      ],
+      items,
+      [
+        ...(r.check ? [`Check     ${r.check.decision}`] : []),
+        `Detail    ${display(ctx, r.reportFile)}`,
+        ...(r.receiptFile ? [`Receipt   ${display(ctx, r.receiptFile)}`] : []),
+      ],
+    ));
+    return r.exitCode;
+  },
+};
+
 export const webVerifyCommand: CommandSpec = {
   name: "web verify",
   summary: "check the receipt of web check: every file is unchanged, and the port passes again; exit 0 passed, 1 failed, 3 incomplete, 4 invalid",
@@ -138,4 +187,4 @@ export const webVerifyCommand: CommandSpec = {
   },
 };
 
-export const WEB_COMMANDS: readonly CommandSpec[] = [webPairsCommand, webRecordCommand, webCheckCommand, webVerifyCommand];
+export const WEB_COMMANDS: readonly CommandSpec[] = [webPairsCommand, webRecordCommand, webCheckCommand, webMeasureCommand, webVerifyCommand];

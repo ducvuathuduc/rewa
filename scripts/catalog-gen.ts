@@ -10,7 +10,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCatalogTree, DOCS_PAGE, PLUGIN_DIRS, SKILLS_DIR, writeCatalogTree, type CatalogBuild } from "../src/catalog/build.js";
-import { CatalogRenderError } from "../src/catalog/generator.js";
+import { budgetLines, CatalogRenderError } from "../src/catalog/generator.js";
 
 const USAGE = "Usage: catalog-gen [--root <dir>]";
 
@@ -65,6 +65,7 @@ export function runCatalogGen(argv: readonly string[], io: CatalogGenIo): number
   io.out(`${DOCS_PAGE}\n`);
   io.out(`${result.written.length} written, ${result.removed.length} removed, ${result.unchanged} unchanged\n`);
   io.out(`${build.countsLine}\n`);
+  for (const line of budgetLines(build.budget)) io.out(`${line}\n`);
   return 0;
 }
 

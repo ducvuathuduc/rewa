@@ -17,7 +17,7 @@ import { languageName } from "../toolkit-cli/languages.js";
 import { CliStop } from "../toolkit-cli/shared.js";
 import { paint } from "../ui.js";
 import { type Answer, briefCommand, checkCommand, command, count, few, here, paragraphs } from "./answer.js";
-import { type Found, buildStage, callsReached, failedBuild, filesNamed, judge, notCompared, pairOf, readableOutput, settle } from "./check.js";
+import { type Found, buildStage, callsReached, failedBuild, filesNamed, judge, notCompared, originalChanged, originalNotice, pairOf, readableOutput, settle } from "./check.js";
 import { apiNames, compareFunctions, unwritten } from "./compare.js";
 import { LIBRARY, type Offer, type Offered, isOpen, libraryOf, offersOf, openShare, share } from "./offers.js";
 import { type CheckKind, checkFiles, howToWrite, partChecks } from "./parts.js";
@@ -25,7 +25,7 @@ import { type Stage, type Staged, dropEmptyLists, goodFiles, leaveStage, linked,
 import { type ProgramNotes, aboutApp, aboutHttp } from "./program-notes.js";
 import { standings } from "./progress.js";
 import { INTERNAL } from "./reach.js";
-import { type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, readKnown, readState, replaceFile, writeJson } from "./state.js";
+import { type PlannedPackage, type Rewrite, type State, type Uncalled, changeState, compareOriginal, readKnown, readState, replaceFile, writeJson } from "./state.js";
 import { chooseToolchain, plainBuild } from "./targets.js";
 import { type Result, readResults, resultKeys, writeResults } from "./unchanged.js";
 import { type Declared, declarations, findLater, lackingLine, whatTheyAre } from "./units.js";
@@ -84,6 +84,9 @@ function differing(x: ProgramReport): string[] {
 }
 
 export async function checkAll(ctx: CommandContext, r: Rewrite, args: { approve?: boolean; fresh?: boolean }, line: ProgressLine): Promise<Answer> {
+  const original = compareOriginal(r);
+  if (original.recorded && original.changed.length + original.added.length + original.missing.length > 0) throw new CliStop(3, originalChanged(ctx, r, original));
+  const originalNote = originalNotice(original);
   if (args.approve !== true) throw new CliStop(3, `this check runs the original and the port on this computer. Allow it: ${command(ctx, r.root, "check --all --approve")}`);
   const started = Date.now();
   const began = new Date(started).toISOString();
@@ -142,7 +145,7 @@ export async function checkAll(ctx: CommandContext, r: Rewrite, args: { approve?
     const parts = why === undefined ? await checkParts(ctx, r, line) : partChecks(r).map(({ part }): PartResult => ({ name: `${part.name} (${part.kind})`, decision: "incomplete", reason: `not checked, because ${why}` }));
     line.end();
     const unused = build === undefined ? notUsed(r, [...results.values()]) : [];
-    return report(ctx, r, { state, results, build, unread, unused, lacking, parts, offered: why === undefined ? offersOf(r) : [], unchanged: [...kept.keys()].map((p) => p.id), ms: Date.now() - started });
+    return report(ctx, r, { state, results, build, unread, unused, lacking, parts, offered: why === undefined ? offersOf(r) : [], unchanged: [...kept.keys()].map((p) => p.id), ...(originalNote === undefined ? {} : { originalNote }), ms: Date.now() - started });
   } finally {
     leaveStage(stage);
   }
@@ -276,6 +279,8 @@ interface Whole {
   offered: readonly Offered[];
   /** Packages whose result comes from an earlier check. */
   unchanged: readonly string[];
+  /** Said when the original has no digest or its digest is capped. */
+  originalNote?: string;
   ms: number;
 }
 
@@ -444,6 +449,7 @@ function findings(ctx: CommandContext, r: Rewrite, w: Whole, s: Sum, full: boole
   return [
     [
       `${s.done.length} of ${count(s.packages, "package")} done, ${count(s.functions.length, ...whatTheyAre(r.plan.packages))} compared in ${count(s.calls, "call")}, ${(w.ms / 1000).toFixed(1)} s.`,
+      ...(w.originalNote === undefined ? [] : [w.originalNote]),
       ...(w.unchanged.length === 0 ? [] : [`Taken over from an earlier check, because nothing they depend on has changed: ${few(w.unchanged, most)}. Compare them again: ${command(ctx, r.root, "check --all --fresh --approve")}`]),
       ...(s.byProgram.length === 0 ? [] : [`Compared as part of the finished program, not function by function: ${ids(s.byProgram)}`]),
       ...(s.onlyBuilt.length === 0 ? [] : [`Only compiled, nothing in them was called: ${ids(s.onlyBuilt)}`]),

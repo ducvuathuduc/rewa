@@ -17,6 +17,29 @@ export interface Key {
   shift?: boolean;
 }
 
+/** A key and what it does on the home screen. */
+export interface KeyBinding {
+  /** The keys, as people write them: "Ctrl+P, Ctrl+K". */
+  keys: string;
+  /** What the key does, in one line. */
+  action: string;
+}
+
+/** Every key that the home screen reads, for `rewa keys` and `/help`. */
+export const KEY_BINDINGS: readonly KeyBinding[] = [
+  { keys: "Tab", action: "complete the command" },
+  { keys: "Shift+Tab", action: "choose the row before" },
+  { keys: "Up, Down", action: "choose in the list, or go back to an earlier command" },
+  { keys: "PageUp, PageDown", action: "move one page in the list" },
+  { keys: "Enter", action: "run the command, or take the chosen row" },
+  { keys: "Esc", action: "close the list, or go back one question" },
+  { keys: "Ctrl+P, Ctrl+K", action: "open the command palette" },
+  { keys: "Ctrl+C", action: "clear the line; while a command runs: stop it; twice at an empty line: leave" },
+  { keys: "Ctrl+L", action: "clean the screen" },
+  { keys: "Ctrl+D", action: "leave on an empty line" },
+  { keys: "Ctrl+G", action: "edit the current line in $VISUAL or $EDITOR" },
+];
+
 const PASTE_START = "\u001b[200~";
 const PASTE_END = "\u001b[201~";
 /** How many lines a pasted text has: a text without a line end has one line. */

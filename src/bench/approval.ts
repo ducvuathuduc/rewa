@@ -27,8 +27,15 @@ export interface OwnerApproval {
     runCountCap: number | null;
     costCapUsd: number | null;
   };
-  /** UTC instant, `YYYY-MM-DDTHH:MM:SSZ`, earlier than 9 Dec 2026. */
+  /** UTC instant, `YYYY-MM-DDTHH:MM:SSZ`, earlier than the project deadline. */
   mergeGateDeadline: string;
+  /**
+   * Deadline of the project this record approves, later than `mergeGateDeadline`. A record
+   * without it belongs to the December 2026 benchmark, whose deadline is PROJECT_DEADLINE_UTC.
+   */
+  projectDeadlineUtc?: string;
+  /** Latest instant for starting runs, later than `projectDeadlineUtc`. Default: AMENDMENT_LIMIT_UTC. */
+  amendmentLimitUtc?: string;
   priceTable: string;
   modelCheck?: { returnedModel: string; [k: string]: unknown };
   approval: { approvedBy: "Owner"; date: string; channel?: string; request?: string; quote: string };
@@ -76,6 +83,10 @@ export const AMENDMENT_LIMIT_UTC = "2026-12-09T18:30:00Z";
 const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+function isInstant(v: unknown): v is string {
+  return typeof v === "string" && UTC_INSTANT.test(v) && !Number.isNaN(Date.parse(v));
+}
+
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
@@ -110,10 +121,18 @@ export function validateOwnerApproval(raw: unknown): string[] {
   }
 
   const deadline = raw.mergeGateDeadline;
-  if (typeof deadline !== "string" || !UTC_INSTANT.test(deadline) || Number.isNaN(Date.parse(deadline))) {
+  if ((raw.projectDeadlineUtc !== undefined) !== (raw.amendmentLimitUtc !== undefined)) errors.push("projectDeadlineUtc and amendmentLimitUtc belong together");
+  const projectDeadline: unknown = raw.projectDeadlineUtc ?? PROJECT_DEADLINE_UTC;
+  const limit: unknown = raw.amendmentLimitUtc ?? AMENDMENT_LIMIT_UTC;
+  if (!isInstant(projectDeadline)) errors.push("projectDeadlineUtc must be a UTC instant YYYY-MM-DDTHH:MM:SSZ");
+  if (!isInstant(limit)) errors.push("amendmentLimitUtc must be a UTC instant YYYY-MM-DDTHH:MM:SSZ");
+  if (isInstant(projectDeadline) && isInstant(limit) && Date.parse(limit) <= Date.parse(projectDeadline)) {
+    errors.push("amendmentLimitUtc must be later than projectDeadlineUtc");
+  }
+  if (!isInstant(deadline)) {
     errors.push("mergeGateDeadline must be a UTC instant YYYY-MM-DDTHH:MM:SSZ");
-  } else if (Date.parse(deadline) >= Date.parse(PROJECT_DEADLINE_UTC)) {
-    errors.push(`mergeGateDeadline must be earlier than ${PROJECT_DEADLINE_UTC}`);
+  } else if (isInstant(projectDeadline) && Date.parse(deadline) >= Date.parse(projectDeadline)) {
+    errors.push(`mergeGateDeadline must be earlier than ${projectDeadline}`);
   }
   if (!nonEmpty(raw.priceTable)) errors.push("priceTable path is missing");
 
@@ -138,7 +157,8 @@ function sameCap(a: unknown, b: unknown): boolean {
  * Amendments: a non-empty array, each with the Owner's verbatim quotes and
  * date, the same agent, model, effort and cap kind/plan as the original
  * record, a Run-count cap no higher than the original, and a deadline later
- * than the one it replaces and earlier than AMENDMENT_LIMIT_UTC.
+ * than the one it replaces and earlier than the record's amendmentLimitUtc, or
+ * AMENDMENT_LIMIT_UTC when the record names none.
  */
 function validateAmendments(raw: Record<string, unknown>): string[] {
   const errors: string[] = [];
@@ -146,6 +166,7 @@ function validateAmendments(raw: Record<string, unknown>): string[] {
   if (!Array.isArray(list) || list.length === 0) return ["amendments must be a non-empty array when present"];
   const agent = isObj(raw.codingAgent) ? raw.codingAgent : {};
   const cap = isObj(raw.spendingCap) ? raw.spendingCap : {};
+  const limit: string = isInstant(raw.amendmentLimitUtc) ? raw.amendmentLimitUtc : AMENDMENT_LIMIT_UTC;
   let previous = typeof raw.mergeGateDeadline === "string" ? Date.parse(raw.mergeGateDeadline) : Number.NaN;
   list.forEach((am: unknown, i) => {
     const at = `amendments[${i}]`;
@@ -173,7 +194,7 @@ function validateAmendments(raw: Record<string, unknown>): string[] {
     }
     const t = Date.parse(d);
     if (!(t > previous)) errors.push(`${at}.mergeGateDeadline must be later than the deadline it replaces`);
-    if (t >= Date.parse(AMENDMENT_LIMIT_UTC)) errors.push(`${at}.mergeGateDeadline must be earlier than ${AMENDMENT_LIMIT_UTC}`);
+    if (t >= Date.parse(limit)) errors.push(`${at}.mergeGateDeadline must be earlier than ${limit}`);
     previous = t;
   });
   return errors;

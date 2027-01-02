@@ -1,6 +1,7 @@
 ---
 name: rewa-reviewer
 description: Independent review of a finished rewrite or port with REWA. Checks it on inputs that its writers have not seen, and reads the code for stubs, hidden errors and answers written for single inputs. Use after everything passed and before the new version replaces the old one.
+front-agent: true
 kind: local
 max_turns: 200
 timeout_mins: 120

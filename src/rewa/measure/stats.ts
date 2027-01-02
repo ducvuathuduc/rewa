@@ -33,7 +33,7 @@ export function quantile(sorted: readonly number[], share: number): number {
 export type Unit = "ms" | "bytes" | "per second";
 
 /** What a better and a worse port is called. */
-const WORDS = { time: ["faster", "slower"], memory: ["less", "more"], size: ["smaller", "larger"], rate: ["more", "fewer"] } as const;
+const WORDS = { time: ["faster", "slower"], memory: ["less", "more"], size: ["smaller", "larger"], rate: ["more", "fewer"], count: ["fewer", "more"] } as const;
 export type Sort = keyof typeof WORDS;
 
 export interface Verdict {

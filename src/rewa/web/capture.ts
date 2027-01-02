@@ -15,6 +15,7 @@ import { canonicalJson, sha256Hex } from "../canonical.js";
 import { normalizeBytes } from "../app/normalize.js";
 import type { WebConfig, WebLimits, WebNormalizer } from "./config.js";
 import { canonicalDom } from "./dom.js";
+import { type PerfMetrics, type PerfRequestStats, capturePerformance, installPerfObservers } from "./perf.js";
 
 export type Body = { type: "json"; value: string } | { type: "text"; value: string } | { type: "bytes"; sha256: string; size: number };
 
@@ -36,6 +37,8 @@ export interface Checkpoint {
   aria: string;
   dom?: string;
   network?: Exchange[];
+  /** Timing and size of the page; absent in records made before it was captured. */
+  perf?: PerfMetrics;
   pageErrors: number;
   uncomparable: string[];
 }
@@ -89,6 +92,8 @@ export interface Collector {
   takeExchanges(): Exchange[];
   takePageErrors(): number;
   takeUncomparable(): string[];
+  /** Requests seen so far in this run and the bytes of the finished ones. */
+  requestStats(): PerfRequestStats;
   close(): void;
 }
 
@@ -98,6 +103,9 @@ export function attachCollector(context: BrowserContext, page: Page, config: Pic
   let exchanges: Exchange[] = [];
   let errors = 0;
   let uncomparable: string[] = [];
+  let requests = 0;
+  let transferredBytes = 0;
+  let scriptBytes = 0;
   let closed = false;
   const flag = (why: string) => {
     if (!closed && !uncomparable.includes(why)) uncomparable.push(why);
@@ -139,13 +147,25 @@ export function attachCollector(context: BrowserContext, page: Page, config: Pic
     }
     exchanges.push({ method, url, request, status, response });
   };
+  const addSizes = (req: Request): Promise<void> =>
+    req
+      .sizes()
+      .then((s) => {
+        const bytes = s.responseHeadersSize + s.responseBodySize;
+        transferredBytes += bytes;
+        if (req.resourceType() === "script") scriptBytes += bytes;
+      })
+      .catch(() => undefined);
   const done = (req: Request, failure: string | undefined) => {
     if (!inflight.has(req)) return;
-    record(req, failure)
-      .catch((e: unknown) => flag(`exchange ${req.method()} ${req.url()} could not be read: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`))
-      .finally(() => inflight.delete(req));
+    const recordExchange = record(req, failure).catch((e: unknown) =>
+      flag(`exchange ${req.method()} ${req.url()} could not be read: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`),
+    );
+    const sizes = failure === undefined ? addSizes(req) : Promise.resolve();
+    Promise.all([recordExchange, sizes]).finally(() => inflight.delete(req));
   };
   const onRequest = (req: Request) => {
+    requests++;
     if (req.resourceType() === "eventsource") {
       flag(`an EventSource to ${req.url()} was opened`);
       return;
@@ -163,6 +183,7 @@ export function attachCollector(context: BrowserContext, page: Page, config: Pic
   context.on("requestfailed", onFailed);
   page.on("websocket", onSocket);
   page.on("pageerror", onError);
+  void installPerfObservers(page);
   return {
     inflight: () => inflight.size,
     takeExchanges: () => {
@@ -180,6 +201,7 @@ export function attachCollector(context: BrowserContext, page: Page, config: Pic
       uncomparable = [];
       return out;
     },
+    requestStats: () => ({ requests, transferredBytes, scriptBytes }),
     close: () => {
       closed = true;
       context.off("request", onRequest);
@@ -245,7 +267,8 @@ export async function captureCheckpoint(page: Page, name: string, collector: Col
     if (network.length > config.limits.exchanges) uncomparable.push(`checkpoint ${name} has ${network.length} exchanges, more than the limit ${config.limits.exchanges}`);
   }
   uncomparable.push(...collector.takeUncomparable());
-  return { name, url, title, aria, ...(dom === undefined ? {} : { dom }), ...(network === undefined ? {} : { network }), pageErrors: collector.takePageErrors(), uncomparable };
+  const perf = await capturePerformance(page, collector);
+  return { name, url, title, aria, ...(dom === undefined ? {} : { dom }), ...(network === undefined ? {} : { network }), perf, pageErrors: collector.takePageErrors(), uncomparable };
 }
 
 const NO_REDACTION = { cwd: [], root: [] };
@@ -267,6 +290,7 @@ export function normalizeCheckpoint(c: Checkpoint, n: readonly WebNormalizer[]):
     aria: norm(c.aria, n),
     ...(c.dom === undefined ? {} : { dom: norm(c.dom, n) }),
     ...(network === undefined ? {} : { network }),
+    ...(c.perf === undefined ? {} : { perf: { ...c.perf, notMeasured: [...c.perf.notMeasured] } }),
     pageErrors: c.pageErrors,
     uncomparable: c.uncomparable,
   };

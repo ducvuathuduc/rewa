@@ -148,6 +148,21 @@ Sound confident, stay concrete, and cut filler.
 | REWA is much faster than porting by hand. | The benchmark table lists wall time for both arms, with N. |
 | A wide range of languages is supported out of the box. | REWA ships four language pairs. Each one lists its toolchain versions. |
 
+## Research-paper style
+
+Docs and site updates keep the current design and read like a research paper.
+The rule was set on 02/01/2027.
+
+- State each claim with the file, command or run that supports it.
+- Give the method next to every number: what was measured, on what, how many times and on which system.
+- Label a number from another project as external and link its source.
+- Show every measured result, including the ones that look bad. A results page leaves nothing out.
+- State the limits beside the result, in the same section.
+- Give each figure and table a caption, the data it shows and its source.
+- Do not copy the wording of another project. Write your own.
+
+A short summary may lead with the headline result. The full table follows it.
+
 ## Claims and banned words
 
 This section restates Requirement 22 in short form. Where the two differ, Requirement 22 wins.

@@ -5,11 +5,13 @@ import { COMMAND_GROUPS } from "./commands.js";
 import { DEFAULT_FOOTER_ITEMS, SETTING_KEYS, THEMES, type LoadedSettings, shownValue } from "../settings.js";
 import { type Style, paint } from "../ui.js";
 import type { Facts, HomeCommand } from "./commands.js";
+import { configsText, languagesText, openText, portsText } from "./fact-words.js";
 import { type Field, shownPart } from "./field.js";
 import type { Frame } from "./frame.js";
 import { LOGO, type LogoSize, logo } from "./logo.js";
 import { OWN } from "./offer.js";
-import { type Row, beside, box, duration, list, table } from "./parts.js";
+import { SPIN_MS, type Row, beside, box, duration, list, mark, table } from "./parts.js";
+import { TAGLINES } from "./starters.js";
 import { type Terminal, hasBlocks } from "./terminal.js";
 import { clean, clip, clipStart, fit, widthOf, wrap } from "./text.js";
 
@@ -52,6 +54,10 @@ export interface HomeState {
   palette?: boolean;
   /** The path that the `c` key copies to the clipboard. */
   copyPath?: string;
+  /** Milliseconds since the screen opened, while it waits for the facts of the folder. */
+  turn?: number;
+  /** The rows are the starter commands: Enter fills the input line instead of running. */
+  starter?: boolean;
 }
 
 /** Lines longer than this are hard to read, however wide the terminal is. */
@@ -90,11 +96,16 @@ export function breakpointOf(t: Pick<Terminal, "columns" | "rows">): Breakpoint 
   return "narrow";
 }
 
+/** Rows of the facts block, its heading included: two columns on a wide or medium screen. */
 const FACT_ROWS = 4;
-/** Facts on a compact or narrow screen take one line each: this folder, and the tools. */
+/** One fact per row below the heading on a compact screen. */
+const COMPACT_FACT_ROWS = 5;
+/** Two lines only on a narrow screen: this folder, and a summary of what is here. */
 const SHORT_FACT_ROWS = 2;
+const factRowsOf = (breakpoint: Breakpoint): number =>
+  breakpoint === "wide" || breakpoint === "medium" ? FACT_ROWS : breakpoint === "compact" ? COMPACT_FACT_ROWS : SHORT_FACT_ROWS;
 const topRows = (logo: Plan["logo"], facts: boolean, breakpoint: Breakpoint): number =>
-  (logo === undefined ? 0 : logo === "line" ? 2 : LOGO[logo].rows + 4) + (facts ? (breakpoint === "wide" || breakpoint === "medium" ? FACT_ROWS : SHORT_FACT_ROWS) + 1 : 0);
+  (logo === undefined ? 0 : logo === "line" ? 2 : LOGO[logo].rows + 4) + (facts ? factRowsOf(breakpoint) + 1 : 0);
 
 /** One empty line stays between what a command printed and the input line. */
 const rowsAbove = (t: Terminal, first: boolean): number => (first || t.rows <= 6 ? 0 : 1);
@@ -107,7 +118,7 @@ const hasFooter = (t: Terminal, s: Pick<HomeState, "footer" | "footerItems">): b
 const shared = (room: number, least: number, most: number): Pick<Plan, "list" | "gap"> => ({ list: Math.max(0, Math.min(room > least ? room - 1 : room, most)), gap: room > least });
 
 /** The largest picture that leaves room for the list. The last column and the last row stay free. */
-export function planOf(t: Terminal, s: Pick<HomeState, "first" | "opened"> & Partial<Pick<HomeState, "footer" | "footerItems">>): Plan {
+export function planOf(t: Terminal, s: Pick<HomeState, "first" | "opened"> & Partial<Pick<HomeState, "footer" | "footerItems" | "rows" | "starter">>): Plan {
   const { first, opened } = s;
   const breakpoint = breakpointOf(t);
   const footer = hasFooter(t, s);
@@ -117,20 +128,25 @@ export function planOf(t: Terminal, s: Pick<HomeState, "first" | "opened"> & Par
   const height = t.rows - 1;
   // Input frame, key line and the status footer.
   const chrome = 4 + (footer ? 1 : 0);
+  // The starter commands of the start screen stand above the input line, so they take their rows from the top.
+  const starter = s.starter === true;
+  const starterRows = starter ? (s.rows?.length ?? 0) : 0;
   const tries: [Plan["logo"], boolean, number][] = !first ? []
     : breakpoint === "wide" ? [["large", true, 7], ["small", true, 5], ["line", true, 3], ["line", false, 3]]
     : breakpoint === "medium" ? [["small", true, 5], ["line", true, 3], ["line", false, 3]]
     : [["line", true, 3], ["line", false, 3]];
   for (const [picture, facts, least] of tries) {
-    const room = height - topRows(picture, facts, breakpoint) - chrome;
+    const room = height - topRows(picture, facts, breakpoint) - starterRows - chrome;
     const fits = picture === "line" || (picture !== undefined && LOGO[picture].columns + margin <= width && (picture === "large" || hasBlocks(t.signs)));
-    if (room >= least && fits) return { width, margin, breakpoint, footer, logo: picture, facts, ...shared(room, least, LIST_FIRST), framed: true };
+    if ((starter ? room >= 0 : room >= least) && fits) {
+      return { width, margin, breakpoint, footer, logo: picture, facts, ...(starter ? { list: 0, gap: false } : shared(room, least, LIST_FIRST)), framed: true };
+    }
   }
   const room = height - rowsAbove(t, first) - 1 - (hasKeys(t) ? 1 : 0) - (footer ? 1 : 0);
   // On a low screen two rows of the list are worth more than a frame.
   const framed = width >= 12 && room - 2 >= LIST_LEAST;
   const below = framed ? shared(room - 2, LIST_LEAST, LIST_LATER) : { list: Math.max(0, Math.min(room, LIST_LATER)), gap: false };
-  return { width, margin, breakpoint, footer, facts: false, ...(first || opened ? below : { list: 0, gap: false }), framed };
+  return { width, margin, breakpoint, footer, facts: false, ...(starter ? { list: 0, gap: false } : first || opened ? below : { list: 0, gap: false }), framed };
 }
 
 const quiet = (t: Terminal, text: string): string => paint("dim", text, t.depth);
@@ -142,48 +158,49 @@ const heading = (t: Terminal, text: string, width: number): string => {
   return paint("bold", paint("brand", title, t.depth), t.depth) + (rest > 0 ? ` ${paint("frame", t.signs.across.repeat(rest), t.depth)}` : "");
 };
 
-/** What this folder holds and what is ready here. `done`: what is not known yet is left out, it will never come. */
+/** What this folder holds and what REWA sees here. `done`: what is not known yet is left out, it will never come. */
 function factLines(s: HomeState, t: Terminal, width: number, done: boolean, breakpoint: Breakpoint): string[] {
-  const { holds, ports, ready, known, open, over } = s.facts;
-  const wait = (text: string): string => (done || over ? "" : quiet(t, `${text} ${t.signs.more}`));
+  const { holds, ready, known, over } = s.facts;
+  // While the folder is read, the mark starts after 80 ms; with motion reduced a steady dot stands at once.
+  const wait = (text: string): string => {
+    if (done || over) return "";
+    const label = quiet(t, `${text} ${t.signs.more}`);
+    if (s.turn === undefined) return label;
+    if (!t.moves) return `${paint("accent", t.signs.dot, t.depth)} ${label}`;
+    return s.turn < SPIN_MS ? label : `${mark(t, s.turn)} ${label}`;
+  };
   const short = (text: string, columns: number): string => clip(text, columns, t.signs.more);
-  const sure = ports?.filter((p) => !p.maybe) ?? [];
-  const extra = open !== undefined ? `A rewrite in ${open} is open: /status` : sure.length > 0 ? `Port: ${sure.map((p) => `${p.folder} (${p.language})`).join(", ")}` : "";
+  const languages = languagesText(s.facts);
+  const ports = portsText(s.facts, t.signs.dot);
+  const configs = configsText(s.facts);
+  const open = openText(s.facts);
   const names = ready?.map((id) => known?.find((l) => l.id === id)?.name ?? id);
   const nobody = "No compiler found. /doctor tells how to get one.";
-  if (breakpoint === "compact" || breakpoint === "narrow") {
-    const parts: string[] = [paint("bold", clipStart(s.folder, Math.max(1, Math.floor(width / 3)), t.signs.more), t.depth)];
+  const sep = ` ${paint("frame", t.signs.dot, t.depth)} `;
+  const folderHead = (columns: number): string[] => {
+    const parts: string[] = [paint("bold", clipStart(s.folder, Math.max(1, Math.floor(columns / 3)), t.signs.more), t.depth)];
     if (holds === undefined) {
-      const waiting = wait("Looking at the files");
+      const waiting = wait("Looking at the folder");
       if (waiting !== "") parts.push(waiting);
-    } else parts.push(short(holds, width));
-    if (extra !== "") parts.push(quiet(t, short(extra, width)));
-    const sep = ` ${paint("frame", t.signs.dot, t.depth)} `;
-    const folderLine = clip(parts.join(sep), width, t.signs.more);
-    const tools = names === undefined ? wait("Looking for compilers") : short(names.length === 0 ? nobody : `Ready: ${names.join(", ")}`, width);
+    } else parts.push(short(holds, columns));
+    return [clip(parts.join(sep), columns, t.signs.more)];
+  };
+  if (breakpoint === "narrow") {
+    const folderLine = folderHead(width)[0]!;
+    const rest = [languages, ports, configs, open].filter((line) => line !== "").join(` ${t.signs.dot} `);
+    const tools = rest !== "" ? short(rest, width) : names === undefined ? wait("Checking the compilers") : short(names.length === 0 ? nobody : `Ready: ${names.join(", ")}`, width);
     return [folderLine, tools];
   }
-  const folder = (columns: number): string[] => [paint("bold", clipStart(s.folder, columns, t.signs.more), t.depth), holds === undefined ? wait("Looking at the files") : short(holds, columns), quiet(t, short(extra, columns))];
-  if (width < 70) {
-    const tools = names === undefined ? wait("Looking for compilers") : short(names.length === 0 ? nobody : `Ready: ${names.join(", ")}`, width);
-    return [...folder(width), tools];
+  if (breakpoint === "compact" || width < 70) {
+    return [folderHead(width)[0]!, short(languages, width), short(ports, width), short(configs, width), short(open, width)];
   }
-  // Nothing will ever stand below the second heading.
-  if (names === undefined && (done || over)) return [heading(t, "This folder", width), ...folder(width)];
   const half = Math.floor(width / 2);
   const right = width - half;
-  const tools = names === undefined ? [wait("Looking for compilers")] : wrap(names.length === 0 ? nobody : names.join(", "), right);
-  const rows = FACT_ROWS - 1;
-  const last = tools.length > rows ? [short(`${tools[rows - 1]!} ${t.signs.more}`, right)] : tools.slice(rows - 1);
-  return beside(
-    [heading(t, "This folder", half - 3), ...folder(half - 3)],
-    [heading(t, "Ready on this computer", right), ...tools.slice(0, rows - 1), ...last],
-    half,
-  );
+  const left = half - 3;
+  const folder = [paint("bold", clipStart(s.folder, left, t.signs.more), t.depth), holds === undefined ? wait("Looking at the folder") : short(holds, left), short(languages, left)];
+  const seen = [short(ports, right), short(configs, right), short(open, right)];
+  return beside([heading(t, "This folder", left), ...folder], [heading(t, "What REWA sees", right), ...seen], half);
 }
-
-/** What REWA does, the first text that fits. The last one fits below every logo. */
-const SAYS = ["Rewrite in another language. Check that it behaves the same.", "Rewrite in another language and compare.", "Rewrite and compare."];
 
 /** Everything above the input line. `done`: it stays on the screen for good. */
 export function topOf(s: HomeState, t: Terminal, done = false): string[] {
@@ -199,8 +216,8 @@ export function topOf(s: HomeState, t: Terminal, done = false): string[] {
   } else {
     lines.push("", ...logo(t, plan.logo, width, done ? undefined : s.light), "");
     const room = width - widthOf(version) - 2;
-    const says = SAYS.find((text) => widthOf(text) <= room);
-    lines.push(says === undefined ? SAYS.at(-1)! : fit(paint("brand", says, t.depth), room + 2) + quiet(t, version), "");
+    const says = TAGLINES.find((text) => widthOf(text) <= room);
+    lines.push(says === undefined ? TAGLINES.at(-1)! : fit(paint("brand", says, t.depth), room + 2) + quiet(t, version), "");
   }
   if (plan.facts) {
     const facts = factLines(s, t, width, done, plan.breakpoint);
@@ -220,12 +237,13 @@ type Hint = readonly [key: string, does: string];
 function keyLine(s: HomeState, t: Terminal, plan: Plan, width: number): string {
   if (s.note !== undefined) return paint(s.note.style, clip(s.note.text, width, t.signs.more), t.depth);
   const { up, down } = t.signs.keys;
-  const choose: Hint = [`${up}${t.signs.keys.up.length > 1 ? "/" : ""}${down}`, "choose"];
+  const choose: Hint = [`${up}${t.signs.keys.up.length > 1 ? "/" : ""}${down}`, s.starter === true ? "choose a starter" : "choose"];
   const keys: Hint[] =
     s.palette === true ? [choose, ["enter", "take it"], ["esc", "close"]]
     : s.question !== undefined ? [choose, ["enter", "take it"], ["esc", "go back"]]
-    : s.chosen !== undefined ? [choose, ["enter", "run"], ["tab", "complete"], ["esc", "close"]]
+    : s.chosen !== undefined ? [choose, ["enter", s.starter === true ? "fill the line" : "run"], ["tab", "complete"], ["esc", "close"]]
     : s.field.text === "" ? [
+        ...(s.starter === true ? [choose] : []),
         ["/", "commands"],
         ["ctrl+p", "palette"],
         ...(s.copyPath === undefined ? [] : [["c", "copy path"] as const]),
@@ -239,8 +257,10 @@ function keyLine(s: HomeState, t: Terminal, plan: Plan, width: number): string {
     if (widthOf(line) + widthOf(next) > width) break;
     line += next;
   }
-  const hidden = plan.list === 0 ? 0 : s.rows.length - plan.list;
-  const count = hidden <= 0 ? "" : s.chosen !== undefined ? `${s.chosen + 1} of ${s.rows.length}` : `${hidden} more${down.length > 1 ? "" : ` ${down}`}`;
+  const hidden = plan.list === 0 && s.starter !== true ? 0 : s.rows.length - plan.list;
+  const count = s.starter === true
+    ? (s.chosen === undefined ? "" : `${s.chosen + 1} of ${s.rows.length}`)
+    : hidden <= 0 ? "" : s.chosen !== undefined ? `${s.chosen + 1} of ${s.rows.length}` : `${hidden} more${down.length > 1 ? "" : ` ${down}`}`;
   return count === "" || widthOf(line) + count.length + 3 > width ? line : fit(line, width - count.length) + quiet(t, count);
 }
 
@@ -311,9 +331,15 @@ export function homeFrame(s: HomeState, t: Terminal): Frame {
   // A note is a message, not a footer: it shows also when the footer is off.
   const keys = hasKeys(t) && (s.footer !== false || s.note !== undefined) ? [keyLine(s, t, plan, room - pad.length)] : [];
   const foot = plan.footer ? [footerLine(s, t, width)] : [];
-  const row = top.length + (plan.framed ? 1 : 0);
+  // The starter commands of the start screen stand above the input box, as many as fit.
+  const starterRoom = s.starter === true ? Math.max(0, t.rows - 1 - top.length - input.length - below.length - keys.length - foot.length) : 0;
+  const starters = s.starter === true
+    ? list(t, shown.rows, { ...(shown.chosen === undefined ? {} : { chosen: shown.chosen }), height: Math.min(shown.rows.length, starterRoom), width: room, names, ...(t.columns < 60 ? { compact: true } : {}) })
+    : [];
+  const padded = (l: string): string => (l === "" ? l : pad + l);
+  const row = top.length + starters.length + (plan.framed ? 1 : 0);
   return {
-    lines: [...top, ...placed([...input, ...[...below, ...keys].map((l) => (l === "" ? l : pad + l)), ...foot], plan)],
+    lines: [...top, ...placed([...starters.map(padded), ...input, ...[...below, ...keys].map(padded), ...foot], plan)],
     cursor: { row, column: Math.min(plan.width, plan.margin + (plan.framed ? 4 : 2) + part.column) },
   };
 }

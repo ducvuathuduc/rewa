@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "about": "Pilot project set for the real-project benchmark. The humanize task ports the Python library at a pinned commit to Go.",
+  "tasks": [
+    {
+      "id": "humanize-py-go",
+      "name": "humanize",
+      "repo": "https://github.com/python-humanize/humanize",
+      "commit": "7eb13c93afd33ad312d379383308c93bbd44bd1e",
+      "sourceLanguage": "python",
+      "targetLanguage": "go",
+      "spdx": "MIT",
+      "portContract": {
+        "portDir": "port",
+        "surface": "Go module `rewa-humanize` at `port/go.mod`, with package `humanize` in the Go files at the root of `port/`. Export `type Value struct { Kind string; Int int64; Float float64; Str string; Time time.Time }`. Kind is one of \"int\", \"float\", \"string\", \"none\", \"datetime\" or \"timedelta\". For \"timedelta\", Float holds seconds. For \"datetime\", Time holds a naive wall-clock time in UTC. Export these functions:\n- `Naturalsize(value Value, binary, gnu bool, format string) (string, error)`\n- `Intcomma(value Value, ndigits *int) (string, error)`\n- `Intword(value Value, format string) (string, error)`\n- `Apnumber(value Value) (string, error)`\n- `Ordinal(value Value, gender string) (string, error)`\n- `Fractional(value Value) (string, error)`\n- `Scientific(value Value, precision int) (string, error)`\n- `Clamp(value Value, format string, floor, ceil *float64, floorToken, ceilToken string) (*string, error)`\n- `Metric(value float64, unit string, precision int) (string, error)`\n- `Naturaldelta(value Value, months bool, minimumUnit string) (string, error)`\n- `Precisedelta(value Value, minimumUnit string, suppress []string, format string) (string, error)`\n- `Naturaltime(value Value, future, months bool, minimumUnit string, when Value) (string, error)`\nIn scope: the twelve functions above with the default English locale, finite numbers and the Python string, integer and float inputs that these functions accept. Out of scope: `naturalday` and `naturaldate` (they read the system date), `naturaltime` without `when` (it reads the clock), `natural_list` (a plain list join), `activate`, `deactivate`, `decimal_separator` and `thousands_separator` (locale state), and the callable form of `clamp`'s format argument. `Precisedelta` and `Naturaldelta` take seconds as numbers; a timedelta arrives as seconds in a Value with Kind \"timedelta\". `Naturaltime` always receives a fixed `when`.",
+        "invocation": "The hidden checks run `go build ./...` in `port/`, then a small Go program imports `rewa-humanize`, decodes each JSON case into `Value` arguments, calls the matching function and compares the returned string or nil pointer with the original. Run `go test ./...` in `port/` as the port's own test command.",
+        "typeMap": "JSON integers become Value{Kind: \"int\"} when they fit in int64; larger integers and numeric strings arrive as Value{Kind: \"string\"}. JSON floats become Value{Kind: \"float\"}. JSON null becomes Value{Kind: \"none\"}. A datetime arrives as {\"kind\": \"datetime\", \"iso\": \"YYYY-MM-DDTHH:MM:SS[.ffffff]\"} and a timedelta as {\"kind\": \"timedelta\", \"seconds\": <number>}. Follow Python `int()` and `float()` parsing for strings, including arbitrary-precision integers for `Intcomma` and `Intword`. Format floats with round-half-even, as Python does. Python `round(x)` and `round(x, n)` also round half to even. Deltas can exceed `time.Duration` (up to year 9999), so compute days, seconds and microseconds directly. Clamp format strings use a single replacement field `{...}` with an optional `+`, `,`, `.N` precision and type `f`, `%` or `e` (for example `{:}`, `{:.2f}`, `{:,.1f}`, `{:.0%}`, `{:.3e}`). `Precisedelta` and `Intword` format strings are printf-style `%.Nf`, `%.0f` or `%d`.",
+        "errorMap": "Return a non-nil error wherever the original raises an exception (for example `ValueError`, `TypeError`, `OverflowError` or `KeyError`). Start the error text with the Python exception name and a colon, such as `ValueError: ...`. Where the original returns `str(value)` for an invalid input, return that string with a nil error. `Clamp` returns a nil pointer and a nil error for a `none` value."
+      },
+      "snapshotExclusions": [
+        "tests",
+        "docs",
+        ".github",
+        "README.md",
+        "RELEASING.md",
+        "tox.ini",
+        ".pre-commit-config.yaml",
+        ".readthedocs.yml",
+        ".yamlfmt.yaml",
+        "mkdocs.yml",
+        "requirements-mypy.txt",
+        "scripts"
+      ],
+      "hiddenChecks": {
+        "id": "humanize-py-go-hidden-v1",
+        "digest": "974f4e6d2be57a9d497c6d38e5cc6746a10cc30968889a11137c7d306872c727",
+        "count": 993
+      },
+      "build": ["go", "build", "./..."],
+      "test": ["go", "test", "./..."],
+      "wallLimitMs": 5400000
+    },
+    {
+      "id": "gjson-go-rust",
+      "name": "gjson",
+      "repo": "https://github.com/tidwall/gjson",
+      "commit": "a91b1f3b055b8f74048ef93f6b2f8d59d717b047",
+      "sourceLanguage": "go",
+      "targetLanguage": "rust",
+      "spdx": "MIT",
+      "portContract": {
+        "portDir": "port",
+        "surface": "Cargo package `gjson` at `port/Cargo.toml`, library crate in `port/src/lib.rs`, Rust edition 2021, standard library only. Export:\n- `pub enum Type { Null, False, Number, String, True, Json }`\n- `pub struct Result { pub type_: Type, pub raw: String, pub string: String, pub number: f64, pub exists: bool }`\n- `impl Result { pub fn bool_value(&self) -> bool }`\n- `pub fn get(json: &str, path: &str) -> Result`\nIn scope: dot paths over object keys (including empty and numeric-looking keys, first match, and fallback to a later duplicate key when a nested lookup fails); backslash escapes in key segments (`\\.` `\\*` `\\?` `\\\\` `\\|`; a trailing backslash is ignored); JSON string escapes in keys and values (`\\\" \\\\ \\/ \\b \\f \\n \\r \\t \\uXXXX` with surrogate pairs); array indexes (non-negative decimal digits, leading zeros allowed); `#` on an array for its element count; wildcards `*` (zero or more runes) and `?` (one rune) in object key segments, matching runes and the first key in document order; child queries `#.<path>` on an array (apply `<path>` to each element and return a compact JSON array of the raw values that exist, `[]` when none); pipe `|` (resolve the left segment, then apply the right path to that result); result fields for all JSON types with raw text preserved. Out of scope: `#(...)` and `#[...]` filter queries and `#(...)#` all-match queries (a separate comparison language); modifiers (`@reverse`, `@pretty`, `@ugly`, `@flatten`, `@join`, `@valid`, `@this` and others) and `!` literals; multipaths `{...}` and `[...]`; JSON Lines `..path`; `GetMany`, `GetBytes`, `Parse`, `ForEach`, `Valid`, `Result.Get`, `Result.Array`, `Result.Map`, `Result.Value`, `Result.Path`, `Result.Index` and `Result.Indexes`; wildcards in array segments; non-finite numbers; and malformed text that the lenient scanner reads past a syntax error (garbage between object members or a bad literal).",
+        "invocation": "The hidden checks run `cargo build --offline` in `port/`, then a small Rust program depends on the `gjson` package by path, decodes each JSON case, calls `gjson::get(json, path)` and compares the six result fields with the original. Run `cargo test --offline` in `port/` as the port's own test command.",
+        "typeMap": "`type_` maps to `\"Null\"`, `\"False\"`, `\"Number\"`, `\"String\"`, `\"True\"` or `\"JSON\"`. `exists` is true when a value was found; a found null has `type_` Null, `raw` \"null\" and `exists` true. `string` is the decoded string for String values and empty otherwise. `number` is the parsed f64 for Number values and 0 otherwise. `raw` is the original JSON text of the value: quoted and escaped for strings, the original digits for numbers, \"true\"/\"false\"/\"null\" for literals, and the exact object or array slice including internal whitespace. `bool_value()` follows the original `Result.Bool()`: True is true, False is false, Number is `number != 0`, String is true for `1`, `t` or `true` in any letter case, and Null or JSON is false. Malformed JSON never returns an error: if the first non-space character is not `{` or `[`, the result is missing; a truncated object or array that ends after a complete member returns the members parsed so far; a trailing comma before `}` is accepted; a string may contain raw control characters; an unknown string escape stops decoding at that escape; a number token reads the characters `-+0-9.eE` and parses as a float or 0 when parsing fails. An empty path looks up the key `\"\"`. A path whose syntax does not resolve a value (unclosed query, stray dot, empty segment without a matching key, non-numeric index, out-of-range index) returns the missing result: type `Null`, `exists` false, `raw` \"\", `string` \"\", `number` 0, `bool` false.",
+        "errorMap": "`get` never panics and never returns an error. Malformed JSON, an invalid path and a missing key return the missing result with `exists` false and zero values."
+      },
+      "snapshotExclusions": [
+        "gjson_test.go",
+        "README.md",
+        "SYNTAX.md",
+        ".github",
+        "CONTRIBUTING.md"
+      ],
+      "hiddenChecks": {
+        "id": "gjson-go-rust-hidden-v1",
+        "digest": "34d546b239374c8b5aa82ea79fa0261cceef23f4dd87a6342d269684d57f53d6",
+        "count": 452
+      },
+      "build": [
+        "cargo",
+        "+stable-x86_64-pc-windows-gnu",
+        "build",
+        "--offline"
+      ],
+      "test": [
+        "cargo",
+        "+stable-x86_64-pc-windows-gnu",
+        "test",
+        "--offline"
+      ],
+      "wallLimitMs": 5400000
+    },
+    {
+      "id": "validator-js-go",
+      "name": "validator",
+      "repo": "https://github.com/validatorjs/validator.js",
+      "commit": "9ff342479591ca5a43cb30000195bcf55c1bbed9",
+      "sourceLanguage": "javascript",
+      "targetLanguage": "go",
+      "spdx": "MIT",
+      "portContract": {
+        "portDir": "port",
+        "surface": "Go module `rewa-validator` at `port/go.mod`, with package `validator` in the Go files at the root of `port/`, standard library only. Export these thirty functions:\n- `IsAlpha(s string) bool`\n- `IsAlphanumeric(s string) bool`\n- `IsNumeric(s string) bool`\n- `IsDecimal(s string) bool`\n- `IsInt(s string) bool`\n- `IsFloat(s string) bool`\n- `IsBoolean(s string) bool`\n- `IsHexadecimal(s string) bool`\n- `IsMD5(s string) bool`\n- `IsBase64(s string) bool`\n- `IsBase32(s string) bool`\n- `IsJSON(s string) bool`\n- `IsEmpty(s string) bool`\n- `IsLength(s string, min, max int) bool`\n- `IsByteLength(s string, min, max int) bool`\n- `Contains(s, seed string) bool`\n- `Equals(s, comparison string) bool`\n- `IsIn(s string, values []string) bool`\n- `Matches(s, pattern, modifiers string) (bool, error)`\n- `IsDivisibleBy(s string, num int) bool`\n- `IsSlug(s string) bool`\n- `IsLowercase(s string) bool`\n- `IsUppercase(s string) bool`\n- `IsAscii(s string) bool`\n- `IsUUID(s string) bool`\n- `IsHexColor(s string) bool`\n- `IsSemVer(s string) bool`\n- `IsPort(s string) bool`\n- `IsJWT(s string) bool`\n- `IsIP(s string) bool`\nEvery function runs the original validator's default options: en-US ASCII letters and alphanumerics; a dot decimal separator; strict booleans (`true`, `false`, `1`, `0`); standard Base64 with padding and standard Base32 without Crockford; JSON objects and arrays only; UUID version `all`; IP version 4 or 6; optional `#` on hex colors; and a 0 to 65535 port. `IsLength` and `IsByteLength` take integer bounds where -1 means the bound is absent; `min` absent counts as 0. `IsLength` counts Unicode scalar values and merges a base character with a following variation selector, as the original does; `IsByteLength` counts UTF-8 bytes. `Contains` checks one or more occurrences with case-sensitive matching; an empty seed splits the string into UTF-16 code units and counts as found when the string has more than one code unit (not in `a` or `é`, yes in `ab` or `😀`). `IsIn` compares against the given strings. `Matches` uses an RE2-compatible pattern with modifiers from `i`, `m` and `s` (empty string for none) and matches anywhere unless the pattern is anchored. `IsDivisibleBy` uses `num` as the integer divisor; zero and non-numeric values give false. `IsJWT` requires three dot-separated parts, each empty or made of `[A-Za-z0-9_-]`. Out of scope: locale arguments and locale lists; option objects (`ignore`, `no_symbols`, `min`, `max`, `gt`, `lt`, `allow_leading_zeroes`, `loose`, `urlSafe`, `padding`, `allow_primitives`, `allow_any_value`, `ignore_whitespace`, `discreteLengths`, `require_hashtag`, UUID and IP version options); `isEmail`, `isURL`, `isFQDN`, `isISO8601` and other validators with large option matrices or data tables; phone, postal code, IBAN, card and locale tables; sanitizers (`escape`, `trim`, `normalizeEmail`, `toInt` and others); non-string inputs that throw `TypeError`; and regex patterns that need lookaround or backreferences.",
+        "invocation": "The hidden checks run `go build ./...` in `port/`, then a small Go program imports `rewa-validator`, decodes each JSON case, calls the matching function and compares the boolean or error with the original. Run `go test ./...` in `port/` as the port's own test command.",
+        "typeMap": "All case inputs are strings. `values` is an array of strings. `min`, `max` and `num` are integers. `pattern` and `modifiers` are strings. All functions return a boolean. `Matches` returns `(false, error)` for an invalid pattern or a modifier outside `i`, `m` and `s`; the error text starts with `SyntaxError:`. String length in `IsLength` counts Unicode scalar values, subtracts one for each base character followed by U+FE0F or U+FE0E, and matches the original's handling of surrogate pairs. `IsLowercase` and `IsUppercase` follow JavaScript case mapping, including the full uppercase mapping of `ß` to `SS`.",
+        "errorMap": "Functions other than `Matches` never return an error for string inputs; they return false on invalid input. `Matches` returns a non-nil error whose text starts with `SyntaxError:` for an invalid pattern or unsupported modifier."
+      },
+      "snapshotExclusions": [
+        "test",
+        ".github",
+        ".babelrc",
+        ".eslintrc.json",
+        ".nycrc",
+        "AGENTS.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "README.md",
+        "SECURITY.md",
+        "THREAT_MODEL.md",
+        "bower.json",
+        "build-browser.mjs",
+        "jsconfig.json"
+      ],
+      "hiddenChecks": {
+        "id": "validator-js-go-hidden-v1",
+        "digest": "eca294be77c599a962bf14fc142041a2d0a3fd878fc2f383a8cc01640cd068ae",
+        "count": 3278
+      },
+      "build": [
+        "go",
+        "build",
+        "./..."
+      ],
+      "test": [
+        "go",
+        "test",
+        "./..."
+      ],
+      "wallLimitMs": 5400000
+    }
+  ]
+}

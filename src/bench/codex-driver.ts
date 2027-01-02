@@ -34,7 +34,8 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameS
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { benchPaths, isInside } from "./held-out.js";
-import { type TranscriptFinding, TRANSCRIPT_KEY_ENV_NAMES, TRANSCRIPT_REDACTION_REASON, collectKeyValues, writeRedactedTranscripts } from "./transcript-redact.js";
+import { collectSubagentUsage, mergeUsage } from "./session-usage.js";
+import { type TranscriptFinding, TRANSCRIPT_KEY_ENV_NAMES, TRANSCRIPT_REDACTION_REASON, collectKeyValues, redactTranscript, scanTranscript, writeRedactedTranscripts } from "./transcript-redact.js";
 
 export const CODING_AGENT_NAME = "codex";
 export const WALL_LIMIT_MS = 1_200_000;
@@ -74,6 +75,8 @@ export interface ParsedEvents {
   errorEvents: number;
   /** Non-empty lines that were not JSON objects. */
   badLines: number;
+  /** Last assistant message text the stream carried, before redaction. */
+  finalMessage?: string;
 }
 
 function modelOf(ev: Record<string, unknown>): string | undefined {
@@ -93,6 +96,7 @@ export function parseCodexEvents(stdout: string): ParsedEvents {
   let turnsCompleted = 0;
   let model: string | undefined;
   let threadId: string | undefined;
+  let finalMessage: string | undefined;
   let errorEvents = 0;
   let badLines = 0;
   for (const raw of stdout.split(/\r?\n/)) {
@@ -113,6 +117,13 @@ export function parseCodexEvents(stdout: string): ParsedEvents {
     model = modelOf(e) ?? model;
     if (e.type === "thread.started" && typeof e.thread_id === "string") threadId = e.thread_id;
     if (e.type === "error" || e.type === "turn.failed") errorEvents++;
+    // The agent's last message: Codex item.completed agent_message, or a final result event.
+    if (e.type === "item.completed") {
+      const item = e.item !== null && typeof e.item === "object" && !Array.isArray(e.item) ? (e.item as Record<string, unknown>) : undefined;
+      if (item?.type === "agent_message" && typeof item.text === "string") finalMessage = item.text;
+    }
+    if (e.type === "agent_message" && typeof e.text === "string") finalMessage = e.text;
+    if (e.type === "result" && typeof e.result === "string") finalMessage = e.result;
     if (e.type === "turn.completed") {
       turnsCompleted++;
       const u = e.usage !== null && typeof e.usage === "object" ? (e.usage as Record<string, unknown>) : {};
@@ -129,7 +140,9 @@ export function parseCodexEvents(stdout: string): ParsedEvents {
   }
   const usage = {} as CodexUsage;
   for (const f of USAGE_FIELDS) usage[f] = turnsCompleted === 0 || missing.has(f) ? NOT_REPORTED : sums[f];
-  return { usage, otherUsage, turnsCompleted, model: model ?? NOT_REPORTED, threadId, errorEvents, badLines };
+  const parsed: ParsedEvents = { usage, otherUsage, turnsCompleted, model: model ?? NOT_REPORTED, threadId, errorEvents, badLines };
+  if (finalMessage !== undefined) parsed.finalMessage = finalMessage;
+  return parsed;
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +163,18 @@ export function buildCodexArgs(o: CodexArgsOptions): string[] {
   return args;
 }
 
+/** Toolchain path variables a port build may need, for every supported language.
+ *  The benchmark reads them from the environment or `.env` and passes them to
+ *  both arms (src/bench/toolchain-env.ts). */
+export const TOOLCHAIN_ENV_NAMES: readonly string[] = [
+  "GO_BIN", "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOBIN", "GOENV", "GOTOOLCHAIN",
+  "REWA_PYTHON", "TWINPORT_PYTHON", "VIRTUAL_ENV", "PYTHONPATH", "PYTHONUTF8",
+  "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN",
+  "JAVA_HOME", "KOTLIN_HOME", "DOTNET_ROOT", "DART_SDK", "PUB_CACHE",
+  "PHPRC", "PHP_INI_SCAN_DIR", "GEM_HOME", "GEM_PATH", "BUNDLE_GEMFILE",
+  "CC", "CXX", "LD_LIBRARY_PATH", "LIB", "LIBPATH", "INCLUDE", "SDKROOT",
+];
+
 /** Variables a Codex child may inherit (OS, temp, locale, proxy and
  *  certificate settings, and toolchain homes the ported code builds with).
  *  Provider keys are never on this list: on the Owner's subscription Codex
@@ -162,7 +187,7 @@ export const CHILD_ENV_ALLOWLIST: readonly string[] = [
   "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
   "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
   "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
-  "GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOBIN", "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME", "PYTHONUTF8",
+  ...TOOLCHAIN_ENV_NAMES,
 ];
 
 const KEYISH_NAME = /(API_KEY|_TOKEN|_SECRET|PASSWORD)$/i;
@@ -436,6 +461,8 @@ export interface RunCodexOptions {
   now?: () => Date;
   /** Called with the Codex process id right after it starts (the harness tracks its process tree). */
   onSpawn?: (pid: number) => void;
+  /** Session directories scanned for sub-agent usage after the run; default `$CODEX_HOME/sessions`. */
+  sessionDirs?: readonly string[];
 }
 
 export interface CodexRunResult {
@@ -460,8 +487,14 @@ export interface CodexRunResult {
   stopAfterLimitMs?: number;
   usage: CodexUsage;
   otherUsage: Record<string, number>;
+  /** Sub-agent session files whose usage was added to `usage` (main session excluded). */
+  subagentSessions?: number;
   turnsCompleted: number;
   errorEvents: number;
+  /** The agent's last message text, redacted, when the stream carried one. */
+  finalMessage?: string;
+  /** File the redacted final message was saved to, when a transcript directory was given. */
+  finalMessagePath?: string;
   transcripts: string[];
   redactionFindings: TranscriptFinding[];
   authSync: AuthSync;
@@ -581,23 +614,49 @@ export async function runCodex(o: RunCodexOptions): Promise<CodexRunResult> {
   else if (signal !== null) reason = "crashed";
   else if (exitCode !== 0) reason = "non-zero exit";
 
+  const redactFn = o.redactFn ?? redactTranscript;
+  let finalMessage: string | undefined;
+  let finalMessagePath: string | undefined;
   let transcripts: string[] = [];
   let redactionFindings: TranscriptFinding[] = [];
-  if (o.transcriptDir !== undefined) {
+  if (parsed.finalMessage !== undefined) {
+    try {
+      const redacted = redactFn(parsed.finalMessage, keys);
+      const findings = scanTranscript("final-message", redacted, keys);
+      if (findings.length > 0) {
+        reason = TRANSCRIPT_REDACTION_REASON;
+        redactionFindings = findings;
+      } else finalMessage = redacted;
+    } catch {
+      reason = TRANSCRIPT_REDACTION_REASON;
+    }
+  }
+  if (o.transcriptDir !== undefined && reason !== TRANSCRIPT_REDACTION_REASON) {
+    const finalPath = join(o.transcriptDir, `${runId}.final-message.txt`);
     const w = writeRedactedTranscripts(
       [
         { path: join(o.transcriptDir, `${runId}.jsonl`), text: stdout },
         { path: join(o.transcriptDir, `${runId}.stderr.txt`), text: stderr },
+        ...(parsed.finalMessage === undefined ? [] : [{ path: finalPath, text: parsed.finalMessage }]),
       ],
       keys,
       { redactFn: o.redactFn },
     );
-    if (w.ok) transcripts = w.paths;
-    else {
+    if (w.ok) {
+      finalMessagePath = w.paths.find((p) => p === finalPath);
+      transcripts = w.paths.filter((p) => p !== finalPath);
+    } else {
       reason = w.reason;
       redactionFindings = w.findings;
     }
   }
+
+  // Sub-agent sessions of this arm share its home; the main session is the thread on stdout.
+  const sessionDirs = o.sessionDirs ?? [join(o.armHome.codexHome, "sessions")];
+  const subagents = collectSubagentUsage(sessionDirs, {
+    excludeSessionIds: parsed.threadId === undefined ? [] : [parsed.threadId],
+  });
+  const merged = mergeUsage({ usage: parsed.usage, otherUsage: parsed.otherUsage }, subagents);
 
   let authSync: AuthSync;
   try {
@@ -606,7 +665,7 @@ export async function runCodex(o: RunCodexOptions): Promise<CodexRunResult> {
     authSync = "conflict";
   }
 
-  return {
+  const result: CodexRunResult = {
     runId,
     taskId: o.taskId,
     arm: o.arm,
@@ -623,8 +682,9 @@ export async function runCodex(o: RunCodexOptions): Promise<CodexRunResult> {
     reason,
     timedOut,
     stopAfterLimitMs,
-    usage: parsed.usage,
-    otherUsage: parsed.otherUsage,
+    usage: merged.usage,
+    otherUsage: merged.otherUsage,
+    subagentSessions: merged.sessions,
     turnsCompleted: parsed.turnsCompleted,
     errorEvents: parsed.errorEvents,
     transcripts,
@@ -633,6 +693,9 @@ export async function runCodex(o: RunCodexOptions): Promise<CodexRunResult> {
     args,
     rateLimited: RATE_LIMIT.test(stderr) || parsed.errorEvents > 0 && RATE_LIMIT.test(stdout),
   };
+  if (finalMessage !== undefined) result.finalMessage = finalMessage;
+  if (finalMessagePath !== undefined) result.finalMessagePath = finalMessagePath;
+  return result;
 }
 
 /** Text of a rate or usage limit in Codex output. */

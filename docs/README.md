@@ -7,6 +7,7 @@ New here? Read the [project README](../README.md) first.
 | Page | Read it to |
 | --- | --- |
 | [Command reference](usage.md) | Look up a command, a flag or an exit code |
+| [How REWA works](how-it-works.md) | See what REWA guarantees, what it records, and what it does not check |
 | [Agents](agents.md) | Connect Claude Code, Codex, Cursor or another agent |
 | [Rewrite a whole project](../site/docs-src/rewrite.md) | Rewrite a project part by part, with one sub-agent for each |
 | [Upgrade](upgrade.md) | Move from an older version to 0.3.0-beta.9 |

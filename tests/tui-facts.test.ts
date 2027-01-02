@@ -3,13 +3,14 @@
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startScreen } from "../src/toolkit-cli/help.js";
 import type { Facts } from "../src/tui/commands.js";
 import { folderFacts } from "../src/tui/facts-main.js";
+import { shortFolder } from "../src/tui/home.js";
 import { factsOf, script } from "../src/tui/facts.js";
 
 const ROOT = join(__dirname, "..");
@@ -189,7 +190,7 @@ else {
   });
 
   it("print the start text when there is no terminal", () => {
-    expect(run("home")).toBe(startScreen((_, text) => text));
+    expect(run("home")).toBe(startScreen((_, text) => text, { folder: shortFolder(work, homedir()), facts: folderFacts(work) }));
   });
 
   it("end without an error when nobody reads that text", async () => {

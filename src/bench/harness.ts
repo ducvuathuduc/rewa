@@ -2,8 +2,8 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
-import { createDefaultRegistry } from "../adapters/index.js";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { createDefaultRegistry, type DefaultRegistry } from "../adapters/index.js";
 import { approvalMatches, effectiveApproval, validateOwnerApproval, validatePriceTable, type DriverConfig, type ModelPrice, type OwnerApproval, type PriceTable } from "./approval.js";
 import { armDifferences, inspectArm, skillsAt, type ArmEntry } from "./arm-check.js";
 import { probeArm, toolkitLoadedEntries } from "./arm-probe.js";
@@ -11,14 +11,16 @@ import { PORT_DIR, taskPrompt } from "./prompt.js";
 import { collectKeyValues } from "./transcript-redact.js";
 import {
   NOT_REPORTED, WALL_LIMIT_MS, buildChildEnv, resolveCodexCommand, runCodex, writeArmConfig,
-  type Arm, type ArmHome, type CodexRunResult, type RunCodexOptions,
+  type Arm, type ArmHome, type CodexCommand, type CodexRunResult, type RunCodexOptions,
 } from "./codex-driver.js";
 import { benchPaths, fileDigest, fixtureFile, heldOutSeedProblem, isInside, parseManifest, privateLocationProblems } from "./held-out.js";
+import type { StepRunResult } from "./step-driver.js";
 import { HELDOUT_KEY_ENV, liveCodexProcesses, openTrace, parseHeldOutKey, processTree, readEnvFileValue, systemProcesses, type ProcessInfo, type ProcessLister } from "./held-out-vault.js";
 import { SOURCE_TESTS_PATH, collectToolkitGateReports, parseSourceTests, runPortedSourceTests } from "./measurements.js";
 import { estimatedCost, readRunRecords, saveRunRecord, type RunRecord } from "./run-record.js";
 import { SCORER_VERSION, portPresent, scoreRun, type ScoreRecord, type ToolkitGateReport } from "./scorer.js";
 import { formatError, isLicenceFileName, licenceMatches, symbolInSource, validateTaskSet, type BenchmarkTask, type SplitName } from "./task-set.js";
+import { benchToolchainEnv, withPathFirst } from "./toolchain-env.js";
 import { parseTrace } from "../engine/trace-codec.js";
 
 export interface PreparedArm {
@@ -32,26 +34,39 @@ export interface PreparedArm {
   gateRunsDir?: string;
   /** Parent environment of the run (the Toolkit_Arm adds its MCP shim directory to PATH). */
   env?: NodeJS.ProcessEnv;
+  /** Directory of the port inside the snapshot, when the task names one. */
+  portDir?: string;
 }
 
-export interface HarnessOptions {
+/** What the harness core needs from a task: identity, pair name and wall limit. */
+export interface HarnessTask {
+  id: string;
+  pair: string;
+  split?: SplitName;
+  /** Wall-clock limit of one run; default WALL_LIMIT_MS. */
+  wallLimitMs?: number;
+}
+
+export interface HarnessOptions<T extends HarnessTask = BenchmarkTask> {
   config: DriverConfig & { version: string };
   approval: OwnerApproval | undefined;
   price: ModelPrice | undefined;
   /** Full Task_Set order, including tasks filtered by select. */
-  tasks: readonly BenchmarkTask[];
-  select?: (task: BenchmarkTask) => boolean;
+  tasks: readonly T[];
+  select?: (task: T) => boolean;
   taskSetDigest: string;
   toolkitCommit: string;
   iteration: number;
   repetitions: number;
   toolkitEntries: readonly ArmEntry[];
   toolkitSkills?: readonly ArmEntry[];
-  prepare: (task: BenchmarkTask, arm: Arm, repetition: number) => Promise<PreparedArm> | PreparedArm;
-  run?: typeof runCodex;
+  prepare: (task: T, arm: Arm, repetition: number) => Promise<PreparedArm> | PreparedArm;
+  run?: (options: RunCodexOptions) => Promise<CodexRunResult | StepRunResult>;
+  /** Coding agent name written on runs that never start; default "codex". */
+  agent?: "codex" | "step";
   beforeStart?: () => void;
   hasPort?: (prepared: PreparedArm) => boolean;
-  score?: (record: RunRecord, task: BenchmarkTask, prepared: PreparedArm) => Promise<ScoreRecord>;
+  score?: (record: RunRecord, task: T, prepared: PreparedArm) => Promise<ScoreRecord>;
   save: (record: RunRecord) => void;
   previous: () => RunRecord[];
   now?: () => Date;
@@ -86,7 +101,7 @@ export function requireApproval(o: Pick<HarnessOptions, "approval" | "config">):
   return effectiveApproval(o.approval);
 }
 
-function notStarted(o: HarnessOptions, task: BenchmarkTask, arm: Arm, time: Date): CodexRunResult {
+function notStarted(o: Pick<HarnessOptions, "config">, task: HarnessTask, arm: Arm, time: Date): CodexRunResult {
   const instant = time.toISOString().replace(/\.\d{3}Z$/, "Z");
   return {
     runId: randomUUID(), taskId: task.id, arm, agent: "codex",
@@ -109,10 +124,17 @@ function stopReason(approval: OwnerApproval, previous: readonly RunRecord[], now
   const maximum = cap.runCountCap ?? 400;
   if (started.length >= Math.min(maximum, 400)) return "run-count cap";
   if (cap.kind === "cost") {
-    if (started.some((record) => record.cost.usd === NOT_REPORTED)) {
-      throw new Error("cost cap cannot be checked because a started run has no reported cost");
+    let spent = 0;
+    for (const record of started) {
+      if (record.cost.usd === NOT_REPORTED) {
+        // A run stopped at the wall limit can end before the agent reports usage. Its cost is
+        // unknown, so the cap cannot be checked: stop new starts instead of throwing.
+        if (record.timedOut || record.reason === "wall-time limit") return "cost cap";
+        throw new Error("cost cap cannot be checked because a started run has no reported cost");
+      }
+      spent += record.cost.usd;
     }
-    if (started.reduce((sum, r) => sum + Number(r.cost.usd), 0) >= cap.costCapUsd!) return "cost cap";
+    if (spent >= cap.costCapUsd!) return "cost cap";
   }
 }
 
@@ -130,7 +152,7 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
  * the task's runs are scored only after every Codex process of that task has
  * exited (the vault check gets the task's process trees, `afterTask`).
  */
-export async function runBenchmark(o: HarnessOptions): Promise<HarnessResult> {
+export async function runBenchmark<T extends HarnessTask = BenchmarkTask>(o: HarnessOptions<T>): Promise<HarnessResult> {
   const approval = requireApproval(o);
   if (!Number.isSafeInteger(o.repetitions) || o.repetitions < 1) throw new Error("repetitions must be a positive integer");
   // Iteration 0 is the smoke run of task 23.9, outside the Improvement_Loop.
@@ -176,7 +198,9 @@ export async function runBenchmark(o: HarnessOptions): Promise<HarnessResult> {
     return !stopped;
   };
 
-  async function runTask(position: number, task: BenchmarkTask): Promise<void> {
+  async function runTask(position: number, task: T): Promise<void> {
+    const wallLimitMs = task.wallLimitMs ?? WALL_LIMIT_MS;
+    if (!Number.isSafeInteger(wallLimitMs) || wallLimitMs < 1) throw new Error(`task ${task.id}: wallLimitMs must be a positive whole number`);
     const order = (position % 2 === 0 ? ["baseline", "toolkit"] as const : ["toolkit", "baseline"] as const).filter((arm) => arms.includes(arm));
     for (let repetition = 1; repetition <= o.repetitions; repetition++) {
       const slots = prior.filter((r) => active(r) && r.taskId === task.id && r.repetition === repetition);
@@ -207,11 +231,11 @@ export async function runBenchmark(o: HarnessOptions): Promise<HarnessResult> {
         const prepared = arm === "baseline" ? baseline : toolkit;
         const seed = notStarted(o, task, arm, time);
         const record: RunRecord = {
-          ...seed, started: differences.length === 0,
+          ...seed, agent: o.agent ?? "codex", started: differences.length === 0,
           reason: differences.length === 0 ? "interrupted run" : "arm configuration mismatch",
           agentVersion: o.config.version, taskSetDigest: o.taskSetDigest, toolkitCommit: o.toolkitCommit,
           iteration: o.iteration, pair: task.pair, split: task.split, repetition, promptDigest: fileDigest(prepared.prompt),
-          snapshotDigest: prepared.snapshotDigest, tokenBudget: "not enforced", wallLimitMs: WALL_LIMIT_MS,
+          snapshotDigest: prepared.snapshotDigest, tokenBudget: "not enforced", wallLimitMs,
           inventory: prepared.inventory, differences: differences.length === 0 ? undefined : differences,
           scorerVersion: SCORER_VERSION, cost: estimatedCost(seed, o.price),
         };
@@ -219,12 +243,12 @@ export async function runBenchmark(o: HarnessOptions): Promise<HarnessResult> {
         prior.push(record);
 
         if (record.started) {
-          let completed: CodexRunResult;
+          let completed: CodexRunResult | StepRunResult;
           try {
             completed = await run({
               taskId: task.id, arm, runId: record.runId, model: o.config.model, reasoningEffort: o.config.reasoningEffort,
               snapshot: prepared.snapshot, prompt: prepared.prompt, armHome: prepared.armHome,
-              transcriptDir: prepared.transcriptDir, wallLimitMs: WALL_LIMIT_MS, env: prepared.env,
+              transcriptDir: prepared.transcriptDir, wallLimitMs, env: prepared.env,
               onSpawn: (pid) => o.onSpawn?.(task.id, pid),
             } satisfies RunCodexOptions);
           } catch {
@@ -324,10 +348,10 @@ export function assertNoLiveCodexForBenchmark(list?: ProcessLister): void {
   throw new Error(`benchmark scoring requires every external Codex CLI process to exit. Active: ${processes}`);
 }
 
-const TOOLKIT_PLUGIN_ID = "rewa@rewa";
-const TOOLKIT_MCP_NAME = "rewa";
+export const TOOLKIT_PLUGIN_ID = "rewa@rewa";
+export const TOOLKIT_MCP_NAME = "rewa";
 /** Static config entries of the Toolkit_Arm home: the plugin (its MCP server comes from the plugin's .mcp.json). */
-const toolkitEntries: readonly ArmEntry[] = [{ scope: "user", kind: "plugin", name: TOOLKIT_PLUGIN_ID }, { scope: "user", kind: "mcp", name: TOOLKIT_MCP_NAME }];
+export const TOOLKIT_ENTRIES: readonly ArmEntry[] = [{ scope: "user", kind: "plugin", name: TOOLKIT_PLUGIN_ID }, { scope: "user", kind: "mcp", name: TOOLKIT_MCP_NAME }];
 
 function git(cwd: string, args: string[], publicRemote = false): string | undefined {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "Never" };
@@ -343,7 +367,7 @@ function committed(repoRoot: string, tree: string, path: string, description: st
   return text;
 }
 
-function treeDigest(root: string): string {
+export function treeDigest(root: string): string {
   const hash = createHash("sha256");
   function visit(dir: string): void {
     for (const name of readdirSync(dir).sort()) {
@@ -363,7 +387,7 @@ function treeDigest(root: string): string {
   return hash.digest("hex");
 }
 
-function publicCheckout(task: BenchmarkTask, destination: string, cwd: string, cacheRoot?: string): void {
+export function publicCheckout(task: Pick<BenchmarkTask, "id" | "repo" | "commit">, destination: string, cwd: string, cacheRoot?: string): void {
   // The pinned checkout the Held_Out_Traces were recorded from, when present (`<owner>-<repo>-<commit 12>` + `.ready`).
   if (cacheRoot !== undefined) {
     const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?$/.exec(task.repo);
@@ -385,7 +409,7 @@ function publicCheckout(task: BenchmarkTask, destination: string, cwd: string, c
   if (head !== task.commit) throw new Error(`${task.id}: checkout is not at the pinned commit`);
 }
 
-function lockLedger(path: string): () => void {
+export function lockLedger(path: string): () => void {
   mkdirSync(dirname(path), { recursive: true });
   try {
     writeFileSync(path, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
@@ -487,16 +511,8 @@ export class HarnessProcesses {
   }
 }
 
-/** Environment with `dir` first on PATH (whatever the case of the PATH name). */
-function withPathFirst(env: NodeJS.ProcessEnv, dir: string): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = { ...env };
-  const name = Object.keys(out).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
-  out[name] = `${dir}${delimiter}${out[name] ?? ""}`;
-  return out;
-}
-
 /** A `twinport-mcp` command on the arm's PATH that starts this checkout's built MCP server for one task. */
-function writeMcpShim(dir: string, mcpEntry: string, gateRunsDir: string): void {
+export function writeMcpShim(dir: string, mcpEntry: string, gateRunsDir: string): void {
   mkdirSync(dir, { recursive: true });
   const node = process.execPath;
   if (process.platform === "win32") {
@@ -508,6 +524,37 @@ function writeMcpShim(dir: string, mcpEntry: string, gateRunsDir: string): void 
 }
 
 const PROBE_ATTEMPTS = 2;
+
+export interface ArmProbeOptions {
+  snapshot: string;
+  codexHome: string;
+  env: NodeJS.ProcessEnv;
+  codex: CodexCommand;
+  heldOutPaths: readonly string[];
+  keyValues: readonly string[];
+  /** When given, the probe retries until this MCP server is reported loaded. */
+  expectMcp?: string;
+  /** User home `inspectArm` reads user skills from; default the real home. */
+  userHome?: string;
+}
+
+/** Inspects an arm's static config and what the Coding_Agent itself reports it loads. */
+export function probeArmInventory(o: ArmProbeOptions): { inventory: ArmEntry[]; problem?: string } {
+  const childEnv = buildChildEnv(o.env, { codexHome: o.codexHome, heldOutPaths: o.heldOutPaths, keyValues: o.keyValues });
+  let problem = "";
+  let last: ArmEntry[] | undefined;
+  for (let attempt = 1; attempt <= PROBE_ATTEMPTS + 1; attempt++) {
+    try {
+      last = [...inspectArm(o.snapshot, o.codexHome, o.userHome), ...probeArm({ codex: o.codex, codexHome: o.codexHome, cwd: o.snapshot, env: childEnv })];
+      // A server that is slow to start under load can miss one probe; probe again before comparing arms.
+      if (o.expectMcp === undefined || last.some((e) => e.kind === "mcp" && e.name === o.expectMcp && e.fingerprint === "loaded")) return { inventory: last };
+    } catch (error) {
+      problem = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return last ? { inventory: last } : { inventory: [], problem };
+}
+
 /** Start no run while the 5-hour subscription window is at or above this share, or the weekly one at or above WEEKLY_STOP. */
 export const QUOTA_PAUSE_PERCENT = 80;
 export const WEEKLY_STOP_PERCENT = 95;
@@ -606,7 +653,7 @@ export async function runApprovedBenchmark(o: ApprovedBenchmarkOptions): Promise
   const release = lockLedger(join(paths.runs, "benchmark.lock"));
   let workspace: string | undefined;
   let key: Buffer | undefined;
-  const registry = createDefaultRegistry();
+  let registry: DefaultRegistry | undefined;
   try {
     const stopped = stopReason(approval, readRunRecords(recordsPath), new Date());
     if (stopped) return { records: [], unpaired: [], stopped, recordsPath, excluded };
@@ -615,11 +662,10 @@ export async function runApprovedBenchmark(o: ApprovedBenchmarkOptions): Promise
       || (commonDir ? readEnvFileValue(join(dirname(commonDir), ".env"), HELDOUT_KEY_ENV) : undefined);
     if (!rawKey) throw new Error(`held-out vault key ${HELDOUT_KEY_ENV} is unavailable`);
     const vaultKey = key = parseHeldOutKey(rawKey);
-    // Both arms and the scorer get the same Go toolchain: GO_BIN from the environment or a .env, first on PATH.
-    const goBinPath = process.env.GO_BIN?.trim() || readEnvFileValue(join(root, ".env"), "GO_BIN")
-      || (commonDir ? readEnvFileValue(join(dirname(commonDir), ".env"), "GO_BIN") : undefined);
-    if (goBinPath) process.env.GO_BIN = goBinPath;
-    const armEnv = goBinPath ? withPathFirst(process.env, dirname(goBinPath)) : process.env;
+    // Both arms and the scorer get the same toolchains: every toolchain variable from the environment or a .env, first on PATH.
+    const armEnv = benchToolchainEnv({ root, commonDir });
+    const pairs = createDefaultRegistry();
+    registry = pairs;
     const traceProblems: string[] = [];
     for (const task of selected) {
       const digest = digests.get(task.id)!;
@@ -706,24 +752,14 @@ export async function runApprovedBenchmark(o: ApprovedBenchmarkOptions): Promise
     };
     const processes = new HarnessProcesses();
     const loadedAdditions = toolkitLoadedEntries(pluginSource, TOOLKIT_PLUGIN_ID, TOOLKIT_MCP_NAME);
-    const probe = (snapshot: string, codexHome: string, env: NodeJS.ProcessEnv, expectMcp?: string): { inventory: ArmEntry[]; problem?: string } => {
-      const childEnv = buildChildEnv(env, { codexHome, heldOutPaths: [paths.private], keyValues: collectKeyValues({ env, root }) });
-      let problem = "";
-      let last: ArmEntry[] | undefined;
-      for (let attempt = 1; attempt <= PROBE_ATTEMPTS + 1; attempt++) {
-        try {
-          last = [...inspectArm(snapshot, codexHome), ...probeArm({ codex: command, codexHome, cwd: snapshot, env: childEnv })];
-          // A server that is slow to start under load can miss one probe; probe again before comparing arms.
-          if (expectMcp === undefined || last.some((e) => e.kind === "mcp" && e.name === expectMcp && e.fingerprint === "loaded")) return { inventory: last };
-        } catch (error) {
-          problem = error instanceof Error ? error.message : String(error);
-        }
-      }
-      return last ? { inventory: last } : { inventory: [], problem };
-    };
+    const probe = (snapshot: string, codexHome: string, env: NodeJS.ProcessEnv, expectMcp?: string): { inventory: ArmEntry[]; problem?: string } =>
+      probeArmInventory({
+        snapshot, codexHome, env, codex: command, heldOutPaths: [paths.private],
+        keyValues: collectKeyValues({ env, root }), expectMcp,
+      });
     const result = await runBenchmark({
       config, approval: approved, price, tasks, select, taskSetDigest, toolkitCommit: head, iteration: o.iteration ?? 1,
-      repetitions: o.repetitions ?? 1, toolkitEntries: [...toolkitEntries, ...loadedAdditions],
+      repetitions: o.repetitions ?? 1, toolkitEntries: [...TOOLKIT_ENTRIES, ...loadedAdditions],
       toolkitSkills: [...skillsAt(join(pluginSource, "skills"), "user"), ...loadedAdditions.filter((e) => e.kind === "skill")],
       arms: o.arms, concurrency: o.concurrency, log,
       prepare(task, arm, repetition) {
@@ -758,7 +794,7 @@ export async function runApprovedBenchmark(o: ApprovedBenchmarkOptions): Promise
         }
         const { inventory, problem } = probe(snapshot, armHome.codexHome, env, arm === "toolkit" ? TOOLKIT_MCP_NAME : undefined);
         return {
-          prompt: taskPrompt(task, registry.get(task.pair)),
+          prompt: taskPrompt(task, pairs.get(task.pair)),
           snapshot, snapshotDigest: treeDigest(snapshot), armHome, env,
           inventory, inventoryProblem: problem === undefined ? undefined : `${arm} plugin, Skill or MCP configuration could not be inspected: ${problem}`,
           gateRunsDir,
@@ -815,7 +851,7 @@ export async function runApprovedBenchmark(o: ApprovedBenchmarkOptions): Promise
   } finally {
     try {
       key?.fill(0);
-      registry.disposeAll();
+      registry?.disposeAll();
       if (workspace) rmSync(workspace, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 });
       if (workspace) rmSync(join(agentRoot, "h", basename(workspace)), { recursive: true, force: true, maxRetries: 3, retryDelay: 150 });
     } finally {

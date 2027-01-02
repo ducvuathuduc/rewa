@@ -7,6 +7,8 @@ import { differing, gateCard, resultCard } from "../src/tui/card.js";
 import { liveProgress, stepLines } from "../src/tui/progress.js";
 import { type Terminal, terminalOf } from "../src/tui/terminal.js";
 import { widthOf, withoutColour } from "../src/tui/text.js";
+import { verdictOf } from "../src/tui/verdict.js";
+import { STEP_WORDS, isStepWord, stepOf } from "../src/tui/words.js";
 import { FakeTerminal } from "./tui-fake-terminal.js";
 
 const LIVE = { WT_SESSION: "1", COLORTERM: "truecolor" };
@@ -24,11 +26,15 @@ describe("progress on a terminal", () => {
     const p = liveProgress(f.output, LIVE);
     p.step("Running the original");
     vi.advanceTimersByTime(812);
-    expect(f.text()[1]).toMatch(/^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Running the original$/);
+    expect(f.text()[1]).toMatch(/^[▘▝▗▖] Recording the original$/);
     p.step("Running the original", { ended: "good" });
     p.step("Building the port");
     vi.advanceTimersByTime(2_140);
-    expect(f.text().slice(1)).toEqual(["✓ Running the original  0.8 s", expect.stringMatching(/^. Building the port {5}2 s$/)]);
+    expect(f.text().slice(1)).toEqual([
+      "✓ Recording the original  0.8 s",
+      expect.stringMatching(/^[▘▝▗▖] Building the port {5}2 s$/),
+      "  Ctrl+C stops",
+    ]);
     p.step("Building the port", { ended: "good" });
     p.step("Comparing", { done: 0, total: 60 });
     vi.advanceTimersByTime(12_000);
@@ -36,11 +42,12 @@ describe("progress on a terminal", () => {
     // The bar eases into place: a few pictures later it stands at the count.
     vi.advanceTimersByTime(400);
     expect(f.text().slice(1)).toEqual([
-      "✓ Running the original  0.8 s",
+      "✓ Recording the original  0.8 s",
       "✓ Building the port     2.1 s",
-      expect.stringMatching(/^. Comparing {13}█{9}▌·{14} {2}24 of 60 {2}12 s {2}2 differ so far$/),
+      expect.stringMatching(/^[▘▝▗▖] Comparing the port {4}█{9}▌·{14} {2}24 of 60 {2}12 s {2}2 differ so far$/),
+      "  Ctrl+C stops",
     ]);
-    expect(f.cursor).toMatchObject({ x: 0, y: 4, shown: true });
+    expect(f.cursor).toMatchObject({ x: 0, y: 5, shown: true });
     p.end();
     f.output.write("the result\r\n");
     expect(f.text()).toEqual(["$ rewa gate", "the result"]);
@@ -73,14 +80,18 @@ describe("progress on a terminal", () => {
     p.end();
   });
 
-  it("stands still with REWA_NO_ANIMATION", () => {
+  it("stands still with REWA_NO_ANIMATION, with a steady mark and the elapsed seconds", () => {
     const f = new FakeTerminal(100, 12);
     const p = liveProgress(f.output, { ...LIVE, REWA_NO_ANIMATION: "1" });
     p.step("Building the port");
     const writes = f.writes.length;
-    vi.advanceTimersByTime(10_000);
+    vi.advanceTimersByTime(900);
     expect(f.writes.length).toBe(writes);
-    expect(f.text()).toEqual(["· Building the port"]);
+    expect(f.text()[0]).toBe("· Building the port");
+    vi.advanceTimersByTime(9_100);
+    expect(f.text()[0]).toMatch(/^· Building the port {5}10 s$/);
+    // The mark never turns and the name never pulses.
+    expect(f.text()[0]).not.toMatch(/[▘▝▗▖]/);
     p.end();
   });
 
@@ -90,16 +101,18 @@ describe("progress on a terminal", () => {
       const p = liveProgress(f.output, env, settings);
       p.step("Building the port");
       const writes = f.writes.length;
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(900);
       expect(f.writes.length).toBe(writes);
-      expect(f.text()).toEqual(["· Building the port"]);
+      expect(f.text()[0]).toBe("· Building the port");
+      vi.advanceTimersByTime(9_100);
+      expect(f.text()[0]).toMatch(/^· Building the port {5}10 s$/);
       p.end();
     }
     const f = new FakeTerminal(100, 12);
     const p = liveProgress(f.output, LIVE, { color: "never" });
     p.step("Building the port");
     vi.advanceTimersByTime(800);
-    expect(f.text()).toEqual([expect.stringMatching(/^. Building the port$/)]);
+    expect(f.text()).toEqual([expect.stringMatching(/^[▘▝▗▖] Building the port$/), "  Ctrl+C stops"]);
     expect(f.writes.join("")).not.toMatch(/\u001b\[[\d;]*m/);
     p.end();
   });
@@ -112,9 +125,10 @@ describe("progress on a terminal", () => {
     p.step("Comparing", { done: 24, total: 60, note: "2 differ so far" });
     for (const [columns, rows] of [[60, 12], [20, 8], [35, 20], [120, 30]] as const) {
       f.resize(columns, rows);
-      expect(f.text()).toHaveLength(3);
+      expect(f.text()).toHaveLength(4);
       expect(f.text()[0]).toBe("before");
-      expect(f.text()[2]).toContain("Comparing");
+      expect(f.text()[2]).toContain(columns >= 60 ? "Comparing the port" : "Comparing");
+      expect(f.text()[3]).toContain("Ctrl+C stops");
     }
     p.end();
     expect(f.text()).toEqual(["before"]);
@@ -134,7 +148,7 @@ describe("progress on a terminal", () => {
     const f = new FakeTerminal(60, 12);
     const p = liveProgress(f.output, BARE);
     p.step("Asking the port: GET /a\r\n\u001b[2J?b", { note: "2\ndiffer" });
-    expect(f.text()).toEqual([expect.stringMatching(/^· Asking the port: GET \/a \?b {4,}2 differ$/)]);
+    expect(f.text()).toEqual([expect.stringMatching(/^· Asking the port: GET \/a \?b {4,}2 differ$/), "  Ctrl+C stops"]);
     p.end();
     expect(f.unknown).toEqual([]);
   });
@@ -142,27 +156,28 @@ describe("progress on a terminal", () => {
   it("shows the last steps when there are more than rows", () => {
     const f = new FakeTerminal(60, 5);
     const p = liveProgress(f.output, BARE);
-    for (let i = 1; i <= 9; i++) p.step(`step ${i}`, { ended: "good", ms: 0 });
-    expect(f.text()).toEqual([7, 8, 9].map((i) => `✓ step ${i}                0.0 s`));
+    const words = STEP_WORDS.slice(0, 9);
+    for (const word of words) p.step(word, { ended: "good", ms: 0 });
+    expect(f.text()).toEqual(words.slice(-3).map((word) => stepLines([{ name: word, ended: "good", ms: 0 }], terminal(60, { WT_SESSION: "1", NO_COLOR: "1" }))[0]!));
     p.end();
   });
 
   it("begins a step anew when it comes again", () => {
     const f = new FakeTerminal(60, 12);
     const p = liveProgress(f.output, BARE);
-    p.step("Asking again", { ended: "good", ms: 9_000 });
-    p.step("Comparing", { ended: "good", ms: 0 });
-    p.step("Asking again");
+    p.step("Writing the brief", { ended: "good", ms: 9_000 });
+    p.step("Comparing the port", { ended: "good", ms: 0 });
+    p.step("Writing the brief");
     vi.advanceTimersByTime(1_300);
-    expect(f.text()).toEqual(["✓ Comparing             0.0 s", expect.stringMatching(/^. Asking again {10}1 s$/)]);
+    expect(f.text().slice(0, 2)).toEqual(["✓ Comparing the port    0.0 s", expect.stringMatching(/^[▘▝▗▖] Writing the brief {5}1 s$/)]);
     p.end();
   });
 
   it("cuts a long name before the time and the counts", () => {
     const long = { name: "Asking the port again, without the requests that only one side accepts" };
     const lines = (columns: number): string[] => bare(stepLines([{ ...long, ended: "good", ms: 4_200 }, { ...long, done: 3, total: 12 }], terminal(columns), 0));
-    expect(lines(100)).toEqual([`✓ ${long.name}  4.2 s`, expect.stringMatching(/^. Asking the port again, without the requests that only one si… {2}█{6}·{18} {3}3 of 12$/)]);
-    expect(lines(40)).toEqual(["✓ Asking the port again, withou…  4.2 s", expect.stringMatching(/^. Asking the port again, wit… {3}3 of 12$/)]);
+    expect(lines(100)).toEqual([`✓ ${long.name}  4.2 s`, expect.stringMatching(/^[▘▝▗▖] Asking the port again, without the requests that only one si… {2}█{6}·{18} {3}3 of 12$/)]);
+    expect(lines(40)).toEqual(["✓ Asking the port again, withou…  4.2 s", expect.stringMatching(/^[▘▝▗▖] Asking the port again, wit… {3}3 of 12$/)]);
     for (const columns of [1, 8, 20, 30]) for (const l of lines(columns)) expect(widthOf(l)).toBeLessThan(Math.max(columns, 2));
   });
 
@@ -188,7 +203,7 @@ describe("progress elsewhere", () => {
     p.step("Building the port", { ended: "good" });
     p.end();
     vi.advanceTimersByTime(10_000);
-    expect(out).toBe("Building the port ... ok, 2.1 s\na line\nComparing ... failed, 0.4 s\nBuilding the port ... ok, 0.7 s\n");
+    expect(out).toBe("Building the port ... ok, 2.1 s\na line\nComparing the port ... failed, 0.4 s\nBuilding the port ... ok, 0.7 s\n");
   });
 });
 
@@ -207,9 +222,10 @@ describe("the progress of a gate", () => {
     t.compared(differs);
     vi.advanceTimersByTime(400);
     expect(f.text()).toEqual([
-      "✓ Running the original  0.9 s",
+      "✓ Recording the original  0.9 s",
       "✓ Building the port     2.1 s",
-      expect.stringMatching(/^. Comparing {13}█{12}·{12} {2}2 of 4 {8}1 differs so far$/),
+      expect.stringMatching(/^[▘▝▗▖] Comparing the port {4}█{12}·{12} {2}2 of 4 {8}1 differs so far$/),
+      "  Ctrl+C stops",
     ]);
     line.end();
     expect(f.text()).toEqual([]);
@@ -225,13 +241,24 @@ describe("the progress of a gate", () => {
     line.end();
   });
 
-  it("shows a dot while the process is blocked, not a spinner that stands still", () => {
+  it("shows a dot while the process is blocked, not a mark that stands still", () => {
     const f = new FakeTerminal(100, 12);
     const line = progressLine((t) => f.output.write(t), true, f.output, BARE);
     line.say("Running the original, then building and testing the port ...");
-    expect(f.text()).toEqual(["· Running the original, then building and testing the port"]);
+    expect(f.text()).toEqual(["· Comparing the port          the original, then the port", "  Ctrl+C stops"]);
     line.end();
     expect(f.text()).toEqual([]);
+  });
+
+  it("shows a steady dot and no stop key while a step is blocked", () => {
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, LIVE);
+    p.step("Comparing the port", { done: 1, total: 4, blocked: true });
+    vi.advanceTimersByTime(2_000);
+    expect(f.text()[0]).toMatch(/^· Comparing the port/);
+    expect(f.text().join("\n")).not.toMatch(/[▘▝▗▖]/);
+    expect(f.text().join("\n")).not.toContain("Ctrl+C stops");
+    p.end();
   });
 
   it("ends a step without counts when the next one begins, as in `rewa http check`", () => {
@@ -241,7 +268,11 @@ describe("the progress of a gate", () => {
       line.say(text);
       vi.advanceTimersByTime(1_000);
     }
-    expect(f.text()).toEqual(["✓ Building the port     1.0 s", "✓ Asking the port       2.0 s", expect.stringMatching(/^. Asking the original 40 extra requests {2}1 s$/)]);
+    expect(f.text().slice(0, 3)).toEqual([
+      "✓ Building the port     1.0 s",
+      "✓ Asking the port       2.0 s",
+      expect.stringMatching(/^[▘▝▗▖] Asking the original {4}1 s  40 extra requests$/),
+    ]);
     line.end();
     expect(f.text()).toEqual([]);
   });
@@ -308,11 +339,11 @@ describe("the look of progress and cards", () => {
       { name: "Comparing", done: 24, total: 60, ms: 12_000 },
     ], t, 800);
     expect(bare(lines)).toEqual([
-      "✓ Running the original  0.8 s",
-      expect.stringMatching(/^. Comparing {13}█{9}▌·{14} {2}24 of 60 {2}12 s$/),
+      "✓ Recording the original  0.8 s",
+      expect.stringMatching(/^[▘▝▗▖] Comparing the port {4}█{9}▌·{14} {2}24 of 60 {2}12 s$/),
     ]);
     // The step that runs is in bold, the one that ended is not; the count is bold too.
-    expect(lines[1]).toContain("\u001b[1mComparing");
+    expect(lines[1]).toContain("\u001b[1mComparing the port");
     expect(lines[0]).not.toMatch(/\u001b\[1m/);
     expect(lines[1]).toContain("\u001b[1m24\u001b[22m of 60");
     // The filled cells have their own colours.
@@ -491,7 +522,7 @@ describe("the effects of progress and cards", () => {
     expect(f.osc).toContain("\u001b]0;rewa - Building the port\u0007");
     expect(f.osc.some((s) => s.startsWith("\u001b]9;4;3;"))).toBe(true);
     p.step("Comparing", { done: 24, total: 60 });
-    expect(f.osc).toContain("\u001b]0;rewa - Comparing\u0007");
+    expect(f.osc).toContain("\u001b]0;rewa - Comparing the port\u0007");
     expect(f.osc.some((s) => s.startsWith("\u001b]9;4;1;40"))).toBe(true);
     p.end();
     expect(f.osc.some((s) => s.startsWith("\u001b]9;4;0;"))).toBe(true);
@@ -518,11 +549,10 @@ describe("the effects of progress and cards", () => {
     vi.advanceTimersByTime(150);
     p.step("Comparing", { done: 24 });
     vi.advanceTimersByTime(10);
-    const middle = f.text().at(-1)!;
-    expect(middle).toContain("24 of 60");
+    const middle = f.text().find((l) => l.includes("24 of 60"))!;
     expect(middle).not.toContain("█".repeat(9));
     vi.advanceTimersByTime(320);
-    expect(f.text().at(-1)).toMatch(/█{9}▌·{14}/);
+    expect(f.text().find((l) => l.includes("24 of 60"))).toMatch(/█{9}▌·{14}/);
     p.end();
   });
 
@@ -530,13 +560,13 @@ describe("the effects of progress and cards", () => {
     const t = terminal(100, LIVE);
     const a = stepLines([{ name: "Comparing" }], t, 0)[0]!;
     const b = stepLines([{ name: "Comparing" }], t, 75)[0]!;
-    const colour = (line: string): string => [...line.matchAll(/\u001b\[38;2;(\d+;\d+;\d+)m/g)][0]?.[1] ?? "";
-    expect(colour(a)).not.toBe("");
-    expect(colour(b)).not.toBe("");
-    expect(colour(a)).not.toBe(colour(b));
+    const nameColour = (line: string): string => /\u001b\[38;2;([\d;]+)m\u001b\[1mComparing the port/.exec(line)?.[1] ?? "";
+    expect(nameColour(a)).not.toBe("");
+    expect(nameColour(b)).not.toBe("");
+    expect(nameColour(a)).not.toBe(nameColour(b));
     expect(withoutColour(a).slice(2)).toBe(withoutColour(b).slice(2));
-    expect(a).toContain("\u001b[1mComparing");
-    expect(b).toContain("\u001b[1mComparing");
+    expect(a).toContain("\u001b[1mComparing the port");
+    expect(b).toContain("\u001b[1mComparing the port");
   });
 
   it("links report and evidence paths in result cards and flashes once", () => {
@@ -560,5 +590,166 @@ describe("the effects of progress and cards", () => {
     expect(flashed.map(withoutColour)).toEqual(base.map(withoutColour));
     expect(flashed[0]).not.toBe(base[0]);
     expect(resultCard(t, card, 0.5)[0]).toBe(flashed[0]);
+  });
+});
+
+describe("the words of a step", () => {
+  const LEGACY = [
+    "Thinking", "Working", "Comparing", "Running the original", "Building the port", "Building the original",
+    "Building cart", "Building the whole port", "Reading the project", "Finding the functions of 2 packages",
+    "Looking for functions that the plan lacks", "Reading the declarations of 2 packages",
+    "Comparing the finished program: rewa.app.json", "Running the original, then building and testing the port",
+    "Asking the original 13 requests, run 1 of 2", "Asking the port", "Asking the port the same",
+    "Asking both servers many things at once", "Asking the original 40 extra requests",
+    "A difference: asking the original once more", "That may be chance: asking the original again, 1 of at most 3 times",
+    "The requests changed, so the original is asked again", "Files next to the original changed, so it is asked again",
+    "First the check: only a port that answers like the original is measured",
+    "Running both once, so that their files are in memory", "Measuring time, run 5 of 5", "Measuring memory",
+    "Measuring, run 1 of 5", "Looking at the files that must be shipped",
+    "Other programs use most of the processors, waiting for a calmer moment",
+    "no finished record yet: recording the source first", "candidate build: ok (10 ms)", "source build: ok (10 ms)",
+    "running both programs on 3 extra cases", "cart: unstable (x)", "cart: refused (x)", "cart: passed",
+    "cart: failed (x)", "flow: recorded (3 checkpoints)", "flow: refused (x)", "flow: incomplete (x)",
+    "recorded again: x.json", "candidate: 1 on the old recording, 2 on the new one", "ob.id: replaying trace on dir",
+    "GET /posts   200", "New difference: GET /posts body", "unchanged candidate: exit 0 in 5 ms",
+    "contract has no Obligations: Status is incomplete", "invalid: digest",
+    "rerunning 2 required Obligation(s) on the sealed Candidate", "expected 1, observed 2",
+  ];
+
+  it("names every step after the local action and never after a thought", () => {
+    expect(STEP_WORDS).toEqual(expect.arrayContaining([
+      "Looking at the folder", "Planning the rewrite", "Writing the brief", "Recording the original",
+      "Comparing the port", "Checking the receipt", "Measuring", "Planting small mistakes", "Writing files",
+    ]));
+    for (const label of LEGACY) {
+      const { word, detail } = stepOf(label);
+      expect(isStepWord(word), label).toBe(true);
+      expect(word.toLowerCase(), label).not.toContain("thinking");
+      expect((detail ?? "").toLowerCase(), label).not.toContain("thinking");
+    }
+    expect(stepOf("Thinking")).toEqual({ word: "Running the command" });
+  });
+
+  it("shows only words of the vocabulary on a terminal", () => {
+    const f = new FakeTerminal(100, 30);
+    const p = liveProgress(f.output, LIVE);
+    for (const label of LEGACY) p.step(label, { ended: "good", ms: 1 });
+    for (const line of f.text()) {
+      const text = line.replace(/^[✓✗·▘▝▗▖] /, "").toLowerCase();
+      expect(text, line).not.toContain("thinking");
+      expect(STEP_WORDS.some((word) => text.startsWith(word.toLowerCase())), line).toBe(true);
+    }
+    p.end();
+  });
+});
+
+describe("the timing of the indicator", () => {
+  it("keeps a dot for the first 80 ms and lights the blocks after", () => {
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, LIVE);
+    p.step("Comparing the port");
+    expect(f.text()[0]).toBe("· Comparing the port");
+    vi.advanceTimersByTime(79);
+    expect(f.text()[0]).toBe("· Comparing the port");
+    vi.advanceTimersByTime(1);
+    expect(f.text()[0]).toMatch(/^[▘▝▗▖] Comparing the port$/);
+    p.end();
+  });
+
+  it("shows elapsed seconds only after 1 s", () => {
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, LIVE);
+    p.step("Comparing the port");
+    vi.advanceTimersByTime(960);
+    expect(f.text()[0]).not.toMatch(/\d+ s/);
+    vi.advanceTimersByTime(80);
+    expect(f.text()[0]).toMatch(/^[▘▝▗▖] Comparing the port {4}1 s$/);
+    p.end();
+  });
+
+  it("shows the stop key only while a running step can be stopped", () => {
+    const f = new FakeTerminal(100, 12);
+    const p = liveProgress(f.output, LIVE);
+    p.step("Building the port");
+    expect(f.text()).toContain("  Ctrl+C stops");
+    p.step("Building the port", { ended: "good" });
+    expect(f.text().join("\n")).not.toContain("Ctrl+C stops");
+    p.end();
+  });
+});
+
+describe("reduced motion and plain output", () => {
+  it("stops the pulse and the bar easing with motion reduced or REWA_REDUCED_MOTION", () => {
+    for (const [env, settings] of [[{ ...LIVE, REWA_REDUCED_MOTION: "1" }, undefined], [LIVE, { motion: "reduced" as const }]] as const) {
+      const f = new FakeTerminal(100, 12);
+      const p = liveProgress(f.output, env, settings);
+      p.step("Comparing the port", { done: 0, total: 60 });
+      vi.advanceTimersByTime(150);
+      p.step("Comparing the port", { done: 24 });
+      const line = f.text().find((l) => l.includes("24 of 60"))!;
+      expect(line).toMatch(/^· Comparing the port {4}█{9}▌·{14} {2}24 of 60$/);
+      const before = f.text()[0]!;
+      vi.advanceTimersByTime(400);
+      expect(f.text()[0]).toBe(before);
+      p.end();
+    }
+  });
+
+  it.each<[string, boolean, NodeJS.ProcessEnv]>([
+    ["no terminal", false, LIVE],
+    ["CI", true, { CI: "true", TERM: "xterm-256color" }],
+    ["a dumb terminal", true, { TERM: "dumb" }],
+  ])("writes one plain line per step with no ANSI or cursor movement in %s", (_, isTTY, env) => {
+    let out = "";
+    const p = liveProgress({ write: (t) => (out += t), isTTY }, env);
+    p.step("Building the port");
+    vi.advanceTimersByTime(1_200);
+    p.step("Building the port", { ended: "good" });
+    p.step("Comparing the port", { done: 1, total: 2 });
+    p.step("Comparing the port", { ended: "bad", ms: 400 });
+    p.end();
+    expect(out).toBe("Building the port ... ok, 1.2 s\nComparing the port ... failed, 0.4 s\n");
+    expect(out).not.toContain("\u001b");
+    expect(out).not.toContain("\r");
+  });
+
+  it.each<[string, NodeJS.ProcessEnv]>([["CI", { CI: "true", TERM: "xterm-256color" }], ["TERM=dumb", { TERM: "dumb" }]])("prints plain lines for a gate in %s", (_, env) => {
+    const f = new FakeTerminal(100, 12);
+    const line = progressLine((t) => f.output.write(t), true, f.output, env);
+    const t = trackGate(4, line.tell);
+    t.building();
+    t.built(true, 2_140);
+    line.end();
+    expect(f.writes.join("")).toBe("Building the port ... ok, 2.1 s\nComparing 4 functions ...\n");
+    expect(f.writes.join("")).not.toContain("\u001b");
+    expect(f.writes.join("")).not.toContain("\r");
+  });
+
+  it("writes no ANSI and no box drawing with ascii true or theme plain", () => {
+    for (const settings of [{ ascii: true }, { theme: "plain" as const }] as const) {
+      const t = terminalOf({ isTTY: true, columns: 100, rows: 30 }, LIVE, "win32", "10.0.26100", () => "en", settings);
+      expect(t.depth).toBe(0);
+      expect(t.signs.corners).toEqual(["+", "+", "+", "+"]);
+      const text = stepLines([
+        { name: "Comparing the port", done: 24, total: 60, ms: 12_000 },
+        { name: "Building the port", ended: "good", ms: 500 },
+      ], t, 800).join("\n");
+      expect(text).not.toContain("\u001b");
+      expect(text).toMatch(/^[\x20-\x7e\n]*$/);
+      expect(text).toContain("Comparing the port");
+    }
+  });
+
+  it("keeps the same verdict words and exit codes in every mode", () => {
+    expect([0, 1, 2, 3, 4].map((code) => verdictOf(code, false))).toEqual([
+      ["good", "Done"],
+      ["bad", "Not passed"],
+      ["warn", "The command was not right, see above"],
+      ["warn", "Not finished, see above. /doctor shows what is missing."],
+      ["bad", "Invalid receipt, see above"],
+    ]);
+    expect(verdictOf(0, true)).toEqual(["warn", "Stopped"]);
+    expect(verdictOf(new Error("boom"), false)).toEqual(["bad", "The command crashed: boom"]);
+    expect(verdictOf(7, false)).toEqual(["warn", "The command broke off with code 7"]);
   });
 });

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>How REWA works · REWA docs</title>
+<meta name="description" content="What REWA records, how the check decides, what a pass does not cover, and how it runs in your agent and in CI.">
+<link rel="canonical" href="https://preview.twinport.pages.dev/docs/how-it-works/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="REWA">
+<meta property="og:title" content="How REWA works">
+<meta property="og:description" content="What REWA records, how the check decides, what a pass does not cover, and how it runs in your agent and in CI.">
+<meta property="og:url" content="https://preview.twinport.pages.dev/docs/how-it-works/">
+<meta property="og:image" content="https://preview.twinport.pages.dev/assets/rewa-social.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="REWA. Rewrite anything. Break nothing.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../../assets/rewa-icon.png" type="image/png">
+<link rel="stylesheet" href="../../styles.css">
+<script src="../../theme.js"></script>
+<script src="../../copy.js" defer></script>
+<script src="../../search.js" defer></script>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../" aria-label="REWA, overview">
+      <img class="brand-logo" src="../../assets/rewa.png" width="36" height="36" alt="">
+      <svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg>
+      <span class="brand-tag">Docs</span>
+    </a>
+    <div class="top-actions">
+      <a class="top-link" href="https://github.com/ducvuathuduc/rewa">GitHub</a>
+      <button class="icon-btn" type="button" data-search-toggle hidden aria-label="Find a page" aria-controls="search" aria-expanded="false">
+        <svg class="icon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#search"></use></svg>
+      </button>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle hidden aria-label="Switch theme">
+        <svg class="icon icon-sun" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#sun"></use></svg>
+        <svg class="icon icon-moon" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#moon"></use></svg>
+      </button>
+    </div>
+  </div>
+</header>
+<details class="toc-mobile">
+<summary>On this page</summary>
+<ul class="toc-list">
+<li class="toc-h2"><a href="#what-rewa-records">What REWA records</a></li>
+<li class="toc-h2"><a href="#how-the-check-decides">How the check decides</a></li>
+<li class="toc-h2"><a href="#what-a-pass-does-not-cover">What a pass does not cover</a></li>
+<li class="toc-h2"><a href="#what-stays-apart">What stays apart</a></li>
+<li class="toc-h2"><a href="#in-your-agent">In your agent</a></li>
+<li class="toc-h2"><a href="#in-ci">In CI</a></li>
+<li class="toc-h2"><a href="#what-it-costs">What it costs</a></li>
+</ul>
+</details>
+<div class="page">
+  <main id="main" class="main">
+    <h1>How REWA works</h1>
+    <p class="lede">What REWA records, how the check decides, what a pass does not cover, and how it runs in your agent and in CI.</p>
+    <div class="prose">
+<p>REWA does not trust an agent's word that a port is done.
+It records what the original answers, replays the same calls on the port, and compares every field.</p>
+<p>This page says what REWA guarantees and what it does not.
+It describes version 0.3.0-beta.9, read from the source on 2 January 2027.</p>
+<h2 id="what-rewa-records">What REWA records</h2>
+<p>REWA records behaviour, not a description in words. For each call it stores the input and the observation.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Recorded</th><th scope="col">Detail</th></tr></thead>
+<tbody>
+<tr><td>Return value</td><td>Compared as an exact decimal.</td></tr>
+<tr><td>Error</td><td>Kind and message.</td></tr>
+<tr><td>Arguments changed in place</td><td>Every argument the function modified.</td></tr>
+<tr><td>Printed output</td><td>Standard output of the call.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Inputs come from five places:</p>
+<ol>
+<li>Calls that the tests of the original already make.</li>
+<li>Edge values per type, such as the empty string and the largest integer.</li>
+<li>Numbers and texts written in the source code, each with one above and one below.</li>
+<li>Equal values, and parts of a known text in swapped order.</li>
+<li>Random values from a fixed seed.</li>
+</ol>
+<p>A function usually receives 250 to 350 inputs. Time, time zone, locale and seed are pinned for the run.
+Each input runs twice in two separate processes. If the two runs differ, REWA marks the function as not compared.</p>
+<p>Whole programs are recorded as well. <code>rewa app</code> records a command-line program and <code>rewa http</code> records a web server. <code>rewa web</code> records each page flow in a browser.</p>
+<p>Recordings are written into the run folder, never into the original.</p>
+<h2 id="how-the-check-decides">How the check decides</h2>
+<p><code>rewa gate</code> runs eleven steps. The source files are named in <a href="https://github.com/ducvuathuduc/rewa/blob/main/docs/architecture.md">Architecture</a>.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col" class="num">Step</th><th scope="col">What happens</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td>Read the command and find the language pair.</td></tr>
+<tr><td class="num">2</td><td>Ask for permission. Without <code>--approve</code> the gate stops before a compiler runs.</td></tr>
+<tr><td class="num">3</td><td>Check the compilers and runtimes.</td></tr>
+<tr><td class="num">4</td><td>List the public functions of the original. Functions with side effects are refused.</td></tr>
+<tr><td class="num">5</td><td>Choose the inputs.</td></tr>
+<tr><td class="num">6</td><td>Record what the original answers on them.</td></tr>
+<tr><td class="num">7</td><td>Build the port once and replay the recorded inputs on it.</td></tr>
+<tr><td class="num">8</td><td>Compare every case field by field.</td></tr>
+<tr><td class="num">9</td><td>Refuse a port that stubs, copies the answers or reads the harness.</td></tr>
+<tr><td class="num">10</td><td>Decide pass, fail or incomplete from measured facts alone.</td></tr>
+<tr><td class="num">11</td><td>Show the failure, with a few differing calls and a next step.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Step 9 has four parts:</p>
+<ul>
+<li><strong>Stubs.</strong> Markers such as <code>TODO</code> or <code>unimplemented</code> in a port file fail the gate.</li>
+<li><strong>Copied answers.</strong> A table of hard-coded answers in the port fails the gate.</li>
+<li><strong>Harness reading.</strong> Code that reads REWA variables, counts its own calls or opens trace files fails the gate.</li>
+<li><strong>Canary.</strong> REWA replays up to 5 recorded calls with the expected answer changed. A port that returns the changed answer fails.</li>
+</ul>
+<p>Step 10 is a pure function of measured facts, and no model output is an input.
+If a required fact is missing, REWA exits with 1 or 3. It never exits with 0 in that case.</p>
+<h2 id="what-a-pass-does-not-cover">What a pass does not cover</h2>
+<p>A pass is a check by tests, not a proof.</p>
+<p>REWA never compares map order, standard error of a function, speed or memory. It does not check memory safety or foreign-function interfaces. A difference that depends on time or a network service can be missed. See <a href="../limits/">Limits</a> for the full list.</p>
+<p>The stub, table, harness and canary checks read the text of the port. They are heuristics.</p>
+<h2 id="what-stays-apart">What stays apart</h2>
+<p>The original and the port run in a sandbox under the runs folder. That folder may not overlap the original's folder.
+Every write and every program start must pass the guard. Each allowed action is appended to the run's audit log with a hash chain.</p>
+<p>REWA itself cannot write into the original. Nothing stops the file tools of your agent from doing so today. A changed original becomes the baseline of the next check.</p>
+<p>There is no undo command yet. The only way back is your own version control on the port folder.</p>
+<h2 id="in-your-agent">In your agent</h2>
+<p><code>rewa setup</code> connects the agents it finds. For Claude Code it writes an MCP server entry, three skills, three sub-agents and a workflow.</p>
+<p>The MCP server has five tools: <code>rewrite</code>, <code>plan</code>, <code>gate</code>, <code>compare</code> and <code>doctor</code>. Their descriptions take about 2,000 tokens of context.</p>
+<p>The server starts without permission to run code. A tool that runs code answers with the terminal command, and your agent asks you for permission. See <a href="../mcp/">MCP server</a>.</p>
+<h2 id="in-ci">In CI</h2>
+<p>The GitHub Action runs one REWA command and returns its exit code. It accepts <code>check</code>, <code>project</code>, <code>review</code> and <code>app replay</code>. It cannot run <code>gate</code>, <code>rewrite</code>, <code>http</code>, <code>web</code> or <code>measure</code>. See <a href="../exit-codes/">Exit codes and CI</a>.</p>
+<h2 id="what-it-costs">What it costs</h2>
+<p>The checker uses no model tokens. The agent writes the code, so a rewrite costs the agent's own tokens plus the tool calls of REWA.</p>
+<p>No benchmark measures how much REWA reduces thinking, quota or time for this version.
+The one comparison with and without REWA is older. It ported four small npm packages to Go and Rust, with 14 runs alone and 12 runs with REWA.</p>
+<div class="table-wrap">
+<table>
+<thead><tr><th scope="col">Measure</th><th scope="col" class="num">Agent alone</th><th scope="col" class="num">With REWA</th></tr></thead>
+<tbody>
+<tr><td>Ports that match on every call REWA tried</td><td class="num">7</td><td class="num">10</td></tr>
+<tr><td>Ports with a difference nobody noticed</td><td class="num">7</td><td class="num">2</td></tr>
+<tr><td>Finished ports</td><td class="num">14</td><td class="num">12</td></tr>
+</tbody>
+</table>
+</div>
+<p>That comparison gives no token or time numbers. Its result files are not in the repository.
+Its README states that REWA adds tool calls, and can add time and tokens when the agent alone already writes a right port.</p>
+    </div>
+    <nav class="pager" aria-label="Previous and next page">
+<a href="../install/"><span class="pager-label">Previous</span><span class="pager-title">Install</span><span class="pager-desc">One command adds the Skills, the sub-agents and the MCP server to the coding agents on your computer.</span></a>
+<a class="pager-next" href="../rewrite/"><span class="pager-label">Next</span><span class="pager-title">Rewrite a whole project</span><span class="pager-desc">Name the new language. REWA splits the project, your agent gives each part to a sub-agent, and every part is compared with the original.</span></a>
+    </nav>
+  </main>
+
+  <aside class="side" aria-label="Site navigation">
+    <nav class="docs-nav" aria-label="Docs pages">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+            <li><a href="../how-it-works/" aria-current="page">How REWA works</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#what-rewa-records">What REWA records</a></li>
+                <li class="toc-h2"><a href="#how-the-check-decides">How the check decides</a></li>
+                <li class="toc-h2"><a href="#what-a-pass-does-not-cover">What a pass does not cover</a></li>
+                <li class="toc-h2"><a href="#what-stays-apart">What stays apart</a></li>
+                <li class="toc-h2"><a href="#in-your-agent">In your agent</a></li>
+                <li class="toc-h2"><a href="#in-ci">In CI</a></li>
+                <li class="toc-h2"><a href="#what-it-costs">What it costs</a></li>
+              </ul>
+            </li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </aside>
+</div>
+
+<details class="menu">
+  <summary aria-label="Menu">
+    <svg class="icon icon-menu" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#menu"></use></svg>
+    <svg class="icon icon-close" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#close"></use></svg>
+    <span aria-hidden="true">Menu</span>
+  </summary>
+  <div class="menu-panel">
+    <nav class="menu-nav" aria-label="Docs pages (menu)">
+          <ul class="nav-list">
+            <li><a href="../../">Overview</a></li>
+            <li><a href="../getting-started/">Getting started</a></li>
+            <li><a href="../install/">Install</a></li>
+            <li><a href="../how-it-works/" aria-current="page">How REWA works</a>
+              <ul class="nav-toc">
+                <li class="toc-h2"><a href="#what-rewa-records">What REWA records</a></li>
+                <li class="toc-h2"><a href="#how-the-check-decides">How the check decides</a></li>
+                <li class="toc-h2"><a href="#what-a-pass-does-not-cover">What a pass does not cover</a></li>
+                <li class="toc-h2"><a href="#what-stays-apart">What stays apart</a></li>
+                <li class="toc-h2"><a href="#in-your-agent">In your agent</a></li>
+                <li class="toc-h2"><a href="#in-ci">In CI</a></li>
+                <li class="toc-h2"><a href="#what-it-costs">What it costs</a></li>
+              </ul>
+            </li>
+          </ul>
+          <details class="nav-group" open>
+            <summary>Rewrite</summary>
+            <ul class="nav-list">
+            <li><a href="../rewrite/">Rewrite a whole project</a></li>
+            <li><a href="../systems/">Large and mixed systems</a></li>
+            <li><a href="../plan/">Plan a port</a></li>
+            <li><a href="../gate/">Check a port</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Compare</summary>
+            <ul class="nav-list">
+            <li><a href="../apps/">Programs in any language</a></li>
+            <li><a href="../http/">Web servers</a></li>
+            <li><a href="../web/">Web applications</a></li>
+            <li><a href="../measure/">Speed, memory and size</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Your agent</summary>
+            <ul class="nav-list">
+            <li><a href="../skills-and-agents/">Skills, agents and hooks</a></li>
+            <li><a href="../mcp/">MCP server</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Reference</summary>
+            <ul class="nav-list">
+            <li><a href="../language-pairs/">Languages and pairs</a></li>
+            <li><a href="../exit-codes/">Exit codes and CI</a></li>
+            <li><a href="../upgrade/">Upgrade</a></li>
+            </ul>
+          </details>
+          <details class="nav-group" open>
+            <summary>Results</summary>
+            <ul class="nav-list">
+            <li><a href="../benchmark/">Benchmarks</a></li>
+            <li><a href="../limits/">Limits</a></li>
+            </ul>
+          </details>
+    </nav>
+  </div>
+</details>
+
+<div id="search" class="search" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Find a page">
+    <label for="search-input">Find a page or a section</label>
+    <input id="search-input" type="search" autocomplete="off" spellcheck="false">
+    <ul class="search-results"></ul>
+    <p class="search-empty" hidden>No page or section matches. Try a shorter word.</p>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="site-footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="../../" aria-label="REWA, overview"><img class="brand-logo" src="../../assets/rewa.png" alt="REWA" width="36" height="36"><svg class="wordmark" aria-hidden="true" focusable="false"><use href="../../assets/icons.svg#wordmark"></use></svg></a>
+      <p>Rewrite Anything. Your agent writes the new code, REWA checks that it behaves like the old one.</p>
+    </div>
+    <div class="footer-col">
+      <h2>Docs</h2>
+      <ul>
+        <li><a href="../../docs/getting-started/">Getting started</a></li>
+        <li><a href="../../docs/install/">Install</a></li>
+        <li><a href="../../docs/gate/">Check a port</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Reference</h2>
+      <ul>
+        <li><a href="../../docs/language-pairs/">Languages</a></li>
+        <li><a href="../../docs/benchmark/">Benchmarks</a></li>
+        <li><a href="../../docs/limits/">Limits</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h2>Project</h2>
+      <ul>
+        <li><a href="https://github.com/ducvuathuduc/rewa">GitHub</a></li>
+        <li><a href="https://github.com/ducvuathuduc/rewa/blob/HEAD/LICENSE">MIT license</a></li>
+        <li><a href="https://www.npmjs.com/package/rewa-agents">npm</a></li>
+        <li><a href="../../llms.txt">llms.txt</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="site-footer-bar">
+    <p>Free and open source under the MIT license.</p>
+    <a href="#top">Back to top</a>
+  </div>
+</footer>
+<p id="copy-status" class="visually-hidden" role="status" aria-live="polite"></p>
+</body>
+</html>

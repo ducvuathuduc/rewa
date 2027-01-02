@@ -7,6 +7,8 @@ export type AgentFormat = "claude" | "gemini" | "opencode" | "codex";
 export interface AgentText {
   name: string;
   description: string;
+  /** Value of the optional `front-agent` front matter field. */
+  frontAgent?: string;
   body: string;
 }
 
@@ -24,21 +26,23 @@ export function agentText(content: string): AgentText {
   if (name === undefined || name === "" || description === undefined || description === "") {
     throw new Error("not a Subagent file: it needs a name, a description and instructions");
   }
-  return { name, description, body: `${m[2]!.trimEnd()}\n` };
+  const frontAgent = fields["front-agent"];
+  return { name, description, ...(frontAgent === undefined ? {} : { frontAgent }), body: `${m[2]!.trimEnd()}\n` };
 }
 
 /** The file for a client, from the one the generator writes for Claude Code. */
 export function agentFile(format: AgentFormat, content: string): string {
-  const { name, description, body } = agentText(content);
+  const { name, description, frontAgent, body } = agentText(content);
+  const front = frontAgent === undefined ? [] : [`front-agent: ${frontAgent}`];
   const head = (...lines: string[]): string => `---\n${lines.join("\n")}\n---\n\n${body}`;
   switch (format) {
     case "claude":
       return content;
     case "gemini":
       // One part of a rewrite takes longer than the 30 turns and 10 minutes Gemini CLI gives without these.
-      return head(`name: ${name}`, `description: ${description}`, "kind: local", "max_turns: 200", "timeout_mins: 120");
+      return head(`name: ${name}`, `description: ${description}`, ...front, "kind: local", "max_turns: 200", "timeout_mins: 120");
     case "opencode":
-      return head(`description: ${description}`, "mode: subagent");
+      return head(`description: ${description}`, ...front, "mode: subagent");
     case "codex":
       // A TOML literal string takes the text as it is; three quotes in a row would end it.
       if (/'''/.test(body)) throw new Error(`the instructions of ${name} hold three quotes in a row`);

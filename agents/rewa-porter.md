@@ -1,6 +1,7 @@
 ---
 name: rewa-porter
 description: Writes one part of a larger rewrite and checks it against the original until it matches. Use one for each line that `rewa rewrite next` prints, with that line as its whole task.
+front-agent: true
 kind: local
 max_turns: 200
 timeout_mins: 120

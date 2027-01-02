@@ -265,6 +265,7 @@ export interface DocPage {
 export const DOC_PAGES: readonly DocPage[] = [
   { slug: "getting-started", nav: "Getting started" },
   { slug: "install", nav: "Install" },
+  { slug: "how-it-works", nav: "How REWA works" },
   { slug: "rewrite", nav: "Rewrite a whole project" },
   { slug: "systems", nav: "Large and mixed systems" },
   { slug: "plan", nav: "Plan a port" },
@@ -342,7 +343,7 @@ export function pageUrl(baseUrl: string, slug: string): string {
  * Homepage, the top-level pages, then collapsible groups. Every DOC_PAGES slug appears once.
  */
 export const NAV_GROUPS: ReadonlyArray<{ label: string | null; slugs: readonly string[] }> = [
-  { label: null, slugs: ["getting-started", "install"] },
+  { label: null, slugs: ["getting-started", "install", "how-it-works"] },
   { label: "Rewrite", slugs: ["rewrite", "systems", "plan", "gate"] },
   { label: "Compare", slugs: ["apps", "http", "web", "measure"] },
   { label: "Your agent", slugs: ["skills-and-agents", "mcp"] },

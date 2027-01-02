@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "about": "Project-level benchmark manifest for whole real projects from GitHub. Each task pins a repository commit, source and target language, port contract, snapshot exclusion list, hidden check set digest and count, build and test commands, and wall-clock limit (90 to 120 minutes). The Owner fills the project set and the approval before the first scored run.",
+  "tasks": []
+}

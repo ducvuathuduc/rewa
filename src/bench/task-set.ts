@@ -231,7 +231,7 @@ export function normaliseRepoUrl(repo: string): string {
 }
 
 /** Why `repo` is not a public HTTPS clone URL without credentials, or null when it is. */
-function repoUrlProblem(repo: string): string | null {
+export function repoUrlProblem(repo: string): string | null {
   let u: URL;
   try {
     u = new URL(repo);
@@ -247,7 +247,7 @@ function repoUrlProblem(repo: string): string | null {
 }
 
 /** Why `file` is not a safe repository-relative POSIX path, or null when it is. */
-function filePathProblem(file: string): string | null {
+export function filePathProblem(file: string): string | null {
   if (file.startsWith("/") || file.includes("\\")) return `"${file}" is not a relative POSIX path`;
   const parts = file.split("/");
   if (parts.some((p) => p === "" || p === "." || p === "..")) return `"${file}" has an empty, "." or ".." segment`;

@@ -4,10 +4,10 @@
 // moment, and a new version replaces the old one in one step: no command loses
 // what another one stored, and nobody reads half a file.
 
-import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { UnitRef } from "../engine/types.js";
 import { CliStop } from "../toolkit-cli/shared.js";
@@ -80,6 +80,8 @@ export interface PackageState {
   /** Digest of its files at the last good check, and the size and time each one had then: files that still have these need no reading. */
   hash?: string;
   stamp?: Record<string, string>;
+  /** What the copy in `good/<id>/` is: its digest, and the result of the check that stored it. */
+  good?: { hash: string; status: "passed" | "built" | "differs" };
 }
 
 export type State = Record<string, PackageState>;
@@ -311,4 +313,194 @@ export function logCommand(dir: string, entry: { command: string; exit: number; 
   } catch {
     // The state is what counts.
   }
+}
+
+// ---------------------------------------------------------------------------
+// The original, as it was when the rewrite began
+
+export const ORIGINAL = "original.json";
+export const ORIGINAL_SCHEMA = "rewa.rewrite-original/1";
+/** Files larger than this are left out of the digest. */
+export const MAX_ORIGINAL_BYTES = 2 * 2 ** 20;
+/** At most this many files are hashed. */
+export const MAX_ORIGINAL_FILES = 20_000;
+
+export interface OriginalFile {
+  sha256: string;
+  size: number;
+  mtimeMs: number;
+}
+
+export interface OriginalRecord {
+  schema: typeof ORIGINAL_SCHEMA;
+  at: string;
+  maxBytes: number;
+  maxFiles: number;
+  capped: boolean;
+  skippedLarge: number;
+  files: Record<string, OriginalFile>;
+}
+
+export interface OriginalDiff {
+  /** False when an older REWA opened the rewrite and left no digest. */
+  recorded: boolean;
+  changed: string[];
+  added: string[];
+  missing: string[];
+  capped: boolean;
+  maxFiles: number;
+  skippedLarge: number;
+  files: number;
+}
+
+const ORIGINAL_SKIP_DIRS = new Set([
+  ".git", ".rewa", "node_modules", "bower_components", "vendor", "third_party", "target", "dist", "build", "out",
+  "coverage", "obj", "venv", "env", ".venv", "__pycache__", "site-packages", "Pods", "DerivedData", "_build", "deps",
+  "zig-out", "zig-cache", ".next", ".nuxt", ".cache", ".turbo", ".tox", ".mypy_cache", ".pytest_cache",
+]);
+const RECORD_CONFIG = /^rewa\.(app|http|web)(?:\.[\w-]+)?\.json$/;
+const RECORD_CASES = new Set(["cases.jsonl", "requests.jsonl", "flows.json"]);
+const RUN_DIR = /^\w+-\d{8}-\d{6}-[0-9a-f]{6}$/;
+const FOLD_CASE = process.platform === "win32";
+const underPath = (path: string, dir: string): boolean => (FOLD_CASE ? path.toLowerCase() === dir.toLowerCase() || path.toLowerCase().startsWith(`${dir.toLowerCase()}/`) : path === dir || path.startsWith(`${dir}/`));
+
+interface Listed {
+  path: string;
+  abs: string;
+  size: number;
+  mtimeMs: number;
+}
+
+/** Every file of the original, with its size and time, without reading it. */
+function listOriginal(r: Pick<Rewrite, "root" | "plan">, most: number): { entries: Listed[]; capped: boolean; skippedLarge: number } {
+  const entries: Listed[] = [];
+  let skippedLarge = 0;
+  let capped = false;
+  const skip = new Set<string>();
+  const out = r.plan.out.replaceAll("\\", "/").replace(/\/+$/, "");
+  const inOut = (rel: string): boolean => out !== "" && underPath(rel, out);
+  const readConfig = (rel: string, abs: string): void => {
+    try {
+      const data = JSON.parse(steady(() => readFileSync(abs, "utf8"))) as Record<string, unknown>;
+      for (const key of ["cases", "requests", "flows"]) {
+        const value = data[key];
+        if (typeof value !== "string" || value === "") continue;
+        const name = posix.normalize(posix.join(posix.dirname(rel), value.replaceAll("\\", "/")));
+        if (name !== "" && !name.startsWith("..") && !name.startsWith("/")) skip.add(name);
+      }
+    } catch {
+      // A record file that cannot be read is still not part of the original.
+    }
+  };
+  const visit = (dir: string): void => {
+    if (capped) return;
+    const abs = dir === "" ? r.root : join(r.root, ...dir.split("/"));
+    let items;
+    try {
+      items = readdirSync(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    items.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    // A top-level runs folder of REWA holds the records of its runs.
+    if (dir === "runs" && items.length > 0 && items.every((e) => RUN_DIR.test(e.name))) return;
+    for (const e of items) {
+      if (capped) return;
+      const rel = dir === "" ? e.name : `${dir}/${e.name}`;
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) {
+        if (ORIGINAL_SKIP_DIRS.has(e.name) || inOut(rel) || skip.has(rel)) continue;
+        visit(rel);
+        continue;
+      }
+      if (!e.isFile()) continue;
+      if (inOut(rel) || skip.has(rel)) continue;
+      if (RECORD_CONFIG.test(e.name) || RECORD_CASES.has(e.name)) {
+        skip.add(rel);
+        if (RECORD_CONFIG.test(e.name)) readConfig(rel, join(abs, e.name));
+        continue;
+      }
+      if (entries.length >= most) {
+        capped = true;
+        return;
+      }
+      const path = join(abs, e.name);
+      let s;
+      try {
+        s = statSync(path);
+      } catch {
+        continue;
+      }
+      if (s.size > MAX_ORIGINAL_BYTES) {
+        skippedLarge++;
+        continue;
+      }
+      entries.push({ path: rel, abs: path, size: s.size, mtimeMs: s.mtimeMs });
+    }
+  };
+  visit("");
+  // A record file that comes after its cases still leaves them out.
+  if (skip.size > 0) {
+    const kept = entries.filter((e) => !skip.has(e.path));
+    entries.length = 0;
+    entries.push(...kept);
+  }
+  return { entries, capped, skippedLarge };
+}
+
+/** Records the SHA-256, size and time of every file of the original in `.rewa/rewrite/original.json`. */
+export function recordOriginal(r: Pick<Rewrite, "root" | "dir" | "plan">, most = MAX_ORIGINAL_FILES): OriginalRecord {
+  const { entries, capped, skippedLarge } = listOriginal(r, most);
+  const files: Record<string, OriginalFile> = {};
+  for (const e of entries) {
+    try {
+      const bytes = steady(() => readFileSync(e.abs));
+      files[e.path] = { sha256: createHash("sha256").update(bytes).digest("hex"), size: e.size, mtimeMs: e.mtimeMs };
+    } catch {
+      // A file that cannot be read now is left out; the check names it if it can be read later.
+    }
+  }
+  const record: OriginalRecord = { schema: ORIGINAL_SCHEMA, at: new Date().toISOString(), maxBytes: MAX_ORIGINAL_BYTES, maxFiles: most, capped, skippedLarge, files };
+  writeJson(join(r.dir, ORIGINAL), record);
+  return record;
+}
+
+/** The digest that `start` stored, or undefined for a rewrite of an older version. */
+export function readOriginal(r: Pick<Rewrite, "dir">): OriginalRecord | undefined {
+  const path = join(r.dir, ORIGINAL);
+  if (!existsSync(path)) return undefined;
+  try {
+    const record = readJson<OriginalRecord>(path);
+    if (record === null || typeof record !== "object" || record.schema !== ORIGINAL_SCHEMA || record.files === null || typeof record.files !== "object" || Array.isArray(record.files)) return undefined;
+    return record;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Compares the original as it is now with the digest. A file is read again only when its size or time changed. */
+export function compareOriginal(r: Rewrite, most = MAX_ORIGINAL_FILES): OriginalDiff {
+  const record = readOriginal(r);
+  if (record === undefined) return { recorded: false, changed: [], added: [], missing: [], capped: false, maxFiles: 0, skippedLarge: 0, files: 0 };
+  const { entries, capped, skippedLarge } = listOriginal(r, most);
+  const now = new Map(entries.map((e) => [e.path, e]));
+  const changed: string[] = [];
+  const added: string[] = [];
+  const missing: string[] = [];
+  for (const [path, before] of Object.entries(record.files)) {
+    const file = now.get(path);
+    if (file === undefined) {
+      missing.push(path);
+      continue;
+    }
+    if (file.size === before.size && file.mtimeMs === before.mtimeMs) continue;
+    try {
+      const sha = createHash("sha256").update(steady(() => readFileSync(file.abs))).digest("hex");
+      if (sha !== before.sha256) changed.push(path);
+    } catch {
+      missing.push(path);
+    }
+  }
+  for (const path of now.keys()) if (record.files[path] === undefined) added.push(path);
+  return { recorded: true, changed: changed.sort(), added: added.sort(), missing: missing.sort(), capped: record.capped || capped, maxFiles: record.maxFiles ?? most, skippedLarge, files: entries.length };
 }

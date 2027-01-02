@@ -1,7 +1,9 @@
 // The home screen as lines, for every size of a terminal: a line that is too
 // wide or a frame that is too high would scroll and leave old text behind.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { offerOf } from "../src/tui/offer.js";
+import { offerOf, starterOffer } from "../src/tui/offer.js";
+import { STARTERS, TAGLINES } from "../src/tui/starters.js";
 import { type Terminal, terminalOf } from "../src/tui/terminal.js";
 import { widthOf, withoutColour } from "../src/tui/text.js";
 import { HOME_COMMANDS } from "../src/tui/table.js";
@@ -17,7 +19,14 @@ const known = [["typescript", "TypeScript"], ["go", "Go"], ["rust", "Rust"], ["c
 const STATE: HomeState = {
   version: "0.3.0-beta.6",
   folder: "~/work/projects/customers/online-shop",
-  facts: { holds: "TypeScript package, 1,240 files, and 312 in Python", ports: [{ folder: "go-port", language: "Go" }], known, ready: ["typescript", "go", "rust"] },
+  facts: {
+    holds: "TypeScript package, 1,240 files, and 312 in Python",
+    languages: [{ id: "typescript", name: "TypeScript" }, { id: "python", name: "Python" }, { id: "go", name: "Go" }],
+    ports: [{ folder: "go-port", language: "Go" }],
+    configs: ["rewa.app.json"],
+    known,
+    ready: ["typescript", "go", "rust"],
+  },
   first: true,
   opened: false,
   field: { text: "", at: 0 },
@@ -104,10 +113,11 @@ describe("the space", () => {
 
   it("is two columns when there is room, else one", () => {
     const wide = topOf(STATE, bare(100, 30)).join("\n");
-    expect(wide).toMatch(/This folder ─+ {3}Ready on this computer ─+/);
+    expect(wide).toMatch(/This folder ─+ {3}What REWA sees ─+/);
     const narrow = topOf(STATE, bare(60, 30)).join("\n");
     expect(narrow).not.toContain("This folder");
-    expect(narrow).toContain("Ready: TypeScript, Go, Rust");
+    expect(narrow).toContain("Port: go-port (Go)");
+    expect(narrow).toContain("Languages: TypeScript, Python, Go");
   });
 });
 
@@ -127,9 +137,9 @@ describe("the look", () => {
     const f = shown(STATE, terminal(100, 30));
     expect(f.codesOf("This folder")).toMatch(BOLD);
     expect(f.codesOf("This folder")).toContain(BRAND);
-    expect(f.codesOf("Ready on this computer")).toContain(BRAND);
+    expect(f.codesOf("What REWA sees")).toContain(BRAND);
     expect(f.codesOf("~/work")).toMatch(BOLD);
-    expect(f.codesOf("Rewrite in another")).toContain(BRAND);
+    expect(f.codesOf("Rewrite software in another")).toContain(BRAND);
     // The input line has a brand frame and a bold accent pointer; its hint is quiet.
     expect(f.codesOf("╭")).toContain(BRAND);
     expect(f.codesOf("❯")).toMatch(BOLD);
@@ -192,23 +202,28 @@ describe("the look", () => {
 describe("what it says", () => {
   const text = (change: Partial<HomeState>, t = bare(100, 30)): string => homeFrame({ ...STATE, ...change }, t).lines.join("\n");
 
-  it("tells of an open rewrite before the ports", () => {
-    expect(text({ facts: { ...STATE.facts, open: "Rust" } })).toContain("A rewrite in Rust is open: /status");
-    expect(text({})).toContain("Port: go-port (Go)");
+  it("tells of the files, the languages, the ports, the configs and an open rewrite", () => {
+    const all = text({ facts: { ...STATE.facts, open: "Rust" } });
+    expect(all).toContain("TypeScript package, 1,240 files");
+    expect(all).toContain("Languages: TypeScript, Python, Go");
+    expect(all).toContain("Port: go-port (Go)");
+    expect(all).toContain("Config: rewa.app.json");
+    expect(all).toContain("A rewrite in Rust is open: /status");
   });
 
-  it("calls a folder a port only when it is sure", () => {
+  it("calls a port likely when the folder only looks like one", () => {
     const ports = [{ folder: "engine", language: "Rust", maybe: true as const }];
-    expect(text({ facts: { ...STATE.facts, ports } })).not.toContain("engine");
-    expect(text({ facts: { ...STATE.facts, ports: [...STATE.facts.ports!, ...ports] } })).toMatch(/Port: go-port \(Go\)\s/);
+    expect(text({ facts: { ...STATE.facts, ports } })).toContain("Likely port: engine (Rust)");
+    const both = text({ facts: { ...STATE.facts, ports: [...STATE.facts.ports!, ...ports] } });
+    expect(both).toContain("Port: go-port (Go) · likely: engine (Rust)");
   });
 
-  it("tells how to get a compiler when there is none", () => {
-    expect(text({ facts: { holds: "x", known, ready: [] } })).toContain("No compiler found. /doctor tells how to get one.");
+  it("says in the footer when no compiler is ready", () => {
+    expect(text({ facts: { holds: "x", known, ready: [] } })).toContain("ready: none");
   });
 
   it("leaves out what never became known once the picture stays for good", () => {
-    expect(topOf({ ...STATE, facts: {} }, bare(100, 30)).join("\n")).toContain("Looking at the files");
+    expect(topOf({ ...STATE, facts: {} }, bare(100, 30)).join("\n")).toContain("Looking at the folder");
     expect(topOf({ ...STATE, facts: {} }, bare(100, 30), true).join("\n")).not.toContain("Looking");
   });
 
@@ -253,7 +268,7 @@ describe("what it says", () => {
         continue;
       }
       const says = lines.find((l) => l.includes("Rewrite"))!.replace(STATE.version, "").trim();
-      expect(["Rewrite in another language. Check that it behaves the same.", "Rewrite in another language and compare.", "Rewrite and compare."]).toContain(says);
+      expect([...TAGLINES]).toContain(says);
     }
   });
 
@@ -293,12 +308,12 @@ describe("the layouts", () => {
         █ ▀▄  █     █▄▀ ▀▄█ █   █    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
         ▀   ▀ ▀▀▀▀▀ ▀     ▀ ▀   ▀   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
 
-        Rewrite in another language. Check that it behaves the same.     0.3.0-beta.6
+        Rewrite in another language and compare.                         0.3.0-beta.6
 
-        This folder ───────────────────────   Ready on this computer ────────────────
-        …ork/projects/customers/online-shop   TypeScript, Go, Rust
-        TypeScript package, 1,240 files, a…
-        Port: go-port (Go)
+        This folder ───────────────────────   What REWA sees ────────────────────────
+        …ork/projects/customers/online-shop   Port: go-port (Go)
+        TypeScript package, 1,240 files, a…   Config: rewa.app.json
+        Languages: TypeScript, Python, Go
 
         ╭───────────────────────────────────────────────────────────────────────────╮
         │ ❯ /                                                                       │
@@ -324,12 +339,12 @@ describe("the layouts", () => {
         ██    ██    ██          ████      ████  ██      ██    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
         ██      ██  ██████████  ██          ██  ██      ██   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
 
-        Rewrite in another language. Check that it behaves the same.                         0.3.0-beta.6
+        Rewrite software in another language and check that it behaves the same.             0.3.0-beta.6
 
-        This folder ─────────────────────────────────   Ready on this computer ──────────────────────────
-        ~/work/projects/customers/online-shop           TypeScript, Go, Rust
-        TypeScript package, 1,240 files, and 312 in …
-        Port: go-port (Go)
+        This folder ─────────────────────────────────   What REWA sees ──────────────────────────────────
+        ~/work/projects/customers/online-shop           Port: go-port (Go)
+        TypeScript package, 1,240 files, and 312 in …   Config: rewa.app.json
+        Languages: TypeScript, Python, Go
 
         ╭───────────────────────────────────────────────────────────────────────────────────────────────╮
         │ ❯ /                                                                                           │
@@ -352,7 +367,10 @@ describe("the layouts", () => {
       " REWA ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ 0.3.0-beta.6
 
        …tomers/online-shop · TypeScript package, 1,240 files, an…
-       Ready: TypeScript, Go, Rust
+       Languages: TypeScript, Python, Go
+       Port: go-port (Go)
+       Config: rewa.app.json
+
 
        ╭────────────────────────────────────────────────────────╮
        │ ❯ /                                                    │
@@ -362,9 +380,6 @@ describe("the layouts", () => {
            /plan     (/pl)  --pair <pair>  list what the port ne…
            /status   (/st)  how far the rewrite is
          Verify ─────────────────────────────────────────────────
-           /gate     (/g)  --port-dir <folder>  compare every pu…
-           /measure  (/m)  --config <file>  time, memory and siz…
-           /doctor   (/doc)  which compilers are ready here, and…
 
          ↑↓ choose   enter run   tab complete   esc close
        ~/work/projects/customers/online-shop · REWA 0.3.0-beta.6"
@@ -376,7 +391,7 @@ describe("the layouts", () => {
       " REWA ╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱╱ 0.3.0-beta.6
 
        …online-shop · TypeScript package, 1,…
-       Ready: TypeScript, Go, Rust
+       Languages: TypeScript, Python, Go · P…
 
        ╭────────────────────────────────────╮
        │ ❯ /                                │
@@ -405,16 +420,19 @@ describe("the layouts", () => {
   it("hides the logo art below 80x24 and collapses the facts to one line each", () => {
     expect(topOf(state, bare(100, 30)).join("\n")).toContain("█");
     expect(topOf(state, bare(80, 24)).join("\n")).toContain("█▀▀▀▄");
-    for (const [columns, height] of [[60, 20], [40, 20]] as const) {
-      const top = topOf(state, bare(columns, height));
-      expect(top.join("\n")).not.toContain("█");
-      expect(top[0]).toContain("REWA");
-      const facts = top.filter((l) => l.includes("TypeScript package") || l.includes("Ready: TypeScript"));
-      expect(facts).toHaveLength(2);
-      expect(facts[0]).toContain("online-shop");
-      expect(facts[0]).toContain("TypeScript package");
-      expect(facts[1]).toContain("Ready: TypeScript, Go, Rust");
-    }
+    const compact = topOf(state, bare(60, 20));
+    expect(compact.join("\n")).not.toContain("█");
+    expect(compact[0]).toContain("REWA");
+    const facts = compact.filter((l) => l.includes("TypeScript package") || l.includes("Port: go-port") || l.includes("Languages:"));
+    expect(facts).toHaveLength(3);
+    expect(facts[0]).toContain("online-shop");
+    expect(facts[0]).toContain("TypeScript package");
+    expect(facts[1]).toContain("Languages: TypeScript, Python, Go");
+    expect(facts[2]).toContain("Port: go-port (Go)");
+    const narrow = topOf(state, bare(40, 20));
+    expect(narrow.join("\n")).not.toContain("█");
+    expect(narrow[0]).toContain("REWA");
+    expect(narrow.join("\n")).toContain("Languages: TypeScript");
   });
 
   it("shows the command list in one column below 60 columns", () => {
@@ -463,5 +481,131 @@ describe("the help", () => {
     for (const c of HOME_COMMANDS) expect(bald(lines.join(""))).toContain(bald(`/${c.name} ${c.help}`));
     expect(bald(lines.join(""))).toContain(bald("rewrite this in Rust: plain words work too").replace(":", ""));
     expect(Math.max(...lines.map(widthOf))).toBeLessThan(columns);
+  });
+});
+
+describe("the start screen", () => {
+  const START: HomeState = {
+    ...STATE,
+    facts: { ...STATE.facts, open: "Rust" },
+    rows: starterOffer().items,
+    starter: true,
+    hints: ["Type /status for the rewrite in Rust, or / for a command", "or / for a command"],
+  };
+  const frame = (columns: number, rows: number): string => homeFrame(START, bare(columns, rows)).lines.join("\n");
+
+  it.each([[80, 24], [120, 40]] as const)("shows the wordmark, one sentence, the facts, the starters, the input box and the footer at %ix%i", (columns, rows) => {
+    const text = frame(columns, rows);
+    expect(text).toContain(columns >= 100 ? "████████" : "█▀▀▀▄");
+    expect(text).toContain(columns >= 100 ? TAGLINES[0] : TAGLINES[1]);
+    expect(text).toContain("TypeScript package");
+    expect(text).toContain("Languages: TypeScript");
+    expect(text).toContain("Port: go-port (Go)");
+    expect(text).toContain("Config: rewa.app.json");
+    expect(text).toContain("A rewrite in Rust is open: /status");
+    for (const starter of STARTERS) {
+      expect(text, starter.name).toContain(starter.name);
+      expect(text, starter.command).toContain(starter.command);
+    }
+    expect(STARTERS.length).toBeGreaterThanOrEqual(4);
+    expect(STARTERS.length).toBeLessThanOrEqual(6);
+    expect(text).toContain("╭");
+    expect(text).toContain("❯");
+    expect(text).toContain("REWA 0.3.0-beta.6");
+    // The order: picture, sentence, facts, starters, input box, footer.
+    const at = [
+      columns >= 100 ? "████████" : "█▀▀▀▄",
+      columns >= 100 ? TAGLINES[0] : TAGLINES[1],
+      "This folder",
+      STARTERS[0]!.name,
+      "╭",
+      "REWA 0.3.0-beta.6",
+    ].map((part) => text.indexOf(part));
+    expect(at.every((n, i) => n >= 0 && (i === 0 || n > at[i - 1]!))).toBe(true);
+    // REWA is local: no model, context, credit or account rows.
+    expect(text).not.toMatch(/\b(?:model|context|credits?|account|tokens?|usage)\b/i);
+  });
+
+  it("keeps the start screen at 80x24", () => {
+    expect(frame(80, 24)).toMatchInlineSnapshot(`
+      "
+        █▀▀▀▄ █▀▀▀▀ █     █ ▄▀▀▀▄      ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+        █▄▄▄▀ █▄▄▄  █  ▄  █ █▄▄▄█     ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+        █ ▀▄  █     █▄▀ ▀▄█ █   █    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+        ▀   ▀ ▀▀▀▀▀ ▀     ▀ ▀   ▀   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱    ╱╱╱╱
+
+        Rewrite in another language and compare.                         0.3.0-beta.6
+
+        This folder ───────────────────────   What REWA sees ────────────────────────
+        …ork/projects/customers/online-shop   Port: go-port (Go)
+        TypeScript package, 1,240 files, a…   Config: rewa.app.json
+        Languages: TypeScript, Python, Go     A rewrite in Rust is open: /status
+
+            rewrite this in another language   /rewrite
+            check a port against the original  /gate
+            see what tools are ready here      /doctor
+            see what REWA sees in this folder  /inspect
+            see how far the rewrite is         /status
+        ╭───────────────────────────────────────────────────────────────────────────╮
+        │ ❯ Type /status for the rewrite in Rust, or / for a command                │
+        ╰───────────────────────────────────────────────────────────────────────────╯
+          ↑↓ choose a starter   / commands   ctrl+p palette   ctrl+d leave
+        ~/work/projects/customers/online-shop · REWA 0.3.0-beta.6 · rewrite: Rust · …"
+    `);
+  });
+
+  it("keeps the start screen at 120x40", () => {
+    expect(frame(120, 40)).toMatchInlineSnapshot(`
+      "
+        ████████    ██████████  ██          ██    ██████           ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██      ██  ██          ██          ██  ██      ██        ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██      ██  ██          ██          ██  ██      ██       ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ████████    ████████    ██    ██    ██  ██████████      ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██  ██      ██          ██  ██  ██  ██  ██      ██     ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██    ██    ██          ████      ████  ██      ██    ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+        ██      ██  ██████████  ██          ██  ██      ██   ╱╱╱╱╱╱╱╱╱╱╱╱╱ ╱╱╱╱╱╱╱  ╱╱╱╱╱   ╱╱╱╱
+
+        Rewrite software in another language and check that it behaves the same.              0.3.0-beta.6
+
+        This folder ──────────────────────────────────   What REWA sees ──────────────────────────────────
+        ~/work/projects/customers/online-shop            Port: go-port (Go)
+        TypeScript package, 1,240 files, and 312 in P…   Config: rewa.app.json
+        Languages: TypeScript, Python, Go                A rewrite in Rust is open: /status
+
+            rewrite this in another language   /rewrite
+            check a port against the original  /gate
+            see what tools are ready here      /doctor
+            see what REWA sees in this folder  /inspect
+            see how far the rewrite is         /status
+        ╭────────────────────────────────────────────────────────────────────────────────────────────────╮
+        │ ❯ Type /status for the rewrite in Rust, or / for a command                                     │
+        ╰────────────────────────────────────────────────────────────────────────────────────────────────╯
+          ↑↓ choose a starter   / commands   ctrl+p palette   ctrl+d leave
+        ~/work/projects/customers/online-shop · REWA 0.3.0-beta.6 · rewrite: Rust · ready: TypeScript, Go…"
+    `);
+  });
+
+  it("shows no other product's art, glyph or phrase", async () => {
+    const { startScreen } = await import("../src/toolkit-cli/help.js");
+    const plain = startScreen((_, t) => t, { folder: START.folder, facts: START.facts });
+    const rendered = [frame(80, 24), frame(120, 40), plain].join("\n");
+    const forbidden: readonly [string, RegExp][] = [
+      ["Codex prompt glyph", />_/],
+      ["Codex wordmark", /OpenAI Codex/i],
+      ["Codex start sentence", /To get started/i],
+      ["Codex start sentence", /describe a task/i],
+      ["Codex start sentence", /try one of these commands/i],
+      ["Claude Code welcome art", /Welcome to Claude Code/i],
+      ["Claude Code welcome art", /[✻✳❋✢]/u],
+      ["Copilot trust prompt", /Do you trust/i],
+      ["Copilot trust prompt", /trust the files/i],
+      ["Copilot numbered choices", /^\s*[1-3][.)]\s/m],
+    ];
+    for (const [what, pattern] of forbidden) expect(rendered, what).not.toMatch(pattern);
+    expect(rendered).not.toMatch(/Claude/i);
+    for (const file of ["tui/view.ts", "tui/home.ts", "tui/offer.ts", "tui/table.ts", "tui/starters.ts", "tui/fact-words.ts", "toolkit-cli/help.ts"]) {
+      const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+      for (const [what, pattern] of forbidden) expect(source, `${file}: ${what}`).not.toMatch(pattern);
+    }
   });
 });

@@ -18,6 +18,7 @@ import {
   AGENT_TARGETS,
   type AgentTarget,
   type Catalog,
+  type CatalogBudget,
   CatalogRenderError,
   countsLine,
   generateCatalog,
@@ -75,6 +76,7 @@ export interface CatalogBuild {
   skillCount: number;
   agentCount: number;
   countsLine: string;
+  budget: CatalogBudget;
   /** File count per plugin directory, keyed by `PLUGIN_DIRS` value. */
   perDir: Record<string, number>;
 }
@@ -564,6 +566,7 @@ export function buildCatalogTree(opts: { root: string; product?: Product; versio
     skillCount: catalogs.claude.skills.length,
     agentCount: catalogs.claude.agents.length,
     countsLine: countsLine(catalogs.claude),
+    budget: catalogs.claude.budget,
     perDir,
   };
 }

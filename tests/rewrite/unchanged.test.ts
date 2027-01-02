@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { Answer } from "../../src/rewrite/answer.js";
-import { HOME } from "../../src/rewrite/state.js";
+import { HOME, openRewrite, recordOriginal } from "../../src/rewrite/state.js";
 import { type Place, place, written } from "./run.js";
 
 type Json = Record<string, any>;
@@ -32,6 +32,8 @@ describe("the second check of the whole port", () => {
     expect(json(await all(at, { fresh: true })).unchanged).toEqual([]);
     const kept = at.read(`${HOME}/results.json`);
     at.write("money/round.js", `${at.read("money/round.js")}// a remark\n`);
+    // The change of the original is on purpose here: record it as the new baseline.
+    recordOriginal(openRewrite(at.root));
     expect(json(await all(at)).unchanged).toEqual([]);
     at.write("typescript/package.json", at.read("typescript/package.json").replace("{", '{\n  "description": "new",'));
     expect(json(await all(at)).unchanged).toEqual([]);

@@ -24,6 +24,51 @@ export const RECEIPT_SCHEMA = "rewa.web-receipt/1";
 export const WEB_VERIFY_SCHEMA = "rewa.web-verify/1";
 
 const hex = z.string().regex(/^[0-9a-f]{64}$/);
+const seriesShape = z.object({ median: z.number(), low: z.number(), high: z.number(), runs: z.number().int() }).strict();
+const thresholdShape = z
+  .object({
+    name: z.string(),
+    limit: z.number(),
+    unit: z.enum(["ms", "bytes", "ratio"]),
+    exceeded: z.boolean(),
+    detail: z.string(),
+  })
+  .strict();
+const metricShape = z
+  .object({
+    id: z.enum(["ttfb", "fcp", "lcp", "cls", "interaction", "domNodes", "requests", "transferredBytes", "scriptBytes"]),
+    name: z.string(),
+    unit: z.enum(["ms", "bytes", "count", "cls"]),
+    original: seriesShape.nullable(),
+    candidate: seriesShape.nullable(),
+    port: z.enum(["better", "worse", "same"]),
+    factor: z.number(),
+    said: z.string(),
+    measured: z.boolean(),
+    judged: z.boolean(),
+    thresholds: z.array(thresholdShape),
+    note: z.string().optional(),
+  })
+  .strict();
+const performanceShape = z
+  .object({
+    decision: z.enum(["passed", "failed"]),
+    runs: z.number().int(),
+    busy: z.number(),
+    lab: z.literal(true),
+    thresholds: z
+      .object({
+        lcpMs: z.number(),
+        inpMs: z.number(),
+        cls: z.number(),
+        ttfbMs: z.number(),
+        fcpMs: z.number(),
+        scriptBytes: z.number(),
+      })
+      .strict(),
+    metrics: z.array(metricShape),
+  })
+  .strict();
 const receiptShape = z
   .object({
     schema: z.literal(RECEIPT_SCHEMA),
@@ -44,6 +89,7 @@ const receiptShape = z
     flows: z.record(z.enum(["passed", "failed", "incomplete"])),
     counts: z.object({ total: z.number().int(), passed: z.number().int(), failed: z.number().int() }).strict(),
     report: z.object({ file: z.string(), sha256: hex }).strict(),
+    performance: performanceShape.optional(),
     seal: hex,
   })
   .strict();
@@ -131,7 +177,22 @@ export async function verifyWebReceipt(receiptPath: string, log?: (line: string)
   same("browser.version", r.browser.version, String(record.browser?.version));
   const counted = Object.values(r.flows);
   same("counts", JSON.stringify(r.counts), JSON.stringify({ total: counted.length, passed: counted.filter((s) => s === "passed").length, failed: counted.filter((s) => s === "failed").length }));
-  if (r.decision === "passed") same("decision", "passed", counted.length > 0 && counted.every((s) => s === "passed") ? "passed" : "failed");
+  if (r.performance === undefined) {
+    if (r.decision === "passed") same("decision", "passed", counted.length > 0 && counted.every((s) => s === "passed") ? "passed" : "failed");
+  } else {
+    const passed = counted.length > 0 && counted.every((s) => s === "passed") && r.performance.decision === "passed";
+    same("decision", r.decision, passed ? "passed" : "failed");
+    same("performance.decision", r.performance.decision, r.decision === "passed" ? "passed" : "failed");
+    let report: { runs?: unknown; thresholds?: unknown; metrics?: unknown } = {};
+    try {
+      report = JSON.parse(readFileSync(r.report.file, "utf8"));
+    } catch {
+      report = {};
+    }
+    same("performance.runs", String(r.performance.runs), String(report.runs));
+    same("performance.thresholds", canonicalDigest(r.performance.thresholds), report.thresholds === undefined ? "missing" : canonicalDigest(report.thresholds));
+    same("performance.metrics", canonicalDigest(r.performance.metrics), report.metrics === undefined ? "missing" : canonicalDigest(report.metrics));
+  }
   try {
     const config = loadWebConfig(r.config.file);
     same("flowsFile.file", r.flowsFile.file, config.flowsFile);
@@ -147,6 +208,7 @@ export async function verifyWebReceipt(receiptPath: string, log?: (line: string)
     same("candidate.serve.files", JSON.stringify(r.candidate.serve.files), JSON.stringify(now.serve.files));
     same("candidate.build", JSON.stringify(r.candidate.build ?? null), JSON.stringify(now.build ?? null));
     same("candidate.bind", canonicalDigest(r.candidate.bind), canonicalDigest(now.bind));
+    if (r.performance !== undefined) same("performance.thresholds.config", canonicalDigest(r.performance.thresholds), canonicalDigest(config.performance));
   } catch (e) {
     fields.push({ field: "config", expected: "a readable rewa.web/1 configuration", actual: e instanceof Error ? e.message.slice(0, 200) : String(e) });
   }

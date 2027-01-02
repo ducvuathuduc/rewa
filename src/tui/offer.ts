@@ -20,6 +20,7 @@ import {
   wordsOf,
 } from "./commands.js";
 import type { Row } from "./parts.js";
+import { STARTERS } from "./starters.js";
 
 /** Commands of the home screen itself. */
 export const OWN = [
@@ -309,6 +310,19 @@ function textOffer(text: string, all: readonly Named[], facts: Facts): Offer {
   const to = wish.command === "rewrite" ? wish.to : undefined;
   const item = commandItem(command, to === undefined ? [] : ["--to", to.id]);
   return { items: [{ ...item, name: item.fills.trim(), hits: [], ...(to === undefined ? {} : { help: `rewrite this project in ${to.name}` }) }], ready: true };
+}
+
+/** The start screen: the starter commands in REWA's own words. Choosing one fills the line; it does not run it. */
+export function starterOffer(): Offer {
+  return {
+    items: STARTERS.map((starter) => ({
+      name: starter.name,
+      help: starter.command,
+      fills: starter.command,
+      take: { does: "fill", text: starter.command },
+    })),
+    ready: false,
+  };
 }
 
 /** What the input line offers while no question is open. */

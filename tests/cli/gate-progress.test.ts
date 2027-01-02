@@ -6,6 +6,7 @@ import { callProgress } from "../../src/mcp/server.js";
 import { gateProgressMessage } from "../../src/mcp/tools.js";
 import { type GateProgress, trackGate } from "../../src/port-project/package-gate.js";
 import { progressLine } from "../../src/toolkit-cli/gate-progress.js";
+import { FakeTerminal } from "../tui-fake-terminal.js";
 
 const same = { status: "verdict", report: { divergenceCount: 0 } } as unknown as EngineRunResult;
 const differs = { status: "verdict", report: { divergenceCount: 2 } } as unknown as EngineRunResult;
@@ -39,15 +40,35 @@ describe("progress line", () => {
   });
 
   it("changes one line on a terminal and clears it at the end", () => {
-    const out: string[] = [];
-    const line = progressLine((t) => out.push(t), true);
-    play(line.tell);
-    line.end();
-    expect(out.every((t) => t.startsWith("\r\u001b[K") && !t.includes("\n"))).toBe(true);
-    expect(out.map((t) => t.slice(4))).toEqual([
-      "Running the original ...", "Building the port ...", "Comparing 1 of 4 ...", "Comparing 2 of 4 ...",
-      "Comparing 3 of 4 ... 1 differs so far", "Comparing 4 of 4 ... 1 differs so far", "",
-    ]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    try {
+      const f = new FakeTerminal(100, 12);
+      const line = progressLine((t) => f.output.write(t), true, f.output, { WT_SESSION: "1", COLORTERM: "truecolor" });
+      play(line.tell);
+      vi.advanceTimersByTime(400);
+      expect(f.text()).toEqual([
+        "✓ Recording the original  0.0 s",
+        "✓ Building the port     2.1 s",
+        expect.stringMatching(/^[▘▝▗▖] Comparing the port {4}█{24} {2}4 of 4 {8}1 differs so far$/),
+        "  Ctrl+C stops",
+      ]);
+      line.end();
+      expect(f.text()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes plain lines without cursor movement in a pipe, in CI and on a dumb terminal", () => {
+    for (const [isTTY, env] of [[false, {}], [true, { CI: "true", TERM: "xterm-256color" }], [true, { TERM: "dumb" }]] as const) {
+      let out = "";
+      const line = progressLine((t) => (out += t), isTTY, { write: (t) => void (out += t), isTTY }, env);
+      play(line.tell);
+      line.end();
+      expect(out).toBe("Building the port ... ok, 2.1 s\nComparing 4 functions ...\n");
+      expect(out).not.toContain("\u001b");
+      expect(out).not.toContain("\r");
+    }
   });
 });
 

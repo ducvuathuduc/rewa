@@ -1,0 +1,10 @@
+{
+  "id": "tiny-slug-hidden-v1",
+  "marker": "hidden-input-marker-9c4f2a",
+  "cases": [
+    { "input": "Hello World", "expected": "hello-world" },
+    { "input": "  A  B  ", "expected": "a-b" },
+    { "input": "Ünïcode Café", "expected": "unicode-cafe" },
+    { "input": "a_b.c", "expected": "a-b-c" }
+  ]
+}

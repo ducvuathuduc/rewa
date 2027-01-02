@@ -140,7 +140,7 @@ export function usable(r: Rewrite, state: State): Set<string> {
   return new Set([...(existsSync(good) ? readdirSync(good) : []), ...Object.keys(state).filter((id) => /^(?:passed|built)$/.test(state[id]!.status))]);
 }
 
-const stampOf = (path: string): string => ((s) => (s === undefined ? "" : `${s.size}:${s.mtimeMs}`))(statSync(path, { throwIfNoEntry: false }));
+export const stampOf = (path: string): string => ((s) => (s === undefined ? "" : `${s.size}:${s.mtimeMs}`))(statSync(path, { throwIfNoEntry: false }));
 /** The lines that REWA adds are no change of the package. */
 const ownText = (path: string, bytes: Buffer): Buffer | string => (path.endsWith(".rs") ? bytes.toString("utf8").split("\n").filter((l) => !/^pub mod \w+;\s*$/.test(l)).join(" ").replace(/\s+/g, " ").trim() : bytes);
 

@@ -3,11 +3,17 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultRegistry } from "../../src/adapters/index.js";
 import { REWA } from "../../src/product.js";
+import { demoCommand, doctorCommand, setupCommand } from "../../src/setup/commands.js";
+import { hookCommand } from "../../src/setup/hooks.js";
 import { REWA_COMMANDS, run } from "../../src/toolkit-cli.js";
-import { findCommand, parseFlags } from "../../src/toolkit-cli/command.js";
+import { type CommandSpec, findCommand, parseFlags } from "../../src/toolkit-cli/command.js";
 import { startScreen } from "../../src/toolkit-cli/help.js";
 import { languageName } from "../../src/toolkit-cli/languages.js";
+import { repoCommand } from "../../src/toolkit-cli/repo.js";
 import { closest } from "../../src/toolkit-cli/suggest.js";
+import { noAnimation, setNoAnimation } from "../../src/tui/motion.js";
+import { STARTERS } from "../../src/tui/starters.js";
+import { terminalOf } from "../../src/tui/terminal.js";
 
 async function rewa(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
   let out = "";
@@ -21,18 +27,51 @@ describe("rewa alone", () => {
     const r = await rewa();
     expect(r).toMatchObject({ code: 0, err: "" });
     expect(r.out).toBe(startScreen((_, t) => t));
-    expect(r.out.split("\n")).toHaveLength(14);
+    expect(r.out.split("\n")).toHaveLength(11);
+    for (const starter of STARTERS) {
+      expect(r.out).toContain(starter.cli);
+      expect(r.out).toContain(starter.name);
+    }
   });
 
   it("names only commands and flags that exist", () => {
-    const lines = startScreen((_, t) => t).split("\n").filter((l) => /^ {2}rewa (rewrite|plan|gate|app|http|web|measure)/.test(l));
-    expect(lines).toHaveLength(7);
+    const all = [...REWA_COMMANDS, demoCommand, doctorCommand, setupCommand, hookCommand, repoCommand];
+    const lines = startScreen((_, t) => t).split("\n").filter((l) => /^ {2}rewa /.test(l));
+    expect(lines).toHaveLength(STARTERS.length);
     for (const line of lines) {
       const argv = line.trim().split(/ {2,}/)[0]!.replaceAll('"', "").split(" ").slice(1);
-      const found = findCommand(REWA_COMMANDS, argv)!;
-      const parsed = parseFlags(found.spec, found.rest, process.cwd());
+      const found = findCommand(all, argv);
+      expect(found, line).toBeDefined();
+      const parsed = parseFlags(found!.spec, found!.rest, process.cwd());
       if (!parsed.ok) expect(parsed.reason).toMatch(/path does not exist/);
     }
+  });
+
+  it("prints the facts of the folder and the same starters in plain text", () => {
+    const facts = {
+      holds: "TypeScript package, 1,240 files, and 312 in Python",
+      languages: [{ id: "typescript", name: "TypeScript" }, { id: "go", name: "Go" }],
+      ports: [{ folder: "go-port", language: "Go" }],
+      configs: ["rewa.app.json"],
+      open: "Rust",
+    };
+    const text = startScreen((_, t) => t, { folder: "~/code/shop", facts });
+    for (const part of [
+      "REWA rewrites software in another language",
+      "This folder",
+      "~/code/shop",
+      "TypeScript package, 1,240 files, and 312 in Python",
+      "Languages: TypeScript, Go",
+      "Port: go-port (Go)",
+      "Config: rewa.app.json",
+      "A rewrite in Rust is open: /status",
+      "Start here",
+      ...STARTERS.map((s) => s.name),
+      ...STARTERS.map((s) => s.cli),
+    ]) expect(text, part).toContain(part);
+    expect(text).not.toContain("\u001b");
+    expect(text).not.toContain("\r");
+    expect(Math.max(...text.split("\n").map((l) => l.length))).toBeLessThan(80);
   });
 });
 
@@ -40,9 +79,12 @@ describe("rewa --help", () => {
   it("lists every command once, by task", async () => {
     const { code, out } = await rewa("--help");
     expect(code).toBe(0);
-    const at = ["Rewrite a project", "Functions and libraries", "Programs, servers and web pages", "Receipts and contracts", "Setup", "Older commands", "Other"].map((t) => out.indexOf(`\n${t}\n`));
+    const at = ["Rewrite a project", "Functions and libraries", "Programs, servers and web pages", "Receipts and contracts", "Setup", "Interface", "Older commands", "Other"].map((t) => out.indexOf(`\n${t}\n`));
     expect(at.every((n, i) => n > (at[i - 1] ?? 0))).toBe(true);
-    for (const name of [...REWA_COMMANDS.map((c) => c.name), "mcp"]) expect(out.split("\n").filter((l) => l.startsWith(`  ${name} `)), name).toHaveLength(1);
+    const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    for (const name of [...REWA_COMMANDS.map((c) => c.name), "mcp"]) {
+      expect(out.split("\n").filter((l) => new RegExp(`^  ${escape(name)} {2,}`).test(l)), name).toHaveLength(1);
+    }
   });
 });
 
@@ -85,5 +127,40 @@ describe("rewa pairs", () => {
   it("accepts a short name", async () => {
     expect((await rewa("pairs", "--pair", "ts:go")).out).toBe((await rewa("pairs", "--pair", "typescript->go")).out);
     expect(await rewa("pairs", "--pair", "typscript:go")).toMatchObject({ code: 2, err: 'rewa pairs: unknown language pair "typscript->go". Did you mean "typescript->go"?\n' });
+  });
+});
+
+describe("--no-animation", () => {
+  const spec: CommandSpec = { name: "x", summary: "x", flags: [], examples: ["x"], usesLlm: false, run: async () => 0 };
+
+  it("is accepted by every command and turns movement off", () => {
+    try {
+      expect(parseFlags(spec, ["--no-animation"], process.cwd())).toMatchObject({ ok: true, flags: { "no-animation": true } });
+      expect(noAnimation()).toBe(true);
+      const t = terminalOf({ isTTY: true, columns: 100, rows: 30 }, { WT_SESSION: "1", COLORTERM: "truecolor" }, "win32", "10.0.26100", () => "en");
+      expect(t.moves).toBe(false);
+    } finally {
+      setNoAnimation(false);
+    }
+    try {
+      expect(noAnimation()).toBe(false);
+      expect(parseFlags(spec, ["--no-animation=1"], process.cwd())).toEqual({ ok: false, reason: "--no-animation takes no value" });
+      expect(parseFlags(spec, ["--no-animation", "--no-animation"], process.cwd())).toEqual({ ok: false, reason: "flag given twice: --no-animation" });
+      expect(parseFlags(spec, ["--bogus"], process.cwd())).toMatchObject({ ok: false, reason: "unknown flag: --bogus" });
+    } finally {
+      setNoAnimation(false);
+    }
+  });
+
+  it("leaves the plain output of a pipe, CI and a dumb terminal without ANSI or cursor movement", async () => {
+    for (const env of [{ CI: "true" }, { TERM: "dumb" }, {}]) {
+      const out: string[] = [];
+      const code = await run([], { out: (t) => void out.push(t), err: () => {} }, REWA, () => "0.0.0", { commands: REWA_COMMANDS, context: { env } });
+      expect(code).toBe(0);
+      const text = out.join("");
+      expect(text).not.toContain("\u001b");
+      expect(text).not.toContain("\r");
+      expect(text).toBe(startScreen((_, t) => t));
+    }
   });
 });

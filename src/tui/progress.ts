@@ -7,12 +7,13 @@ import { paint } from "../ui.js";
 import { stepTitle, synced, tabProgress, titleCode } from "./effects.js";
 import { Screen } from "./frame.js";
 import { type Colour, colourCode, mix } from "./palette.js";
-import { SPIN_MS, bar, duration, spinner } from "./parts.js";
+import { SPIN_MS, bar, duration, mark } from "./parts.js";
 import { type Output, type Terminal, sizeOf, terminalOf } from "./terminal.js";
 import { clean, clip, fit, widthOf } from "./text.js";
+import { stepLabel, stepOf } from "./words.js";
 
 export interface Step {
-  /** "Building the port" */
+  /** "Comparing the port" */
   name: string;
   /** How it ended; missing while it runs. */
   ended?: "good" | "bad";
@@ -25,6 +26,8 @@ export interface Step {
   note?: string;
   /** Milliseconds it took so far. Measured when missing. */
   ms?: number;
+  /** Blocked on a person's answer or on a missing tool: the mark stays still and no stop key shows. */
+  blocked?: boolean;
 }
 
 export interface LiveProgress {
@@ -46,8 +49,13 @@ const NAMES = 20;
 const EASE_MS = 240;
 /** One pulse of the running step: accent to brand and back. */
 const PULSE_MS = 1_200;
+/** Shown under the steps while a running step can be stopped with Ctrl+C. */
+export const STOP_HINT = "Ctrl+C stops";
 
-/** The steps as lines. `turn`: milliseconds that turn the spinner; without it nothing moves. */
+/** A note that asks for attention is coloured as a warning; a count or a name stays quiet. */
+const WARN_NOTE = /(?:differ|miss|unstable|refused|failed|error|invalid|wrong|broken|stopped)/i;
+
+/** The steps as lines. `turn`: milliseconds that light the blocks of the mark; without it nothing moves. */
 export function stepLines(steps: readonly Step[], t: Terminal, turn?: number): string[] {
   const width = Math.min(t.columns - 1, WIDEST);
   const barWidth = width >= NAMES + 60 ? 24 : width >= NAMES + 40 ? 10 : 0;
@@ -56,13 +64,18 @@ export function stepLines(steps: readonly Step[], t: Terminal, turn?: number): s
   const pulse = turn === undefined ? 0 : (Math.sin((turn / PULSE_MS) * Math.PI * 2) + 1) / 2;
   const pulseCode = t.depth >= 8 ? colourCode(mix(t.palette.accent as Colour, t.palette.brand as Colour, pulse), t.depth) : "";
   return steps.map((s) => {
+    const mapped = stepOf(s.name);
+    const title = clean(stepLabel(s.name));
+    const detail = title === mapped.word ? mapped.detail : undefined;
+    const note = s.note ?? detail;
     const running = s.ended === undefined;
+    const moving = running && s.blocked !== true;
+    const waited = s.ms ?? (turn === undefined ? 0 : SPIN_MS);
     const baseSign =
       s.ended !== undefined ? paint(s.ended, s.ended === "good" ? good : bad, t.depth)
-      // A step that just began has a dot: when it blocks this process, no spinner stands still.
-      : turn === undefined || (s.ms ?? SPIN_MS) < SPIN_MS ? paint("accent", dot, t.depth)
-      : spinner(t, turn);
-    const sign = running && turn !== undefined && pulseCode !== "" ? `\u001b[${pulseCode}m${baseSign}\u001b[39m` : baseSign;
+      // A step that just began or waits on a person has a dot: no mark stands still.
+      : !moving || turn === undefined || waited < SPIN_MS ? paint("accent", dot, t.depth)
+      : mark(t, s.ms ?? turn);
     const parts: string[] = [];
     if (s.total !== undefined) {
       const [done, total] = [s.done ?? 0, s.total].map((n) => n.toLocaleString("en-US")) as [string, string];
@@ -72,16 +85,15 @@ export function stepLines(steps: readonly Step[], t: Terminal, turn?: number): s
     }
     // Whole seconds while it runs: tenths would only flicker.
     const time = s.ms === undefined ? "" : s.ended !== undefined ? duration(s.ms) : s.ms < 1_000 ? "" : duration(s.ms, false);
-    if (time !== "" || s.note !== undefined) parts.push(paint("dim", time.padStart(s.note === undefined ? 0 : 4), t.depth));
-    if (s.note !== undefined) parts.push(paint("warn", clean(s.note), t.depth));
+    if (time !== "" || note !== undefined) parts.push(paint("dim", time.padStart(note === undefined ? 0 : 4), t.depth));
+    if (note !== undefined) parts.push(paint(WARN_NOTE.test(note) ? "warn" : "dim", clean(note).replace(/thinking/gi, "working"), t.depth));
     const rest = parts.map((p) => `  ${p}`).join("");
-    const title = clean(s.name);
     const name = fit(title, Math.max(10, Math.min(Math.max(NAMES, widthOf(title)), width - 2 - widthOf(rest))), more);
     // The step that runs is in bold, so the eye finds it among the steps that ended.
     const shown = running
-      ? (turn !== undefined && pulseCode !== "" ? `\u001b[${pulseCode}m${paint("bold", name, t.depth)}\u001b[39m` : paint("bold", name, t.depth))
+      ? (moving && turn !== undefined && pulseCode !== "" ? `\u001b[${pulseCode}m${paint("bold", name, t.depth)}\u001b[39m` : paint("bold", name, t.depth))
       : name;
-    return clip(`${sign} ${shown}${rest}`.trimEnd(), width, more);
+    return clip(`${baseSign} ${shown}${rest}`.trimEnd(), width, more);
   });
 }
 
@@ -113,7 +125,9 @@ class Moving implements LiveProgress {
       this.pending = "";
       return before + synced(this.t, text);
     });
+    // A moving terminal gets a picture every 80 ms; a still one only updates the elapsed seconds.
     if (t.moves) this.timer = setInterval(this.draw, SPIN_MS).unref();
+    else if (t.live) this.timer = setInterval(this.draw, 1_000).unref();
     output.on?.("resize", this.draw);
   }
 
@@ -125,7 +139,7 @@ class Moving implements LiveProgress {
 
   /** The window title names the running step, and the tab shows its share when there is one. */
   private showEffects(step: MovingStep): void {
-    const title = titleCode(this.t, stepTitle(step.name));
+    const title = titleCode(this.t, stepTitle(stepOf(step.name).word));
     if (title !== "" && title !== this.effectTitle) {
       this.pending += title;
       this.effectTitle = title;
@@ -143,7 +157,9 @@ class Moving implements LiveProgress {
 
   step(name: string, change: Omit<Step, "name"> = {}): void {
     const now = performance.now();
-    let step = this.steps.find((s) => s.name === name);
+    const mapped = stepOf(name);
+    const label = stepLabel(name);
+    let step = this.steps.find((s) => s.name === label);
     if (step?.ended !== undefined && change.ended === undefined) {
       this.steps.splice(this.steps.indexOf(step), 1);
       step = undefined;
@@ -151,7 +167,7 @@ class Moving implements LiveProgress {
     const fresh = step === undefined;
     if (step === undefined) {
       const done = change.done ?? 0;
-      step = { name, from: now, easeFrom: done, easeTo: done, changedAt: now };
+      step = { name: label, from: now, easeFrom: done, easeTo: done, changedAt: now };
       this.steps.push(step);
     }
     const current = this.shownOf(step, now);
@@ -162,6 +178,7 @@ class Moving implements LiveProgress {
     }
     const ends = step.ended === undefined && change.ended !== undefined;
     Object.assign(step, change, ends ? { ms: change.ms ?? now - step.from } : {});
+    if (!("note" in change) && label === mapped.word && mapped.detail !== undefined) step.note = mapped.detail;
     if (ends && step.done !== undefined) {
       step.easeFrom = step.done;
       step.easeTo = step.done;
@@ -203,9 +220,12 @@ class Moving implements LiveProgress {
       const shownDone = s.ended === undefined ? this.shownOf(s, now) : (s.done ?? s.easeTo);
       return s.ended === undefined ? { ...s, ms: now - s.from, shownDone } : { ...s, shownDone };
     });
+    const lines = stepLines(steps, t, t.moves ? now : undefined);
+    // The stop key stands only while a running step can be stopped with Ctrl+C.
+    if (t.rows >= 4 && steps.some((s) => s.ended === undefined && s.blocked !== true)) lines.push(`  ${paint("dim", STOP_HINT, t.depth)}`);
     // The cursor waits on the line below: a process that is killed leaves a clean prompt.
-    const lines = stepLines(steps, t, t.moves ? now : undefined).slice(-Math.max(1, t.rows - 2));
-    this.screen.draw({ lines: [...lines, ""] }, t);
+    const shown = lines.slice(-Math.max(1, t.rows - 2));
+    this.screen.draw({ lines: [...shown, ""] }, t);
   };
 }
 
@@ -214,11 +234,15 @@ function plain(output: Output): LiveProgress {
   const told = new Set<string>();
   return {
     step(name, change = {}) {
+      const mapped = stepOf(name);
+      const label = stepLabel(name);
+      const detail = label === mapped.word ? mapped.detail : undefined;
+      const shown = detail === undefined ? label : `${label} ${detail}`;
       const now = performance.now();
       if (told.has(name) ? change.ended === undefined && told.delete(name) : !began.has(name)) began.set(name, now);
       if (change.ended === undefined || told.has(name)) return;
       told.add(name);
-      output.write(`${name} ... ${change.ended === "good" ? "ok" : "failed"}, ${duration(change.ms ?? now - began.get(name)!)}\n`);
+      output.write(`${shown} ... ${change.ended === "good" ? "ok" : "failed"}, ${duration(change.ms ?? now - began.get(name)!)}\n`);
     },
     log: (text) => void output.write(`${text}\n`),
     end() {},

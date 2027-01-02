@@ -1,9 +1,10 @@
 // `rewa skills list`: the skills, sub-agents and plugin files of REWA, with
 // their version and where setup installed them, read from the setup state.
 
-import { readFileSync } from "node:fs";
-import { basename } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { budgetLines, catalogBudget, type CatalogBudget } from "../../catalog/budget.js";
 import { readSetupState } from "../../setup/installer.js";
 import { homeOf } from "../../setup/trust.js";
 import type { CommandContext, CommandSpec } from "../command.js";
@@ -55,6 +56,47 @@ const HEADINGS: readonly [SkillKind, string][] = [
   ["plugin", "Plugin files"],
 ];
 
+const SHIPPED_SKILLS = fileURLToPath(new URL("../../../skills", import.meta.url));
+const SHIPPED_AGENTS = fileURLToPath(new URL("../../../agents", import.meta.url));
+
+function descriptionOf(file: string): string | undefined {
+  try {
+    const text = readFileSync(file, "utf8");
+    const front = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(text);
+    if (front === null) return undefined;
+    const line = /^description:\s?(.*)$/m.exec(front[1]!);
+    const value = line?.[1]?.trim();
+    return value === undefined || value === "" ? undefined : value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The description totals of the Skills and Subagents this package ships. */
+export function shippedCatalogBudget(): CatalogBudget {
+  const skills: string[] = [];
+  try {
+    for (const entry of readdirSync(SHIPPED_SKILLS, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const description = descriptionOf(join(SHIPPED_SKILLS, entry.name, "SKILL.md"));
+      if (description !== undefined) skills.push(description);
+    }
+  } catch {
+    // no shipped skills folder next to this file
+  }
+  const agents: string[] = [];
+  try {
+    for (const entry of readdirSync(SHIPPED_AGENTS, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const description = descriptionOf(join(SHIPPED_AGENTS, entry.name));
+      if (description !== undefined) agents.push(description);
+    }
+  } catch {
+    // no shipped agents folder next to this file
+  }
+  return catalogBudget(skills, agents);
+}
+
 function listSkills(ctx: CommandContext, json: boolean): number {
   const version = packageVersion();
   const state = readSetupState(homeOf(ctx.env));
@@ -62,16 +104,20 @@ function listSkills(ctx: CommandContext, json: boolean): number {
     const item = itemOf(file, version);
     return item === undefined ? [] : [item];
   });
+  const budget = shippedCatalogBudget();
   if (json) {
-    ctx.io.out(`${JSON.stringify({ version, installed: items.length > 0, items }, null, 2)}\n`);
+    const doc = items.length === 0
+      ? { version, installed: false, items }
+      : { version, installed: true, items, budget };
+    ctx.io.out(`${JSON.stringify(doc, null, 2)}\n`);
     return 0;
   }
   for (const problem of state.problems) ctx.io.err(`${ctx.product.cliName} skills: ${problem.path}: ${problem.problem}\n`);
   if (items.length === 0) {
-    ctx.io.out("not installed\n");
+    ctx.io.out(`${["not installed", ...budgetLines(budget)].join("\n")}\n`);
     return 0;
   }
-  const lines: string[] = [`REWA ${version}`];
+  const lines: string[] = [`REWA ${version}`, ...budgetLines(budget)];
   for (const [kind, heading] of HEADINGS) {
     const group = items.filter((item) => item.kind === kind);
     if (group.length === 0) continue;

@@ -209,7 +209,7 @@ describe("rewa config path and help", () => {
     const r = await cli(["config", "dance"], { cwd, env });
     expect(r.code).toBe(2);
     expect(r.err).toContain('unknown action "dance"');
-    expect(r.err).toContain("list, get, set, unset or path");
+    expect(r.err).toContain("list, get, set, unset, path, validate, schema or reset");
   });
 });
 
@@ -333,7 +333,7 @@ describe("rewa config validate", () => {
     expect(unknown.err).toContain("cannot tell which kind");
     const scope = await cli(["config", "validate", "--scope", "user"], { cwd, env });
     expect(scope.code).toBe(2);
-    expect(scope.err).toContain("--scope works with set and unset");
+    expect(scope.err).toContain("--scope works with set, unset and reset");
   });
 
   it("treats a named file that is not JSON as invalid, not as a usage error", async () => {
